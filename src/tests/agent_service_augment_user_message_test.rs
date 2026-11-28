@@ -50,28 +50,42 @@ async fn augment_user_message_falls_back_to_utc() {
     assert!(augmented.ends_with("test message"));
 }
 
-/// #3222: the spoken-block rule rides with a voice note and nothing else, so a
-/// typed turn never pays for it or writes a block nobody plays.
+/// #3222: the spoken-block rule rides with the message that needs it.
+///
+/// It used to sit in the system prompt, which every turn pays for. A voice turn
+/// still has to be told the shape, so the instruction is appended to the
+/// message the note arrived on.
 #[tokio::test]
 async fn spoken_instruction_rides_only_with_a_voice_note() {
-    use crate::channels::voice::spoken::{SPOKEN_INSTRUCTION, voice_prefix};
+    use crate::channels::voice::spoken::SPOKEN_INSTRUCTION;
     use crate::config::profile::with_home_override_async;
     let dir = TempDir::new().unwrap();
     let session_id = Uuid::new_v4();
-
-    let voice = format!(
-        "[Channel: Telegram (chat_id: 1)]\n{}",
-        voice_prefix("turn it up")
-    );
-    let typed = "turn it up";
-    let (voiced, plain) = with_home_override_async(dir.path().to_path_buf(), async {
-        (
-            AgentService::augment_user_message(session_id, &voice, Some(dir.path())).await,
-            AgentService::augment_user_message(session_id, typed, Some(dir.path())).await,
-        )
-    })
+    let augmented = with_home_override_async(
+        dir.path().to_path_buf(),
+        AgentService::augment_user_message(session_id, "[voice note] turn it up", None),
+    )
     .await;
-    assert!(voiced.contains(SPOKEN_INSTRUCTION));
-    assert!(!plain.contains(SPOKEN_INSTRUCTION));
-    assert!(!plain.contains("<<SPOKEN:"));
+    assert!(
+        augmented.contains(SPOKEN_INSTRUCTION),
+        "a voice turn must carry the rule"
+    );
+}
+
+/// A typed turn never sees the rule, so it cannot write a block nobody plays
+/// and does not pay for the tokens.
+#[tokio::test]
+async fn a_typed_turn_never_carries_the_spoken_rule() {
+    use crate::config::profile::with_home_override_async;
+    let dir = TempDir::new().unwrap();
+    let session_id = Uuid::new_v4();
+    let augmented = with_home_override_async(
+        dir.path().to_path_buf(),
+        AgentService::augment_user_message(session_id, "turn it up", None),
+    )
+    .await;
+    assert!(
+        !augmented.contains("<<SPOKEN:"),
+        "a typed turn was handed the spoken rule: {augmented}"
+    );
 }

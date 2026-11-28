@@ -8,7 +8,7 @@
   },
   "response": {
     "running": true,
-    "path": "/tmp/opencrabs-bg/7a2b3c4d-0000-4000-8000-000000000010.log",
+    "path": { "path": "/tmp/opencrabs-bg/7a2b3c4d-0000-4000-8000-000000000010.log", "kind": "Log" },
     "stamp": [
       24,
       { "secs_since_epoch": 1795000000, "nanos_since_epoch": 0 }

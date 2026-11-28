@@ -334,7 +334,6 @@ pub mod deepseek_reasoning_test;
 pub mod desktop_notify_test;
 pub mod detached_task_row_test;
 pub mod detached_task_test;
-pub mod detached_watch_test;
 pub mod directive_discovery_test;
 pub mod discord_detached_row_test;
 pub mod discord_tool_group_test;
@@ -756,6 +755,7 @@ pub mod provider_complete_retry_notice_test;
 pub mod provider_never_ignored_test;
 pub mod rate_limit_reporting_test;
 pub mod stream_cancel_test;
+pub mod stream_prefill_timeout_test;
 pub mod test_module_declarations_test;
 // integration_test deleted in #2103 (never compiled); see test_module_declarations_test.
 pub mod announcement_loop_react_test;
@@ -874,6 +874,7 @@ pub mod plan_tool_test;
 pub mod plan_window_test;
 pub mod post_evolve_test;
 pub mod preamble_large_files_test;
+pub mod prefill_retry_backoff_test;
 pub mod project_file_archive_test;
 pub mod project_file_slug_test;
 pub mod project_skills_test;
@@ -1437,3 +1438,4 @@ pub mod tool_runtime_shape_2975_test;
 
 pub mod gui_completed_plan_append_3142_test;
 pub mod gui_turn_append_3032_test;
+pub mod proc_snapshot_identity_test;

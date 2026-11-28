@@ -7,10 +7,10 @@ use crate::brain::agent::service::ProgressCallback;
 use crate::brain::agent::service::ProgressEvent;
 use crate::brain::agent::service::QueuedUserMessage;
 use crate::brain::agent::service::background_tasks::{
-    BackgroundTaskManager, ClaudeTurnTasks, CmdResult, TaskSource, claude_completion_message,
-    claude_needs_survival_delivery, claude_task_label, claude_task_output, claude_task_output_in,
-    clear_claude_mirrors_for_session, completion_message, format_elapsed, output_tail, short_label,
-    tail_lines, transcript_line,
+    BackgroundTaskManager, ClaudeTurnTasks, CmdResult, TaskOutput, TaskSource,
+    claude_completion_message, claude_needs_survival_delivery, claude_task_label,
+    claude_task_output_in, clear_claude_mirrors_for_session, completion_message, format_elapsed,
+    output_tail, short_label, tail_lines,
 };
 // `run_detached`'s tests drive shell job control (`&`), so they are unix-only.
 #[cfg(unix)]
@@ -121,12 +121,85 @@ fn short_label_cuts_a_heredoc_after_a_multibyte_char() {
 
 #[test]
 fn short_label_keeps_a_quoted_shift_that_is_not_a_heredoc() {
-    // Quote-aware: `<<` inside a literal string is data, not a heredoc
-    // marker, so the label keeps the whole command.
+    // Quote-aware (#3204): `<<` inside a literal string is data, not a marker,
+    // so nothing is cut at the quote and the label still names the payload
+    // statement. A broken scan would have sliced the command at the quote and
+    // labelled it `echo "a` instead.
+    assert_eq!(short_label("echo \"a << b\" && cargo build"), "cargo build");
+}
+
+#[test]
+fn short_label_names_the_payload_of_a_compound_command() {
+    // The strip is a status line, not a command line (#3207). A compound
+    // command spends its width on preparation (`export`, `rm`) and a farewell
+    // (`echo`, `exit`) unless the label keeps only the statement that runs.
     assert_eq!(
-        short_label("echo \"a << b\" && cargo build"),
-        "echo \"a << b\"; cargo build"
+        short_label("export PATH=\"/x/bin:$PATH\"; rm -f out/render.log; ./rebuild.sh"),
+        "./rebuild.sh"
     );
+    // The farewell carries arguments in practice, so the skip matches its
+    // first word: an exact-match test labelled this whole run `exit $code`.
+    assert_eq!(
+        short_label("bash ~/gate.sh; code=$?; echo \"EXIT=$code\"; exit $code"),
+        "bash ~/gate.sh"
+    );
+    // A directory change is preparation wherever it sits, so a trailing `cd`
+    // does not take the payload slot away from the work before it.
+    assert_eq!(short_label("cd /srv/app && make && cd /srv/other"), "make");
+}
+
+#[test]
+fn short_label_keeps_a_quoted_separator_inside_an_argument() {
+    // A quoted `; ` is data, not a separator (#3207). The label used to be
+    // built by joining the segments with `"; "` and splitting that string
+    // back apart, which cut a quoted separator in half and labelled this
+    // command `b"`. The segments come from the quote-aware split instead.
+    assert_eq!(short_label("echo \"a; b\""), "echo \"a; b\"");
+    assert_eq!(
+        short_label("echo \"one; two && three\""),
+        "echo \"one; two && three\""
+    );
+}
+
+#[test]
+fn a_command_that_is_only_preparation_still_renders() {
+    // Nothing survives the filter, so the label falls back to the whole
+    // command: a row must never print as empty (#3207).
+    assert_eq!(short_label("export PATH=/x:$PATH"), "export PATH=/x:$PATH");
+    assert_eq!(short_label("FOO=1"), "FOO=1");
+}
+
+#[tokio::test]
+async fn a_detached_row_carries_its_full_command_and_a_mirror_carries_none() {
+    let mgr = Arc::new(BackgroundTaskManager::new());
+    let sid = Uuid::new_v4();
+    // Lives long enough that the row cannot be gone before it is read: the
+    // command fails instantly if it names a script that is not there.
+    let command = "sleep 5; echo \"EXIT=$?\"; exit 0";
+
+    Arc::clone(&mgr).spawn_command(
+        sid,
+        std::env::temp_dir(),
+        short_label(command),
+        command.to_string(),
+        None,
+    );
+    let rows = mgr.running_tasks(sid);
+    assert_eq!(
+        rows[0].command.as_deref(),
+        Some(command),
+        "the row keeps the command uncut, so the detail view can print what the strip cut"
+    );
+    let _ = mgr.cancel(sid, rows[0].task_id);
+
+    // A mirrored cli task never handed us a command, so it has none to print.
+    mgr.mirror_started_claude(sid, "b1", Some("Build the thing"));
+    let mirrored = mgr
+        .running_tasks(sid)
+        .into_iter()
+        .find(|t| matches!(t.source, TaskSource::Claude { .. }))
+        .expect("the mirror row is there");
+    assert_eq!(mirrored.command, None);
 }
 
 #[tokio::test]
@@ -766,7 +839,7 @@ fn a_plain_mirror_keeps_its_label_as_its_identity() {
     mgr.mirror_started(sid, "cargo build");
     let rows = mgr.running_tasks(sid);
     assert_eq!(rows[0].source, TaskSource::Mirror);
-    assert!(rows[0].output_path().is_none(), "nothing to read for it");
+    assert!(rows[0].output().is_none(), "nothing to read for it");
     mgr.mirror_finished(sid, "cargo build");
     assert_eq!(mgr.running_for(sid), 0);
 }
@@ -783,7 +856,7 @@ fn the_output_tail_is_the_last_lines_without_escapes() {
     std::fs::write(&path, body).expect("write log");
 
     assert_eq!(
-        output_tail(&path, 3),
+        output_tail(&TaskOutput::log(&path), 3),
         "line 19\nline 20\n   Compiling opencrabs",
         "colour codes and the trailing blank line are gone"
     );
@@ -795,7 +868,7 @@ fn the_output_tail_shows_only_the_last_draw_of_a_progress_line() {
     let path = dir.path().join("task.log");
     std::fs::write(&path, "start\n10%\r50%\r100%\ndone\n").expect("write log");
 
-    assert_eq!(output_tail(&path, 8), "start\n100%\ndone");
+    assert_eq!(output_tail(&TaskOutput::log(&path), 8), "start\n100%\ndone");
 }
 
 #[test]
@@ -809,7 +882,7 @@ fn the_output_tail_never_shows_a_secret() {
     )
     .expect("write log");
 
-    let tail = output_tail(&path, 8);
+    let tail = output_tail(&TaskOutput::log(&path), 8);
     assert!(
         tail.contains("api.telegram.org"),
         "the line itself survives"
@@ -830,7 +903,7 @@ fn the_output_tail_of_a_long_log_starts_on_a_whole_line() {
     }
     std::fs::write(&path, body).expect("write log");
 
-    let tail = output_tail(&path, 10_000);
+    let tail = output_tail(&TaskOutput::log(&path), 10_000);
     let first = tail.lines().next().expect("some lines");
     assert!(
         first.starts_with("row number ") && first.len() == "row number 00000".len(),
@@ -842,7 +915,10 @@ fn the_output_tail_of_a_long_log_starts_on_a_whole_line() {
 #[test]
 fn a_missing_output_file_is_empty_not_an_error() {
     let dir = tempfile::tempdir().expect("temp dir");
-    assert_eq!(output_tail(&dir.path().join("never-written.log"), 8), "");
+    assert_eq!(
+        output_tail(&TaskOutput::log(dir.path().join("never-written.log")), 8),
+        ""
+    );
 }
 
 #[test]
@@ -867,12 +943,15 @@ fn a_claude_task_output_is_found_by_its_id() {
     std::fs::write(other.join("zzz.output"), "nope\n").expect("write other");
 
     assert_eq!(
-        claude_task_output(temp.path(), "bh2o5pwot"),
-        Some(tasks.join("bh2o5pwot.output"))
+        claude_task_output_in(temp.path(), Some(temp.path()), "bh2o5pwot"),
+        Some(TaskOutput::log(tasks.join("bh2o5pwot.output")))
     );
-    assert_eq!(claude_task_output(temp.path(), "unknown"), None);
     assert_eq!(
-        claude_task_output(temp.path(), "zzz"),
+        claude_task_output_in(temp.path(), Some(temp.path()), "unknown"),
+        None
+    );
+    assert_eq!(
+        claude_task_output_in(temp.path(), Some(temp.path()), "zzz"),
         None,
         "only claude-* trees are searched"
     );
@@ -880,7 +959,9 @@ fn a_claude_task_output_is_found_by_its_id() {
 
 /// The temp directory is shared: a tree someone else planted can point its
 /// "output" at any file this user can read. A link is never followed, at
-/// the file or at any directory above it.
+/// the file or at any directory above it. The one link that means something
+/// is a sub-agent's, and it is answered by rebuilding the transcript path,
+/// never by reading the link (see the transcript tests below).
 #[cfg(unix)]
 #[test]
 fn a_claude_task_output_reached_through_a_link_is_refused() {
@@ -897,7 +978,10 @@ fn a_claude_task_output_reached_through_a_link_is_refused() {
         .join("tasks");
     std::fs::create_dir_all(&tasks).expect("task dir");
     std::os::unix::fs::symlink(&secret, tasks.join("linked.output")).expect("link file");
-    assert_eq!(claude_task_output(temp.path(), "linked"), None);
+    assert_eq!(
+        claude_task_output_in(temp.path(), Some(temp.path()), "linked"),
+        None
+    );
 
     // A real file behind a linked directory.
     let real = temp.path().join("elsewhere");
@@ -906,124 +990,17 @@ fn a_claude_task_output_reached_through_a_link_is_refused() {
     let session = temp.path().join("claude-1000").join("cwd").join("other");
     std::fs::create_dir_all(&session).expect("session dir");
     std::os::unix::fs::symlink(&real, session.join("tasks")).expect("link dir");
-    assert_eq!(claude_task_output(temp.path(), "behind"), None);
+    assert_eq!(
+        claude_task_output_in(temp.path(), Some(temp.path()), "behind"),
+        None
+    );
 
     // A directory named like an output file is not one.
     std::fs::create_dir_all(tasks.join("folder.output")).expect("dir as file");
-    assert_eq!(claude_task_output(temp.path(), "folder"), None);
-}
-
-/// A task the `Agent` tool spawned has no output file: the CLI makes
-/// `tasks/<id>.output` a link to the sub-agent's transcript in its projects
-/// tree. The card used to say "no output available" for every such task.
-/// The transcript is found by rebuilding its path from the slug and session,
-/// never by following the link.
-#[cfg(unix)]
-#[test]
-fn a_sub_agent_task_output_is_its_transcript_in_the_projects_tree() {
-    let temp = tempfile::tempdir().expect("temp dir");
-    let projects = tempfile::tempdir().expect("projects dir");
-    let slug = "-home-someone-project";
-    let sid = "5e331c58-6637-48c0-b830-9e4856dbb80a";
-    let agents = projects.path().join(slug).join(sid).join("subagents");
-    std::fs::create_dir_all(&agents).expect("subagents dir");
-    let transcript = agents.join("agent-abc1860b5ed86cfc0.jsonl");
-    std::fs::write(&transcript, "{}\n").expect("write transcript");
-    let tasks = temp
-        .path()
-        .join("claude-1000")
-        .join(slug)
-        .join(sid)
-        .join("tasks");
-    std::fs::create_dir_all(&tasks).expect("task dir");
-    std::os::unix::fs::symlink(&transcript, tasks.join("abc1860b5ed86cfc0.output"))
-        .expect("link like the CLI does");
-
     assert_eq!(
-        claude_task_output_in(temp.path(), Some(projects.path()), "abc1860b5ed86cfc0"),
-        Some(transcript)
-    );
-    // Without the projects tree the link is refused, as it always was.
-    assert_eq!(claude_task_output(temp.path(), "abc1860b5ed86cfc0"), None);
-}
-
-/// The projects tree does not open a door around the link guard: a planted
-/// link whose rebuilt transcript does not exist is still nothing, whatever
-/// the link itself points at.
-#[cfg(unix)]
-#[test]
-fn a_planted_link_without_a_real_transcript_is_still_refused() {
-    let temp = tempfile::tempdir().expect("temp dir");
-    let projects = tempfile::tempdir().expect("projects dir");
-    let secret = temp.path().join("secret.txt");
-    std::fs::write(&secret, "token\n").expect("write secret");
-    let tasks = temp
-        .path()
-        .join("claude-1000")
-        .join("cwd")
-        .join("session")
-        .join("tasks");
-    std::fs::create_dir_all(&tasks).expect("task dir");
-    std::os::unix::fs::symlink(&secret, tasks.join("linked.output")).expect("link file");
-
-    assert_eq!(
-        claude_task_output_in(temp.path(), Some(projects.path()), "linked"),
+        claude_task_output_in(temp.path(), Some(temp.path()), "folder"),
         None
     );
-
-    // A transcript that is itself a link is not one either.
-    let agents = projects
-        .path()
-        .join("cwd")
-        .join("session")
-        .join("subagents");
-    std::fs::create_dir_all(&agents).expect("subagents dir");
-    std::os::unix::fs::symlink(&secret, agents.join("agent-linked.jsonl")).expect("link");
-    assert_eq!(
-        claude_task_output_in(temp.path(), Some(projects.path()), "linked"),
-        None
-    );
-}
-
-#[test]
-fn a_transcript_record_reads_as_what_the_agent_does() {
-    let text =
-        r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Merge done."}]}}"#;
-    assert_eq!(transcript_line(text).as_deref(), Some("Merge done."));
-
-    let tool = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"git status\ngit log"}}]}}"#;
-    assert_eq!(transcript_line(tool).as_deref(), Some("> Bash: git status"));
-
-    let described = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"x","description":"Show status"}}]}}"#;
-    assert_eq!(
-        transcript_line(described).as_deref(),
-        Some("> Bash: Show status")
-    );
-
-    for quiet in [
-        r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"hm"}]}}"#,
-        r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"secret dump"}]}}"#,
-        r#"{"type":"api-request"}"#,
-        "not json",
-    ] {
-        assert_eq!(transcript_line(quiet), None, "{quiet}");
-    }
-}
-
-#[test]
-fn a_transcript_tail_is_drawn_as_lines_not_json() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let path = dir.path().join("agent-x.jsonl");
-    let body = [
-        r#"{"type":"user","message":{"content":"brief"}}"#,
-        r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/a/b.rs"}}]}}"#,
-        r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"fn main"}]}}"#,
-        r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Looks fine."}]}}"#,
-    ]
-    .join("\n");
-    std::fs::write(&path, body).expect("write transcript");
-
-    assert_eq!(output_tail(&path, 8), "> Read: /a/b.rs\nLooks fine.");
 }
 
 #[test]
@@ -1033,9 +1010,134 @@ fn a_claude_task_id_cannot_steer_the_lookup_out_of_the_tree() {
     std::fs::create_dir_all(session.join("tasks")).expect("task dir");
     std::fs::write(session.join("secret.output"), "x").expect("write");
 
-    assert_eq!(claude_task_output(temp.path(), "../secret"), None);
-    assert_eq!(claude_task_output(temp.path(), ""), None);
-    assert_eq!(claude_task_output(temp.path(), "a/b"), None);
+    assert_eq!(
+        claude_task_output_in(temp.path(), Some(temp.path()), "../secret"),
+        None
+    );
+    assert_eq!(
+        claude_task_output_in(temp.path(), Some(temp.path()), ""),
+        None
+    );
+    assert_eq!(
+        claude_task_output_in(temp.path(), Some(temp.path()), "a/b"),
+        None
+    );
+}
+
+/// A sub-agent's `.output` is a LINK to its transcript. The link itself is
+/// never read: the transcript is rebuilt from the slug and session the temp
+/// walk just proved are ours, under the CLI's own projects dir (#3208).
+#[cfg(unix)]
+#[test]
+fn a_claude_sub_agent_transcript_is_found_without_following_the_link() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let slug = "-home-someone-project";
+    let session = "0e17f469-67de-4046-af86-5fdbd4c8be05";
+    let tasks = temp
+        .path()
+        .join("claude-1000")
+        .join(slug)
+        .join(session)
+        .join("tasks");
+    std::fs::create_dir_all(&tasks).expect("task dir");
+    let projects = temp.path().join("projects");
+    let subagents = projects.join(slug).join(session).join("subagents");
+    std::fs::create_dir_all(&subagents).expect("subagents dir");
+    let transcript = subagents.join("agent-abc.jsonl");
+    std::fs::write(&transcript, "{\"type\":\"assistant\"}\n").expect("write transcript");
+
+    // The link points at a decoy. Following it would answer with the decoy;
+    // rebuilding the path answers with the transcript.
+    let decoy = temp.path().join("decoy.txt");
+    std::fs::write(&decoy, "not the transcript\n").expect("write decoy");
+    std::os::unix::fs::symlink(&decoy, tasks.join("abc.output")).expect("link output");
+
+    assert_eq!(
+        claude_task_output_in(temp.path(), Some(&projects), "abc"),
+        Some(TaskOutput::transcript(&transcript)),
+    );
+}
+
+/// A planted link with no transcript behind it is still nothing. The temp
+/// tree is shared, so "there is a link" is not evidence a sub-agent ran.
+#[cfg(unix)]
+#[test]
+fn a_claude_sub_agent_link_without_a_transcript_is_refused() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let tasks = temp
+        .path()
+        .join("claude-1000")
+        .join("cwd")
+        .join("session")
+        .join("tasks");
+    std::fs::create_dir_all(&tasks).expect("task dir");
+    let decoy = temp.path().join("decoy.txt");
+    std::fs::write(&decoy, "secret\n").expect("write decoy");
+    std::os::unix::fs::symlink(&decoy, tasks.join("abc.output")).expect("link output");
+    let projects = temp.path().join("projects");
+    std::fs::create_dir_all(&projects).expect("projects dir");
+
+    assert_eq!(
+        claude_task_output_in(temp.path(), Some(&projects), "abc"),
+        None,
+        "the link is never read and no transcript exists to rebuild"
+    );
+}
+
+/// The rebuilt transcript gets the same check as everything else: a link is
+/// not a transcript, even under the projects tree.
+#[cfg(unix)]
+#[test]
+fn a_transcript_that_is_itself_a_link_is_refused() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let slug = "cwd";
+    let session = "session";
+    let tasks = temp
+        .path()
+        .join("claude-1000")
+        .join(slug)
+        .join(session)
+        .join("tasks");
+    std::fs::create_dir_all(&tasks).expect("task dir");
+    let projects = temp.path().join("projects");
+    let subagents = projects.join(slug).join(session).join("subagents");
+    std::fs::create_dir_all(&subagents).expect("subagents dir");
+    let secret = temp.path().join("secret.txt");
+    std::fs::write(&secret, "token\n").expect("write secret");
+    std::os::unix::fs::symlink(&secret, subagents.join("agent-abc.jsonl"))
+        .expect("link transcript");
+    std::os::unix::fs::symlink(&secret, tasks.join("abc.output")).expect("link output");
+
+    assert_eq!(
+        claude_task_output_in(temp.path(), Some(&projects), "abc"),
+        None,
+    );
+}
+
+/// A transcript tail reads as what the agent said, with one line per tool
+/// call. Raw JSON, thinking and tool results never reach the card (#3208).
+#[test]
+fn a_transcript_tail_reads_as_text_not_json() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("agent-abc.jsonl");
+    let records = [
+        r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"raw output"}]}}"#,
+        r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"private"}]}}"#,
+        r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Reading the file."}]}}"#,
+        r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Read","input":{"file_path":"/tmp/x.rs"}}]}}"#,
+        r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done.\nSecond line."}]}}"#,
+    ];
+    std::fs::write(&path, records.join("\n")).expect("write transcript");
+
+    let tail = output_tail(&TaskOutput::transcript(&path), 10);
+    assert_eq!(
+        tail, "Reading the file.\n> Tool: Read (/tmp/x.rs)\nDone.\nSecond line.",
+        "agent text plus one line per tool call; thinking and tool results stay hidden"
+    );
+    assert!(
+        !tail.contains("\"type\""),
+        "a card must never show raw JSON: {tail}"
+    );
 }
 
 #[cfg(unix)]
@@ -1063,8 +1165,8 @@ async fn a_detached_command_publishes_its_log_while_it_runs() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].source, TaskSource::Detached);
     assert_eq!(rows[0].source.tag(), "detached");
-    let path = mgr
-        .output_path_for(sid, rows[0].task_id)
+    let output = mgr
+        .output_for(sid, rows[0].task_id)
         .expect("a spawned command knows its own log");
 
     // The command is still sleeping when its first line is readable. The
@@ -1073,7 +1175,7 @@ async fn a_detached_command_publishes_its_log_while_it_runs() {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
     let mut tail = String::new();
     while tokio::time::Instant::now() < deadline {
-        tail = mgr.output_tail(&path, 8);
+        tail = mgr.output_tail(&output, 8);
         if tail.contains(&marker) {
             break;
         }
@@ -1082,12 +1184,12 @@ async fn a_detached_command_publishes_its_log_while_it_runs() {
     assert!(
         tail.contains(&marker),
         "output is readable mid-run: {tail:?} (log present: {}, running: {})",
-        path.exists(),
+        output.path().exists(),
         mgr.running_for(sid),
     );
     assert_eq!(mgr.running_for(sid), 1, "and the command has not finished");
     assert_eq!(
-        mgr.output_path_for(sid, Uuid::new_v4()),
+        mgr.output_for(sid, Uuid::new_v4()),
         None,
         "an unknown task has no output"
     );

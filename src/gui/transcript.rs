@@ -26,6 +26,7 @@ use opencrabs::ui_core::links::{self, ClickTarget};
 use opencrabs::ui_core::message_reader;
 use opencrabs::ui_core::plan_history::CompletedPlanView;
 use opencrabs::utils::is_internal_system_message;
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
@@ -721,6 +722,56 @@ impl LiveTurn {
             self.tps.advance(now);
         }
         self.stream.push_str(text);
+        // The answer bubble is drawn from this buffer and is never passed
+        // through the ledger walk the persisted rows get (#3217), so a
+        // provider that writes its tool envelope into answer text put the raw
+        // `<!-- tools-v2: [{...}] -->` block, tool output included, straight
+        // on screen. Stripped over the whole buffer, not over `text` alone: a
+        // marker arrives split across chunks, and a per-chunk pass would leave
+        // a half of it behind on either side. The same pass drops the
+        // `<!-- phantom_blocked=1 -->` iterations the service discarded.
+        //
+        // Three streaming rules keep the pass honest with the buffer it
+        // replaces (CI 46098029217, transcript tests):
+        // 1. The pass only runs when a `<!--` is in the buffer. The strip
+        //    trims, and a plain chunk like " Done." would get that trim
+        //    rubbed onto the answer through the replace below.
+        // 2. phantom_blocked runs BEFORE the comment sweep: the sweep eats
+        //    the marker lines themselves, and the blocked-section walk would
+        //    then find no markers and keep the discarded body.
+        // 3. A trailing unclosed `<!--` is held back verbatim. The sweep
+        //    strips an unclosed comment to the end of the buffer, so a
+        //    ledger split across chunks would lose its head on this chunk
+        //    and leak its tail on the next one. Held back, it completes on
+        //    a later chunk and strips whole.
+        if self.stream.contains("<!--") {
+            // The last `<!--` with no `-->` after it is an unclosed trailing
+            // comment: held back, never sliced.
+            let held = self
+                .stream
+                .rfind("<!--")
+                .filter(|at| self.stream.rfind("-->").is_none_or(|close| close < *at));
+            let (strippable, pending) = match held {
+                // `get` over byte offsets: a cut that cannot land
+                // mid-character leaves the buffer alone (byte-slice ratchet).
+                Some(at) => match (self.stream.get(..at), self.stream.get(at..)) {
+                    (Some(head), Some(tail)) => (head, Some(tail)),
+                    _ => (self.stream.as_str(), None),
+                },
+                None => (self.stream.as_str(), None),
+            };
+            let clean = opencrabs::utils::sanitize::strip_comment_markers(
+                &opencrabs::utils::sanitize::strip_phantom_blocked(strippable),
+            );
+            match pending {
+                Some(pending) => self.stream = format!("{clean}{pending}"),
+                None => {
+                    if clean != self.stream {
+                        self.stream = clean;
+                    }
+                }
+            }
+        }
         // The provider reports the same narration twice: once as intermediate
         // text and once as streamed chunks. `push_narration` drains the
         // streamed copy only when the paragraph arrives SECOND, so the other
@@ -783,8 +834,21 @@ impl LiveTurn {
 
     /// Put one narration paragraph in the card, unless the newest narration
     /// entry already ends with it.
+    ///
+    /// The ledger marker is stripped here so the card never paints one
+    /// (#3217): a newer provider narrates its tool envelope inline instead of
+    /// keeping it to the tool channel, and the persisted rows already lose it
+    /// through `next_ledger`. The live card had no such pass, so the raw
+    /// `<!-- tools-v2: [{...}] -->` block with the tool's own output inside
+    /// reached the bubble. A paragraph that is nothing but a ledger is the
+    /// tool's working-out, not the crab's words, so it adds no row at all.
+    /// `<!-- phantom_blocked=1 -->` sections go the same way: they are the
+    /// service's discarded iterations and were never meant for a reader.
     fn push_narration_entry(&mut self, text: &str) {
-        let text = text.trim();
+        let clean = opencrabs::utils::sanitize::strip_phantom_blocked(
+            &opencrabs::utils::sanitize::strip_comment_markers(text),
+        );
+        let text = clean.trim();
         if text.is_empty() {
             return;
         }
@@ -856,7 +920,13 @@ impl LiveTurn {
     /// here would measure the fold loop instead of the stream and collapse the
     /// rate window. The stamp travels from the bridge with the event.
     pub fn push_reasoning_at(&mut self, text: &str, now: std::time::Instant) {
-        let text = text.trim();
+        // Reasoning is model output too, so it carries the same risk of a tool
+        // envelope written into it (#3217). The card paints this text, and a
+        // ledger inside it leaked exactly the way the answer bubble did.
+        let reasoning = opencrabs::utils::sanitize::strip_phantom_blocked(
+            &opencrabs::utils::sanitize::strip_comment_markers(text),
+        );
+        let text = reasoning.trim();
         if text.is_empty() {
             return;
         }
@@ -911,14 +981,19 @@ impl LiveTurn {
     /// where that prose belongs while the turn runs, so the body paints it
     /// in place and the bubble under the card is left for the settled
     /// answer alone.
-    pub fn pending(&self) -> Option<&str> {
+    ///
+    /// A spoken block is hidden here (#3222). For most of a turn it has no
+    /// closing `>>`, so the settled-reply parse cannot see it and the raw
+    /// `<<SPOKEN:` reached the screen. The stream itself is untouched, so the
+    /// synthesizer still finds the block when the turn ends.
+    pub fn pending(&self) -> Option<Cow<'_, str>> {
         if self.settled.is_some() {
             return None;
         }
         if self.stream.trim().is_empty() {
             None
         } else {
-            Some(self.stream.as_str())
+            Some(spoken::while_streaming(self.stream.as_str()))
         }
     }
 
@@ -3802,6 +3877,9 @@ pub(crate) fn live_card_lines(live: &LiveTurn) -> Vec<(usize, LiveCardLine)> {
             }
             LiveEntry::Narration(text) => lines.push((
                 entry_index,
+                // A spoken block can arrive as intermediate text too, so the
+                // narration row is stripped the same way the pending one is
+                // (#3222).
                 LiveCardLine::Narration(spoken::while_streaming(text).into_owned()),
             )),
             LiveEntry::Reasoning(text) => {
@@ -3813,12 +3891,7 @@ pub(crate) fn live_card_lines(live: &LiveTurn) -> Vec<(usize, LiveCardLine)> {
     // happens (#3190). The index is past the entries, so it never collides
     // with a real one and a menu on it resolves to nothing the way a stale
     // tool index already does.
-    // A spoken block is for the ear (#3096): the stream carries it raw so the
-    // voice path can read it, and the card hides it in every state it passes
-    // through while it arrives.
-    if let Some(text) = live.pending().map(spoken::while_streaming)
-        && !text.is_empty()
-    {
+    if let Some(text) = live.pending() {
         lines.push((live.entries.len(), LiveCardLine::Pending(text.into_owned())));
     }
     lines
@@ -4635,8 +4708,7 @@ pub(crate) fn collapsed_narration(live: &LiveTurn) -> Option<String> {
     // the sentence the turn is sending RIGHT NOW is what the card shows, and
     // the paragraph it already owns is what it falls back to.
     live.pending()
-        .or_else(|| live.narration().last())
-        .map(spoken::while_streaming)
+        .or_else(|| live.narration().last().map(Cow::Borrowed))
         .map(|text| collapsed_paragraph(&text))
         .filter(|text| !text.is_empty())
 }
@@ -10979,5 +11051,84 @@ mod tests {
         // whole run goes instead of leaving the emptiness behind.
         assert_eq!(without_trailing_blanks("\n\n\n"), "");
         assert_eq!(without_trailing_blanks("   \n \t\n"), "");
+    }
+
+    /// The ledger a newer provider writes inline must never reach the card
+    /// (#3217). The persisted rows shed it in `next_ledger`, but the live card
+    /// paints the streaming buffer and the narration entries directly, so a
+    /// `<!-- tools-v2: [...] -->` block with the tool's own output inside
+    /// landed in the bubble, JSON escapes and all, until the reload swapped in
+    /// the stored row. The envelope is the tool's working-out, so nothing of
+    /// it, and nothing of the text it wrapped, is drawn.
+    #[test]
+    fn a_ledger_in_the_stream_never_reaches_the_card() {
+        // A real payload: rustc-style output carrying a `-->` arrow, exactly
+        // the shape that made a naive non-greedy match leak the tail.
+        // Written with escaped quotes rather than a raw literal: the payload
+        // carries `\"` internally and a raw string would need a `"#`
+        // terminator inside it.
+        const LEDGER: &str = "<!-- tools-v2: [{\"d\":\"bash: grep -n \\\"fn row_blocks\\\"\",\
+                              \"s\":\"true\",\"o\":\"STDOUT:\\n1372:fn row_blocks\\n \
+                              --> src/gui/transcript.rs:10\"}] -->";
+
+        let mut live = LiveTurn::default();
+        live.begin("audit it".into());
+        // The marker arrives split across chunks, the way the provider streams
+        // it, so a per-chunk pass would leave half of it behind on each side.
+        let (head, tail) = LEDGER.split_at(45);
+        live.note_chunk_at(head, std::time::Instant::now());
+        live.note_chunk_at(tail, std::time::Instant::now());
+
+        let body = live.answer().unwrap_or_default().to_string();
+        assert!(
+            !body.contains("tools-v2") && !body.contains("<!--"),
+            "the answer buffer must not carry the envelope, got {body:?}"
+        );
+        assert!(
+            body.is_empty(),
+            "a turn whose text was only a ledger has nothing to say, got {body:?}"
+        );
+
+        // The same envelope in narration and in reasoning is the same leak.
+        live.push_narration(&format!("before {LEDGER} after"));
+        live.push_reasoning_at(LEDGER, std::time::Instant::now());
+
+        for (_, line) in live_card_lines(&live) {
+            let text = match line {
+                LiveCardLine::Narration(t)
+                | LiveCardLine::Reasoning(t)
+                | LiveCardLine::Pending(t) => t,
+                LiveCardLine::Tool { text, .. } => text,
+            };
+            assert!(
+                !text.contains("tools-v2") && !text.contains("<!--"),
+                "a ledger reached the card's body: {text:?}"
+            );
+        }
+        let narration: Vec<&str> = live.narration().collect();
+        assert_eq!(narration.len(), 1, "one paragraph, not one per half");
+        assert!(
+            narration[0].starts_with("before") && narration[0].ends_with("after"),
+            "the prose around the envelope survives, got {:?}",
+            narration[0]
+        );
+    }
+
+    /// The discarded-iteration sections are stripped the same way (#3217):
+    /// the service writes them to the row under paired markers and the reload
+    /// keeps them for a human, but a card painting one live showed working-out
+    /// the turn had already thrown away.
+    #[test]
+    fn a_phantom_blocked_section_never_reaches_the_card() {
+        let mut live = LiveTurn::default();
+        live.begin("go".into());
+        live.note_chunk_at(
+            "real answer\n<!-- phantom_blocked=1 -->\ndiscarded narration\n<!-- /phantom_blocked=1 -->",
+            std::time::Instant::now(),
+        );
+        let body = live.answer().unwrap_or_default().to_string();
+        assert!(!body.contains("phantom_blocked"), "got {body:?}");
+        assert!(!body.contains("discarded narration"), "got {body:?}");
+        assert_eq!(body.trim(), "real answer");
     }
 }

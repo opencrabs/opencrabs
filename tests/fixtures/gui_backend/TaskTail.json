@@ -8,7 +8,7 @@
     "lines": 5
   },
   "response": {
-    "path": "/tmp/opencrabs-bg/7a2b3c4d-0000-4000-8000-000000000010.log",
+    "path": { "path": "/tmp/opencrabs-bg/7a2b3c4d-0000-4000-8000-000000000010.log", "kind": "Log" },
     "text": "running 12 tests\ntest ok\n"
   }
 }

@@ -8,6 +8,7 @@
 mod backend_remote_test;
 mod blob_cache_test;
 mod command_gate_test;
+mod command_palette_test;
 mod composer_orb_test;
 mod composer_prompt_test;
 mod crab_switch_reload_test;

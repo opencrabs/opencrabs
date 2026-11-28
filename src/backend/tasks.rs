@@ -8,7 +8,8 @@
 //! door. Nothing here waits on anything.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+
+use crate::brain::agent::service::TaskOutput;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
@@ -34,8 +35,8 @@ fn manager(ctx: &Ctx) -> Result<Option<Arc<BackgroundTaskManager>>, BackendError
 /// path is remembered once found, because a finished task leaves the roster
 /// and its view still reads the log it wrote, and a claude-cli task's file
 /// only appears a moment after the task does. One entry per task looked at.
-fn known_paths() -> &'static Mutex<HashMap<(Uuid, Uuid), PathBuf>> {
-    static PATHS: OnceLock<Mutex<HashMap<(Uuid, Uuid), PathBuf>>> = OnceLock::new();
+fn known_paths() -> &'static Mutex<HashMap<(Uuid, Uuid), TaskOutput>> {
+    static PATHS: OnceLock<Mutex<HashMap<(Uuid, Uuid), TaskOutput>>> = OnceLock::new();
     PATHS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -46,7 +47,7 @@ fn output_path(
     session: Uuid,
     task: Uuid,
     look_up: bool,
-) -> Option<PathBuf> {
+) -> Option<TaskOutput> {
     let known = known_paths()
         .lock()
         .ok()
@@ -54,7 +55,7 @@ fn output_path(
     if known.is_some() || !look_up {
         return known;
     }
-    let found = mgr.output_path_for(session, task)?;
+    let found = mgr.output_for(session, task)?;
     if let Ok(mut paths) = known_paths().lock() {
         paths.insert((session, task), found.clone());
     }
@@ -179,7 +180,7 @@ pub struct TaskTail {
     /// The file the caller last got back for this task, if any. Only a
     /// check: the crab answers from its own record and never opens a path
     /// it did not resolve for this task, so a hint that differs is dropped.
-    pub path: Option<PathBuf>,
+    pub path: Option<TaskOutput>,
     /// How many lines to keep.
     pub lines: usize,
 }
@@ -188,7 +189,7 @@ pub struct TaskTail {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TailRead {
     /// The output file, once it is known.
-    pub path: Option<PathBuf>,
+    pub path: Option<TaskOutput>,
     /// The scrubbed tail, when there is a file to read.
     pub text: Option<String>,
 }
@@ -206,7 +207,7 @@ impl TaskTail {
                 self.task
             );
         }
-        let text = path.as_deref().map(|p| mgr.output_tail(p, self.lines));
+        let text = path.as_ref().map(|p| mgr.output_tail(p, self.lines));
         Ok(Some(TailRead { path, text }))
     }
 }
@@ -239,7 +240,7 @@ pub struct DetailRead {
     /// Whether the task is still in the roster.
     pub running: bool,
     /// The output file, once the crab has found it.
-    pub path: Option<PathBuf>,
+    pub path: Option<TaskOutput>,
     /// The file's `(len, mtime)` now, `None` when it cannot be read.
     pub stamp: Option<(u64, SystemTime)>,
     /// The scrubbed output, `None` when there is no file or it has not
@@ -271,7 +272,7 @@ impl TaskDetail {
         // A file that has not changed is not read again: the read scrubs up
         // to half a megabyte, which is not worth doing once a second for a
         // task that is thinking.
-        let stamp = std::fs::metadata(&file)
+        let stamp = std::fs::metadata(file.path())
             .ok()
             .map(|m| (m.len(), m.modified().unwrap_or(std::time::UNIX_EPOCH)));
         let history = if stamp.is_some() && stamp == self.stamp {
@@ -358,6 +359,8 @@ ops! { TasksSnapshot, TaskTail, TaskDetail, TaskStop }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
     use crate::backend::parity::{Gateway, forbidden, parity};
 
@@ -582,7 +585,7 @@ mod tests {
         let read = DetailRead {
             running: true,
             // `/fixtures/`: a `/tmp/` literal trips the windows-footgun scan.
-            path: Some(PathBuf::from("/fixtures/task.log")),
+            path: Some(TaskOutput::log("/fixtures/task.log")),
             stamp: Some((42, SystemTime::UNIX_EPOCH)),
             history: Some("line\n".into()),
         };

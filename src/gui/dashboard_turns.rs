@@ -2076,12 +2076,27 @@ impl Dashboard {
                         );
                     }
                     if self.chat_state.session() == Some(session) {
-                        // No reload on purpose. The write above runs on its own
-                        // thread, so a read taken from this frame can land
-                        // before the answer row exists and draw the turn
-                        // without it. The card keeps its stream, with the clock
-                        // and rate frozen where the stop landed, and the next
-                        // read of this session finds the answer in the ledger.
+                        // Reload on purpose now (#3216). The write above runs
+                        // on its own thread, so a read taken from this frame
+                        // can land before the answer row exists, which is why
+                        // the stop never read in this frame. But skipping the
+                        // wait hid the cancelled exchange: the card stayed
+                        // marked live, so `persisted_turn_is_hidden` kept
+                        // skipping its persisted copy, and the next send's
+                        // `live.begin` repointed the only copy of the exchange
+                        // on screen at the new question. Nothing was deleted;
+                        // only a session switch rebuilt the rows. The settle
+                        // handshake owns the wait: it re-reads on a budget
+                        // until the question, the answer row and the stop
+                        // marker are all in the ledger, then the landed arm
+                        // clears the card and the persisted turn draws. The
+                        // card keeps its stream and its frozen clock until
+                        // that read lands, so the stop still never draws a
+                        // turn without its rows.
+                        self.turn
+                            .settle
+                            .begin_after_stop(self.chat_state.row_total());
+                        self.reload_transcript(session, cx);
                         self.turn.live.finalize(None);
                         self.turn.busy = false;
                         self.turn.live.thinking = false;
@@ -2371,6 +2386,7 @@ impl Dashboard {
                 secs: t.secs,
                 ours: t.ours,
                 label: t.label,
+                command: t.command,
             })
             .collect()
     }
@@ -2399,7 +2415,17 @@ impl Dashboard {
             let tap: StripTap = Rc::new(move |_window, app| {
                 let _ = weak.update(app, |this, cx| this.toggle_tasks(session, cx));
             });
-            return Some(task_strip(label.to_string(), Some(tap)).into_any_element());
+            // A drag over the strip is a copy gesture (#2678), and what it
+            // copies comes from the roster, not from the folded label the
+            // strip paints: the full command of every running task, one per
+            // line (#3209).
+            let copy_rows = rows.clone();
+            let copy: StripTap = Rc::new(move |_window, app| {
+                if let Some(text) = task_list::copy_text(&copy_rows) {
+                    app.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                }
+            });
+            return Some(task_strip(label.to_string(), Some(tap), Some(copy)).into_any_element());
         }
         let focused = self.task_focus == Some(session);
         // A row that finished takes its output with it: the card must not go
@@ -2426,6 +2452,13 @@ impl Dashboard {
             other => other,
         };
         let tail = open.and_then(|task| self.task_tail(session, task));
+        // The row a copy drag just took (#3209): lit while the flash is
+        // fresh and the task is still on the roster.
+        let copied = self
+            .copied_task
+            .filter(|(_, at)| at.elapsed() < task_list::COPY_FLASH)
+            .filter(|(id, _)| rows.iter().any(|row| row.id == *id))
+            .map(|(id, _)| id);
         let on_header: transcript::ClickHandler = Rc::new(cx.listener(
             move |this: &mut Self, _ev: &gpui::ClickEvent, _window, cx| {
                 cx.stop_propagation();
@@ -2436,9 +2469,27 @@ impl Dashboard {
             .iter()
             .map(|row| {
                 let task = row.id;
+                let row = row.clone();
                 let pick: transcript::ClickHandler = Rc::new(cx.listener(
-                    move |this: &mut Self, _ev: &gpui::ClickEvent, _window, cx| {
+                    move |this: &mut Self, ev: &gpui::ClickEvent, _window, cx| {
                         cx.stop_propagation();
+                        // A drag on a row is the copy gesture, not a request
+                        // to fold the row's output (#3209). The clipboard
+                        // takes the roster's full command; the row only
+                        // paints a folded label, so the copy cannot come
+                        // from what is on screen. The lit row is the
+                        // acknowledgement, and it goes out on its own as the
+                        // card keeps repainting.
+                        if let gpui::ClickEvent::Mouse(click) = ev
+                            && (click.up.position - click.down.position).magnitude() > 2.0
+                        {
+                            if let Some(text) = task_list::copy_text(std::slice::from_ref(&row)) {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                            }
+                            this.copied_task = Some((task, std::time::Instant::now()));
+                            cx.notify();
+                            return;
+                        }
                         this.toggle_task_output(session, task, cx);
                     },
                 ));
@@ -2464,6 +2515,7 @@ impl Dashboard {
                 &rows,
                 open,
                 focused,
+                copied,
                 tail.as_ref().map(|t| t.as_ref()),
                 task_list::CardClicks {
                     header: on_header,
@@ -2591,7 +2643,13 @@ impl Dashboard {
         // can carry whatever the user typed into it.
         logging::info(&format!("task detail: opened {task}"));
         self.task_detail = Some(task_detail::TaskDetail::new(
-            session, task, row.label, row.tag, row.ours, row.secs,
+            session,
+            task,
+            row.label,
+            row.command,
+            row.tag,
+            row.ours,
+            row.secs,
         ));
         // A fresh handle: the last view's offset belongs to another output.
         self.task_detail_scroll = ScrollHandle::new();
@@ -2712,6 +2770,21 @@ impl Dashboard {
                 detail.confirm_stop = false;
                 cx.notify();
             }
+            // The output is the reading matter, so c takes it; an empty read
+            // falls back to the command, so the key is never dead on a
+            // mirrored task whose log has nothing yet (#3209).
+            task_detail::DetailStep::CopyOutput => {
+                let text = if detail.text.trim().is_empty() {
+                    detail.command.clone()
+                } else {
+                    Some(detail.text.to_string())
+                };
+                if let Some(text) = text {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    detail.copied_at = Some(std::time::Instant::now());
+                    cx.notify();
+                }
+            }
             task_detail::DetailStep::Ignore => {}
         }
     }
@@ -2793,6 +2866,21 @@ impl Dashboard {
                 this.follow_task_detail(cx);
             },
         ));
+        // A click on the command block copies it in full (#3209): the block
+        // wraps for reading, the clipboard takes the string the shell was
+        // handed. The mark lights, and goes out as the view repaints.
+        let copy_command: transcript::ClickHandler = Rc::new(cx.listener(
+            |this: &mut Self, _ev: &gpui::ClickEvent, _window, cx| {
+                cx.stop_propagation();
+                if let Some(detail) = this.task_detail.as_mut()
+                    && let Some(command) = detail.command.clone()
+                {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(command));
+                    detail.copied_at = Some(std::time::Instant::now());
+                    cx.notify();
+                }
+            },
+        ));
         let detail = self.task_detail.as_ref()?;
         Some(
             task_detail::detail_modal(
@@ -2803,6 +2891,7 @@ impl Dashboard {
                     close,
                     stop,
                     follow,
+                    copy_command,
                 },
             )
             .into_any_element(),
