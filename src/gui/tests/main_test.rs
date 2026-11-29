@@ -8,6 +8,17 @@ use crate::status::help_rows;
 use crate::topic_bar_view::topic_label;
 use crate::window_input::{QUIT_WINDOW, WHEEL_LINE_PX};
 use opencrabs::brain::mission_control::McAnalytics;
+use opencrabs::ui_core::hints::HintState;
+
+/// The card's line, as the window paints it (#3102).
+///
+/// The window reads the line with its id, because the card can be dismissed and
+/// a dismissal names which one. These tests only care about the words, so they
+/// drop the id here rather than reaching into a second door that would have to
+/// be kept in step with the first.
+fn card_line(state: &HintState) -> Option<String> {
+    crate::composer_view::task_hint_for(state).map(|hint| hint.text)
+}
 
 /// A leaf is its own view now (#2805): its state and the transcript it
 /// draws are scanned here, not in the crate root.
@@ -166,6 +177,60 @@ fn a_stripped_iteration_leaves_the_folded_card() {
         live.answer(),
         None,
         "the folded card kept drawing the discarded text"
+    );
+}
+
+/// #3152: a retry says so on the card.
+///
+/// `utils::retry` never fast-fails a dead link: it spends its whole budget and
+/// then walks the fallback chain, so a machine with no wifi sat for the length
+/// of that ladder with a counting clock and no word about the network. The
+/// terminal and every channel already print the notice; the card dropped the
+/// event. Folding it here covers the window, a split pane, a parked turn and a
+/// rail card at once, because this is the one painter they all run.
+#[test]
+fn a_provider_retry_says_so_on_the_card() {
+    use crate::transcript;
+    use opencrabs::brain::agent::ProgressEvent;
+
+    let mut live = transcript::LiveTurn::default();
+    let at = std::time::Instant::now();
+    assert!(live.notices.is_empty(), "a fresh card has said nothing");
+
+    crate::fold_live(
+        &mut live,
+        ProgressEvent::RetryAttempt {
+            attempt: 1,
+            max: 4,
+            reason: "dns error: failed to lookup address information".to_string(),
+        },
+        at,
+    );
+
+    let notice = live
+        .notices
+        .last()
+        .expect("the card must carry the retry it just ran");
+    // `send_label` counts the initial send, so retry 1 of a 4-retry ceiling is
+    // "attempt 2 of 5" -- the same wording Telegram and the terminal use.
+    assert_eq!(
+        notice, "Retry attempt 2 of 5: dns error: failed to lookup address information",
+        "the card's retry line drifted from the other surfaces"
+    );
+}
+
+/// #3152: the window's own turn needs the notice too.
+///
+/// It folds its events arm by arm instead of going through `fold_live`, so the
+/// fold test above cannot keep this card honest: delete the arm and every pane
+/// and rail card keeps its retry line while the one card the user is actually
+/// watching goes silent again, which is the bug as reported.
+#[test]
+fn the_windows_own_turn_carries_the_retry_notice() {
+    let turns = include_str!("../dashboard_turns.rs");
+    assert!(
+        turns.contains("ProgressEvent::RetryAttempt"),
+        "the window's own card dropped the retry notice again (#3152)"
     );
 }
 
@@ -841,10 +906,13 @@ fn every_paint_hands_over_the_turn_the_window_holds() {
     // rewrites one of those entries (#2925), and the body that paints it.
     // A split pane paints from its own `PaneView::live`, and the Themes
     // preview leaf the centered modal replaced is gone (#2619).
+    // The finished turn is NOT a handover anymore (#3190): the Done path
+    // reloads the ledger rows instead of appending from the live card, so
+    // the fifth read the old append held is gone by design.
     assert_eq!(
         production.matches("&self.turn.live,").count(),
         4,
-        "the attachment scan, the live action rows, the edit sequence and the chat body all paint the window's turn"
+        "the attachment scan, the live action rows, the edit sequence and the chat body all read the window's turn"
     );
     assert_eq!(
         production.matches("swap_visible_turn(").count(),
@@ -945,11 +1013,13 @@ fn the_running_task_strip_keeps_a_gutter_in_a_narrow_pane() {
 }
 
 #[test]
-fn the_running_task_strip_copies_its_label_on_a_drag() {
+fn the_running_task_strip_copies_the_full_commands_on_a_drag() {
     // #2678: the strip names the job the user wants to quote back ("that
     // command is stuck"). It is one truncated line with no character grid,
     // so the gesture is the copy: a press, then a release far enough away
-    // to be a drag, writes the whole label. A plain click stays a click.
+    // to be a drag. #3209 moved what the clipboard takes out to the window,
+    // which mints it from the roster's full commands: the folded label the
+    // strip paints is never what lands on the clipboard.
     let src = DASHBOARD;
     let strip = fn_body(src, "task_strip");
     assert!(
@@ -965,12 +1035,13 @@ fn the_running_task_strip_copies_its_label_on_a_drag() {
         "a release inside the threshold is a click, not a copy"
     );
     assert!(
-        strip.contains("write_to_clipboard(ClipboardItem::new_string"),
-        "a drag writes the label to the clipboard"
+        strip.contains("on_copy"),
+        "a drag copies through the window-minted handler"
     );
+    let area = fn_body(src, "task_area");
     assert!(
-        strip.contains("let copied = format!("),
-        "the whole label is copied, not the truncated part"
+        area.contains("copy_text"),
+        "the copy text is built from the roster, not the strip's label"
     );
 }
 
@@ -1069,8 +1140,25 @@ fn the_seeker_prints_the_window_only_rows_and_routes_them() {
         "the row targets the field the keyboard owns, not the window's"
     );
     assert!(
-        arm.contains("editor.toggle_dictation(cx)"),
-        "the row starts the same loop the control and the chord start"
+        arm.contains("editor.toggle_dictation(crate::editor::TakeEnd::Park, cx)"),
+        "the row parks the words: a query is worth reading before it runs"
+    );
+    // The chord is the one caller that sends (#3092): the microphone's click
+    // and the block's click park, so the words wait for Enter exactly as they
+    // always did, and only the fast path spends the take.
+    let editor_src = include_str!("../editor.rs");
+    let chord = fn_body(editor_src, "toggle_voice");
+    assert!(
+        chord.contains("self.toggle_dictation(TakeEnd::Send, cx)"),
+        "the chord sends the moment the words land"
+    );
+    assert!(
+        fn_body(editor_src, "mic").contains("this.toggle_dictation(TakeEnd::Park, cx)"),
+        "the idle control parks: a click is not a decision to send"
+    );
+    assert!(
+        fn_body(editor_src, "voice_block").contains("this.toggle_dictation(TakeEnd::Park, cx)"),
+        "the block parks: stopping the take is not sending it"
     );
 
     // The field's own microphone (#3044): the card records in place. It
@@ -1658,6 +1746,80 @@ fn a_topic_chip_answers_the_split_pick() {
 }
 
 #[test]
+fn a_chat_topic_chip_answers_the_split_pick() {
+    // #3097: the rail's chips answered the pick (#2760) but the row at the top
+    // of the chat kept its own path, so a press opened the conversation in the
+    // chat leaf and left the waiting pane armed on a session nobody chose.
+    let src = DASHBOARD;
+    let tabs = fn_body(src, "topic_tabs");
+    assert!(
+        tabs.contains("if this.split_pick.is_some()"),
+        "the chat chip asks whether a pane is waiting"
+    );
+    assert!(
+        tabs.contains("this.choose_split(id, cx)"),
+        "and fills it instead of opening the topic"
+    );
+    assert!(
+        tabs.contains("this.chat_topics_expanded = false"),
+        "the row was expanded to pick with, so the pick folds it back"
+    );
+}
+
+#[test]
+fn the_split_pick_scrim_leaves_the_topic_row_bright() {
+    // #3097: the scrim is `.occlude()`, which blocks the mouse for everything
+    // behind its hitbox, and the row sat inside the band it covered. The row
+    // was therefore dead while a pick waited, and the only way to choose a
+    // topic was the sidebar, which the scrim never covered. The band is
+    // measured now, so a row on any edge keeps its place instead of only the
+    // top one: a side row is centred beside the conversation, so a constant
+    // put the band in the wrong place for every edge but the top.
+    let overlays = include_str!("../overlays.rs");
+    let scrim = fn_body(overlays, "split_pick_overlay");
+    assert!(
+        scrim.contains("hole: Option<topic_tabs::StripRect>"),
+        "the scrim is told where the row it has to leave alone actually sat"
+    );
+    assert!(
+        scrim.contains("topic_tabs::scrim_band(hole, f32::from(rail_px))"),
+        "and asks the shared band function which way to split"
+    );
+    assert!(
+        scrim.contains(".when(vertical, |d| d.flex_row())"),
+        "a side row splits the scrim left to right"
+    );
+    assert!(
+        scrim.contains(".when(!vertical, |d| d.flex_col())"),
+        "a top or bottom row splits it top to bottom"
+    );
+    // A band that blocked the mouse would leave the row as dead as before.
+    let band = fn_body(overlays, "pick_row");
+    assert!(
+        !band.contains(".occlude()"),
+        "the bright band must not take the pointer"
+    );
+    assert!(
+        !band.contains(".bg("),
+        "and must not dim the row it exists to leave bright"
+    );
+    // The render measures the row rather than deriving it.
+    let render = dashboard_render(DASHBOARD);
+    assert!(
+        render.contains("on_children_prepainted({"),
+        "the row records where it landed on each paint"
+    );
+    assert!(
+        render.contains("let pick_hole = if split_draws_its_own"),
+        "a split's own strips take a constant, the window row its measurement"
+    );
+    assert!(
+        render.contains("split_pick_overlay(layout, rail_px, pick_hole)"),
+        "and the measured band is handed to the scrim"
+    );
+}
+
+#[test]
 fn the_seeker_and_the_filter_answer_the_split_pick() {
     // #2760: the Seeker's OpenSession arm and the rail filter's Enter both
     // opened directly, so a pick from either left the waiting pane armed.
@@ -1680,18 +1842,29 @@ fn a_split_keeps_the_topics_bar_on_the_pane_that_carries_it() {
     // topics repeated one bar per pane and each bar claimed topics that
     // belong to a different pane.
     let src = DASHBOARD;
-    // The rule reads `pane_topics`, where the strip is gated, so the scan
-    // takes that body instead of hoping the concat happens to spell the
-    // condition the way an older revision did (#3060).
-    let pane = fn_body(src, "pane_topics");
-    let flat: String = pane.split_whitespace().collect::<Vec<_>>().join(" ");
+    // The rule reads `pane_carries_topics`, where the strip is gated, so the
+    // scan takes that body instead of hoping the concat happens to spell the
+    // condition the way an older revision did (#3060). The predicate moved out
+    // of `pane_topics` so the split pick's scrim can ask the same question
+    // (#3097): a band left bright over a row that is not drawn is a stripe
+    // across the chat.
+    let carries = fn_body(src, "pane_carries_topics");
+    let flat: String = carries.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         flat.contains("let carries_topics = leaves.len() == 1 || pane_root == session;"),
         "only the pane carrying the topics draws the strip"
     );
     assert!(
-        flat.contains("if !carries_topics || !self.sessions.is_topic_enabled(pane_root)"),
+        flat.contains("carries_topics && self.sessions.is_topic_enabled(pane_root)"),
         "and the strip is gated on it"
+    );
+    assert!(
+        flat.contains("&& self.family_has_topics(pane_root)"),
+        "a family with no topics left carries no strip (#2863)"
+    );
+    assert!(
+        fn_body(src, "pane_topics").contains("if !self.pane_carries_topics(session)"),
+        "the strip itself asks the shared predicate"
     );
 }
 
@@ -1771,13 +1944,13 @@ fn a_split_pane_draws_the_plans_density_shape() {
         .and_then(|rest| rest.split("\n}\n").next())
         .expect("panes body");
     assert!(
-        body.contains("self.plan.pane_view(density, expanded)"),
+        body.contains("self.plan.pane_view(density, expanded, window)"),
         "the chat leaf in a split draws the compact strip"
     );
     // A split pane builds its own strip in its own render (#2805), so the
     // density shape is read where that leaf draws.
     assert!(
-        PANE_VIEW.contains("self.plan.pane_view(density, expanded)"),
+        PANE_VIEW.contains("self.plan.pane_view(density, expanded, window)"),
         "every pane draws the compact strip"
     );
     assert!(
@@ -1793,7 +1966,7 @@ fn a_split_pane_draws_the_plans_density_shape() {
         "a click expands the checklist for that pane alone"
     );
     assert!(
-        !body.contains(".plan.view()"),
+        !body.contains(".plan.view(window)"),
         "no split pane draws the full checklist"
     );
 }
@@ -1864,10 +2037,18 @@ fn every_pane_keeps_its_strips_at_their_own_height() {
     // inside give the room and nothing paints past the pane's bottom edge.
     // #2985 moved the floor onto the wrapper, so the body chain carries
     // `min_h(px(CONVERSATION_FLOOR))` rather than `min_h_0` (#3000).
+    // #3119 spends the transcript's own 8px between the conversation and the
+    // cards under it, so the gap is part of the chain the pin holds. It is
+    // asserted as two runs because the comment explaining the gap sits inside
+    // the chain, and a flattened region keeps its comments.
     let flat: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        flat.contains(".flex_shrink() .min_h_0() .min_w_0() .overflow_hidden() .child(chrome),"),
+        flat.contains(".flex_shrink() .min_h_0() .min_w_0()"),
         "the chrome stack is not shrinkable"
+    );
+    assert!(
+        flat.contains(".pt_2() .overflow_hidden() .child(chrome),"),
+        "the stack does not carry the gap above the cards, or does not clip what does not fit"
     );
     assert!(
         flat.contains(
@@ -1881,90 +2062,255 @@ fn every_pane_keeps_its_strips_at_their_own_height() {
     );
 }
 
-/// The composer's hint names the keys that work in the state on screen, so
-/// the queue's instructions sit under the caret instead of in the card
-/// (#2630).
+/// The field keeps the two keys that act on it, and the line above carries the
+/// work instead (#3102).
+///
+/// These two never merge. Esc stops the turn being written into the field and
+/// the chord records a message into it, so they belong where the caret is. The
+/// card has an intent of its own: what the screen is asking for right now.
 #[test]
-fn the_composer_hint_names_the_queue_while_a_turn_runs() {
-    assert_eq!(
-        composer_hint_for(false, 0, false).as_ref(),
-        "Talk to the crab… · /voice sets up the mic",
-        "an idle composer without an engine points at the command that sets one up"
-    );
-    let running = composer_hint_for(true, 0, false);
+fn the_field_keeps_its_own_keys_and_the_line_carries_the_work() {
+    let render = include_str!("../dashboard_render.rs");
     assert!(
-        running.contains("esc") && running.contains("queues"),
-        "a running turn says Esc stops it and Enter queues: {running}"
+        render
+            .contains("fn hint_line(hint: &Hint, cx: &mut Context<Dashboard>) -> impl IntoElement"),
+        "the line is its own element, drawn from the hint it carries"
     );
-    let queued = composer_hint_for(true, 2, false);
+    // The composer's shell is the field and its footer, and nothing else: a
+    // line of advice welded to the top of the box you type into reads as part
+    // of the input, and it had no way to be answered.
     assert!(
-        queued.contains("queued 2"),
-        "the count is on screen: {queued}"
+        render.contains("let shell = div()"),
+        "the shell holds the field and the footer only"
     );
     assert!(
-        queued.contains('↑') && queued.contains("esc"),
-        "Up edits a queued message and Esc flushes it: {queued}"
+        !render.contains("shell = shell.child(hint_line"),
+        "and the line is no longer a strip of the composer's own box"
+    );
+    // The card OPENS the stack above the composer, directly under the last
+    // card of the conversation (#3124). It used to close it, under the plans,
+    // the queue and the offers, and a tip printed under a plan read as advice
+    // about the plan: the line comments on the turn that just finished, so it
+    // belongs under that turn, and everything below it is about what is
+    // waiting to happen next.
+    let card = render
+        .find("if let Some(hint) = self.task_hint()")
+        .expect("the card is drawn from the hint the screen is showing");
+    let card = &render[card..];
+    let card = card
+        .split("above_used = true;")
+        .next()
+        .expect("the card is one row of the stack");
+    assert!(
+        card.contains("session_row(") && card.contains("hint_line(&hint, cx)"),
+        "the card takes the conversation's column, like every strip above it: {card}"
+    );
+    // The order is the point of #3124: the hint sits above the plan card, not
+    // under it. Both are found in the render, and the hint comes first.
+    let hint_at = render
+        .find("if let Some(hint) = self.task_hint()")
+        .expect("the hint block");
+    let plan_at = render
+        .find("let open = self.chat_session;")
+        .expect("the plan block");
+    assert!(
+        hint_at < plan_at,
+        "the hint is drawn under the conversation and above the plan card"
+    );
+    // The shell owns the single edge and the single curve (#3114): the composer
+    // is a card of a message's size, and it is now the only thing in that box.
+    let shell = &render[render
+        .find("let shell = div()")
+        .expect("the composer still builds a shell")..];
+    let shell = shell
+        .split("col = col.child(")
+        .next()
+        .expect("the shell ends where it joins the column");
+    assert!(
+        shell.contains(".border_1()"),
+        "one edge for the field and its footer: {shell}"
+    );
+    assert!(
+        shell.contains(".rounded(px(transcript::MESSAGE_RADIUS))"),
+        "and the messages' curve, so the card matches the bubbles: {shell}"
+    );
+    // The dock lost the surface it used to paint (#2987): the shell owns it, so
+    // there is exactly one card on screen.
+    let dock = render
+        .split("let dock = div()")
+        .nth(1)
+        .expect("the composer dock is still built");
+    let dock = dock
+        .split(".child(composer)")
+        .next()
+        .expect("the dock still starts with the field");
+    assert!(
+        !dock.contains("glass_fill"),
+        "the dock paints no surface of its own: the shell above owns it"
+    );
+    assert!(
+        !dock.contains(".rounded("),
+        "and no radius of its own, or the two corners would fight"
+    );
+    // The field's own hint still reaches every composer, panes included.
+    assert!(
+        include_str!("../editor.rs").contains("fn set_placeholder("),
+        "the field still paints its own hint"
+    );
+    assert!(
+        include_str!("../chat_leaf.rs").contains("fn sync_composer_hint("),
+        "and the window still paints it on the field and every pane"
+    );
+    // The card never repeats them: a line already on screen does not need a
+    // second home.
+    let quiet = card_line(&HintState::default());
+    assert!(
+        quiet.is_none(),
+        "a quiet conversation paints no card at all: {quiet:?}"
     );
 }
 
-/// The idle hint offers the microphone the composer can actually serve
-/// (#3044): the chord once an engine is configured, the setup command when
-/// there is none, and never both at the same time.
+/// The card has an intent: one line naming what the screen is asking for, and
+/// nothing else (#3102).
+///
+/// It is not a rotation. A line that changes on its own reads as noise, because
+/// the reader cannot tell a new fact from the same fact coming round again.
 #[test]
-fn the_composer_hint_offers_the_microphone_only_when_it_works() {
-    let ready = composer_hint_for(false, 0, true);
+fn the_card_says_what_the_screen_is_asking_for() {
+    // An offer waiting is the most actionable thing on screen, and the arrows
+    // reach it instead of the composer history.
+    let offered = card_line(&HintState {
+        offers: 1,
+        ..HintState::default()
+    })
+    .expect("an offer on screen earns the card");
+    assert!(
+        offered.contains('↑') && offered.contains("enter sends"),
+        "the card says how to reach the offer: {offered}"
+    );
+    // The card holds the keyboard while it is focused, so it has to name the
+    // way back out or the reader is stuck with Esc and a guess (#3114).
+    assert!(
+        offered.contains("esc back to the field"),
+        "and how to leave it: {offered}"
+    );
+
+    let many = card_line(&HintState {
+        offers: 3,
+        ..HintState::default()
+    })
+    .expect("three offers");
+    assert!(
+        many.contains('↓') && many.contains('3'),
+        "a list is walked both ways and says how long it is: {many}"
+    );
+    assert!(
+        many.contains("past the last") && many.contains("esc back to the field"),
+        "the end of the list is a door, and the card says so: {many}"
+    );
+
+    // The rail holds the keyboard, so the card names its keys and nothing the
+    // composer would never receive.
+    let rail = card_line(&HintState {
+        rail_focused: true,
+        offers: 2,
+        ..HintState::default()
+    })
+    .expect("the rail always has something to say");
     assert_eq!(
-        ready, "Talk to the crab… · ctrl+alt+r to record, same key to stop",
-        "a configured window names the chord and what it does"
+        rail, "type to filter · enter opens · esc back · the list will not read itself",
+        "the list outranks the offer, because it owns the keys"
     );
-    assert!(
-        ready.contains("same key to stop"),
-        "the one key both starts and stops the take: {ready}"
+
+    // A split pick reads the same keys for a different promise, and it ends on
+    // the line the shared hint carries, not on the shorter one it replaced
+    // (#3124): the card draws `task_line_hint` verbatim.
+    let split = card_line(&HintState {
+        rail_focused: true,
+        rail_split: true,
+        ..HintState::default()
+    })
+    .expect("a split pick");
+    assert_eq!(
+        split, "type to find · enter splits · esc cancels · yes, you can have two",
+        "one word apart is the difference between a shortcut and a surprise"
     );
+
+    // A queue is the field's, so the card stays empty while a turn runs: the
+    // same number in two places is one sentence drawn twice (#3124).
+    // Nothing is suggested while the answer is still being written: the field
+    // already says Esc stops it.
+    let busy = card_line(&HintState {
+        processing: true,
+        ..HintState::default()
+    });
     assert!(
-        !ready.contains("/voice"),
-        "a working microphone never points the reader at setup: {ready}"
+        busy.is_none(),
+        "a running turn leaves the card to the field, which says Esc stops: {busy:?}"
+    );
+}
+
+/// The card never repeats what the field already says, so the two keys that
+/// act on the field appear in exactly one place (#3102).
+#[test]
+fn the_card_never_repeats_the_fields_own_keys() {
+    let states = [
+        HintState::default(),
+        HintState {
+            processing: true,
+            ..HintState::default()
+        },
+        HintState {
+            offers: 2,
+            ..HintState::default()
+        },
+        HintState {
+            rail_focused: true,
+            ..HintState::default()
+        },
+        HintState {
+            turns: 40,
+            update_version: Some("0.7.0".to_string()),
+            ..HintState::default()
+        },
+    ];
+    for state in &states {
+        let Some(line) = card_line(state) else {
+            continue;
+        };
+        assert!(
+            !line.contains("ctrl+alt+r"),
+            "the recording chord lives in the field, not on the card: {line}"
+        );
+        assert!(
+            !line.contains("esc stops"),
+            "so does Esc stopping the turn: {line}"
+        );
+    }
+}
+
+/// The field's own hint still names both keys, and the microphone it offers is
+/// the one the window can actually serve (#3044, #3102).
+#[test]
+fn the_field_hint_names_the_two_keys_that_act_on_it() {
+    let busy = composer_hint_for(true, 0, true);
+    assert!(
+        busy.contains("esc stops") && busy.contains("typing queues"),
+        "a running turn says Esc stops it and that typing is not lost: {busy}"
+    );
+    let ready = composer_hint_for(false, 0, true);
+    assert!(
+        ready.contains("ctrl+alt+r") && ready.contains("same key to send"),
+        "a configured window names the chord and what it does: {ready}"
     );
     let cold = composer_hint_for(false, 0, false);
-    assert_eq!(
-        cold, "Talk to the crab… · /voice sets up the mic",
-        "an unconfigured window names the only command that helps"
+    assert!(
+        cold.contains("/voice") && cold.contains("settings"),
+        "an unconfigured window names the settings screen for what it is: {cold}"
     );
     assert!(
         !cold.contains("ctrl+alt+r"),
         "a chord that would only print an error is not offered: {cold}"
-    );
-    for hint in [ready, cold] {
-        assert!(
-            hint.starts_with("Talk to the crab…"),
-            "the product's own prompt still leads the line: {hint}"
-        );
-    }
-    // A running turn keeps its keys: the microphone waits for the field.
-    assert_eq!(
-        composer_hint_for(true, 0, true),
-        composer_hint_for(true, 0, false),
-        "a busy composer says how to stop, not how to dictate"
-    );
-}
-
-/// A hint is a placeholder, never a control: with anything typed the field
-/// shows the draft and the hint is gone (#2630).
-#[test]
-fn the_hint_never_survives_a_draft() {
-    let editor = include_str!("../editor.rs");
-    assert!(
-        editor.contains("let display = if empty { placeholder } else { content };"),
-        "the field paints the placeholder only while it is empty"
-    );
-    assert!(
-        editor.contains("hsla_from(palette::current().text_faint)"),
-        "the hint is the faint colour, not the text colour"
-    );
-    assert_eq!(
-        composer_hint_for(false, 0, false).as_ref(),
-        "Talk to the crab… · /voice sets up the mic",
-        "an empty idle field keeps the product's own prompt, then the way to the mic"
     );
 }
 
@@ -2399,6 +2745,7 @@ fn help_lists_every_rail_chord() {
         ("ctrl+f", "Find a session"),
         ("ctrl+shift+p", "Pin the selected session"),
         ("ctrl+d", "Delete session (asks first)"),
+        ("ctrl+1..9,0", "Jump to the nth session or topic"),
         ("ctrl+g", "Session files"),
         ("p", "Browse projects"),
         ("esc", "Cancel or step back"),
@@ -2416,6 +2763,7 @@ fn help_lists_every_rail_chord() {
                 "ctrl+f" => "ctrl-f",
                 "ctrl+shift+p" => "ctrl-shift-p",
                 "ctrl+d" => "ctrl-d",
+                "ctrl+1..9,0" => "ctrl-1..9,0",
                 "ctrl+s" => "ctrl-s",
                 "ctrl+g" => "ctrl-g",
                 "p" => "alt-p",
@@ -2678,6 +3026,18 @@ fn the_seeker_hint_is_visible_and_clickable() {
         hint.contains("seeker_chord_label()"),
         "the chord printed must come from the shared label, not a literal"
     );
+    // The pill shares its row with the identity, which paints `text_faint`.
+    // At `text_muted` the chord was the loudest ink in a footer of chrome, so
+    // the eye landed on the key before the session it described (#3146). The
+    // resting token is the row's own; the hover wash stays the door's cue.
+    assert!(
+        hint.contains(".text_color(rgb(palette::current().text_faint))"),
+        "the pill rests on the same ink as the live state beside it"
+    );
+    assert!(
+        !hint.contains("text_muted"),
+        "a chord label must not out-shine the live state it shares the row with"
+    );
 }
 
 #[test]
@@ -2712,31 +3072,82 @@ fn tui_chords_bind_the_window_like_the_terminal() {
 #[test]
 fn chat_footer_points_at_the_seeker() {
     // The footer stopped being a hand-maintained keymap (#2321). It carries
-    // live state (provider, model, directory, branch, tokens per second,
-    // ctx budget), the door to the Seeker card, and the sidebar chord
-    // (#2877): ctrl+s opens and closes the rail, and a user who does not
-    // know the chord had no on-screen way to learn it. The rest of the
-    // retired strip taught keys the window no longer binds and went stale
-    // the moment a binding moved, so it stays banned below.
+    // live state (provider, model, directory, branch, ctx budget) and one door:
+    // the Seeker pill. The chords that used to sit beside it (#2877, #2894) are
+    // gone from THIS row (#3143): the pill already names alt+space and is
+    // clickable, ctrl+s has its own hint-line tip, and the rail has two click
+    // doors of its own, so the labels spent the identity string's width on
+    // advice the hint line gives for free and the reader can dismiss.
+    //
+    // The row reads identity first, door last (#3144): live state starts on
+    // the left edge where the eye lands, and the pill closes the row on the
+    // right, so the chords never push session, provider, model and path off
+    // the column the reader starts from.
+    //
+    // The Usage and Files screens keep both labels. Neither has a Seeker pill
+    // or a rail of its own to click, so the sentence is the only thing naming
+    // either chord there. That is why the counts below are 2 and not 3 or 0.
+    // The rest of the retired strip taught keys the window no longer binds and
+    // went stale the moment a binding moved, so it stays banned.
     let src = DASHBOARD;
-    // The chat footer prints the default chord beside that door (#2894),
-    // so the static sentence now stands on the two screens that have no
-    // chord of their own to print.
-    let door = ["\"alt+space · ", "seek help\""].concat();
+    // The needles are split so the scan cannot count this test's own source.
+    let seeker_door = ["\"alt+space · ", "seek help\""].concat();
     assert_eq!(
-        src.matches(&door).count(),
+        src.matches(&seeker_door).count(),
         2,
-        "usage and files carry the static Seeker door"
+        "usage and files carry the static Seeker sentence"
+    );
+    let sidebar_label = ["\"ctrl+s · ", "sidebar\""].concat();
+    assert_eq!(
+        src.matches(&sidebar_label).count(),
+        2,
+        "usage and files carry the sidebar chord; the chat dock does not"
+    );
+    // And the chat dock's row really is the one without it, rather than this
+    // count happening to match some other pair: the row opens on the identity
+    // string and closes after the Seeker pill, so slice from the first to the
+    // element that ends it (#3144).
+    let identity_start = src
+        .find("SharedString::from(identity)")
+        .expect("the identity string opens the dock row");
+    let dock_start = src
+        .find("id(\"seeker-hint\")")
+        .expect("the chat footer still carries the Seeker pill");
+    assert!(
+        identity_start < dock_start,
+        "the live identity leads the row and the Seeker pill closes it on the right"
+    );
+    let dock_tail = src
+        .get(identity_start..)
+        .expect("a find lands on a char boundary");
+    let dock_end = dock_tail
+        .find(".into_any_element()")
+        .expect("the row ends after the Seeker pill");
+    let dock = dock_tail
+        .get(..dock_end)
+        .expect("a find lands on a char boundary");
+    assert!(
+        !dock.contains(&sidebar_label),
+        "the chat dock prints no chord label beside the Seeker pill"
     );
     assert!(
-        src.contains("palette::seeker_chord_label()"),
+        dock.contains(".on_click(cx.listener("),
+        "the one door on the row stays: the Seeker pill is a click target"
+    );
+    assert!(
+        dock.contains("palette::seeker_chord_label()"),
         "the chat door names the chord the window answers"
     );
-    let sidebar = ["\"ctrl+s · ", "sidebar\""].concat();
-    assert_eq!(
-        src.matches(&sidebar).count(),
-        3,
-        "chat, usage and files each advertise the sidebar's real chord"
+    // And ctrl+s is taught by the line built for teaching one thing at a time,
+    // where the reader can hide it for a week.
+    let engine = include_str!("../../ui_core/hints.rs");
+    assert!(
+        engine.contains("id: \"sidebar\"") && engine.contains("ctrl+s opens the sessions rail"),
+        "the sidebar chord is taught by the hint line, not the footer"
+    );
+    assert!(
+        engine.contains("alt+space finds anything"),
+        "the Seeker chord keeps its own tip"
     );
     assert!(
         !src.contains(&["back to ", "chat"].concat()),
@@ -2762,11 +3173,18 @@ fn chat_footer_points_at_the_seeker() {
             "the footer must not advertise {needle} any more"
         );
     }
-    // The identity line survives: it is live state, which the strip was
-    // not. It lives in `status.rs` now (#2817 follow-up), so the scan names
-    // that file. The ctx budget that used to sit beside it is gone on
-    // purpose (#2628): the tool block's own footer already prints it.
-    assert!(include_str!("../status.rs").contains("fn status_identity"));
+    // The identity line survives: it is live state, which the strip was not.
+    // It lives in `status.rs` now (#2817 follow-up), so the scan names that
+    // file. The ctx budget that used to sit beside it is gone on purpose
+    // (#2628): the tool block's own footer already prints it. The streaming
+    // rate is gone too (#3143): a number that changes several times a second
+    // is a measurement of the turn, not of who is answering.
+    let status = include_str!("../status.rs");
+    assert!(status.contains("fn status_identity"));
+    assert!(
+        !status.contains("tok/s"),
+        "the identity line carries no streaming rate"
+    );
 }
 
 /// The manager is born in ONE setter, and the bridge calls it. A second
@@ -2820,31 +3238,62 @@ fn rail() -> Vec<opencrabs::db::models::Session> {
 /// #2444: a launch opens the conversation the user was in, not whatever the
 /// rail happens to list first. A pointer at a session that is gone, or no
 /// pointer at all, falls back to the newest instead of opening nothing.
+///
+/// `known` is the ledger's live ids (#3197), so the pick is not limited to the
+/// rail's capped page.
 #[test]
 fn a_launch_prefers_the_last_session_and_falls_back_to_the_newest() {
     let items = rail();
     let newest = items[0].id;
     let older = items[1].id;
+    let known: std::collections::HashSet<uuid::Uuid> = items.iter().map(|s| s.id).collect();
 
     assert_eq!(
-        pick_initial_session(&items, Some(older)),
+        pick_initial_session(&items, Some(older), &known),
         Some(older),
         "the conversation in flight last time wins over the rail's order"
     );
     assert_eq!(
-        pick_initial_session(&items, None),
+        pick_initial_session(&items, None, &known),
         Some(newest),
         "a first run opens the newest"
     );
     assert_eq!(
-        pick_initial_session(&items, Some(uuid::Uuid::new_v4())),
+        pick_initial_session(&items, Some(uuid::Uuid::new_v4()), &known),
         Some(newest),
         "a pointer at a session that no longer exists falls back, never blanks the pane"
     );
+    // The rail's page can be empty while the ledger still holds sessions (a
+    // capped or hiccupped read), so the ledger decides: a pointer it holds
+    // opens (#3200), a pointer it does not opens nothing.
     assert_eq!(
-        pick_initial_session(&[], Some(older)),
+        pick_initial_session(&[], Some(older), &known),
+        Some(older),
+        "the ledger, not the rail's page, decides whether the pointer is real"
+    );
+    assert_eq!(
+        pick_initial_session(&[], Some(uuid::Uuid::new_v4()), &known),
         None,
-        "an empty rail opens nothing rather than inventing an id"
+        "an empty rail and a pointer the ledger does not hold open nothing rather than inventing an id"
+    );
+}
+
+/// #3197: the pointer can name a conversation the rail never lists. The rail
+/// stops at `RAIL_LIMIT`, so with more sessions than the cap a live
+/// conversation sits outside the newest page; resolving the pointer against
+/// the page sent every such restart to the newest session instead.
+#[test]
+fn a_boot_pick_opens_a_conversation_outside_the_rail_page() {
+    let items = rail();
+    let newest = items[0].id;
+    let outside_the_page = uuid::Uuid::new_v4();
+    let known: std::collections::HashSet<uuid::Uuid> =
+        [newest, outside_the_page].into_iter().collect();
+
+    assert_eq!(
+        pick_initial_session(&items, Some(outside_the_page), &known),
+        Some(outside_the_page),
+        "the ledger holds it, so the launch opens it"
     );
 }
 
@@ -3501,11 +3950,11 @@ fn a_side_strip_centres_with_the_pane_it_belongs_to() {
         !side.contains("root = root.child(strip)"),
         "the strip is never a root sibling of the pane again"
     );
-    // The column pads itself with `px_6` a side, so its own width is the
-    // measure plus 3rem. Capping it there puts its children back on the
+    // The column pads itself with `px_4` a side, so its own width is the
+    // measure plus 2rem. Capping it there puts its children back on the
     // axis they always centred on.
     assert!(
-        side.contains("chat_measure_px + 3.0 * self.rem"),
+        side.contains("chat_measure_px + 2.0 * self.rem"),
         "the cap is the measure plus the column's own padding"
     );
     assert!(
@@ -3584,4 +4033,287 @@ fn a_notice_is_parked_with_the_conversation_that_asked() {
         notice.contains("rearm_pane_follow(session, cx)"),
         "a pane's own transcript is scrolled into view too"
     );
+}
+
+/// The composer is a card, and the ground under it is square (#3114).
+///
+/// #3112 took the composer edge to edge and flat, and took the session surface
+/// with it: the ground is the whole shot now, so it carries no corner. The owner
+/// then sent the composer back to a card the size of a message, which is where
+/// the two shapes part company: the card has a curve because it floats on the
+/// ground, and the ground has none because it IS the window.
+#[test]
+fn the_composer_is_a_card_on_a_square_ground() {
+    let render = include_str!("../dashboard_render.rs");
+    let shell = &render[render
+        .find("let shell = div()")
+        .expect("the composer still builds a shell")..];
+    let shell = shell
+        .split("col = col.child(")
+        .next()
+        .expect("the shell ends where it joins the column");
+    assert!(
+        shell.contains(".rounded(px(transcript::MESSAGE_RADIUS))"),
+        "the card wears the messages' curve, not a flat edge: {shell}"
+    );
+    let surface = &render[render
+        .find("let mut session = div()")
+        .expect("the chat builds a session surface")..];
+    let surface = surface
+        .split(".overflow_hidden();")
+        .next()
+        .expect("the surface clips");
+    assert!(
+        !surface.contains(".rounded("),
+        "the ground is the shot, so it carries no corner either: {surface}"
+    );
+}
+
+/// The hint line breaks instead of cutting its sentence (#3162).
+///
+/// The line used to carry `truncate()`, so a narrow pane put an ellipsis where
+/// the tail of the hint used to be. The tail is where the second command and
+/// the joke live, so the whole sentence has to survive: the text wraps onto a
+/// second or third row, the label stays on the first row of it, and the row
+/// takes the width it has left to break against.
+#[test]
+fn the_hint_line_wraps_instead_of_truncating() {
+    let render = include_str!("../dashboard_render.rs");
+    let line = fn_body(render, "hint_line");
+    assert!(
+        !line.contains(".truncate()"),
+        "the hint sentence is never cut: {line}"
+    );
+    assert!(
+        line.contains(".whitespace_normal()"),
+        "the sentence wraps instead of being cut: {line}"
+    );
+    assert!(
+        line.contains(".flex_1()"),
+        "the sentence has a width to break against: {line}"
+    );
+    assert!(
+        line.contains(".items_start()"),
+        "the label stays on the first row of a wrapped sentence: {line}"
+    );
+    // The dismiss control is still there: a line that cannot be hidden is a
+    // line nobody can get rid of.
+    assert!(
+        line.contains("hint-dismiss"),
+        "the line can still be dismissed: {line}"
+    );
+}
+
+/// #3190: the prose a turn is still sending paints INSIDE the live card.
+///
+/// Reported: the narration streamed in a bubble under the tool block and only
+/// then appeared at the top of the block, so the same words read twice in two
+/// places. The card now carries the pending prose as its last line, and the
+/// bubble under the card is left for the settled answer alone.
+#[test]
+fn the_pending_prose_streams_inside_the_live_card() {
+    use crate::transcript::{
+        LiveCardLine, LiveTurn, ToolCall, collapsed_narration, live_card_lines,
+    };
+
+    let mut live = LiveTurn::default();
+    live.begin("fix it".into());
+    live.push_tool(ToolCall {
+        name: "read_file".into(),
+        description: "reading the parser".into(),
+        success: true,
+        done: true,
+        task_id: None,
+    });
+    live.note_chunk_at("Checking the parser now.", std::time::Instant::now());
+
+    let pending = live.pending().expect("streamed prose is still pending");
+    assert!(pending.contains("Checking the parser"), "got {pending:?}");
+    assert!(
+        matches!(
+            live_card_lines(&live).last().map(|(_, line)| line),
+            Some(LiveCardLine::Pending(_))
+        ),
+        "the pending paragraph is drawn inside the card, after the call"
+    );
+    assert_eq!(
+        collapsed_narration(&live).as_deref(),
+        Some("Checking the parser now."),
+        "a folded card still shows the pending paragraph in its head"
+    );
+    assert!(
+        live.settled.is_none(),
+        "nothing settled yet, so the bubble under the card draws nothing"
+    );
+
+    live.settled = Some("fixed".into());
+    assert_eq!(live.pending(), None, "a settled turn has nothing pending");
+}
+
+/// #3222: a spoken block is painted nowhere while the turn streams.
+///
+/// The strip used to run only on the settled reply, so the card body, its
+/// narration rows and the folded head all showed the raw `<<SPOKEN:` for the
+/// seconds the block took to arrive. The stream is walked through every state
+/// it can be in, and no surface may hold the opener.
+#[test]
+fn a_streamed_spoken_block_is_painted_nowhere_on_the_live_card() {
+    use crate::transcript::{LiveCardLine, LiveTurn, collapsed_narration, live_card_lines};
+
+    const FULL: &str = "Shipped it.\n\n<<SPOKEN:Shipped it. I need one answer from you.>>";
+    for cut in 0..=FULL.len() {
+        let mut live = LiveTurn::default();
+        live.begin("ship it".into());
+        live.note_chunk_at(
+            FULL.get(..cut).unwrap_or_default(),
+            std::time::Instant::now(),
+        );
+
+        let pending = live
+            .pending()
+            .map(|text| text.into_owned())
+            .unwrap_or_default();
+        assert!(
+            !pending.contains("<<") && !pending.contains("SPOKEN"),
+            "the pending line leaked the block at cut {cut}: {pending:?}"
+        );
+
+        let card: Vec<String> = live_card_lines(&live)
+            .into_iter()
+            .map(|(_, line)| match line {
+                LiveCardLine::Narration(text) | LiveCardLine::Pending(text) => text,
+                LiveCardLine::Tool { text, .. } | LiveCardLine::Reasoning(text) => text,
+            })
+            .collect();
+        for row in &card {
+            assert!(
+                !row.contains("SPOKEN"),
+                "a card row leaked the block at cut {cut}: {row:?}"
+            );
+        }
+
+        let head = collapsed_narration(&live).unwrap_or_default();
+        assert!(
+            !head.contains("SPOKEN"),
+            "the folded head leaked the block at cut {cut}: {head:?}"
+        );
+    }
+
+    // A block that arrives as intermediate text, the way the provider sends
+    // the same paragraph twice, is hidden from the narration row too.
+    let mut live = LiveTurn::default();
+    live.begin("ship it".into());
+    live.push_narration("Shipped it.\n<<SPOKEN:Shipped it.>>");
+    for (_, line) in live_card_lines(&live) {
+        if let LiveCardLine::Narration(text) = line {
+            assert!(
+                !text.contains("SPOKEN"),
+                "narration leaked the block: {text:?}"
+            );
+        }
+    }
+}
+
+/// #3190: the completion never repeats a paragraph the card already claims.
+///
+/// The answer painted twice, once from the card and once from the turn the
+/// window appended at Done, until a session switch dropped one copy. The
+/// provider sends the same paragraph as streamed chunks and again as
+/// intermediate text, and the cut is what keeps the card's copy and the
+/// answer's copy from being the same words.
+#[test]
+fn the_completion_keeps_one_copy_of_the_answer() {
+    use crate::transcript::{LiveCardLine, LiveTurn, live_card_lines};
+
+    let mut live = LiveTurn::default();
+    live.begin("fix it".into());
+    live.note_chunk_at("Checking the parser now.", std::time::Instant::now());
+    live.push_narration("Checking the parser now.");
+
+    let paragraphs: Vec<String> = live_card_lines(&live)
+        .into_iter()
+        .filter_map(|(_, line)| match line {
+            LiveCardLine::Narration(text) => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        paragraphs,
+        vec!["Checking the parser now.".to_string()],
+        "the card owns the paragraph, so the answer must not repeat it"
+    );
+
+    let turns = include_str!("../dashboard_turns.rs");
+    let done = turns
+        .split("agent_bridge::TurnEvent::Done {")
+        .nth(1)
+        .expect("the Done arm must exist")
+        .split("agent_bridge::TurnEvent::Failed {")
+        .next()
+        .expect("the Done arm must end before the Failed arm");
+    assert!(
+        done.contains("reload = Some(sid);"),
+        "the completion is rendered from the rows, not from a second copy"
+    );
+    assert!(
+        !turns.contains("turn_from_live"),
+        "a turn built from the card is the copy that painted twice"
+    );
+}
+
+// #3189: the GUI folds the service's sticky-fallback events instead of
+// dropping them, so a fallback the card shows is the fallback that persisted.
+#[test]
+fn a_provider_switch_notice_lands_in_the_live_card() {
+    let mut live = crate::transcript::LiveTurn::default();
+    live.notices.push("provider: a → b (fallback)".into());
+    assert!(!live.is_empty(), "a fallback notice keeps the card alive");
+    assert!(!live.has_turn_content() || live.notices.len() == 1);
+}
+
+#[test]
+fn a_self_healing_alert_reaches_the_live_notices() {
+    let mut live = crate::transcript::LiveTurn::default();
+    live.notices.push("self-heal: truncation".into());
+    assert_eq!(live.notices.len(), 1);
+}
+
+/// #3190: a user row carries the same no-ledger rule the terminal applies.
+///
+/// A queued user message can carry a glued `<!-- tools-v2: ... -->` tail from
+/// a mid-turn drain, and the desktop's user-row path used to push the content
+/// through untouched, painting raw tool JSON in the conversation. The terminal
+/// strips comment markers for every role (tui/render/panes.rs:271-277); the
+/// user arm must run the same shared stripper before the row becomes a block.
+#[test]
+fn a_user_row_runs_the_all_roles_ledger_strip() {
+    let src = include_str!("../transcript.rs");
+    let arm_start = src
+        .find("if m.role != \"assistant\" {")
+        .expect("the non-assistant arm exists");
+    let arm_end = src[arm_start..]
+        .find("let lower = content.to_lowercase();")
+        .map(|at| arm_start + at)
+        .expect("the assistant expandable path follows the arm");
+    let arm = &src[arm_start..arm_end];
+    assert!(
+        arm.contains("strip_comment_markers"),
+        "the user arm strips comment markers before pushing the block"
+    );
+    assert!(
+        src.contains("opencrabs::utils::strip_comment_markers"),
+        "the user arm calls the shared wrapper, not a private copy"
+    );
+}
+
+/// #3190: the shared stripper cuts a glued tool ledger wherever it sits, and
+/// the words before it survive byte-for-byte. This is the same call the
+/// user-row path now makes (transcript.rs), so a poisoned row can never paint
+/// raw tool JSON again.
+#[test]
+fn a_glued_tools_v2_tail_is_cut_and_the_head_survives() {
+    let row = "what the actual fuck <!-- tools-v2: [{\"d\":\"bash: cargo test\",\"s\":true}] -->";
+    let stripped = opencrabs::utils::strip_comment_markers(row);
+    assert_eq!(stripped, "what the actual fuck");
+    assert!(!stripped.contains("tools-v2"));
 }

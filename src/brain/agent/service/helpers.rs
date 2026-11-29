@@ -27,6 +27,19 @@ pub(crate) fn is_mimo_model(model: &str) -> bool {
     model.to_ascii_lowercase().contains("mimo")
 }
 
+/// Provider name to attribute a failure to.
+///
+/// A fallback chain's `name()` is its configured primary, kept stable for
+/// persistence and config display. Recording failures under it put a
+/// fallback's DNS error on the primary's health record, so every later
+/// "is the primary healthy?" decision read the wrong signal (#3081). Ask the
+/// chain which entry is serving first, and fall back to the plain name.
+pub(crate) fn failure_attribution_name(provider: &dyn crate::brain::provider::Provider) -> String {
+    provider
+        .active_subprovider_name()
+        .unwrap_or_else(|| provider.name().to_string())
+}
+
 /// The system nudge injected when a model produced a reasoning-only turn (#692
 /// follow-up). CRITICAL: when `no_tools_yet` (no tool has executed this turn),
 /// the model reasoned but never acted, so it most likely still needs to CALL a
@@ -473,7 +486,10 @@ impl AgentService {
                 s
             }
             Ok(Err(e)) => {
-                crate::config::health::record_failure(provider.name(), &e.to_string());
+                crate::config::health::record_failure(
+                    &failure_attribution_name(provider.as_ref()),
+                    &e.to_string(),
+                );
                 return Err(e);
             }
             Err(_elapsed) => {
@@ -487,7 +503,7 @@ impl AgentService {
                     provider.base_url().unwrap_or("<no-base-url>"),
                 );
                 crate::config::health::record_failure(
-                    provider.name(),
+                    &failure_attribution_name(provider.as_ref()),
                     &format!("handshake timeout after {}s", secs),
                 );
                 return Err(crate::brain::provider::ProviderError::Timeout(secs));
@@ -625,6 +641,56 @@ impl AgentService {
             std::time::Duration::from_secs(20)
         };
 
+        // --- Pre-first-token wait (#3212) ---
+        // `stream_idle_timeout` above is sized for a MID-STREAM stall: silence
+        // between chunks that were already flowing. It is the wrong clock for
+        // the window before the first chunk, and that window is exactly where a
+        // turn that follows a long detached task lands. The request carries the
+        // whole history plus the tool output, and a proxy in front of an
+        // upstream has to route it and warm that upstream before it can emit a
+        // single token. A first-token gap there is a slow request, not a dead
+        // connection, so cutting it costs a duplicate send (the retry chain
+        // re-posts the same body) and buys a second full warm-up.
+        //
+        // Receipt for the wrong clock: 2026-11-22 session 00d3619d, log
+        // `opencrabs.2026-11-22` line 145650 onward. The stream started
+        // 16:04:43, `Stream idle timeout after 120s - no event received` fired
+        // at 16:07:15 with `0 output tokens`, and the retry went out 1099ms
+        // later. Nothing was broken: the provider had simply not started
+        // answering yet.
+        //
+        // So the two windows get separate clocks:
+        //   * before the first chunk: `handshake_timeout_for`, which is already
+        //     a per-endpoint decision (600s CLI, 90s local, 120s built-in
+        //     proxy, 60s cloud) and is the number sized for "how long may this
+        //     server take to start answering this endpoint". Taken as a floor
+        //     under `stream_idle_timeout` so the wait can never be stricter
+        //     than it was before this change, and never shorter than 120s,
+        //     which is the built-in endpoint's own prefill budget.
+        //   * after the first chunk: unchanged `stream_idle_timeout`. Once
+        //     tokens are flowing, a stall really is a dropped stream.
+        //
+        // Known gap (#3213), CLOSED alongside this clock split: when the
+        // first-token clock DOES expire, the retry that follows no longer
+        // starts its backoff from 1s. The cut below returns the typed
+        // `ProviderError::PrefillTimeout`, and the retry chains pick their
+        // wait from `error::stream_retry_backoff`, which scales the delay
+        // to the budget that just expired for this class while 429/5xx
+        // keep their schedules and their `Retry-After` hints.
+        let prefill_timeout = {
+            let endpoint = crate::brain::agent::service::helpers::handshake_timeout_for(
+                is_cli,
+                provider.base_url(),
+            );
+            endpoint
+                .max(stream_idle_timeout)
+                .max(std::time::Duration::from_secs(120))
+        };
+        // #3213: set when the loop's LAST cut happened before any chunk
+        // arrived, so the post-loop return can hand the retry chain the
+        // typed `PrefillTimeout` instead of a bare stop_reason=None.
+        let mut prefill_cut = false;
+
         // --- Thinking-loop guard (#890, scoped and disarming per #1690) ---
         // If the model streams for `thinking_loop_timeout_secs` without
         // emitting a single tool call, the guard fires. Two things changed
@@ -718,16 +784,39 @@ impl AgentService {
                     // re-polling without a value loses no chunk.
                     continue;
                 }
-                result = tokio::time::timeout(stream_idle_timeout, stream.next()) => {
+                result = tokio::time::timeout(
+                    if last_delta_at.is_some() { stream_idle_timeout } else { prefill_timeout },
+                    stream.next(),
+                ) => {
                     match result {
                         Ok(Some(item)) => item,
                         Ok(None) => break, // Stream ended normally
                         Err(_elapsed) => {
-                            tracing::warn!(
-                                "⏱️ Stream idle timeout after {}s — no event received from provider. \
-                                 Treating as dropped stream (stop_reason=None → will retry).",
-                                stream_idle_timeout.as_secs()
-                            );
+                            // #3212: name WHICH window timed out. A cut before
+                            // any chunk arrived is the request never getting
+                            // started, and reading it as a mid-stream stall is
+                            // what made the 2026-11-22 incident look like a
+                            // dropped connection when the server had simply not
+                            // answered yet.
+                            if last_delta_at.is_some() {
+                                tracing::warn!(
+                                    "⏱️ Stream idle timeout after {}s — no event received from provider. \
+                                     Treating as dropped stream (stop_reason=None → will retry).",
+                                    stream_idle_timeout.as_secs()
+                                );
+                            } else {
+                                tracing::warn!(
+                                    "⏱️ No first token after {}s — the provider never started this \
+                                     response (no chunk and no usage yet). Treating as a failed send \
+                                     (stop_reason=None → will retry).",
+                                    prefill_timeout.as_secs()
+                                );
+                                // #3213: remember the failure class so the
+                                // post-loop return tells the retry chain this
+                                // was a prefill cut, which is what lets it pick
+                                // a scaled wait instead of the 1s default.
+                                prefill_cut = true;
+                            }
                             break; // stop_reason stays None → triggers retry in tool_loop
                         }
                     }
@@ -1227,7 +1316,10 @@ impl AgentService {
                     }
                 }
                 StreamEvent::Error { error } => {
-                    crate::config::health::record_failure(provider.name(), &error);
+                    crate::config::health::record_failure(
+                        &failure_attribution_name(provider.as_ref()),
+                        &error,
+                    );
                     return Err(crate::brain::provider::ProviderError::StreamError(error));
                 }
             }
@@ -1245,6 +1337,30 @@ impl AgentService {
                     reasoning: None,
                 },
             );
+        }
+
+        // #3213: a stream that was cut before producing ANY chunk is a
+        // prefill cut, not a dropped stream. Return it typed so the retry
+        // chains can pick the wait that fits this class (`stream_retry_backoff`
+        // scales to the budget that expired) instead of the 1s default sized
+        // for a connection blip. Checked before the premature-termination
+        // branch because that one only fires when blocks were accumulated,
+        // which a prefill cut by definition never did.
+        if prefill_cut && block_states.is_empty() {
+            let prefill_err = crate::brain::provider::ProviderError::PrefillTimeout {
+                budget_secs: prefill_timeout.as_secs(),
+            };
+            crate::config::health::record_failure(
+                &failure_attribution_name(provider.as_ref()),
+                &crate::brain::provider::error::short_error_reason(&prefill_err),
+            );
+            tracing::warn!(
+                "⏱️ Prefill cut after {}s with no content — returning PrefillTimeout (#3213)",
+                prefill_timeout.as_secs()
+            );
+            return Err(crate::brain::provider::ProviderError::PrefillTimeout {
+                budget_secs: prefill_timeout.as_secs(),
+            });
         }
 
         // Detect premature stream termination — if we accumulated blocks

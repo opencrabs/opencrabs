@@ -479,6 +479,12 @@ pub struct App {
     pub(crate) streaming_render_cache: Option<(usize, Vec<ratatui::text::Line<'static>>)>,
     /// Reasoning/thinking content from providers like MiniMax (display-only, cleared on complete)
     pub streaming_reasoning: Option<String>,
+    /// Whether the live reasoning stream renders in FULL instead of the
+    /// capped status view (#3093). Ctrl+O flips it while a turn streams,
+    /// so a long thinking phase can be read (or judged degenerate) before
+    /// deciding to interrupt, not after. A new turn starts capped again:
+    /// the status view is the default, the full wall is the exception.
+    pub live_reasoning_full: bool,
     pub error_message: Option<String>,
     /// When error_message was set — used to auto-dismiss after 2.5s
     pub error_message_shown_at: Option<std::time::Instant>,
@@ -513,11 +519,13 @@ pub struct App {
     /// Animation state
     pub animation_frame: usize,
 
-    /// Plan tasks whose completion has already been announced with a chime
-    /// (#2574). Plan documents are re-read from disk on every plan tool call,
-    /// so the same finished task arrives repeatedly; this set is what keeps
-    /// the sound once-per-completion instead of once-per-read.
-    pub(crate) announced_task_completions: std::collections::HashSet<uuid::Uuid>,
+    /// Plan tasks whose settle already reached the pane ring (#2574),
+    /// durable across launches and keyed by session (#3004). Plan documents
+    /// are re-read from disk on every plan tool call, so the same finished
+    /// task arrives repeatedly; this ledger is what keeps the ring
+    /// once-per-completion instead of once-per-read, and what stops a restart
+    /// from replaying every settle the previous process already announced.
+    pub(crate) settle_ledger: crate::utils::settle_ledger::SettleLedger,
 
     /// Sessions whose plan just finished a task, and when (#2593). The pane
     /// ring pulses in a colour the focused pane does not use, so the chime has
@@ -796,6 +804,14 @@ pub struct App {
 
     /// Version string when an update is available (shown in update prompt dialog)
     pub update_available_version: Option<String>,
+
+    /// Hint ids the reader has hidden with `alt+h`, while still inside their
+    /// window (#3122).
+    ///
+    /// Read once at startup and appended to on each dismissal. The engine asks
+    /// on every frame which lines may print, and a query behind a redraw is a
+    /// stutter the reader would feel as the terminal thinking.
+    pub hint_dismissed: Vec<String>,
 
     /// Session to resume after restart (set via --session CLI arg)
     pub resume_session_id: Option<Uuid>,
@@ -1148,6 +1164,7 @@ impl App {
             streaming_response: None,
             streaming_render_cache: None,
             streaming_reasoning: None,
+            live_reasoning_full: false,
             error_message: None,
             error_message_shown_at: None,
             notification: None,
@@ -1163,7 +1180,7 @@ impl App {
             build_lines: Vec::new(),
             build_msg_idx: None,
             animation_frame: 0,
-            announced_task_completions: std::collections::HashSet::new(),
+            settle_ledger: crate::utils::settle_ledger::SettleLedger::open(),
             plan_completion_flash: HashMap::new(),
 
             escape_pending_at: None,
@@ -1251,6 +1268,7 @@ impl App {
             tps_tracker: StreamingTpsTracker::default(),
             active_tool_group: None,
             update_available_version: None,
+            hint_dismissed: Vec::new(),
             resume_session_id: None,
             start_fresh: false,
             render_cache: HashMap::new(),
@@ -1662,11 +1680,29 @@ impl App {
         // already trimmed `self.messages` to the display budget;
         // pending_messages from the background are the deltas
         // accumulated AFTER that DB snapshot, so they belong at
-        // the tail. Each `DisplayMessage` carries its own UUID so
-        // a future DB reload that picks up the persisted form
-        // won't collide.
+        // the tail.
+        //
+        // BUT the agent persists rows to the DB while the session
+        // is in background: queued-message continuations
+        // (#3179, tool_loop create_continuation_message) and the
+        // final answer row. Those rows are ALREADY in the
+        // freshly loaded `self.messages`, so extending blindly
+        // painted the same text twice (#3179). Drop any pending
+        // row whose role and text already exist in the loaded
+        // list before merging.
         if !bg.pending_messages.is_empty() {
-            self.messages.extend(bg.pending_messages);
+            let known: std::collections::HashSet<(String, String)> = self
+                .messages
+                .iter()
+                .map(|m| (m.role.clone(), m.content.trim().to_string()))
+                .collect();
+            for msg in bg.pending_messages {
+                let key = (msg.role.clone(), msg.content.trim().to_string());
+                if known.contains(&key) {
+                    continue;
+                }
+                self.messages.push(msg);
+            }
         }
         true
     }
@@ -1676,27 +1712,23 @@ impl App {
         self.pane_manager.focused_plan()
     }
 
-    /// Chime once for every plan task that settled since the last tick (#2574).
-    ///
-    /// Covers the focused plan and every pane's plan: a split can hold several
-    /// live checklists, and the pane that just finished a task is not
-    /// necessarily the one holding the keyboard. The config flag is read at the
-    /// moment of the chime, so flipping
-    /// `[agent] completion_notification_enabled` takes effect without a restart.
-    async fn chime_settled_plan_tasks(&mut self) {
-        if self.settle_plan_tasks().await == 0 {
-            return;
-        }
-        Self::play_task_chime();
-    }
-
     /// Record the plan tasks that settled since the last tick and pulse the
-    /// pane that owns each one. Returns the count the chime responds to.
+    /// pane that owns each one. Returns the count the caller flashes on.
+    ///
+    /// This is bookkeeping, not sound: the per-task chime was retired in #3118
+    /// because a plan that settles six tasks rang six times. The one sound is
+    /// the plan-finished chime, raised from the `PlanCompleted` progress event.
     ///
     /// Every pane is refreshed from its own file first. Reloading only the
     /// focused pane left a background session's checklist frozen at the
-    /// moment it was opened, so its settle chimed minutes later, on the click
+    /// moment it was opened, so its settle flashed minutes later, on the click
     /// that finally reloaded it (#2733).
+    ///
+    /// What counts as already flashed lives in the durable per-session ledger
+    /// (#3004), not in a set on the app. A relaunch after a clean exit, a
+    /// panic or a machine restart resumes where the last process stopped
+    /// instead of flashing every settled task again, and one session's
+    /// settles never suppress another's.
     pub(crate) async fn settle_plan_tasks(&mut self) -> usize {
         self.pane_manager.bind_missing_plan_paths().await;
         self.pane_manager.refresh_plans_changed_on_disk();
@@ -1716,44 +1748,44 @@ impl App {
             .collect();
         let window_plan = self.pane_manager.focused_plan().cloned();
 
+        // Record each plan against its own session's durable ledger (#3004).
+        // The first pass after a launch folds in what a previous process
+        // already flashed, so a plan that has not moved does not blink again;
+        // a task that settled while the TUI was closed is still new, so it
+        // blinks once. The ledger is the one record of what was fresh, so the
+        // flash and the record cannot disagree.
         let mut settled = 0usize;
         let mut flashes: Vec<Uuid> = Vec::new();
         for (session_id, plan) in &per_pane {
-            let count = crate::utils::desktop_notify::announce_settled_tasks(
-                &mut self.announced_task_completions,
-                &[plan.as_ref()],
-            );
-            settled += count;
-            if count > 0
-                && let Some(session_id) = session_id
-            {
-                flashes.push(*session_id);
+            // A plan document names the session that owns it; the pane's own
+            // session is the fallback for a pre-init plan that still writes the
+            // nil id. A pane with neither key is skipped rather than bucketed
+            // under nil, so two unbound panes cannot share one record.
+            let session = plan
+                .as_ref()
+                .map(|doc| doc.session_id)
+                .filter(|id| *id != Uuid::nil())
+                .or(*session_id);
+            let Some(session) = session else {
+                continue;
+            };
+            let fresh = self.settle_ledger.record(session, plan.as_ref());
+            settled += fresh.len();
+            if !fresh.is_empty() {
+                flashes.push(session);
             }
         }
-        settled += crate::utils::desktop_notify::announce_settled_tasks(
-            &mut self.announced_task_completions,
-            &[window_plan.as_ref()],
-        );
+        if let Some(doc) = &window_plan
+            && doc.session_id != Uuid::nil()
+        {
+            settled += self.settle_ledger.record(doc.session_id, Some(doc)).len();
+        }
         let now = std::time::Instant::now();
         for session_id in flashes {
             self.plan_completion_flash.insert(session_id, now);
         }
         settled
     }
-
-    /// The chime itself, honouring the operator's opt-in and the build feature.
-    #[cfg(feature = "notification-sound")]
-    fn play_task_chime() {
-        let enabled = crate::config::Config::load()
-            .map(|c| c.agent.completion_notification_enabled)
-            .unwrap_or(false);
-        if enabled {
-            crate::utils::completion_sound::play_completion_sound();
-        }
-    }
-
-    #[cfg(not(feature = "notification-sound"))]
-    fn play_task_chime() {}
 
     /// The focused pane's resolved plan JSON path.
     pub fn plan_file_path(&self) -> Option<&std::path::PathBuf> {
@@ -1831,6 +1863,15 @@ impl App {
 
     /// Initialize the app by loading or creating a session
     pub async fn initialize(&mut self) -> Result<()> {
+        // Which hints the reader has hidden, read before the first frame so a
+        // dismissed line never flashes in and out (#3122). A read that fails
+        // shows every hint rather than none: a repeated tip is a small
+        // annoyance, an empty row is a feature that looks broken.
+        self.hint_dismissed = self
+            .session_service
+            .hint_dismissals()
+            .await
+            .unwrap_or_default();
         // Resume a specific session (e.g. after a restart) or load the most recent
         if let Some(session_id) = self.resume_session_id.take() {
             self.load_session(session_id).await?;
@@ -2768,11 +2809,12 @@ impl App {
                 // shares the notice slot inline in the input area (#1816).
                 self.refresh_clipboard_hint(false);
 
-                // A plan task that just settled gets its own chime (#2574).
-                // The tick is the right place: the plan file is written by
-                // the tool and re-read here, so no tool path has to know
-                // whether a sound is wanted.
-                self.chime_settled_plan_tasks().await;
+                // A plan task that just settled pulses its pane. No sound: the
+                // per-task chime was retired in #3118, the plan-finished chime
+                // is the only completion sound. The tick is the right place to
+                // notice the settle, since the plan file is written by the tool
+                // and re-read here.
+                self.settle_plan_tasks().await;
 
                 // Plan rows are live, not a snapshot of when the list opened:
                 // a task settles while the owner stares at the cards, and the
@@ -2815,14 +2857,20 @@ impl App {
                     completed: false,
                     tool_input: tool_input.clone(),
                 };
+                // Read the turn's sticky expansion BEFORE taking the
+                // routed-state borrow: `session_state_mut` holds `&mut self`
+                // for the block, so the read cannot happen inside it.
+                let turn_expanded = self.newest_turn_is_expanded();
                 {
                     let mut state = self.session_state_mut(session_id);
                     if let Some(group) = state.active_tool_group_mut() {
                         group.calls.push(entry);
                     } else {
+                        // A live group born on a sticky-expanded turn arrives
+                        // open (#3094), matching the flushed rows below it.
                         state.set_active_tool_group(Some(ToolCallGroup {
                             calls: vec![entry],
-                            expanded: false,
+                            expanded: turn_expanded,
                         }));
                     }
                 }
@@ -2882,25 +2930,35 @@ impl App {
                     }
                 };
 
-                // Build a tool_group DisplayMessage helper.
-                let make_tool_group = |group: ToolCallGroup| DisplayMessage {
-                    id: Uuid::new_v4(),
-                    role: "tool_group".to_string(),
-                    content: format!(
-                        "{} tool call{}",
-                        group.calls.len(),
-                        if group.calls.len() == 1 { "" } else { "s" }
-                    ),
-                    timestamp: chrono::Utc::now(),
-                    token_count: None,
-                    cost: None,
-                    approval: None,
-                    approve_menu: None,
-                    details: None,
-                    expanded: false,
-                    expanded_full: false,
-                    tool_group: Some(group),
-                    duration_secs: None,
+                // Build a tool_group DisplayMessage helper. Groups born
+                // mid-turn inherit the turn's sticky expansion (#3094): on a
+                // ctrl+o-expanded live turn they arrive open instead of
+                // collapsed whack-a-mole. Snapshot the flag once per event.
+                let new_group_expanded = self.newest_turn_is_expanded();
+                let make_tool_group = move |mut group: ToolCallGroup| {
+                    // The renderer reads the GROUP's flag for tool_group rows;
+                    // stamp it alongside the row flag so both agree.
+                    group.expanded = new_group_expanded;
+                    let expanded = new_group_expanded;
+                    DisplayMessage {
+                        id: Uuid::new_v4(),
+                        role: "tool_group".to_string(),
+                        content: format!(
+                            "{} tool call{}",
+                            group.calls.len(),
+                            if group.calls.len() == 1 { "" } else { "s" }
+                        ),
+                        timestamp: chrono::Utc::now(),
+                        token_count: None,
+                        cost: None,
+                        approval: None,
+                        approve_menu: None,
+                        details: None,
+                        expanded,
+                        expanded_full: false,
+                        tool_group: Some(group),
+                        duration_secs: None,
+                    }
                 };
 
                 // Raw vs stripped accounting for the "eating intermediate
@@ -2956,6 +3014,10 @@ impl App {
                     .as_ref()
                     .is_some_and(|r| !r.trim().is_empty());
 
+                // Read the turn's sticky expansion BEFORE the routed-state
+                // borrow (#3094): the borrow holds `&mut self` for the block,
+                // so the thinking row inherits via this hoisted snapshot.
+                let turn_expanded = self.newest_turn_is_expanded();
                 {
                     let mut state = self.session_state_mut(session_id);
                     // Clear the in-flight streaming response — the
@@ -3014,6 +3076,13 @@ impl App {
                         // still happens AFTER the thinking row so
                         // order stays: think → tools → next.
                         let reasoning_text = reasoning_details.unwrap_or_default();
+                        // A new thinking row inherits the turn's expansion
+                        // (#3094): on a sticky-expanded newest turn it arrives
+                        // in the capped state instead of collapsed, in step
+                        // with tool groups born in the same turn. Full walls
+                        // still need a second Ctrl+O (expanded_full), matching
+                        // the 3-state cycle (#727). `turn_expanded` is the
+                        // hoisted snapshot read above the borrow.
                         state.push_message(DisplayMessage {
                             id: Uuid::new_v4(),
                             role: "assistant".to_string(),
@@ -3024,7 +3093,7 @@ impl App {
                             approval: None,
                             approve_menu: None,
                             details: Some(reasoning_text),
-                            expanded: false,
+                            expanded: turn_expanded,
                             expanded_full: false,
                             tool_group: None,
                             duration_secs: None,
@@ -3091,7 +3160,11 @@ impl App {
                     state.push_message(DisplayMessage {
                         id: Uuid::new_v4(),
                         role: "user".to_string(),
-                        content: text,
+                        // The scaffold never paints: a queued message that
+                        // carries the compaction banner is cut here, so the
+                        // echo of a pasted summary stays the user's own words
+                        // (2026-11-26 GUI leak, same rule as the GUI card).
+                        content: crate::utils::strip_embedded_compaction(&text).unwrap_or(text),
                         timestamp: chrono::Utc::now(),
                         token_count: None,
                         cost: None,
@@ -3143,6 +3216,9 @@ impl App {
                 // edits affect the active pane's render; background
                 // edits keep the inactive pane's "X tool calls"
                 // badge accurate live.
+                // Read the turn's sticky expansion BEFORE the routed-state
+                // borrow (#3094): the borrow holds `&mut self` for the block.
+                let turn_expanded = self.newest_turn_is_expanded();
                 {
                     let mut state = self.session_state_mut(session_id);
                     let updated = if let Some(group) = state.active_tool_group_mut() {
@@ -3174,9 +3250,11 @@ impl App {
                         if let Some(group) = state.active_tool_group_mut() {
                             group.calls.push(entry);
                         } else {
+                            // Live groups inherit the turn's sticky expansion
+                            // (#3094), same as the flushed rows below.
                             state.set_active_tool_group(Some(ToolCallGroup {
                                 calls: vec![entry],
-                                expanded: false,
+                                expanded: turn_expanded,
                             }));
                         }
                     }
@@ -3208,6 +3286,10 @@ impl App {
                         .is_some_and(|g| g.calls.iter().all(|c| c.completed));
                     if all_done && let Some(group) = self.active_tool_group.take() {
                         let count = group.calls.len();
+                        let turn_expanded = self.newest_turn_is_expanded();
+                        // The renderer reads the GROUP's flag (#3094).
+                        let mut group = group;
+                        group.expanded = turn_expanded;
                         self.messages.push(DisplayMessage {
                             id: Uuid::new_v4(),
                             role: "tool_group".to_string(),
@@ -3222,7 +3304,7 @@ impl App {
                             approval: None,
                             approve_menu: None,
                             details: None,
-                            expanded: false,
+                            expanded: turn_expanded,
                             expanded_full: false,
                             tool_group: Some(group),
                             duration_secs: None,
@@ -3459,13 +3541,18 @@ impl App {
                     tool_input: serde_json::Value::Null,
                     task_id: Some(task_id),
                 };
+                // Read the turn's sticky expansion BEFORE the routed-state
+                // borrow (#3094): the borrow holds `&mut self` for the block.
+                let turn_expanded = self.newest_turn_is_expanded();
                 let mut state = self.session_state_mut(session_id);
                 if let Some(group) = state.active_tool_group_mut() {
                     group.calls.push(entry);
                 } else {
+                    // Detached-task groups inherit the sticky expansion too
+                    // (#3094): on an expanded live turn the row arrives open.
                     state.set_active_tool_group(Some(ToolCallGroup {
                         calls: vec![entry],
-                        expanded: false,
+                        expanded: turn_expanded,
                     }));
                 }
                 if self.is_current_session(session_id) && self.auto_scroll {
@@ -5007,6 +5094,38 @@ impl App {
     pub(crate) fn abort_session_task(&mut self, session_id: Uuid) {
         if let Some(handle) = self.task_abort_handles.remove(&session_id) {
             handle.abort();
+        }
+    }
+
+    /// Hide the hint the row is showing, for `DISMISS_DAYS` (#3122).
+    ///
+    /// It asks the same function the paint path asks, so the chord can only
+    /// hide the line that is actually on screen. A warning is never hidden: the
+    /// class comes from the engine, which keeps the lines that protect work (a
+    /// context about to overflow) out of it, and pressing the chord on one of
+    /// those does nothing, which is the honest answer because the row does not
+    /// print the chord for them either.
+    ///
+    /// The id is pushed before the write, so the row disappears on the next
+    /// frame rather than after a database round trip. A write that fails costs
+    /// the reader the line coming back on the next launch, which is the safe
+    /// direction.
+    pub(crate) async fn dismiss_current_hint(&mut self) {
+        let Some(hint) = crate::tui::render::tips::current(self) else {
+            return;
+        };
+        if !crate::ui_core::hints::dismissible(hint.id) {
+            return;
+        }
+        if !self.hint_dismissed.iter().any(|id| id == hint.id) {
+            self.hint_dismissed.push(hint.id.to_string());
+        }
+        if let Err(e) = self
+            .session_service
+            .dismiss_hint(hint.id, crate::ui_core::hints::DISMISS_DAYS)
+            .await
+        {
+            tracing::warn!("hint dismissal write failed: {e}");
         }
     }
 

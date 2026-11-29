@@ -6,7 +6,7 @@
 //! reads every source file in the module and fails on the first hit.
 
 /// Every source file in `ui_core`, with its contents.
-fn sources() -> [(&'static str, &'static str); 44] {
+fn sources() -> [(&'static str, &'static str); 49] {
     [
         ("ui_core/actions.rs", include_str!("../ui_core/actions.rs")),
         ("ui_core/bang.rs", include_str!("../ui_core/bang.rs")),
@@ -25,7 +25,15 @@ fn sources() -> [(&'static str, &'static str); 44] {
             include_str!("../ui_core/composer.rs"),
         ),
         ("ui_core/docs.rs", include_str!("../ui_core/docs.rs")),
+        (
+            "ui_core/editor_buffer.rs",
+            include_str!("../ui_core/editor_buffer.rs"),
+        ),
         ("ui_core/mod.rs", include_str!("../ui_core/mod.rs")),
+        (
+            "ui_core/numbered_jump.rs",
+            include_str!("../ui_core/numbered_jump.rs"),
+        ),
         ("ui_core/palette.rs", include_str!("../ui_core/palette.rs")),
         (
             "ui_core/plan_history.rs",
@@ -34,6 +42,10 @@ fn sources() -> [(&'static str, &'static str); 44] {
         (
             "ui_core/plan_index.rs",
             include_str!("../ui_core/plan_index.rs"),
+        ),
+        (
+            "ui_core/plan_index/sweep.rs",
+            include_str!("../ui_core/plan_index/sweep.rs"),
         ),
         (
             "ui_core/pane_tree.rs",
@@ -64,6 +76,7 @@ fn sources() -> [(&'static str, &'static str); 44] {
             "ui_core/help_keys.rs",
             include_str!("../ui_core/help_keys.rs"),
         ),
+        ("ui_core/hints.rs", include_str!("../ui_core/hints.rs")),
         (
             "ui_core/input_history.rs",
             include_str!("../ui_core/input_history.rs"),
@@ -141,6 +154,10 @@ fn sources() -> [(&'static str, &'static str); 44] {
         (
             "ui_core/window_controls.rs",
             include_str!("../ui_core/window_controls.rs"),
+        ),
+        (
+            "ui_core/window_geometry.rs",
+            include_str!("../ui_core/window_geometry.rs"),
         ),
     ]
 }

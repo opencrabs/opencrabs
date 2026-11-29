@@ -11,7 +11,7 @@ impl Dashboard {
     /// Standalone provider selection filters both pointer and keyboard rows.
     /// Onboarding keeps its wizard-wide catalogue.
     pub(crate) fn visible_model_rows(&self) -> Vec<models::Row> {
-        let mut rows = models::filtered_rows(&self.models_rows, &self.models_query);
+        let mut rows = models::filtered_rows(&self.models_rows, self.models_query.text());
         if self.screen == Screen::Models
             && let Some(provider) = self.models_provider.as_deref()
         {
@@ -31,6 +31,10 @@ impl Dashboard {
     ) {
         let target = session.or_else(|| self.focused_pane());
         self.models_session = target;
+        // Every opening starts on this session (#3035). All-sessions is an
+        // explicit act each time, never a setting that survives the picker.
+        self.models_scope_all = false;
+        self.models_apply_confirm = None;
         // The catalogue is read once, here, so a frame never walks it. A pane
         // carries its own pair, so the picker marks that pair rather than the
         // window's when the command came from a split.
@@ -43,7 +47,25 @@ impl Dashboard {
         });
         self.reset_model_picker(current, None);
         if let Some(arg) = arg {
-            self.switch_model(arg, cx);
+            // The typed command answers in the conversation and no screen
+            // opens. But a trailing ` all` is a scope-all write (#3168), and
+            // a bulk write never runs unannounced: the typed argument is
+            // parsed the way the engine parses it (#468) and a scope-all
+            // takes the same count-then-confirm the picker takes, only with
+            // the ask landing in the conversation instead of a footer.
+            let (pair_arg, scope_all) = match arg.trim().strip_suffix(" all") {
+                Some(rest) if !rest.trim().is_empty() => (rest.trim(), true),
+                _ => (arg.trim(), false),
+            };
+            let pair = match models::find(&self.models_rows, pair_arg) {
+                Some(row) => row.pair(),
+                None => pair_arg.to_string(),
+            };
+            if scope_all {
+                self.begin_scope_all(pair, cx);
+            } else {
+                self.switch_model(pair, cx);
+            }
             return;
         }
         self.models_query.clear();
@@ -169,7 +191,7 @@ impl Dashboard {
                 });
             }
             if !outcome.models.is_empty() {
-                let selected = models::filtered_rows(&self.models_rows, &self.models_query)
+                let selected = models::filtered_rows(&self.models_rows, self.models_query.text())
                     .get(self.models_index)
                     .map(models::Row::pair);
                 let current = if let Some(ob) = self.onboard.as_ref()
@@ -198,7 +220,7 @@ impl Dashboard {
                         .as_ref()
                         .map(|(provider, model)| (provider.as_str(), model.as_str())),
                 );
-                let visible = models::filtered_rows(&self.models_rows, &self.models_query);
+                let visible = models::filtered_rows(&self.models_rows, self.models_query.text());
                 self.models_index = visible
                     .iter()
                     .position(|row| Some(row.pair()) == selected)
@@ -261,52 +283,83 @@ impl Dashboard {
         onboarding: bool,
         cx: &mut Context<Self>,
     ) -> bool {
+        // A scope-all pick waits here for its second tap (#3035). The keys are
+        // consumed before the list can move, so Enter cannot both confirm a
+        // bulk write and switch a row.
+        if !onboarding && let Some((pair, _)) = self.models_apply_confirm.clone() {
+            match ev.keystroke.key.as_str() {
+                "enter" | "y" => {
+                    self.models_apply_confirm = None;
+                    self.switch_model(format!("{pair} all"), cx);
+                }
+                "escape" | "n" => {
+                    self.models_apply_confirm = None;
+                    cx.notify();
+                }
+                _ => {}
+            }
+            return true;
+        }
         let visible = self.visible_model_rows();
         let last = visible.len().saturating_sub(1);
+        // The typed id is one step past the last catalogue row (#3180), so
+        // Down walks into it and Enter fires it. The wizard keeps its own
+        // zero-match-only row and never gains the extra step.
+        let custom_pair = if onboarding {
+            // The wizard resolves its typed id against the provider it is
+            // editing (custom name or picked provider), as before.
+            let provider = self.onboard.as_ref().map(|ob| {
+                if ob.wizard.ps.is_custom() {
+                    ob.wizard.ps.custom_name.clone()
+                } else {
+                    ob.provider_id().to_string()
+                }
+            });
+            models::manual_pair(
+                self.models_query.text(),
+                provider.as_deref().unwrap_or_default(),
+            )
+        } else {
+            let provider = self.models_provider.clone().or_else(|| {
+                let target = self.models_session.or(self.chat_session);
+                agent_bridge::bridge().map(|bridge| match target {
+                    Some(sid) => bridge.service.provider_name_for_session(sid),
+                    None => bridge.service.provider_name(),
+                })
+            });
+            models::manual_pair(
+                self.models_query.text(),
+                provider.as_deref().unwrap_or_default(),
+            )
+        };
+        // Only the standalone picker gains the extra step; the wizard's
+        // Down stays clamped to its catalogue exactly as before.
+        let walk_last = if !onboarding && custom_pair.is_some() {
+            last + 1
+        } else {
+            last
+        };
         let mut query_changed = false;
         match ev.keystroke.key.as_str() {
             "up" => self.models_index = self.models_index.saturating_sub(1),
-            "down" => self.models_index = (self.models_index + 1).min(last),
+            "down" => self.models_index = (self.models_index + 1).min(walk_last),
             "enter" => {
-                let pair = visible
-                    .get(self.models_index.min(last))
-                    .map(models::Row::pair)
-                    .or_else(|| {
-                        let provider = if onboarding {
-                            self.onboard.as_ref().map(|ob| {
-                                if ob.wizard.ps.is_custom() {
-                                    ob.wizard.ps.custom_name.clone()
-                                } else {
-                                    ob.provider_id().to_string()
-                                }
-                            })
-                        } else {
-                            self.models_provider.clone().or_else(|| {
-                                let target = self.models_session.or(self.chat_session);
-                                agent_bridge::bridge().map(|bridge| match target {
-                                    Some(sid) => bridge.service.provider_name_for_session(sid),
-                                    None => bridge.service.provider_name(),
-                                })
-                            })
-                        };
-                        models::manual_pair(
-                            &self.models_query,
-                            provider.as_deref().unwrap_or_default(),
-                        )
-                    });
+                let pair = if custom_pair.is_some() && self.models_index > last {
+                    custom_pair.clone()
+                } else {
+                    visible
+                        .get(self.models_index.min(last))
+                        .map(models::Row::pair)
+                        .or_else(|| custom_pair.clone())
+                };
                 if let Some(pair) = pair {
                     if onboarding {
                         self.select_onboard_pair(&pair);
                         return false;
                     }
-                    self.switch_model(pair, cx);
+                    self.pick_model(pair, cx);
                 }
                 return !onboarding;
-            }
-            "backspace" => {
-                self.models_query.pop();
-                self.models_index = 0;
-                query_changed = true;
             }
             "escape" if !onboarding => {
                 if self.models_query.is_empty() {
@@ -318,8 +371,62 @@ impl Dashboard {
                 }
                 return true;
             }
+            // The scope control's keystroke (#3035). Tab is free in the
+            // standalone picker and the wizard keeps it for field walking.
+            "tab" if !onboarding => {
+                self.models_scope_all = !self.models_scope_all;
+                cx.notify();
+                return true;
+            }
             "tab" | "escape" if onboarding => return false,
-            _ => {
+            // Every editing chord the composer answers (#3186). The field is
+            // the same `TextField` engine the composer and the name prompts
+            // use, so alt+backspace and ctrl+w remove a word, ctrl+u clears
+            // to the start, ctrl+a selects all, arrows walk by character or
+            // word, shift extends the selection, and copy/cut/paste act on
+            // it. The chords used to be rejected outright here, which left
+            // the field append-only: the caret could not move and a wrong
+            // model id had to be erased one backspace at a time.
+            key => {
+                if let Some(edit) = text_field::editing_chord(
+                    key,
+                    ev.keystroke.modifiers.control,
+                    ev.keystroke.modifiers.platform,
+                    ev.keystroke.modifiers.alt,
+                    ev.keystroke.modifiers.shift,
+                ) {
+                    let before = self.models_query.text().to_string();
+                    match text_field::apply(&mut self.models_query, edit) {
+                        Some(text_field::ClipboardRequest::Write(text)) => {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        }
+                        Some(text_field::ClipboardRequest::Read) => {
+                            if let Some(text) =
+                                cx.read_from_clipboard().and_then(|item| item.text())
+                            {
+                                // One line only: a pasted newline is invisible
+                                // in the field and can never be part of an id.
+                                let flat: String = text
+                                    .chars()
+                                    .map(|ch| if ch.is_control() { ' ' } else { ch })
+                                    .collect();
+                                self.models_query.insert_text(flat.trim());
+                            }
+                        }
+                        None => {}
+                    }
+                    if self.models_query.text() != before {
+                        self.models_index = 0;
+                        // The wizard keeps its own filter in sync. This path
+                        // returns before the shared tail below, so the sync
+                        // happens here instead of through `query_changed`.
+                        if onboarding && let Some(ob) = self.onboard.as_mut() {
+                            ob.wizard.ps.model_filter = self.models_query.text().to_string();
+                            ob.wizard.ps.selected_model = 0;
+                        }
+                    }
+                    return true;
+                }
                 if ev.keystroke.modifiers.control
                     || ev.keystroke.modifiers.alt
                     || ev.keystroke.modifiers.platform
@@ -335,7 +442,7 @@ impl Dashboard {
                 else {
                     return false;
                 };
-                self.models_query.push(ch);
+                self.models_query.type_char(ch);
                 self.models_index = 0;
                 query_changed = true;
             }
@@ -344,7 +451,7 @@ impl Dashboard {
             && onboarding
             && let Some(ob) = self.onboard.as_mut()
         {
-            ob.wizard.ps.model_filter = self.models_query.clone();
+            ob.wizard.ps.model_filter = self.models_query.text().to_string();
             ob.wizard.ps.selected_model = 0;
         }
         true
@@ -794,5 +901,62 @@ impl Dashboard {
         self.models_switching = Some(session);
         agent_bridge::spawn_switch_model(bridge.service.clone(), session, pair, self.sink.clone());
         cx.notify();
+    }
+
+    /// One pick, routed by the picker's scope (#3035).
+    ///
+    /// This-session switches immediately, as it always has. All-sessions is a
+    /// bulk write across every non-archived session, so it is counted first
+    /// and applied only on a second tap: the same count-then-confirm the chat
+    /// channels have had since #2042, which the window never had.
+    pub(crate) fn pick_model(&mut self, pair: String, cx: &mut Context<Self>) {
+        if self.models_scope_all {
+            self.begin_scope_all(pair, cx);
+        } else {
+            self.switch_model(pair, cx);
+        }
+    }
+
+    /// Count what an all-sessions pick would change, off the UI thread.
+    ///
+    /// The answer comes back as `ModelScopeCounted`, and only then does the
+    /// window ask. A prompt that cannot say how many sessions it changes is a
+    /// prompt nobody can answer.
+    fn begin_scope_all(&mut self, pair: String, cx: &mut Context<Self>) {
+        let Some(session) = self.models_session.or_else(|| self.focused_pane()) else {
+            self.turn.live.notices.push(
+                "No conversation is open, so there is nothing to switch. Type /new first."
+                    .to_string(),
+            );
+            cx.notify();
+            return;
+        };
+        if self.models_switching.is_some() {
+            logging::debug("model switch already in flight");
+            return;
+        }
+        let Some(bridge) = agent_bridge::bridge() else {
+            self.push_session_notice(
+                session,
+                "The agent is still starting. Try again in a moment.".to_string(),
+                cx,
+            );
+            cx.notify();
+            return;
+        };
+        self.models_switching = Some(session);
+        agent_bridge::spawn_scope_count(bridge.service.clone(), session, pair, self.sink.clone());
+        cx.notify();
+    }
+
+    /// The confirmation line a scope-all pick shows before it writes (#3035).
+    /// Built from the same text the chat channels use, so the window and
+    /// Telegram cannot describe the same write differently.
+    pub(crate) fn models_scope_prompt(&self) -> Option<String> {
+        let (pair, count) = self.models_apply_confirm.as_ref()?;
+        let (provider, model) = pair.split_once('/').unwrap_or((pair.as_str(), ""));
+        Some(opencrabs::channels::commands::apply_all_prompt_text(
+            provider, model, *count,
+        ))
     }
 }

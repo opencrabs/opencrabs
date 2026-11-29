@@ -13,6 +13,7 @@ use std::sync::Mutex;
 use uuid::Uuid;
 
 use super::types::{BgTaskMeta, ProgressCallback, ProgressEvent, PushOrigin, QueuedUserMessage};
+use crate::utils::proc_snapshot::{self, ProcId};
 
 /// Result of a finished background command.
 #[derive(Debug, Clone)]
@@ -51,6 +52,13 @@ pub struct RunningTask {
     pub task_id: Uuid,
     /// Short label for the command, e.g. `cargo test`.
     pub label: String,
+    /// The full command as handed to the shell, when this process knows it.
+    ///
+    /// The label is cut for display (#3204), so a surface that wants to show
+    /// what is actually running needs the uncut text; the detail modal prints
+    /// it in full. `None` for mirrored external tasks, whose command belongs
+    /// to the spawning CLI and was never handed to us.
+    pub command: Option<String>,
     /// When it was spawned, for the elapsed time a surface displays.
     pub started: std::time::Instant,
     /// The turn's progress callback, kept alive past the turn that spawned
@@ -70,7 +78,7 @@ pub struct RunningTask {
     /// the identity, which is every spawned command.
     pub key: Option<String>,
     /// The file the task's merged output is being written to while it runs,
-    /// when this process knows it. See [`RunningTask::output_path`].
+    /// when this process knows it. See [`RunningTask::output`].
     pub output: Option<PathBuf>,
     /// The signal that stops the command, for a row this process spawned.
     /// `None` for a mirrored task: its process belongs to someone else, and
@@ -108,6 +116,14 @@ pub enum TaskSource {
     Claude { id: String },
     /// Any other mirrored external task.
     Mirror,
+    /// A process a Bash call left running (#3219).
+    ///
+    /// Nobody asked for it to be backgrounded: the command backgrounded it
+    /// itself (`nohup x &`), the shell exited, and this process adopted it
+    /// afterwards so the row and the completion survive the turn. The pid is
+    /// kept for a surface that wants to name it; the row's identity is its
+    /// task id, because a pid is reused and a label is not unique.
+    Survivor { pid: u32 },
 }
 
 impl TaskSource {
@@ -117,7 +133,52 @@ impl TaskSource {
             TaskSource::Detached => "detached",
             TaskSource::Claude { .. } => "claude",
             TaskSource::Mirror => "task",
+            TaskSource::Survivor { .. } => "survivor",
         }
+    }
+}
+
+/// What a task's output file holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputKind {
+    /// A log: whatever the command printed, shown as it is.
+    Log,
+    /// A claude-cli sub-agent transcript: one JSON record per line (#3208).
+    Transcript,
+}
+
+/// A task's output file and what to do with it (#3208).
+///
+/// The kind travels with the path because the two are read differently. A log
+/// is text a surface shows as it came. A sub-agent transcript is JSONL that
+/// has to be rendered first: raw, a task card reads as braces and keys, which
+/// is what "no output available" was really hiding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskOutput {
+    pub path: PathBuf,
+    pub kind: OutputKind,
+}
+
+impl TaskOutput {
+    /// A log file.
+    pub fn log(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            kind: OutputKind::Log,
+        }
+    }
+
+    /// A claude-cli sub-agent transcript.
+    pub fn transcript(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            kind: OutputKind::Transcript,
+        }
+    }
+
+    /// Where the text is read from.
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
     }
 }
 
@@ -129,12 +190,15 @@ impl RunningTask {
     /// runs, so it is looked up by task id on demand. `None` is an ordinary
     /// answer: the file may not exist yet, and the layout is the CLI's own
     /// detail rather than a contract.
-    pub fn output_path(&self) -> Option<PathBuf> {
+    pub fn output(&self) -> Option<TaskOutput> {
         if let Some(path) = self.output.as_ref() {
-            return Some(path.clone());
+            return Some(TaskOutput::log(path.clone()));
         }
         match &self.source {
-            TaskSource::Claude { id } => claude_task_output(&std::env::temp_dir(), id),
+            TaskSource::Claude { id } => {
+                let projects = claude_projects_dir();
+                claude_task_output_in(&std::env::temp_dir(), projects.as_deref(), id)
+            }
             _ => None,
         }
     }
@@ -163,6 +227,48 @@ pub struct BackgroundTaskManager {
     /// takes the turn idle, so without this the TUI has nothing at all to draw
     /// while a long build runs and the wait looks like a hang (#762).
     running: Mutex<HashMap<Uuid, Vec<RunningTask>>>,
+    /// Process groups a Bash call left running, waiting to be reported
+    /// (#3219).
+    ///
+    /// Separate from `running` because a group is what gets polled and
+    /// delivered as one receipt: the rows in `running` are its per-process
+    /// display, this is the state that outlives them.
+    survivors: Mutex<Vec<SurvivorGroup>>,
+    /// Whether the poller for `survivors` is running.
+    ///
+    /// Read and written under the `survivors` lock, so a poller that finds the
+    /// roster empty cannot exit at the same moment a group is adopted and
+    /// leave it unwatched.
+    survivor_poller: std::sync::atomic::AtomicBool,
+}
+
+/// One process a Bash call left behind (#3219).
+struct TrackedProc {
+    /// pid plus start time: the pair that survives pid reuse.
+    id: ProcId,
+    /// Full command line, for the row and the receipt.
+    command: String,
+    /// The row this process is drawn as.
+    task_id: Uuid,
+    /// Whether it was still running at the last poll.
+    alive: bool,
+}
+
+/// The work one Bash call left behind, reported as a single receipt (#3219).
+struct SurvivorGroup {
+    session_id: Uuid,
+    /// The bash call whose shell left these running, for the receipt.
+    parent_command: String,
+    /// The process group they share: the pid of the shell that has exited.
+    ///
+    /// Kept because it is the only way to stop the whole tree later: the
+    /// group's leader is gone, so a signal has to name the group.
+    pgid: u32,
+    started: std::time::Instant,
+    /// When to stop following them. Past this the group is stopped and the
+    /// receipt says so, rather than a row that never closes (#1984).
+    deadline: std::time::Instant,
+    procs: Vec<TrackedProc>,
 }
 
 use super::work_status::{CommandExit, WorkStatus};
@@ -171,6 +277,8 @@ impl BackgroundTaskManager {
     pub fn new() -> Self {
         Self {
             running: Mutex::new(HashMap::new()),
+            survivors: Mutex::new(Vec::new()),
+            survivor_poller: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -192,12 +300,12 @@ impl BackgroundTaskManager {
     }
 
     /// Where task `task_id` of `session_id` is writing its output, if it is
-    /// still running and a file can be found (see [`RunningTask::output_path`]).
-    pub fn output_path_for(&self, session_id: Uuid, task_id: Uuid) -> Option<PathBuf> {
+    /// still running and a file can be found (see [`RunningTask::output`]).
+    pub fn output_for(&self, session_id: Uuid, task_id: Uuid) -> Option<TaskOutput> {
         self.running_tasks(session_id)
             .into_iter()
             .find(|t| t.task_id == task_id)?
-            .output_path()
+            .output()
     }
 
     /// Ask task `task_id` of `session_id` to stop.
@@ -226,16 +334,16 @@ impl BackgroundTaskManager {
         }
     }
 
-    /// The scrubbed tail of a task's output file (see [`output_tail`]). A
-    /// method so a surface outside this crate can read what it was handed.
-    pub fn output_tail(&self, path: &std::path::Path, max_lines: usize) -> String {
-        output_tail(path, max_lines)
+    /// The scrubbed tail of a task's output (see [`output_tail`]). A method
+    /// so a surface outside this crate can read what it was handed.
+    pub fn output_tail(&self, output: &TaskOutput, max_lines: usize) -> String {
+        output_tail(output, max_lines)
     }
 
     /// The scrubbed output a task's full view scrolls through (see
     /// [`output_history`]).
-    pub fn output_history(&self, path: &std::path::Path) -> String {
-        output_history(path)
+    pub fn output_history(&self, output: &TaskOutput) -> String {
+        output_history(output)
     }
 
     fn mark_started(
@@ -250,6 +358,7 @@ impl BackgroundTaskManager {
             RunningTask {
                 task_id,
                 label: label.to_string(),
+                command: None,
                 started: std::time::Instant::now(),
                 progress,
                 source: TaskSource::Mirror,
@@ -346,6 +455,7 @@ impl BackgroundTaskManager {
             RunningTask {
                 task_id: Uuid::new_v4(),
                 label,
+                command: None,
                 started: std::time::Instant::now(),
                 progress: None,
                 source: TaskSource::Claude { id: id.to_string() },
@@ -362,6 +472,211 @@ impl BackgroundTaskManager {
     /// error, there is just nothing to clean up.
     pub fn mirror_finished(&self, session_id: Uuid, label: &str) {
         self.mark_finished(session_id, label);
+    }
+
+    /// Adopt the work a Bash call left running (#3219).
+    ///
+    /// `shell_pid` is the shell the tool spawned for this call. It was started
+    /// with `setsid()`, so its pid is also its process group id and everything
+    /// it started carries that group. The shell itself has been waited on by
+    /// the time this runs, which is exactly why the group is the useful link:
+    /// the survivors are reparented, so their ppid says nothing, but their
+    /// group still says which call they belong to.
+    ///
+    /// A row is opened per survivor and a poller follows them here, on the
+    /// process-lifetime runtime, so both outlive the turn that started them.
+    /// When they are gone a receipt is delivered through the same route a
+    /// detached task's completion takes, which is the whole point of the issue:
+    /// long work the agent started must not depend on the agent remembering to
+    /// ask about it.
+    ///
+    /// Silent when there is nothing to adopt, which is the ordinary case.
+    ///
+    /// One limit worth naming: a survivor that inherited this call's stdout
+    /// or stderr pipe (`nohup x &` with no redirect) keeps the pipe open, so
+    /// the tool's own read of the shell's output waits on the survivor and
+    /// this call returns only after the survivor exits. By then its group has
+    /// no members and nothing is adopted. A survivor that redirects (`> log
+    /// 2>&1 &`) releases the pipe and is found here. Widening that would
+    /// mean teaching the bash tool to spot pipe-holding children before they
+    /// block, which is its own change.
+    pub fn adopt_survivors(
+        self: std::sync::Arc<Self>,
+        session_id: Uuid,
+        parent_command: &str,
+        shell_pid: u32,
+    ) {
+        if shell_pid == 0 {
+            return;
+        }
+        let entries = proc_snapshot::list_processes();
+        let members = proc_snapshot::group_members(&entries, shell_pid);
+        if members.is_empty() {
+            return;
+        }
+        let mut procs = Vec::with_capacity(members.len());
+        for member in members {
+            let task_id = Uuid::new_v4();
+            let label = if member.command.trim().is_empty() {
+                format!("pid {}", member.id.pid)
+            } else {
+                short_label(&member.command)
+            };
+            self.push_row(
+                session_id,
+                RunningTask {
+                    task_id,
+                    label,
+                    command: Some(member.command.clone()),
+                    started: std::time::Instant::now(),
+                    // No callback: this process emits no start event, so a
+                    // finish event would update a row no surface drew. The
+                    // roster reads `running_tasks`, and the receipt below is
+                    // what reaches the agent.
+                    progress: None,
+                    source: TaskSource::Survivor { pid: member.id.pid },
+                    key: None,
+                    // Its output goes wherever the command sent it, which this
+                    // process never learned. `None` is the honest answer and
+                    // `output` already treats it as one.
+                    output: None,
+                    // Not ours to stop: the row did not spawn it, and a cancel
+                    // that killed a build the user did not name would be a
+                    // worse surprise than a row that cannot be cancelled.
+                    cancel: None,
+                },
+            );
+            procs.push(TrackedProc {
+                id: member.id,
+                command: member.command,
+                task_id,
+                alive: true,
+            });
+        }
+        tracing::info!(
+            target: "background_task",
+            "Adopted {} process(es) left running by a bash call in session {session_id} \
+             (group {shell_pid}, command: {parent_command})",
+            procs.len()
+        );
+        let group = SurvivorGroup {
+            session_id,
+            parent_command: parent_command.to_string(),
+            pgid: shell_pid,
+            started: std::time::Instant::now(),
+            deadline: std::time::Instant::now() + SURVIVOR_CEILING,
+            procs,
+        };
+        // Push and claim the poller under ONE lock. A poller that found the
+        // roster empty is about to clear the flag and exit; taking the same
+        // lock here is what stops a group from arriving in that window and
+        // never being watched.
+        let need_poller = {
+            let mut groups = match self.survivors.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            groups.push(group);
+            !self
+                .survivor_poller
+                .swap(true, std::sync::atomic::Ordering::SeqCst)
+        };
+        if need_poller {
+            spawn_survivor_poller(std::sync::Arc::clone(&self));
+        }
+    }
+
+    /// One pass over the adopted groups: close the rows of processes that are
+    /// gone, deliver a receipt per finished group, and report whether the
+    /// roster is now empty.
+    ///
+    /// Blocking by design (it spawns `ps`), so the poller calls it on the
+    /// blocking pool rather than on the runtime that finalizes detached
+    /// commands.
+    fn poll_survivors(&self) -> bool {
+        let entries = proc_snapshot::list_processes();
+        let mut receipts = Vec::new();
+        {
+            let mut groups = match self.survivors.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            groups.retain_mut(|group| {
+                for proc in group.procs.iter_mut().filter(|p| p.alive) {
+                    if proc_snapshot::is_alive(&entries, &proc.id) {
+                        continue;
+                    }
+                    proc.alive = false;
+                    // pid AND start time in the log: a reader of a trace must
+                    // be able to tell a real exit from a pid-reuse artefact.
+                    tracing::debug!(
+                        target: "background_task",
+                        "Survivor pid {} (start_time {}) exited",
+                        proc.id.pid,
+                        proc.id.start_time
+                    );
+                    self.mark_finished_by_id(group.session_id, proc.task_id);
+                }
+                if group.procs.iter().any(|p| p.alive) {
+                    if std::time::Instant::now() < group.deadline {
+                        return true;
+                    }
+                    // Ceiling. The row has to close: a task that is followed
+                    // forever is the hourglass that never goes away (#1984).
+                    // What is left after this long is stuck, and the receipt
+                    // names the signal instead of implying it finished.
+                    stop_survivor_group(group.pgid);
+                    for proc in group.procs.iter_mut().filter(|p| p.alive) {
+                        proc.alive = false;
+                        self.mark_finished_by_id(group.session_id, proc.task_id);
+                    }
+                    receipts.push((group.session_id, survivor_receipt(group, true)));
+                    return false;
+                }
+                receipts.push((group.session_id, survivor_receipt(group, false)));
+                false
+            });
+        }
+        // Delivery happens outside the lock: it enqueues into a session, which
+        // is not work to do while the roster is held.
+        for (session_id, msg) in receipts {
+            let outcome = super::session_routes::deliver_to_session(session_id, msg, true);
+            match outcome {
+                super::session_routes::Delivery::Redirected { to } => {
+                    tracing::info!(
+                        target: "background_task",
+                        "Leftover work completion for session {session_id} was redirected \
+                         to session {to}, which now owns its channel"
+                    );
+                }
+                super::session_routes::Delivery::Parked => {
+                    tracing::info!(
+                        target: "background_task",
+                        "Leftover work completion for session {session_id} is parked until \
+                         its channel claims the session"
+                    );
+                }
+                super::session_routes::Delivery::NoRoute => {
+                    tracing::warn!(
+                        target: "background_task",
+                        "Leftover work completion for session {session_id} had nowhere to \
+                         go; the session will not hear about it"
+                    );
+                }
+                super::session_routes::Delivery::RefusedInFlight { .. } => {
+                    tracing::warn!(
+                        target: "background_task",
+                        "Leftover work completion for session {session_id} was refused by \
+                         the mid-turn gate despite interrupt=true"
+                    );
+                }
+                super::session_routes::Delivery::Delivered => {}
+            }
+        }
+        match self.survivors.lock() {
+            Ok(groups) => groups.is_empty(),
+            Err(poisoned) => poisoned.into_inner().is_empty(),
+        }
     }
 
     /// Spawn `command` (via `sh -c`) in `cwd`, detached; on completion enqueue a
@@ -417,6 +732,7 @@ impl BackgroundTaskManager {
             RunningTask {
                 task_id,
                 label: label.clone(),
+                command: Some(command.clone()),
                 started: std::time::Instant::now(),
                 progress: progress.clone(),
                 source: TaskSource::Detached,
@@ -708,6 +1024,149 @@ where
     }
 }
 
+/// How often the survivor poller reads the process table (#3219).
+///
+/// Three seconds is the point where a `ps` spawn per tick is still cheaper than
+/// the work being watched, and where a build that ends is reported while the
+/// user still remembers starting it. The poller only runs while at least one
+/// adopted group is alive.
+const SURVIVOR_POLL: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long a survivor is followed before it is stopped and reported (#3219).
+///
+/// Longer than [`DETACH_CEILING`] on purpose: a detached command is something
+/// the agent chose to background and 30 minutes is its budget, while a survivor
+/// is a build or a test run that was already expected to take a while. Six
+/// hours is past any honest build; what is still alive then is stuck, and a row
+/// that is followed forever is the hourglass #1984 removed.
+const SURVIVOR_CEILING: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+
+/// Follow the adopted survivor groups until none are left (#3219).
+///
+/// Runs on the process-lifetime runtime, so it survives the turn that adopted
+/// the work and the exit of the CLI process that ran it. The table read is a
+/// blocking `ps`, so it happens on the blocking pool: this runtime's single
+/// worker also finalizes detached commands, and a `ps` must not sit in front of
+/// one of those.
+fn spawn_survivor_poller(this: std::sync::Arc<BackgroundTaskManager>) {
+    spawn_waiter(async move {
+        loop {
+            tokio::time::sleep(SURVIVOR_POLL).await;
+            let poller = std::sync::Arc::clone(&this);
+            match tokio::task::spawn_blocking(move || poller.poll_survivors()).await {
+                Ok(true) => {
+                    // Nothing left to watch. The flag is cleared while the
+                    // roster lock is held, which is the same lock adoption
+                    // takes, so a group that arrives in this window either is
+                    // seen here (and keeps the poller alive) or finds the flag
+                    // clear and starts a new one.
+                    let empty = {
+                        let groups = match this.survivors.lock() {
+                            Ok(g) => g,
+                            Err(poisoned) => poisoned.into_inner(),
+                        };
+                        if groups.is_empty() {
+                            this.survivor_poller
+                                .store(false, std::sync::atomic::Ordering::SeqCst);
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if empty {
+                        return;
+                    }
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    // A panic in the poll must not leave the flag set, or no
+                    // later group would ever be watched.
+                    tracing::error!(
+                        target: "background_task",
+                        "The leftover-work poller failed: {e}"
+                    );
+                    this.survivor_poller
+                        .store(false, std::sync::atomic::Ordering::SeqCst);
+                    return;
+                }
+            }
+        }
+    });
+}
+
+/// Stop every process in `pgid`, best-effort (#3219).
+///
+/// A group signal, because the leader is gone: `kill(-pgid)` reaches the
+/// survivor and anything it started. It can never reach this process, since a
+/// group is only tracked when its id is the pid of a child shell.
+#[cfg(unix)]
+fn stop_survivor_group(pgid: u32) {
+    if pgid == 0 || pgid == std::process::id() {
+        return;
+    }
+    // SAFETY: `kill` takes plain integers and reports failure in its return
+    // value, which is deliberately ignored: the process may already be gone.
+    unsafe {
+        libc::kill(-(pgid as i32), libc::SIGTERM);
+    }
+}
+
+#[cfg(not(unix))]
+fn stop_survivor_group(pgid: u32) {
+    crate::utils::shell::kill_process_tree(pgid);
+}
+
+/// The receipt for a group of processes a Bash call left running (#3219).
+///
+/// Delivered through the same route a detached task's completion takes, but
+/// without [`BgTaskMeta`]: the card renders an exit code from that payload, and
+/// a survivor's exit status is genuinely unreadable, so claiming one would be
+/// the exact kind of invented receipt this codebase refuses.
+fn survivor_receipt(group: &SurvivorGroup, stopped: bool) -> QueuedUserMessage {
+    let elapsed = format_elapsed(group.started.elapsed().as_secs_f32());
+    let mut roster = String::new();
+    for proc in &group.procs {
+        let command = if proc.command.trim().is_empty() {
+            "(command line unavailable)".to_string()
+        } else {
+            proc.command.clone()
+        };
+        roster.push_str(&format!("- {command} (pid {})\n", proc.id.pid));
+    }
+    let outcome = if stopped {
+        format!(
+            "They were still running after {elapsed}, so they were stopped with SIGTERM \
+             at the tracking ceiling. Whatever they were doing is unfinished."
+        )
+    } else {
+        "They are no longer running. Their exit status is not readable: they outlived \
+         the shell that started them, so nothing here could wait on them. Do not \
+         report an exit code you do not have."
+            .to_string()
+    };
+    let context = format!(
+        "[System: work a bash call left running has ended.\n\
+         Command that started it: {parent}\n\
+         Processes it left behind:\n{roster}\
+         Ran for: {elapsed}\n\
+         {outcome}\n\n\
+         Check the result yourself (a log file, an output path, or a follow-up \
+         command) and tell the user what it came to. Do not re-run the work just \
+         because its status is unknown.]",
+        parent = group.parent_command,
+    );
+    let display = format!(
+        "🔧 leftover work {}: {}",
+        if stopped { "stopped" } else { "finished" },
+        short_label(&group.parent_command)
+    );
+    let mut msg = QueuedUserMessage::system(context, display);
+    // Same origin as a detached completion, so every surface treats the
+    // receipt the way it already treats the other background outcomes.
+    msg.origin = PushOrigin::BackgroundTask;
+    msg
+}
+
 /// The background-task repository, when a pool exists.
 ///
 /// Resolved per call through the global pool rather than threaded through the
@@ -937,8 +1396,8 @@ fn read_log_tail(path: &std::path::Path) -> String {
 /// not be the one place that shows it. A missing or unreadable file is an
 /// empty string, never an error, because the file belongs to a process that
 /// may not have written yet or may already have cleaned up.
-pub fn output_tail(path: &std::path::Path, max_lines: usize) -> String {
-    output_tail_within(path, max_lines, 16 * 1024)
+pub fn output_tail(output: &TaskOutput, max_lines: usize) -> String {
+    output_tail_within(output, max_lines, 16 * 1024)
 }
 
 /// How many lines of a task's output the full view keeps.
@@ -952,36 +1411,34 @@ pub const HISTORY_BYTES: u64 = 512 * 1024;
 /// The output a task's full view scrolls through: the last
 /// [`HISTORY_LINES`] lines within the final [`HISTORY_BYTES`], cleaned and
 /// scrubbed exactly as [`output_tail`] cleans its handful.
-pub fn output_history(path: &std::path::Path) -> String {
-    output_tail_within(path, HISTORY_LINES, HISTORY_BYTES)
+pub fn output_history(output: &TaskOutput) -> String {
+    output_tail_within(output, HISTORY_LINES, HISTORY_BYTES)
 }
 
 /// [`output_tail`] reading at most `max_bytes` off the end of the file.
-pub fn output_tail_within(path: &std::path::Path, max_lines: usize, max_bytes: u64) -> String {
-    use std::io::{Read, Seek, SeekFrom};
-    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return String::new();
+pub fn output_tail_within(output: &TaskOutput, max_lines: usize, max_bytes: u64) -> String {
+    let (raw, clipped) = read_tail(output.path(), max_bytes);
+    // A clipped read lands mid-line; drop the fragment. Dropping it off the
+    // RAW text is what lets a transcript keep every record it can still
+    // parse, since a half record renders as nothing anyway.
+    let body = if clipped {
+        raw.split_once('\n').map(|(_, rest)| rest).unwrap_or("")
+    } else {
+        raw.as_str()
     };
-    let clipped = size > max_bytes;
-    if clipped && file.seek(SeekFrom::End(-(max_bytes as i64))).is_err() {
-        return String::new();
-    }
-    let mut buf = Vec::new();
-    let _ = file.take(max_bytes).read_to_end(&mut buf);
-    let raw = String::from_utf8_lossy(&buf);
-    let plain = super::tool_loop::strip_ansi_output(&raw);
-    let mut lines: Vec<&str> = plain
-        .lines()
-        // A progress bar redraws one line with `\r`; only the last draw is
-        // what a terminal would be showing.
-        .map(|l| l.rsplit('\r').find(|part| !part.is_empty()).unwrap_or(""))
-        .map(str::trim_end)
-        .collect();
-    if clipped && !lines.is_empty() {
-        // The seek landed mid-line; drop the fragment.
-        lines.remove(0);
-    }
+    let mut lines: Vec<String> = match output.kind {
+        OutputKind::Log => {
+            let plain = super::tool_loop::strip_ansi_output(body);
+            plain
+                .lines()
+                // A progress bar redraws one line with `\r`; only the last
+                // draw is what a terminal would be showing.
+                .map(|l| l.rsplit('\r').find(|part| !part.is_empty()).unwrap_or(""))
+                .map(|l| l.trim_end().to_string())
+                .collect()
+        }
+        OutputKind::Transcript => render_transcript(body),
+    };
     while lines.last().is_some_and(|l| l.is_empty()) {
         lines.pop();
     }
@@ -990,20 +1447,138 @@ pub fn output_tail_within(path: &std::path::Path, max_lines: usize, max_bytes: u
     crate::logging::redact::scrub(&text).into_owned()
 }
 
-/// Find a claude-cli background task's output file under `temp`.
+/// The tail bytes of `path` and whether the read started mid-file.
+fn read_tail(path: &std::path::Path, max_bytes: u64) -> (String, bool) {
+    use std::io::{Read, Seek, SeekFrom};
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return (String::new(), false);
+    };
+    let clipped = size > max_bytes;
+    if clipped && file.seek(SeekFrom::End(-(max_bytes as i64))).is_err() {
+        return (String::new(), false);
+    }
+    let mut buf = Vec::new();
+    let _ = file.take(max_bytes).read_to_end(&mut buf);
+    (String::from_utf8_lossy(&buf).into_owned(), clipped)
+}
+
+/// Render a claude-cli sub-agent transcript as text (#3208).
 ///
-/// The CLI writes it to `<temp>/claude-<uid>/<cwd slug>/<session>/tasks/<id>.output`
-/// and reports that path in no event while the task runs, so it is found by
-/// walking the three levels above `tasks/`. The newest match wins, in case a
-/// task id was ever reused across sessions. Ids that are not a plain token are
-/// refused so a hostile id cannot steer the lookup out of the tree.
+/// One JSON record per line. Only what the agent said is shown, plus one
+/// `> Tool: …` line per tool call so a card still reads as progress.
+/// Thinking blocks and tool results stay hidden: they are the model's
+/// private reasoning and raw payloads, not something to show a reader.
+/// A line that is not JSON is shown as it is (the CLI sometimes writes one),
+/// but a line that is JSON cut off at the end of a live file is not.
+fn render_transcript(raw: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            if !line.starts_with('{') {
+                out.push(line.to_string());
+            }
+            continue;
+        };
+        let kind = value
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        // Some records nest the payload under `message`; others are the
+        // payload itself. Both shapes appear across CLI versions.
+        let message = value.get("message").unwrap_or(&value);
+        match message.get("content") {
+            Some(serde_json::Value::String(text)) if kind == "assistant" => {
+                push_text(&mut out, text);
+            }
+            Some(serde_json::Value::Array(items)) => {
+                for item in items {
+                    match item.get("type").and_then(|v| v.as_str()) {
+                        Some("text") if kind == "assistant" => {
+                            if let Some(text) = item.get("text").and_then(|v| v.as_str()) {
+                                push_text(&mut out, text);
+                            }
+                        }
+                        Some("tool_use") => {
+                            let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("tool");
+                            out.push(tool_line(name, item.get("input")));
+                        }
+                        // Thinking, tool results and anything else: hidden.
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Push one block of agent text, one line per line.
+fn push_text(out: &mut Vec<String>, text: &str) {
+    for line in text.lines() {
+        out.push(line.trim_end().to_string());
+    }
+}
+
+/// One `> Tool:` line for a tool call, with the shortest useful hint.
+fn tool_line(name: &str, input: Option<&serde_json::Value>) -> String {
+    let hint = input.and_then(|input| {
+        [
+            "command",
+            "description",
+            "file_path",
+            "path",
+            "pattern",
+            "query",
+        ]
+        .iter()
+        .find_map(|key| input.get(*key).and_then(|v| v.as_str()))
+    });
+    match hint.map(str::trim).filter(|hint| !hint.is_empty()) {
+        Some(hint) => {
+            let first = hint.lines().next().unwrap_or(hint).trim();
+            let mut short: String = first.chars().take(60).collect();
+            if first.chars().count() > 60 {
+                short.push_str("...");
+            }
+            format!("> Tool: {name} ({short})")
+        }
+        None => format!("> Tool: {name}"),
+    }
+}
+
+/// Find a claude-cli background task's output, under `temp`.
+///
+/// The CLI writes a shell task's output to
+/// `<temp>/claude-<uid>/<cwd slug>/<session>/tasks/<id>.output` and reports
+/// that path in no event while the task runs, so it is found by walking the
+/// three levels above `tasks/`. The newest match wins, in case a task id was
+/// ever reused across sessions. Ids that are not a plain token are refused so
+/// a hostile id cannot steer the lookup out of the tree.
 ///
 /// The temp directory is shared with every other user on the machine, so
 /// each level has to be ours and real: a directory or file owned by someone
-/// else, or reached through a symlink, is skipped, and the match must be a
+/// else, or reached through a symlink, is skipped, and a match must be a
 /// regular file. Otherwise anyone could plant a `claude-x` tree whose
 /// "output" is a link to a file only we can read, or a pipe that never ends.
-pub fn claude_task_output(temp: &std::path::Path, id: &str) -> Option<PathBuf> {
+///
+/// A sub-agent is the one task whose output is a LINK: the CLI points
+/// `<id>.output` at `<projects>/<cwd slug>/<session>/subagents/agent-<id>.jsonl`.
+/// The link is still never followed, because the temp tree is shared.
+/// Instead the transcript is rebuilt from the slug and session this walk just
+/// proved are ours, under the CLI's own projects dir, and taken only when it
+/// is a regular file of ours (#3208). The dir is a parameter so a test can
+/// point at its own tree instead of the live one.
+pub fn claude_task_output_in(
+    temp: &std::path::Path,
+    projects: Option<&std::path::Path>,
+    id: &str,
+) -> Option<TaskOutput> {
     if id.is_empty()
         || !id
             .chars()
@@ -1022,7 +1597,7 @@ pub fn claude_task_output(temp: &std::path::Path, id: &str) -> Option<PathBuf> {
             })
             .unwrap_or_default()
     };
-    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    let mut best: Option<(std::time::SystemTime, TaskOutput)> = None;
     for root in dirs(temp) {
         let is_claude = root
             .file_name()
@@ -1038,17 +1613,80 @@ pub fn claude_task_output(temp: &std::path::Path, id: &str) -> Option<PathBuf> {
                     continue;
                 }
                 let candidate = tasks.join(&file);
-                let Some(meta) = ours_and_real(&candidate).filter(|m| m.is_file()) else {
-                    continue;
+                let found = match ours_and_real(&candidate) {
+                    Some(meta) if meta.is_file() => Some((
+                        meta.modified().unwrap_or(std::time::UNIX_EPOCH),
+                        TaskOutput::log(candidate),
+                    )),
+                    // A link is the sub-agent case: its output is the
+                    // transcript, and the link itself is never read.
+                    None if is_link(&candidate) => {
+                        let (Some(slug), Some(session_name)) =
+                            (cwd.file_name(), session.file_name())
+                        else {
+                            continue;
+                        };
+                        subagent_transcript(id, slug, session_name, projects).map(|path| {
+                            let at = std::fs::metadata(&path)
+                                .and_then(|m| m.modified())
+                                .unwrap_or(std::time::UNIX_EPOCH);
+                            (at, TaskOutput::transcript(path))
+                        })
+                    }
+                    _ => None,
                 };
-                let at = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-                if best.as_ref().is_none_or(|(seen, _)| at > *seen) {
-                    best = Some((at, candidate));
+                if let Some((at, output)) = found
+                    && best.as_ref().is_none_or(|(seen, _)| at > *seen)
+                {
+                    best = Some((at, output));
                 }
             }
         }
     }
-    best.map(|(_, path)| path)
+    best.map(|(_, output)| output)
+}
+
+/// Whether `path` is a symlink, without following it.
+fn is_link(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+/// Where the CLI keeps its projects tree.
+fn claude_projects_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(dir).join("projects"));
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(PathBuf::from(home).join(".claude").join("projects"))
+}
+
+/// The transcript of sub-agent `id`, rebuilt from the slug and session the
+/// temp walk proved are ours.
+///
+/// Every level is checked the way the temp tree is: ours, real, and not a
+/// link, so a planted projects tree cannot serve a file the agent would then
+/// read and show.
+fn subagent_transcript(
+    id: &str,
+    slug: &std::ffi::OsStr,
+    session: &std::ffi::OsStr,
+    projects: Option<&std::path::Path>,
+) -> Option<PathBuf> {
+    let mut dir = projects?.to_path_buf();
+    if !ours_and_real(&dir).is_some_and(|m| m.is_dir()) {
+        return None;
+    }
+    for part in [slug, session, std::ffi::OsStr::new("subagents")] {
+        dir.push(part);
+        if !ours_and_real(&dir).is_some_and(|m| m.is_dir()) {
+            return None;
+        }
+    }
+    let file = dir.join(format!("agent-{id}.jsonl"));
+    ours_and_real(&file).filter(|m| m.is_file())?;
+    Some(file)
 }
 
 /// The metadata of `path` itself when it is not a symlink and, on unix,
@@ -1071,12 +1709,75 @@ fn ours_and_real(path: &std::path::Path) -> Option<std::fs::Metadata> {
     Some(meta)
 }
 
+/// The last real statement of a compound command, if it has one.
+///
+/// A detached launch usually carries preparation before the work (`export
+/// PATH=…; rm -f old.log; ./rebuild.sh`) and often a farewell after it
+/// (`…; echo EXIT=$?`). The strip has one line, and the only part of it that
+/// says what is RUNNING is the payload statement: the first cut spent the
+/// whole field on `export` and never reached the script (#3207).
+///
+/// Preparation to skip: variable assignments (`export FOO=bar`, `FOO=bar`),
+/// `set` flag lines, and bare directory changes wherever they sit: a trailing
+/// `cd` is not the work, the statement before it is.
+/// Farewells to skip: a trailing `echo`, `exit`, `true`, `false` or `:`,
+/// matched on the first word so `exit $code` and `echo "EXIT=$code" >> log`
+/// count as the farewells they are. A single-statement command returns
+/// unchanged, and a command that is nothing but preparation keeps it, because
+/// something must render.
+fn payload_statement(segments: &[String]) -> Option<&str> {
+    let is_prep = |s: &str| {
+        let bare = s.trim_start();
+        bare == "set"
+            || bare.starts_with("set ")
+            || bare.starts_with("export ")
+            // A bare directory change is preparation wherever it sits: the
+            // work is the statement before it, not the `cd` after it.
+            || crate::utils::command_label::is_bare_cd(bare)
+            || (!bare.is_empty()
+                && !bare.contains(' ')
+                && bare.contains('=')
+                && !bare.starts_with('-'))
+    };
+    let is_farewell = |s: &str| {
+        // Match the first WORD, not the whole segment: a farewell carries
+        // arguments in practice (`exit $code`, `echo "EXIT=$code" >> log`),
+        // and an exact-match test let both through as if they were the
+        // payload, which labelled a gate run `exit $code` (#3207).
+        matches!(
+            s.split_whitespace().next().unwrap_or_default(),
+            "echo" | "exit" | "true" | "false" | ":"
+        )
+    };
+    let mid: Vec<&str> = segments
+        .iter()
+        .map(String::as_str)
+        .filter(|s| !is_prep(s) && !is_farewell(s))
+        .collect();
+    if mid.is_empty() {
+        return None;
+    }
+    Some(mid[mid.len() - 1])
+}
+
 /// A short human label for a command (first meaningful token sequence), for the
 /// "running in the background" acknowledgement and the completion tag.
+///
+/// A compound command labels its PAYLOAD statement, the one that actually
+/// runs, rather than its preparation (#3207): `export PATH=…; rm -f x.log;
+/// ./rebuild.sh` spent the whole field on `export` and never named the
+/// script. Single-statement commands are unchanged. Long path arguments are
+/// folded to `anchor/…/file` before the cut (#3204), and the cut stays as the
+/// last resort for a payload with no long path to fold.
 pub(crate) fn short_label(command: &str) -> String {
-    let after_cd = crate::utils::command_label::command_label(command);
-    let label: String = after_cd.chars().take(60).collect();
-    if after_cd.chars().count() > 60 {
+    let segments = crate::utils::command_label::command_label_segments(command);
+    let folded = match payload_statement(&segments) {
+        Some(payload) => payload.to_string(),
+        None => segments.join("; "),
+    };
+    let folded = crate::utils::command_label::shrink_paths(&folded);
+    let label: String = folded.chars().take(60).collect();
+    if folded.chars().count() > 60 {
         format!("{label}…")
     } else {
         label

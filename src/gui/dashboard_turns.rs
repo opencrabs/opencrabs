@@ -74,6 +74,12 @@ impl Dashboard {
         // A send ends that pane's offer, the same rule the window's own
         // composer follows (#2708).
         agent_bridge::options_take(session);
+        // And the ring that was standing on it: leaving the index behind would
+        // let a later offer steal the keyboard without anyone pressing up
+        // (#3101).
+        if self.options_focus.map(|(sid, _)| sid) == Some(session) {
+            self.options_focus = None;
+        }
         // A slash line is a screen command: `/help`, `/models` and `/sessions`
         // read and write the window's own chrome, so they run there and the
         // leaf is left where it is. A prompt is the pane's own turn (#2614).
@@ -98,13 +104,12 @@ impl Dashboard {
             return;
         }
         if let Some(cmd) = opencrabs::ui_core::bang::bang_command(&text) {
-            if let Some(pane) = self.pane_states.get(&session) {
-                pane.update(cx, |pane, cx| {
-                    pane.live.notices.push(format!("! {cmd}"));
-                    cx.notify();
-                });
-            }
-            bang::spawn(cmd.to_string(), self.sink.clone());
+            // The echo and the output belong to the conversation that ran the
+            // command (#3160). The echo goes through the same door as the
+            // output, so the two lines stay together: a pane's `!cmd` reads
+            // its own line and its own output, and never a neighbour's.
+            self.push_session_notice(session, format!("! {cmd}"), cx);
+            bang::spawn(cmd.to_string(), Some(session), self.sink.clone());
             cx.notify();
             return;
         }
@@ -154,16 +159,14 @@ impl Dashboard {
         // Attachments are tracked against the pane's session, so the file
         // lands in that conversation's artifacts, exactly as the window's does.
         let attached = editor::marker_paths(&original);
-        // A turn that began as a recording is answered with speech when it
-        // settles (#3044), so the settle has to know which turns those are.
-        if voice.is_some() {
-            self.voice_turns.insert(session);
-        }
         agent_bridge::spawn_turn(
             bridge.service.clone(),
             session,
             text,
             display,
+            // A turn that began as a recording is answered with speech when it
+            // settles (#3044), and the turn carries that fact itself (#3096).
+            voice.is_some(),
             self.sink.clone(),
             cancel,
         );
@@ -395,6 +398,10 @@ impl Dashboard {
             session,
             joined.context_text,
             Some(joined.display_text),
+            // A flushed queue is typed text: the take behind it was sent long
+            // before, and a queue that speaks would answer words nobody spoke
+            // (#3096).
+            false,
             self.sink.clone(),
             cancel,
         );
@@ -550,6 +557,11 @@ impl Dashboard {
         // stale follow-up into it.
         if let Some(sid) = self.chat_state.session() {
             agent_bridge::options_take(sid);
+            // The keyboard's ring goes with it, or the next offer would arrive
+            // already holding keys nobody handed it (#3101).
+            if self.options_focus.map(|(focused, _)| focused) == Some(sid) {
+                self.options_focus = None;
+            }
         }
         // The composer the text came from: when it sends a recalled message,
         // that message leaves the queue with the text while the rest of its
@@ -566,8 +578,18 @@ impl Dashboard {
         }
         // `!cmd` runs a shell command here, not a turn, as the terminal does (#2437).
         if let Some(cmd) = opencrabs::ui_core::bang::bang_command(&text) {
-            bang::spawn(cmd.to_string(), self.sink.clone());
-            self.turn.live.notices.push(format!("! {cmd}"));
+            // The conversation the command belongs to is taken now, because
+            // the command answers later and the reader may well have switched
+            // by then (#3160). The id travels with the output, so the line
+            // lands in the conversation that asked for it.
+            let session = self.chat_state.session();
+            match session {
+                Some(id) => self.push_session_notice(id, format!("! {cmd}"), cx),
+                // With no conversation on screen there is nothing to own the
+                // line, so it stays on the window's own strip.
+                None => self.turn.live.notices.push(format!("! {cmd}")),
+            }
+            bang::spawn(cmd.to_string(), session, self.sink.clone());
             cx.notify();
             return;
         }
@@ -620,8 +642,7 @@ impl Dashboard {
             self.finish_recall(&sent_from, cx);
             // The composer now says a message is waiting on the turn, the
             // moment it is queued rather than on the next turn event (#2630).
-            let (hint, panes) = (self.composer_hint(), self.pane_editors(cx));
-            self.composer.sync_composer_hint(hint, &panes, cx);
+            self.sync_composer_hint(cx);
             cx.notify();
             return;
         }
@@ -631,8 +652,7 @@ impl Dashboard {
             self.composer
                 .unsent
                 .push(Self::pending_message(text, display.clone()));
-            let (hint, panes) = (self.composer_hint(), self.pane_editors(cx));
-            self.composer.sync_composer_hint(hint, &panes, cx);
+            self.sync_composer_hint(cx);
             cx.notify();
             return;
         };
@@ -662,24 +682,21 @@ impl Dashboard {
         // (#2637).
         self.finish_recall(&sent_from, cx);
         self.turn.busy = true;
-        let (hint, panes) = (self.composer_hint(), self.pane_editors(cx));
-        self.composer.sync_composer_hint(hint, &panes, cx);
+        self.sync_composer_hint(cx);
         let cancel = tokio_util::sync::CancellationToken::new();
         self.turn.cancel = Some(cancel.clone());
         // Attachments are tracked against the session the same way the TUI
         // does it (`FileService::get_or_create_file`), so the file lands in
         // the session's artifacts, not just in the message text.
         let attached = editor::marker_paths(&original);
-        // A turn that began as a recording is answered with speech when it
-        // settles (#3044).
-        if voice.is_some() {
-            self.voice_turns.insert(sid);
-        }
         agent_bridge::spawn_turn(
             bridge.service.clone(),
             sid,
             text,
             display,
+            // Same rule as the pane path: the turn says whether it was spoken,
+            // and nothing outside it remembers (#3096).
+            voice.is_some(),
             self.sink.clone(),
             cancel,
         );
@@ -971,10 +988,24 @@ impl Dashboard {
         // the file and published it to `Config::current()`, so this tick only
         // re-derives the values the window cached at boot.
         self.drain_config_reloads(cx);
+        // Report window focus to the notification transport (#3005). Nothing
+        // in the GUI ever called `set_surface_focused`, so the transport read
+        // "unknown", and `should_raise` treats unknown as "the user is not
+        // looking": every event raised a banner, including the ones for work
+        // that settled while the window sat frontmost. `active_window` is the
+        // platform's main window, which is nil whenever another application
+        // holds focus, so its presence is the same signal the TUI reports from
+        // its focus events. Sampled every tick instead of wired to a callback
+        // because gpui hands the dashboard no activation event, and a relaxed
+        // atomic store twenty times a second costs nothing.
+        opencrabs::utils::desktop_notify::set_surface_focused(cx.active_window().is_some());
         // One clock for the whole tick (#2899): the checks below that cost a
         // file read or a bridge lock answer a question a repaint asks, so they
         // run on the repaint cadence and their answer is reused in between.
         self.poll_tick = self.poll_tick.wrapping_add(1);
+        // A frame that stopped moving gets written once (#3082). Sits above the
+        // early returns because an idle window is exactly when a drag ends.
+        self.settle_window_frame();
         // Playback and background waveform decoding leave no event behind
         // (#3054). One snapshot covers position, pause, completion and the
         // pending visual count, so the dashboard paints exactly when either
@@ -1043,6 +1074,10 @@ impl Dashboard {
             }
             if self.turn.busy
                 || pane_busy
+                // A clip being made is work in flight with no event to carry
+                // it (#3092): the card's speaking segment has to keep blinking
+                // for however long synthesis takes.
+                || !self.voice_pending.is_empty()
                 // A rail flash is an animation of its own: the plan bar has to
                 // keep alternating orange and its resting colour while the
                 // window is open, and stop the moment it closes. The window
@@ -1054,8 +1089,15 @@ impl Dashboard {
                 // branch, so they repaint on a slower cadence than the poll
                 // itself. At 20 Hz this walked every pane's transcript five
                 // times as often as the animation needed (#2688).
+                //
+                // A clip being made is the exception (#3092): its highlight
+                // travels on the clock alone, and at a fifth of the poll it
+                // moved further than its own width between frames, which reads
+                // as a stutter instead of a sweep. The burst lasts exactly as
+                // long as synthesis does.
+                let waiting_clip = !self.voice_pending.is_empty();
                 self.composer.anim_tick = self.composer.anim_tick.wrapping_add(1);
-                if busy_repaint_due(self.composer.anim_tick) {
+                if waiting_clip || busy_repaint_due(self.composer.anim_tick) {
                     cx.notify();
                 }
             }
@@ -1109,8 +1151,7 @@ impl Dashboard {
                     if self.chat_state.session().is_none() {
                         self.new_session(cx);
                     }
-                    let (hint, panes) = (self.composer_hint(), self.pane_editors(cx));
-                    self.composer.sync_composer_hint(hint, &panes, cx);
+                    self.sync_composer_hint(cx);
                     self.drain_pending(cx);
                 }
                 agent_bridge::TurnEvent::SessionCreated(id) => {
@@ -1147,9 +1188,35 @@ impl Dashboard {
                     self.turn.live.notices.push(text);
                     cx.notify();
                 }
-                agent_bridge::TurnEvent::BangOutput(text) => {
-                    self.turn.live.notices.push(text);
+                // The output of a `!cmd`, with the conversation that ran it
+                // (#3160). The event used to carry the text alone, so the
+                // window painted it on whatever happened to be on screen
+                // when the command came back: another pane's chat in a
+                // split, and a conversation the reader had already switched
+                // away from otherwise. The id it carries is the one that
+                // asked, and the line goes to that owner, the same door a
+                // command reply takes (#3036).
+                agent_bridge::TurnEvent::BangOutput { session, text } => {
+                    match session {
+                        Some(id) => {
+                            // The receipt is logged before it is routed, so a
+                            // reader who saw nothing can be told the output
+                            // arrived and which conversation took it.
+                            logging::debug(&format!("bang output for {id}: {text}"));
+                            self.push_session_notice(id, text, cx)
+                        }
+                        // With no conversation to own it, the line stays on
+                        // the window's own strip.
+                        None => self.turn.live.notices.push(text),
+                    }
                     cx.notify();
+                }
+                // An editor the user asked for with `!vi`, with the
+                // conversation that asked (#3163). The id decides which pane
+                // answers and which working directory a relative path is read
+                // from, so a split never shows one pane's buffer in another.
+                agent_bridge::TurnEvent::EditorRequest { session, command } => {
+                    self.open_editor(session, command, cx);
                 }
                 agent_bridge::TurnEvent::EvolveDone(text) => {
                     self.turn.live.notices.push(text);
@@ -1280,6 +1347,45 @@ impl Dashboard {
                     }
                     logging::error(&format!("model switch: {error}"));
                     self.push_session_notice(session, format!("model switch: {error}"), cx);
+                    cx.notify();
+                }
+                agent_bridge::TurnEvent::ModelScopeCounted {
+                    session,
+                    pair,
+                    count,
+                } => {
+                    if self.models_switching.take() != Some(session) {
+                        logging::debug("stale model scope count ignored");
+                        continue;
+                    }
+                    // Nothing to confirm when no other session would change:
+                    // the pick is already this-session-only in effect, and a
+                    // prompt that says "0 other sessions" only adds a tap.
+                    if count == 0 {
+                        self.models_apply_confirm = None;
+                        self.switch_model(pair, cx);
+                        continue;
+                    }
+                    // The ask line is built before `pair` moves into the
+                    // pending confirm: the same borrow escape #3155 closed.
+                    let ask_line = {
+                        let (provider, model) = pair.split_once('/').unwrap_or((pair.as_str(), ""));
+                        opencrabs::channels::commands::apply_all_prompt_text(provider, model, count)
+                    };
+                    self.models_apply_confirm = Some((pair, count));
+                    // A typed `/models <pair> all` never opened the picker
+                    // (#3168), so the ask cannot live in a footer nobody can
+                    // see: it lands in the conversation, built from the same
+                    // text the channels use, with the two keys that answer
+                    // it. The picker keeps its footer and adds nothing.
+                    if self.screen != Screen::Models {
+                        self.push_session_notice(session, ask_line, cx);
+                        self.push_session_notice(
+                            session,
+                            "enter apply to all  esc cancel".to_string(),
+                            cx,
+                        );
+                    }
                     cx.notify();
                 }
                 agent_bridge::TurnEvent::BrainReady(line) => {
@@ -1432,7 +1538,13 @@ impl Dashboard {
                     ProgressEvent::QueuedUserMessage { text },
                     _,
                 ) if self.chat_state.session() == Some(sid) => {
-                    self.turn.live.injected.push(text);
+                    // Same scaffold strip as live_fold: a queued message that
+                    // carries the compaction banner never paints it into the
+                    // live card (2026-11-26 GUI leak).
+                    self.turn
+                        .live
+                        .injected
+                        .push(opencrabs::utils::strip_embedded_compaction(&text).unwrap_or(text));
                     cx.notify();
                 }
                 agent_bridge::TurnEvent::ProgressFor(sid, ProgressEvent::TokenCount(count), _) => {
@@ -1487,11 +1599,11 @@ impl Dashboard {
                 }
                 // A plan just closed (#2255, #2691). The settle emits this
                 // before the plan file is archived, so it is the one signal
-                // that cannot be missed by a file read. The chime is opt-in
-                // and feature-gated, and no toast or desktop notification is
-                // raised, exactly as the terminal's arm.
+                // that cannot be missed by a file read. This is the ONLY
+                // completion sound: one chime per plan, never one per task
+                // (#3118), and it is gated on `notify_on_plan_completed`.
                 agent_bridge::TurnEvent::ProgressFor(_, ProgressEvent::PlanCompleted { .. }, _) => {
-                    Self::play_task_chime();
+                    Self::play_plan_chime();
                 }
                 // The service discarded text it had already streamed, so the
                 // card drops it now instead of waiting for the reload (#3021).
@@ -1504,6 +1616,121 @@ impl Dashboard {
                 ) => {
                     self.turn.live.strip_streamed(bytes);
                 }
+                // A retry ladder is silent by design (#3152): `utils::retry`
+                // spends its whole budget on a dead link and then walks the
+                // fallback chain, so the user watches a counting clock for
+                // minutes with no word about the network. The terminal and
+                // every channel already print this line. The window's own turn
+                // folds its events here arm by arm rather than through
+                // `fold_live`, so it needs the arm too, or the one card the
+                // user is actually looking at stays the silent one.
+                agent_bridge::TurnEvent::ProgressFor(
+                    _,
+                    ProgressEvent::RetryAttempt {
+                        attempt,
+                        max,
+                        reason,
+                    },
+                    _,
+                ) => {
+                    self.turn
+                        .live
+                        .notices
+                        .push(crate::live_fold::retry_notice(attempt, max, &reason));
+                    cx.notify();
+                }
+                // Sticky fallback (#3189). The service already swapped the
+                // provider for the session before emitting this, so the GUI's
+                // job is visibility and stickiness: a notice line on the card,
+                // the new pair written to the session row (cache and DB), and
+                // the in-memory pin rebuilt from config so the next turn does
+                // not re-walk the failing primary. Mirrors the TUI handler at
+                // `tui/app/state.rs` `TuiEvent::ProviderSwitched`.
+                agent_bridge::TurnEvent::ProgressFor(
+                    sid,
+                    ProgressEvent::ProviderSwitched {
+                        from_name: _,
+                        from_model: _,
+                        to_name,
+                        to_model,
+                        reason,
+                    },
+                    _,
+                ) => {
+                    self.turn
+                        .live
+                        .notices
+                        .push(format!("provider: {} → {} ({})", to_name, to_model, reason));
+                    if let Some(bridge) = agent_bridge::bridge() {
+                        let db_path = self.db_path.clone();
+                        let persist_to = to_name.clone();
+                        let persist_model = to_model.clone();
+                        let _ = agent_bridge::spawn_worker("gui-provider-switch", move |rt| {
+                            rt.block_on(async {
+                                // Same 4 MB thread read the rest of the GUI
+                                // uses: one connection per job, service on top.
+                                let Ok(db) = opencrabs::db::Database::connect(&db_path).await
+                                else {
+                                    return;
+                                };
+                                let service = opencrabs::services::SessionService::new(
+                                    opencrabs::services::ServiceContext::new(db.pool().clone()),
+                                );
+                                if let Ok(Some(mut s)) = service.get_session(sid).await {
+                                    s.provider_name = Some(persist_to);
+                                    s.model = Some(persist_model);
+                                    if let Err(e) = service.update_session(&s).await {
+                                        tracing::warn!(
+                                            "Failed to persist provider swap to session {sid}: {e}"
+                                        );
+                                    }
+                                }
+                            });
+                        });
+                        // The rail's footer pair for this session follows the
+                        // row on the next fetch; the card notice is the live
+                        // signal. The in-memory pin must also be rebuilt from
+                        // config, or the next turn re-walks the dead primary:
+                        // the agent's own swap reuses the fallback Arc, which
+                        // still carries the failing primary internally. Same
+                        // rebuild the TUI does at `tui/app/state.rs`
+                        // (ProviderSwitched).
+                        let rebuild_service = bridge.service.clone();
+                        let rebuild_to = to_name.clone();
+                        let rebuild_model = to_model.clone();
+                        let _ = agent_bridge::spawn_worker("gui-provider-pin-rebuild", move |rt| {
+                            rt.block_on(async {
+                                if let Ok(config) = opencrabs::config::Config::load()
+                                    && let Ok(new_provider) = opencrabs::brain::provider::factory::create_provider_by_name(&config, &rebuild_to).await
+                                {
+                                    rebuild_service.swap_provider_for_session(
+                                        sid,
+                                        new_provider,
+                                        rebuild_model,
+                                    );
+                                    tracing::info!(
+                                        "[ProviderSwitched] rebuilt pinned provider for session {sid} → {rebuild_to}"
+                                    );
+                                }
+                            });
+                        });
+                    }
+                    cx.notify();
+                }
+                // Self-healing fired: config recovery, emergency compaction,
+                // truncation. The message is already user-readable, so it
+                // lands in the amber notice block as-is.
+                agent_bridge::TurnEvent::ProgressFor(
+                    _,
+                    ProgressEvent::SelfHealingAlert { message },
+                    _,
+                ) => {
+                    self.turn.live.notices.push(format!(
+                        "🔧 {}",
+                        opencrabs::utils::sanitize::normalize_dashes(&message)
+                    ));
+                    cx.notify();
+                }
                 // Compaction notices and queue echoes: the phase-2 transcript
                 // mirror. They persist to the DB and show on the reload;
                 // nothing to draw live yet. The follow-up offer is already
@@ -1515,6 +1742,7 @@ impl Dashboard {
                     content,
                     context_tokens,
                     tokens_per_second,
+                    voice,
                 } => {
                     // The card's live line belongs to this turn (#2718), so
                     // it retires with it: the preview under it is the ledger's
@@ -1550,8 +1778,10 @@ impl Dashboard {
                         // on the same rule the window's is: `spawn_speak_reply`
                         // runs `channels::voice::synthesize` on the answer the
                         // leaf just drew. Read before the settle finalizes the
-                        // card's stream.
-                        if self.voice_turns.remove(&session) {
+                        // card's stream. The flag is the turn's own (#3096), so
+                        // a settle that never arrived cannot leave the next
+                        // typed turn of this leaf speaking.
+                        if voice {
                             let spoken = if content.trim().is_empty() {
                                 self.pane_view(session)
                                     .and_then(|pane| {
@@ -1623,7 +1853,7 @@ impl Dashboard {
                     // from the log (chunks=0 means the provider never
                     // streamed, not that the window failed to draw).
                     logging::info(&format!(
-                        "turn done ({} chars, {} chunks, {} bytes, first {:?}, {}s elapsed, {:.2}s active, {} tok, rate {:.1} tok/s, service {:?}), reloading transcript",
+                        "turn done ({} chars, {} chunks, {} bytes, first {:?}, {}s elapsed, {:.2}s active, {} tok, rate {:.1} tok/s, service {:?}), reloading the rows",
                         content.len(),
                         self.turn.live.chunks,
                         self.turn.live.chunk_bytes,
@@ -1634,7 +1864,6 @@ impl Dashboard {
                         self.turn.live.tokens_per_sec(),
                         tokens_per_second
                     ));
-                    reload = self.chat_state.session();
                     // A turn that began as a recording is answered the way a
                     // channel answers a voice note (#3044): aloud, when speech
                     // output is configured. `spawn_speak_reply` runs
@@ -1643,8 +1872,10 @@ impl Dashboard {
                     // so the transcript draws it under the words it speaks and
                     // keeps it across a restart. Off-thread on purpose: the
                     // answer is already on screen and synthesis is a network
-                    // call per chunk.
-                    if self.voice_turns.remove(&session) {
+                    // call per chunk. The flag travels on this event (#3096),
+                    // so a turn that never settled cannot hand its voice to
+                    // the typed question that follows it.
+                    if voice {
                         let spoken = if content.trim().is_empty() {
                             self.turn
                                 .live
@@ -1661,15 +1892,27 @@ impl Dashboard {
                             spoken,
                         );
                     }
+                    // The completion is drawn once, from the rows (#3190).
+                    // The card painted this exchange while it ran; installing
+                    // a turn built from the live copy on top of the persisted
+                    // twin is what painted the same answer twice until a
+                    // session switch dropped one. The reload reads the rows,
+                    // keeps the card up until the settle test says the write
+                    // landed, then takes the card down with its metrics
+                    // attached, and the finished checklist arrives with the
+                    // rows as the `plan_completed` row the ledger holds
+                    // (#3142).
+                    if let Some(sid) = self.chat_state.session() {
+                        reload = Some(sid);
+                    }
                 }
                 agent_bridge::TurnEvent::Failed { session, text } => {
                     // Same as Done: the live line was this turn's, so it goes
                     // with it (#2718).
                     self.rail_live.remove(&session);
                     // A failed turn is not spoken (#3044): there is no answer
-                    // to read aloud, and leaving the session flagged would make
-                    // the next typed turn answer in audio.
-                    self.voice_turns.remove(&session);
+                    // to read aloud. Nothing has to be cleared here either, the
+                    // flag lived on the turn that just failed (#3096).
                     // A failure is still activity, so the row moves like a
                     // settled turn does (#2666).
                     self.refresh_rail(cx);
@@ -1769,12 +2012,27 @@ impl Dashboard {
                         );
                     }
                     if self.chat_state.session() == Some(session) {
-                        // No reload on purpose. The write above runs on its own
-                        // thread, so a read taken from this frame can land
-                        // before the answer row exists and draw the turn
-                        // without it. The card keeps its stream, with the clock
-                        // and rate frozen where the stop landed, and the next
-                        // read of this session finds the answer in the ledger.
+                        // Reload on purpose now (#3216). The write above runs
+                        // on its own thread, so a read taken from this frame
+                        // can land before the answer row exists, which is why
+                        // the stop never read in this frame. But skipping the
+                        // wait hid the cancelled exchange: the card stayed
+                        // marked live, so `persisted_turn_is_hidden` kept
+                        // skipping its persisted copy, and the next send's
+                        // `live.begin` repointed the only copy of the exchange
+                        // on screen at the new question. Nothing was deleted;
+                        // only a session switch rebuilt the rows. The settle
+                        // handshake owns the wait: it re-reads on a budget
+                        // until the question, the answer row and the stop
+                        // marker are all in the ledger, then the landed arm
+                        // clears the card and the persisted turn draws. The
+                        // card keeps its stream and its frozen clock until
+                        // that read lands, so the stop still never draws a
+                        // turn without its rows.
+                        self.turn
+                            .settle
+                            .begin_after_stop(self.chat_state.row_total());
+                        self.reload_transcript(session, cx);
                         self.turn.live.finalize(None);
                         self.turn.busy = false;
                         self.turn.live.thinking = false;
@@ -1837,10 +2095,8 @@ impl Dashboard {
                     // The turn is gone, so its rail spinner goes with it.
                     self.rail.clear(session);
                     // A stopped turn says nothing, so it is not spoken either
-                    // (#3044). Same reason as a failure: the flag belongs to
-                    // the turn that started as a recording, and this one is
-                    // over.
-                    self.voice_turns.remove(&session);
+                    // (#3044). Nothing has to be cleared for that: the flag was
+                    // the stopped turn's own and it is over with it (#3096).
                     // Unconditional (#2811): a card that just stopped has to
                     // paint its stop glyph once. It is static from here, so
                     // this is the only repaint it needs, and the animation
@@ -1896,12 +2152,51 @@ impl Dashboard {
                     self.refresh_rail(cx);
                     cx.notify();
                 }
+                // The clip for a voice turn is being made (#3092):
+                // `VoiceReplyPending` says synthesis started, which is a
+                // network round trip per chunk. The answer settled a moment
+                // ago, so the card is told to say the clip is coming rather
+                // than sitting finished and then growing a clip out of nowhere.
+                agent_bridge::TurnEvent::VoiceReplyPending { session } => {
+                    if self.voice_pending.insert(session) {
+                        cx.notify();
+                    }
+                }
+                // Spoken or not, the attempt is over (#3092). The success path
+                // sends `VoiceReplySaved` first, which is what reloads the row;
+                // this only takes the segment off the card.
+                agent_bridge::TurnEvent::VoiceReplyDone { session } => {
+                    if self.voice_pending.remove(&session) {
+                        cx.notify();
+                    }
+                }
                 // The spoken reply for a voice turn is on disk and its marker
                 // is in the assistant row (#3044). The `Done` that settled the
                 // turn has already reloaded without it, so this read is what
                 // puts the clip under the words it speaks.
-                agent_bridge::TurnEvent::VoiceReplySaved { session } => {
+                //
+                // It plays itself (#3092), which is the whole point of waiting
+                // for it, but only in the conversation the reader is looking at
+                // and only when nothing else is already sounding: a reply that
+                // lands while he is listening to another clip waits, and a
+                // conversation off screen starts silent.
+                agent_bridge::TurnEvent::VoiceReplySaved { session, path } => {
                     if self.chat_state.session() == Some(session) {
+                        // Every outcome leaves a line (#3092). The player
+                        // reports a clip that would not open and nothing else,
+                        // so a run that autoplayed and a run that skipped look
+                        // identical in the log, which is no way to answer "did
+                        // it play" after the sound is already gone.
+                        if let Some(other) = crate::voice_play::sounding() {
+                            logging::info(&format!(
+                                "voice reply autoplay: held back, {} is still sounding",
+                                other.display()
+                            ));
+                        } else if let Err(reason) = crate::voice_play::autoplay(&path) {
+                            logging::error(&format!("voice reply autoplay: {reason}"));
+                        } else {
+                            logging::info(&format!("voice reply autoplay: {}", path.display()));
+                        }
                         reload = Some(session);
                     } else if self.pane_view(session).is_some() {
                         self.reload_pane(session, cx);
@@ -1946,14 +2241,15 @@ impl Dashboard {
         }
         // A finished turn is the moment the queue drains: before this it only
         // drained on `Ready`, so a message typed while busy never went out.
-        // The hint follows the turn and the queue, including a report that
-        // landed mid-turn, so it is repainted on every event batch (#2630).
-        let (hint, panes) = (self.composer_hint(), self.pane_editors(cx));
-        self.composer.sync_composer_hint(hint, &panes, cx);
+        // The row above the composer reads the turn and the queue from this
+        // same state, so the repaint below is what shows the drain (#3102).
         if !self.turn.busy {
             self.turn.cancel = None;
             self.drain_pending(cx);
         }
+        // The turn and the queue both just moved, and the field's hint is
+        // decided from them (#2630, #3102).
+        self.sync_composer_hint(cx);
         self.follow_chat();
         cx.notify();
     }
@@ -1995,6 +2291,7 @@ impl Dashboard {
                 secs: t.started.elapsed().as_secs(),
                 ours: t.cancel.is_some(),
                 label: t.label,
+                command: t.command,
             })
             .collect()
     }
@@ -2023,7 +2320,17 @@ impl Dashboard {
             let tap: StripTap = Rc::new(move |_window, app| {
                 let _ = weak.update(app, |this, cx| this.toggle_tasks(session, cx));
             });
-            return Some(task_strip(label.to_string(), Some(tap)).into_any_element());
+            // A drag over the strip is a copy gesture (#2678), and what it
+            // copies comes from the roster, not from the folded label the
+            // strip paints: the full command of every running task, one per
+            // line (#3209).
+            let copy_rows = rows.clone();
+            let copy: StripTap = Rc::new(move |_window, app| {
+                if let Some(text) = task_list::copy_text(&copy_rows) {
+                    app.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                }
+            });
+            return Some(task_strip(label.to_string(), Some(tap), Some(copy)).into_any_element());
         }
         let focused = self.task_focus == Some(session);
         // A row that finished takes its output with it: the card must not go
@@ -2050,6 +2357,13 @@ impl Dashboard {
             other => other,
         };
         let tail = open.and_then(|task| self.task_tail(session, task));
+        // The row a copy drag just took (#3209): lit while the flash is
+        // fresh and the task is still on the roster.
+        let copied = self
+            .copied_task
+            .filter(|(_, at)| at.elapsed() < task_list::COPY_FLASH)
+            .filter(|(id, _)| rows.iter().any(|row| row.id == *id))
+            .map(|(id, _)| id);
         let on_header: transcript::ClickHandler = Rc::new(cx.listener(
             move |this: &mut Self, _ev: &gpui::ClickEvent, _window, cx| {
                 cx.stop_propagation();
@@ -2060,9 +2374,27 @@ impl Dashboard {
             .iter()
             .map(|row| {
                 let task = row.id;
+                let row = row.clone();
                 let pick: transcript::ClickHandler = Rc::new(cx.listener(
-                    move |this: &mut Self, _ev: &gpui::ClickEvent, _window, cx| {
+                    move |this: &mut Self, ev: &gpui::ClickEvent, _window, cx| {
                         cx.stop_propagation();
+                        // A drag on a row is the copy gesture, not a request
+                        // to fold the row's output (#3209). The clipboard
+                        // takes the roster's full command; the row only
+                        // paints a folded label, so the copy cannot come
+                        // from what is on screen. The lit row is the
+                        // acknowledgement, and it goes out on its own as the
+                        // card keeps repainting.
+                        if let gpui::ClickEvent::Mouse(click) = ev
+                            && (click.up.position - click.down.position).magnitude() > 2.0
+                        {
+                            if let Some(text) = task_list::copy_text(std::slice::from_ref(&row)) {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                            }
+                            this.copied_task = Some((task, std::time::Instant::now()));
+                            cx.notify();
+                            return;
+                        }
                         this.toggle_task_output(session, task, cx);
                     },
                 ));
@@ -2088,6 +2420,7 @@ impl Dashboard {
                 &rows,
                 open,
                 focused,
+                copied,
                 tail.as_ref().map(|t| t.as_ref()),
                 task_list::CardClicks {
                     header: on_header,
@@ -2109,19 +2442,19 @@ impl Dashboard {
             .is_some_and(|tail| tail.read_at.elapsed() < task_list::TAIL_TICK);
         if !fresh {
             let mgr = agent_bridge::bridge().and_then(|b| b.service.background_manager())?;
-            let path = self
+            let output = self
                 .task_tails
                 .get(&task)
                 .and_then(|tail| tail.path.clone())
-                .or_else(|| mgr.output_path_for(session, task));
-            let text = path
-                .as_deref()
-                .map(|p| SharedString::from(mgr.output_tail(p, task_list::TAIL_LINES)));
+                .or_else(|| mgr.output_for(session, task));
+            let text = output
+                .as_ref()
+                .map(|o| SharedString::from(mgr.output_tail(o, task_list::TAIL_LINES)));
             self.task_tails.insert(
                 task,
                 TaskTail {
                     read_at: std::time::Instant::now(),
-                    path,
+                    path: output,
                     text,
                 },
             );
@@ -2214,7 +2547,13 @@ impl Dashboard {
         // can carry whatever the user typed into it.
         logging::info(&format!("task detail: opened {task}"));
         self.task_detail = Some(task_detail::TaskDetail::new(
-            session, task, row.label, row.tag, row.ours, row.secs,
+            session,
+            task,
+            row.label,
+            row.command,
+            row.tag,
+            row.ours,
+            row.secs,
         ));
         // A fresh handle: the last view's offset belongs to another output.
         self.task_detail_scroll = ScrollHandle::new();
@@ -2283,22 +2622,22 @@ impl Dashboard {
             detail.confirm_stop = false;
         }
         if detail.path.is_none() && running {
-            detail.path = mgr.output_path_for(detail.session, detail.task);
+            detail.path = mgr.output_for(detail.session, detail.task);
         }
-        let Some(path) = detail.path.clone() else {
+        let Some(output) = detail.path.clone() else {
             return;
         };
         // A file that has not changed is not read again: the read scrubs up
         // to half a megabyte, which is not worth doing once a second for a
         // task that is thinking.
-        let stamp = std::fs::metadata(&path)
+        let stamp = std::fs::metadata(output.path())
             .ok()
             .map(|m| (m.len(), m.modified().unwrap_or(std::time::UNIX_EPOCH)));
         if stamp.is_some() && stamp == detail.stamp {
             return;
         }
         detail.stamp = stamp;
-        detail.absorb(mgr.output_history(&path));
+        detail.absorb(mgr.output_history(&output));
     }
 
     /// One key while the full view holds the keyboard (see
@@ -2338,6 +2677,21 @@ impl Dashboard {
             task_detail::DetailStep::DropConfirm => {
                 detail.confirm_stop = false;
                 cx.notify();
+            }
+            // The output is the reading matter, so c takes it; an empty read
+            // falls back to the command, so the key is never dead on a
+            // mirrored task whose log has nothing yet (#3209).
+            task_detail::DetailStep::CopyOutput => {
+                let text = if detail.text.trim().is_empty() {
+                    detail.command.clone()
+                } else {
+                    Some(detail.text.to_string())
+                };
+                if let Some(text) = text {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    detail.copied_at = Some(std::time::Instant::now());
+                    cx.notify();
+                }
             }
             task_detail::DetailStep::Ignore => {}
         }
@@ -2421,6 +2775,21 @@ impl Dashboard {
                 this.follow_task_detail(cx);
             },
         ));
+        // A click on the command block copies it in full (#3209): the block
+        // wraps for reading, the clipboard takes the string the shell was
+        // handed. The mark lights, and goes out as the view repaints.
+        let copy_command: transcript::ClickHandler = Rc::new(cx.listener(
+            |this: &mut Self, _ev: &gpui::ClickEvent, _window, cx| {
+                cx.stop_propagation();
+                if let Some(detail) = this.task_detail.as_mut()
+                    && let Some(command) = detail.command.clone()
+                {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(command));
+                    detail.copied_at = Some(std::time::Instant::now());
+                    cx.notify();
+                }
+            },
+        ));
         let detail = self.task_detail.as_ref()?;
         Some(
             task_detail::detail_modal(
@@ -2431,6 +2800,7 @@ impl Dashboard {
                     close,
                     stop,
                     follow,
+                    copy_command,
                 },
             )
             .into_any_element(),

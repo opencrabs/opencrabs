@@ -4,6 +4,7 @@ use super::failure_window;
 use super::types::*;
 use crate::brain::agent::context::AgentContext;
 use crate::brain::agent::error::{AgentError, Result};
+use crate::brain::provider::fallback::PRIMARY_REPROBE_TTL;
 use crate::brain::provider::{ContentBlock, LLMRequest, LLMResponse, Message, Role};
 use crate::brain::tools::ToolExecutionContext;
 use crate::db::models::TitleSource;
@@ -269,6 +270,49 @@ pub(crate) fn guard_cross_provider_model_leak(
     } else {
         (provider_default.to_string(), Some(resolved))
     }
+}
+
+/// Stamp the model of a finished turn onto the provider the ledger NAMED as
+/// its server (#3177).
+///
+/// The final `AgentResponse` takes `model` from the last LLM response, which
+/// a transient (non-sticky) fallback can have served, while `provider_name`
+/// resolves through the session: the primary, when no sticky swap fired.
+/// Persisting both verbatim writes an impossible pair
+/// (`primary / fallback-model`) into the locked unit and the session row,
+/// the exact leak #705's guard never covered, because that guard runs at
+/// REQUEST time, before the loop, and the fallback fires INSIDE it.
+///
+/// Reuses `guard_cross_provider_model_leak`: canonicalize against the named
+/// provider's catalogue (so a bare vs self-prefixed spelling still passes,
+/// #2289), repair to the provider's default on a real miss, and log BOTH
+/// names so the repair is visible in the ledger. An empty catalogue passes
+/// through untouched: providers with live-only model lists can't be judged.
+pub(crate) fn stamp_response_pair(
+    provider_name: &str,
+    model: &str,
+    provider_default: &str,
+    supported: &[String],
+) -> String {
+    let (stamped, leaked) = guard_cross_provider_model_leak(
+        provider_name,
+        model.to_string(),
+        provider_default,
+        supported,
+    );
+    if let Some(stale) = leaked {
+        tracing::warn!(
+            "Response pair repair: model '{}' served the final response but is not in \
+             provider '{}' catalogue ({} entries), stamping its default '{}'. \
+             A transient fallback's model must not persist under another provider's \
+             name (#3177).",
+            stale,
+            provider_name,
+            supported.len(),
+            stamped
+        );
+    }
+    stamped
 }
 
 /// Strip ANSI escape codes from raw tool output before persisting to DB.
@@ -1513,6 +1557,12 @@ impl AgentService {
                         "✅ Context compacted — now at {}% ({} tokens).",
                         pct, context.token_count
                     );
+                    // The compaction early-return names the session provider,
+                    // and `model_name` was already canonicalized against it
+                    // at request time, so this stamp is a pass-through in the
+                    // normal case and a repair if plan-mode swapped the
+                    // provider mid-turn. The invariant stays mechanical: every
+                    // AgentResponse routes its model through the stamp (#3177).
                     return Ok(AgentResponse {
                         message_id: assistant_db_msg.id,
                         content: confirmation,
@@ -1525,7 +1575,10 @@ impl AgentService {
                         context_tokens: context.token_count as u32,
                         tokens_per_second: None,
                         cost: 0.0,
-                        model: model_name,
+                        // Verbatim (#3177, corrected): compaction early-returns
+                        // carry the canonicalized request model on the session
+                        // provider, no repair at construction.
+                        model: model_name.clone(),
                         provider_name: self.provider_name_for_session(session_id),
                         started_on_session_provider,
                         completed_plan: None,
@@ -1548,6 +1601,9 @@ impl AgentService {
                         .await
                         .map_err(AgentError::db)?;
 
+                    // Same mechanical stamp as the success branch above: the
+                    // response pair stays coherent no matter which compaction
+                    // branch produced it (#3177).
                     return Ok(AgentResponse {
                         message_id: assistant_db_msg.id,
                         content: error_msg,
@@ -1560,7 +1616,10 @@ impl AgentService {
                         context_tokens: context.token_count as u32,
                         tokens_per_second: None,
                         cost: 0.0,
-                        model: model_name,
+                        // Verbatim (#3177, corrected): compaction early-returns
+                        // carry the canonicalized request model on the session
+                        // provider, no repair at construction.
+                        model: model_name.clone(),
                         provider_name: self.provider_name_for_session(session_id),
                         started_on_session_provider,
                         completed_plan: None,
@@ -2979,6 +3038,205 @@ impl AgentService {
                         }
                     }
                 }
+                // #3213: a prefill cut is its own failure class. The request
+                // was accepted and the connection stayed open; the server just
+                // never started answering. Re-posting the same body one second
+                // later lands in the same queue position and pays the warm-up
+                // again (receipt: 2026-11-22, 120s wait then a resend 1099ms
+                // later), so the wait here comes from `stream_retry_backoff`,
+                // which scales to the budget that just expired for this class
+                // and leaves 429/5xx and their `Retry-After` hints untouched.
+                // Sits above the StreamError/Timeout arm because this is a
+                // distinct type and must not be flattened back into either.
+                Err(e @ crate::brain::provider::ProviderError::PrefillTimeout { .. }) => {
+                    let err_msg = e.to_string();
+                    tracing::warn!(
+                        "Prefill cut (#3213): {} — retrying up to {} times with a scaled wait",
+                        err_msg,
+                        MAX_STREAM_RETRIES
+                    );
+                    let primary_from_name = self.provider_name_for_session(session_id);
+                    let actual_model = {
+                        let p = self.provider_for_session(session_id);
+                        let supported = p.supported_models();
+                        if !supported.is_empty() && !supported.iter().any(|m| m == &model_name) {
+                            p.default_model().to_string()
+                        } else {
+                            model_name.clone()
+                        }
+                    };
+                    let provider_model_dim = format!("{}/{}", primary_from_name, actual_model);
+                    self.record_provider_feedback(
+                        session_id,
+                        "prefill_timeout",
+                        &provider_model_dim,
+                        Some(&err_msg),
+                    );
+
+                    let mut last_err = e;
+                    let mut succeeded = None;
+
+                    for attempt in 1..=MAX_STREAM_RETRIES {
+                        // /stop beats the retry budget (#1148): bail out
+                        // before spending another attempt.
+                        if cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
+                            tracing::info!(
+                                "🛑 Prefill retry loop aborted — cancelled before attempt {attempt}"
+                            );
+                            return Err(AgentError::Cancelled);
+                        }
+
+                        // Failure-class-specific wait (#3213). A prefill cut
+                        // waited on a long prefill budget already; sleeping the
+                        // 500ms/1s transport ladder after it just re-enters the
+                        // queue that was still cold.
+                        let backoff =
+                            crate::brain::provider::error::stream_retry_backoff(&last_err, attempt);
+                        tracing::info!(
+                            "Prefill retry attempt {}/{} in {}s after: {}",
+                            attempt,
+                            MAX_STREAM_RETRIES,
+                            backoff.as_secs(),
+                            last_err
+                        );
+
+                        // Name the wait in the transparent retry notice so a
+                        // long scaled delay reads as deliberate recovery
+                        // instead of a hang.
+                        if let Some(ref cb) = progress_callback {
+                            cb(
+                                session_id,
+                                ProgressEvent::RetryAttempt {
+                                    attempt,
+                                    max: MAX_STREAM_RETRIES,
+                                    reason: format!(
+                                        "no first token after {}s — retrying in {}s",
+                                        match &last_err {
+                                            crate::brain::provider::ProviderError::PrefillTimeout {
+                                                budget_secs,
+                                            } => *budget_secs,
+                                            _ => 0,
+                                        },
+                                        backoff.as_secs()
+                                    ),
+                                },
+                            );
+                        }
+
+                        if !crate::brain::agent::service::helpers::cancellable_backoff(
+                            cancel_token.as_ref(),
+                            backoff,
+                        )
+                        .await
+                        {
+                            tracing::info!(
+                                "🛑 Prefill retry loop aborted — cancelled during backoff"
+                            );
+                            return Err(AgentError::Cancelled);
+                        }
+
+                        // Rebuild the same request shape the transport-retry
+                        // arm builds: identical body, no history mutation.
+                        let mut retry_req =
+                            LLMRequest::new(model_name.clone(), context.messages.clone())
+                                .with_max_tokens(self.request_max_tokens_for_session(session_id));
+                        retry_req.working_directory = Some(
+                            self.get_working_directory_for_session(session_id)
+                                .to_string_lossy()
+                                .to_string(),
+                        );
+                        retry_req.session_id = Some(session_id);
+                        if let Some(system) = &context.system_brain {
+                            retry_req = retry_req.with_system(system.clone());
+                        }
+                        if self.tool_registry.count() > 0 {
+                            retry_req =
+                                retry_req.with_tools(self.tool_schemas_for_session(session_id));
+                        }
+
+                        match self
+                            .stream_complete(
+                                session_id,
+                                retry_req,
+                                cancel_token.as_ref(),
+                                progress_callback.as_ref(),
+                                if is_cli_provider {
+                                    self.message_queue_callback.as_ref()
+                                } else {
+                                    None
+                                },
+                                if is_cli_provider {
+                                    Some(&queued_buf)
+                                } else {
+                                    None
+                                },
+                                false,
+                            )
+                            .await
+                        {
+                            Ok(resp) => {
+                                tracing::info!(
+                                    "Prefill retry {}/{} succeeded",
+                                    attempt,
+                                    MAX_STREAM_RETRIES
+                                );
+                                succeeded = Some(resp);
+                                break;
+                            }
+                            Err(retry_err) => {
+                                tracing::warn!(
+                                    "Prefill retry {}/{} failed: {}",
+                                    attempt,
+                                    MAX_STREAM_RETRIES,
+                                    retry_err
+                                );
+                                last_err = retry_err;
+                                // A retry that failed a different way keeps its
+                                // own class for the next wait: if it came back
+                                // as a rate limit or a dropped stream, the
+                                // `stream_retry_backoff` match falls through to
+                                // the unchanged ladder (and honours any
+                                // `Retry-After`).
+                            }
+                        }
+                    }
+
+                    if let Some(resp) = succeeded {
+                        resp
+                    } else {
+                        // All prefill retries spent. Report the chain state
+                        // like the transport arm does — the error, which
+                        // provider held it, and whether a fallback exists —
+                        // instead of handing back a bare error.
+                        tracing::warn!(
+                            "All {} prefill retries failed, checking for fallback provider",
+                            MAX_STREAM_RETRIES
+                        );
+                        if let Some(ref cb) = progress_callback {
+                            let active_name = self.provider_name_for_session(session_id);
+                            let err_snippet: String =
+                                last_err.to_string().chars().take(120).collect();
+                            cb(
+                                session_id,
+                                ProgressEvent::SelfHealingAlert {
+                                    message: format!(
+                                        "No first token on '{}/{}' after {} attempts: {}. {}",
+                                        active_name,
+                                        model_name,
+                                        MAX_STREAM_RETRIES,
+                                        err_snippet,
+                                        if self.has_fallback_provider() {
+                                            "Switching to fallback provider..."
+                                        } else {
+                                            "No fallback provider configured."
+                                        }
+                                    ),
+                                },
+                            );
+                        }
+                        return Err(AgentError::Provider(last_err));
+                    }
+                }
                 Err(e)
                     if matches!(
                         &e,
@@ -3344,14 +3602,15 @@ impl AgentService {
                                                     )
                                                 } else {
                                                     format!(
-                                                        "Stream error → rescued by {}/{} ({}/{} within {}m; primary will be tried again next turn)",
+                                                        "Stream error → rescued by {}/{} ({}/{} within {}m; primary is re-probed within {}s)",
                                                         fb_name,
                                                         fb_model,
                                                         streak,
                                                         STICKY_FALLBACK_THRESHOLD,
                                                         failure_window::STICKY_FALLBACK_WINDOW
                                                             .as_secs()
-                                                            / 60
+                                                            / 60,
+                                                        PRIMARY_REPROBE_TTL.as_secs()
                                                     )
                                                 },
                                             },
@@ -3709,14 +3968,15 @@ impl AgentService {
                                                     )
                                                 } else {
                                                     format!(
-                                                        "5xx error → rescued by {}/{} ({}/{} within {}m; primary will be tried again next turn)",
+                                                        "5xx error → rescued by {}/{} ({}/{} within {}m; primary is re-probed within {}s)",
                                                         fb_name,
                                                         fb_model,
                                                         streak,
                                                         STICKY_FALLBACK_THRESHOLD,
                                                         failure_window::STICKY_FALLBACK_WINDOW
                                                             .as_secs()
-                                                            / 60
+                                                            / 60,
+                                                        PRIMARY_REPROBE_TTL.as_secs()
                                                     )
                                                 },
                                             },
@@ -8134,6 +8394,11 @@ impl AgentService {
                     .create_message(session_id, "assistant".to_string(), String::new())
                     .await
                     .map_err(AgentError::db)?;
+                // Retarget the CLI live persister at the fresh row. Without
+                // this, streamed segments after the drain append into the
+                // stale row (previously the user's continuation row), gluing
+                // raw tools-v2 JSON onto user-visible history (#3190).
+                *cli_persist_msg_id.lock().unwrap_or_else(|e| e.into_inner()) = assistant_db_msg.id;
             }
         }
 
@@ -8539,10 +8804,6 @@ impl AgentService {
         // in-progress plans are untouched; `load_plan` is a fast no-op when the
         // session has no live plan.
         let mut completed_plan = None;
-        // True when this turn's plan completed and the OS banner went out from
-        // the seam below, so the turn-completion banner further down stays
-        // silent instead of announcing the same finish twice (#2729).
-        let mut plan_announced = false;
         if let Some(mut finished) = crate::utils::plan_files::load_plan(session_id).await {
             // A plan whose only remaining task is the trailing delivery step
             // never reaches is_complete() on its own — delivering the answer is
@@ -8557,8 +8818,8 @@ impl AgentService {
             }
             // #2255: a finished plan announces itself. The event carries the
             // fact to every surface from this one place; whether anything
-            // makes noise about it is the surface's call (the TUI gates the
-            // completion sound on `[agent] completion_notification_enabled`).
+            // makes noise about it is the surface's call (the TUI and the GUI
+            // gate the completion sound on `[agent] notify_on_plan_completed`).
             // Emitted on the MERGED per-turn callback, not `self.progress_callback`:
             // a channel turn carries its own callback as an override, and
             // reading the service field alone would drop the event for it.
@@ -8577,7 +8838,6 @@ impl AgentService {
                             session: Some(session_id),
                         },
                     );
-                    plan_announced = true;
                 }
                 if let Some(cb) = progress_callback.as_ref() {
                     cb(
@@ -8632,17 +8892,13 @@ impl AgentService {
             }
         }
 
-        // #2729: the turn settled. A turn that already closed its plan raised
-        // PlanCompleted above, so it does not also raise a generic completion
-        // banner for the same finish.
-        if !plan_announced && notifications_for_human(&session) {
-            crate::utils::desktop_notify::raise(
-                crate::utils::desktop_notify::NotificationEvent::TurnCompleted {
-                    summary: crate::utils::desktop_notify::summary_line(&final_text),
-                    session: Some(session_id),
-                },
-            );
-        }
+        // `response.model` stays VERBATIM (#3177, corrected): the echo is the
+        // truth about what served the turn, and the construction contract is
+        // pinned by agent_model_selection_test. A transient loop-fallback's
+        // echo is caught at the session-row WRITE via `validated_session_pair`,
+        // not mutilated here (catalog repair at construction ate legitimate
+        // per-turn overrides whose echo is not in a live-fetched list).
+        let response_provider_name = self.provider_name_for_session(session_id);
 
         Ok(AgentResponse {
             message_id: assistant_db_msg.id,
@@ -8659,7 +8915,7 @@ impl AgentService {
             tokens_per_second,
             cost,
             model: response.model,
-            provider_name: self.provider_name_for_session(session_id),
+            provider_name: response_provider_name,
             started_on_session_provider,
             completed_plan,
         })

@@ -5,12 +5,16 @@
 //! earlier (#2690).
 
 use super::*;
+use opencrabs::ui_core::hints::{CONTEXT_TIGHT, Hint, HintState, dismissible};
 
 impl Render for Dashboard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Advance from whatever repaint came in. The animation receipt is
         // cleared only by its own callback, not by an unrelated repaint.
         self.tick_middle_scroll(cx);
+        // The frame the window is showing, read where the window is in hand
+        // (#3082). Cheap: one comparison unless a drag moved it.
+        self.observe_window(window);
         // Native alpha and the root's opacity are two halves of the same
         // setting (#2922). Change the platform mode only when it flips; the
         // opacity itself is cheap to paint on every frame.
@@ -56,8 +60,10 @@ impl Render for Dashboard {
                 FocusTarget::Composer => {
                     // The keyboard follows the pane, not the window (#2610):
                     // a rotated caret that left focus on the chat leaf typed
-                    // into a field the split was not drawing.
-                    let composer = self.composer_entity(cx);
+                    // into a field the split was not drawing. And it follows
+                    // the crab: while a remote is open the field drawn is the
+                    // remote's (#3133).
+                    let composer = self.keyboard_field(cx);
                     let handle = composer.read(cx).focus_handle.clone();
                     // `before` is true when gpui turned the request into a
                     // no-op, because it returns early on the handle that is
@@ -88,7 +94,7 @@ impl Render for Dashboard {
         // composer. The transition above cannot see that, so the drift is read
         // off the window instead and repaired before the user types (#2741).
         if owner == KeyboardOwner::Composer {
-            let composer = self.composer_entity(cx);
+            let composer = self.keyboard_field(cx);
             let drifted = !composer.read(cx).focus_handle.is_focused(window)
                 && window.focused(cx).is_none_or(|handle| handle == self.focus);
             if drifted {
@@ -104,8 +110,9 @@ impl Render for Dashboard {
             // (#2767): an overlay or a screen took the keys while the composer
             // kept the caret, so everything typed into the prompt also landed
             // in the message field and Enter submitted it. A field the overlay
-            // owns is not this drift; only the composer is.
-            let composer = self.composer_entity(cx);
+            // owns is not this drift; only the composer is, and with a remote
+            // open the field on screen is the remote's (#3133).
+            let composer = self.keyboard_field(cx);
             let leaked = composer.read(cx).focus_handle.is_focused(window);
             if leaked {
                 window.focus(&self.focus);
@@ -173,7 +180,7 @@ impl Render for Dashboard {
         // tick: the strip was re-read by mtime just above, and the pane
         // strips are re-read again when the split body is built below, so a
         // pane that settles between frames is caught on the next one.
-        self.chime_settled_plan_tasks(cx);
+        self.settle_plan_tasks(cx);
 
         // The expanded rail is a cached view of its own (#2933). The closed
         // rail never resolves that frame: it keeps only the logo and reopen
@@ -495,9 +502,24 @@ impl Render for Dashboard {
         // actually has, read from the live viewport rather than a constant, so
         // a row can never be planned wider than the box it is drawn into
         // (#2395). The usage screen loses its side panel from the same number.
-        let pane_width = attachment_view::content_width(
+        //
+        // The width the conversation's column really has (#3119): the viewport
+        // less the rail and the gutter the column spends on its own sides. The
+        // column is padded with `px_4`, one rem a side, in a split and on every
+        // screen but the unsplit chat; the unsplit chat runs edge to edge
+        // (#3112). A fixed 48 points of chrome, the safe side for a plan, was
+        // 16 too many here, and in a split those points made every planned pane
+        // narrower than the box it was drawn into: the rows stopped short of
+        // the plan card under them, which the pane sizes from the box itself.
+        let column_gutter = if self.screen == Screen::Chat && !self.window_is_split() {
+            0.0
+        } else {
+            2.0 * self.rem
+        };
+        let pane_width = attachment_view::column_width(
             f32::from(window.viewport_size().width),
             self.visible_rail_width() * self.rem,
+            column_gutter,
         );
         let picker_layout = model_layout::model_layout(
             pane_width,
@@ -551,6 +573,25 @@ impl Render for Dashboard {
                 // Minted before the view borrows the transcript (#2826): the
                 // two clicks are listeners, so they need `self` mutably.
                 let inline_edit = self.inline_edit_hooks(cx);
+                // Click resolution needs the conversation's own directory
+                // (#2846). A window launched from a desktop entry has no
+                // shell cwd, so a relative name in the transcript had no base
+                // and the click did nothing.
+                let click_roots = self
+                    .chat_session
+                    .and_then(|id| {
+                        agent_bridge::bridge()
+                            .map(|b| b.service.get_working_directory_for_session(id))
+                    })
+                    .into_iter()
+                    .collect();
+                self.copy_drag.set_roots(click_roots);
+                // The rows that follow the last turn ride INSIDE the
+                // conversation now (#3139), so they are built before the
+                // view that draws them: a plan waiting on approval has to
+                // scroll away with the chat instead of holding the bottom
+                // of the window.
+                let trailing = self.chat_trailing(window, cx);
                 let primary = transcript::view(
                     &self.chat_state.transcript,
                     &self.chat_state.scroll,
@@ -593,6 +634,17 @@ impl Render for Dashboard {
                         // row that runs past the box is a frame to correct or
                         // a place they chose to be.
                         following: self.chat_state.follow.is_following(),
+                        // Whether a clip is being made for this conversation
+                        // right now (#3092). The set is the window's, keyed by
+                        // session, so a split leaf and the chat can never
+                        // disagree about which answer is being spoken.
+                        voice_pending: self
+                            .chat_session
+                            .is_some_and(|id| self.voice_pending.contains(&id)),
+                        // The hint, the offers and the live plan card,
+                        // drawn under the last turn inside the scroll
+                        // (#3139).
+                        trailing,
                     },
                 );
                 // The conversation takes the measure and the column centres it
@@ -611,7 +663,7 @@ impl Render for Dashboard {
                 // The panes come from the tree (#2472): one leaf is the
                 // window as it was, and each split adds a divider and the
                 // panes its children hold.
-                let body = self.panes_body(primary, pane_width, true, cx);
+                let body = self.panes_body(primary, pane_width, true, window, cx);
                 (
                     div()
                         .flex()
@@ -635,12 +687,14 @@ impl Render for Dashboard {
                         // above it named another.
                         div().into_any_element()
                     } else {
-                        // Key hints left, identity right. The ctx budget used
-                        // to sit at the right edge too, and it was the same
-                        // number the tool block's own footer already carries:
-                        // read twice, on every turn (#2631).
-                        // Who is answering, from where, on what branch, and how
-                        // fast: the same fields the TUI's footer carries.
+                        // Identity left, the one key hint right. The ctx
+                        // budget used to sit at the right edge too, and it was
+                        // the same number the tool block's own footer already
+                        // carries: read twice, on every turn (#2631).
+                        // Who is answering, from where and on what branch: the
+                        // same fields the TUI's footer carries. Session,
+                        // provider, model and directory all read from the left
+                        // edge; the Seeker pill takes the right (#3143).
                         // The open conversation's own pair, not the window's
                         // bootstrap provider: a pick pins the model per
                         // session, so the global slot never moves and this row
@@ -674,13 +728,7 @@ impl Render for Dashboard {
                         let identity = format!(
                             "{} · {}",
                             self.session_title().unwrap_or_else(|| "chat".to_string()),
-                            status_identity(
-                                &provider,
-                                &model,
-                                &cwd,
-                                &branch,
-                                self.turn.live.tokens_per_sec(),
-                            )
+                            status_identity(&provider, &model, &cwd, &branch)
                         );
                         div()
                             .flex()
@@ -697,13 +745,60 @@ impl Render for Dashboard {
                             // on the card's rounded bottom edge. The split
                             // arm above yields an empty row, so a pane footer
                             // keeps the chrome it already had.
-                            .px_3()
+                            //
+                            // The row pads the card's column minus the hover
+                            // pill's inset, and each label pads the rest, so
+                            // every first glyph starts on
+                            // `CONVERSATION_INSET_REM` (#3114). That is the
+                            // column the field's own pad and the transcript's
+                            // gutter + bubble put their words on; the card is
+                            // already half a rem in from the session's edge, so
+                            // this row's step is the card's, not the pane's.
+                            .px(transcript::card_row_inset())
                             .py_2()
+                            // The live identity leads the row: session,
+                            // provider, model, directory and branch all start
+                            // on the left edge, where state is read from
+                            // (#3143 follow-up). It used to open second,
+                            // behind the Seeker pill, which pushed live state
+                            // off that edge for a permanent chord label.
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    // Same 4 as the row's other labels: the
+                                    // truncated text starts and ends on the
+                                    // composer's column, not on the raw pad
+                                    // (#3114).
+                                    .px(transcript::hover_pill_inset())
+                                    .text_xs()
+                                    .text_color(rgb(palette::current().text_faint))
+                                    .child(SharedString::from(identity)),
+                            )
                             // The Seeker opens with a chord nothing on
                             // screen named (#2747). The hint is permanent and
                             // clickable: a hover tooltip is invisible to
                             // exactly the people who need it, and the chord
                             // printed matches the platform the window runs on.
+                            // It closes the row on the right edge now, so the
+                            // identity keeps the left one (#3143).
+                            //
+                            // No sidebar chord label on this row (#3143).
+                            // It carries live state and the one door that has
+                            // no other mouse path, the Seeker pill. The chord
+                            // is taught by the hint line, and the rail already
+                            // has two click doors of its own, so a permanent
+                            // label here bought nothing. The Usage and Files
+                            // footers keep their labels: neither has a Seeker
+                            // pill or a rail of its own to click.
+                            //
+                            // The pill rests on the row's own ink, not the
+                            // brighter muted token (#3146). It shares this row
+                            // with live state, and a chord label is advice: at
+                            // `text_muted` it was the loudest thing in a footer
+                            // of faint chrome, so the eye landed on the chord
+                            // before the session it was describing.
                             .child(
                                 div()
                                     .id("seeker-hint")
@@ -713,9 +808,9 @@ impl Render for Dashboard {
                                     .items_center()
                                     .gap_1()
                                     .rounded_sm()
-                                    .px_1()
+                                    .px(transcript::hover_pill_inset())
                                     .text_xs()
-                                    .text_color(rgb(palette::current().text_muted))
+                                    .text_color(rgb(palette::current().text_faint))
                                     .cursor_pointer()
                                     .hover(|d| d.bg(rgb(palette::current().panel_hi)))
                                     .on_click(cx.listener(
@@ -727,21 +822,6 @@ impl Render for Dashboard {
                                         opencrabs::ui_core::palette::seeker_chord_label(),
                                     ))
                                     .child("· seek"),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(palette::current().text_muted))
-                                    .child("ctrl+s · sidebar"),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(rgb(palette::current().text_faint))
-                                    .child(SharedString::from(identity)),
                             )
                             .into_any_element()
                     },
@@ -1321,7 +1401,8 @@ impl Render for Dashboard {
                             cx,
                             model_picker::ModelPickerView {
                                 rows: &self.models_rows,
-                                query: &self.models_query,
+                                query: self.models_query.text(),
+                                field: None,
                                 selected: self.models_index,
                                 fetching: self.models_fetching,
                                 pending: self.models_pending.len(),
@@ -2236,9 +2317,67 @@ impl Render for Dashboard {
                 tabs,
                 self.chat_topics_expanded,
                 pill,
-            );
+            )
+            // Where the row actually landed, recorded for the pick's scrim
+            // (#3097). Measured from the strip's own children, because a side
+            // row is centred beside the conversation and no constant knows
+            // where that puts it. The value read this frame is the last
+            // paint's: prepaint runs after the tree is built, and the row
+            // does not move between frames.
+            .on_children_prepainted({
+                let slot = self.topic_strip_rect.clone();
+                let edge = self.topic_edge;
+                move |bounds, _window, _cx| {
+                    // The union of every child, not the first and the last: a
+                    // fold pill is shorter than the cells beside it, and a
+                    // band cut to the last child's edge would dim the bottom
+                    // of the row it exists to leave bright.
+                    let mut start = f32::INFINITY;
+                    let mut end = f32::NEG_INFINITY;
+                    for child in &bounds {
+                        let (near, far) = if edge.is_vertical() {
+                            (
+                                f32::from(child.origin.x),
+                                f32::from(child.origin.x + child.size.width),
+                            )
+                        } else {
+                            (
+                                f32::from(child.origin.y),
+                                f32::from(child.origin.y + child.size.height),
+                            )
+                        };
+                        start = start.min(near);
+                        end = end.max(far);
+                    }
+                    if start.is_finite() && end > start {
+                        *slot.borrow_mut() = Some(topic_tabs::StripRect { edge, start, end });
+                    }
+                }
+            });
             topic_row = Some((self.topic_edge, strip.into_any_element()));
         }
+        // Where a split pick's scrim leaves the chat bright (#3097). The row
+        // is the shortest way to the topic a split wants, and the scrim blocks
+        // the mouse for everything behind it, so a row under the scrim cannot
+        // answer the pick at all. No row means the chat dims whole.
+        //
+        // A split draws no window row (#2687), but every pane draws its own
+        // strip on the top edge at one height, so a constant covers all of
+        // them. The window's row is measured instead of derived: a side strip
+        // is centred beside the conversation, so its distance from the rail
+        // moves with the window's width and the text measure, and a constant
+        // put the band in the wrong place for every edge but the top.
+        let pick_hole = if split_draws_its_own {
+            Some(topic_tabs::StripRect {
+                edge: topic_tabs::Edge::Top,
+                start: 0.0,
+                end: topic_tabs::CELL_REMS * self.rem + 14.0,
+            })
+        } else if topic_row.is_some() {
+            *self.topic_strip_rect.borrow()
+        } else {
+            None
+        };
         // The dock owns the chrome, so the field must not paint a second card
         // inside it. A split pane renders the same editor bare and keeps its own
         // card, which is why this is a flag on the field and not a deleted style
@@ -2257,13 +2396,21 @@ impl Render for Dashboard {
             .h_full()
             .min_w_0()
             .min_h_0()
-            .gap_3()
-            // Less top and bottom room than the old 24px on every side: the
-            // header lines up with the sessions title, and the input is not
-            // floating in empty space above the window edge.
-            .px_6()
-            .pt_3()
-            .pb_4();
+            .gap_3();
+        // The unsplit chat's ground IS the shot (#3112): it runs edge to edge
+        // and top to bottom, with no gutter around it and no corner of its own.
+        // The owner's read was that the screen kept a band of empty background
+        // above the first row and below the field, and a rounded box floating
+        // in the middle of the pane. Every other screen keeps the window's
+        // gutter, and so does a split: those panes are cards with a focus ring,
+        // and a ring needs room around it.
+        if self.screen != Screen::Chat || self.window_is_split() {
+            // Less room on every side than the old 24px: the header lines up
+            // with the sessions title, the input is not floating in empty
+            // space above the window edge, and the sides drop to 16px so the
+            // gutter stops reading as a band beside the rail (#3001).
+            right = right.px_4().pt_3().pb_4();
+        }
         // The chat screen draws no title row (#2596). The conversation's
         // name already prints in the footer, so a second copy across the top
         // only cost a band of the window to repeat it. Every other screen
@@ -2283,14 +2430,15 @@ impl Render for Dashboard {
                 }
             }
         }
-        if let Some(bar) = topic_top {
-            // The topic bar is a row of the chat's own stack, so it takes the
-            // same measure as the text under it (#2590). It is drawn above the
-            // screen match, which is why the wrapper is a named function and
-            // not a closure: the same two values have to reach it here.
-            right = right.child(central(bar, centred_chat, chat_measure_px));
-        }
-        right = right.child(middle);
+        // The topic bar is a row of the chat's own stack, so it takes the same
+        // measure as the text under it (#2590). It is not attached here: the
+        // chat arm places it inside the session surface, above the history, so
+        // the whole session is one card (#3110). It is only ever built for the
+        // chat screen, which is why no other arm needs it.
+        // The conversation joins the column inside the arms below, not here:
+        // the chat puts it inside the session surface (#3110), which has to own
+        // the history, the strips and the composer together, and every other
+        // screen takes it as the plain body it always was.
         right = match self.screen {
             Screen::Chat => {
                 // The running checklist sits between the conversation and the
@@ -2312,32 +2460,87 @@ impl Render for Dashboard {
                     .flex_shrink()
                     .min_h_0()
                     .overflow_hidden()
-                    .gap_3();
+                    // The same 8 the session uses (#3114): the strips between
+                    // the history and the field are steps of one stack, not a
+                    // second, tighter grid parked inside it.
+                    .gap_2();
                 let mut above_used = false;
-                // In a split every pane carries its own plan, queue and
-                // composer (#2530), so the window-level copies stand down:
-                // drawing both would give the chat two composers. An unsplit
-                // window keeps exactly the layout it has always had, measure
-                // wrapper included (#2594).
-                if !self.window_is_split() {
-                    let open = self.chat_session;
-                    let actions = open.map(|session| self.plan_actions(session, cx));
-                    self.plan.refresh();
-                    let card = self
-                        .plan
-                        .editing_view(actions.as_ref())
-                        .or_else(|| self.plan.view());
-                    if let Some(plan_view) = card {
-                        above = above.child(central(
-                            plan_view.into_any_element(),
-                            centred_chat,
-                            chat_measure_px,
-                        ));
-                        above_used = true;
+                // A split already is one card per pane, and each pane's leaf
+                // box paints its own fill, its own radius and the clip that
+                // keeps a scrolled row off the corner (#2612). A second wrapper
+                // around the arrangement would round the whole thing and leave
+                // the panes square inside it, so a split keeps the panes bare.
+                if self.window_is_split() {
+                    col = col.child(middle);
+                } else {
+                    // The session is one surface (#3110). The history, the plan
+                    // card, the queue strip, the suggested options, the
+                    // running-task row, the bottom topic row and the composer all
+                    // live inside a single surface, so the lower half of the
+                    // window reads as one session instead of a stack of unrelated
+                    // strips parked under the chat. The cards inside it stay cards,
+                    // because they are still separate objects, but they sit on this
+                    // fill rather than beside it, and the composer stops floating
+                    // over the gap with a surface of its own.
+                    //
+                    // The fill is the transcript's, so the two agree to the pixel
+                    // where the inner surface ends and no seam shows between them.
+                    // The clip stays here too: the transcript scrolls, so it cannot
+                    // clip its own rows without losing the scroll, and one scrolled
+                    // row painted past the surface's edge before the clip moved up.
+                    //
+                    // Built here, before the strips, because it is the ground they
+                    // sit on: `middle` is its first child and everything that rides
+                    // between the history and the field is appended in the order it
+                    // stacks.
+                    // The ground is the shot (#3112). It used to be a card the
+                    // size of the conversation's measure, rounded like the
+                    // bubbles and parked inside the window's gutter, which left
+                    // a band of empty background above the first row and below
+                    // the field. The owner's read: the background should take
+                    // the full height and the full width with no radius at all,
+                    // so the screen is one surface top to bottom. What keeps its
+                    // measure is the CONTENT, not the ground: the transcript
+                    // caps itself and centres, and every strip inside goes
+                    // through `session_row`, which does the same.
+                    let mut session = div()
+                        .flex()
+                        .flex_col()
+                        // One rhythm for the whole lower half (#3114): 8, the
+                        // step the transcript already gives between two of its
+                        // own rows. It was 12 here on top of the transcript's
+                        // own bottom 8, so the gap under the last card came to
+                        // 20 against 8 between the cards above it, and the
+                        // conversation closed on a band twice as wide as the
+                        // conversation. The cards inside still keep their own
+                        // shape; only the step between them changed.
+                        .gap_2()
+                        // Height, not `flex_1`: the card is a child of a row
+                        // (see the wrapper below), and in a row `flex_1` grows
+                        // the width, which would cancel the measure it is
+                        // about to be given (#3110).
+                        .h_full()
+                        .min_h_0()
+                        .w_full()
+                        .bg(rgb(transcript::surface_fill(palette::current().bg)))
+                        .overflow_hidden();
+                    // The topic bar opens the card, then the history. Both are
+                    // rows of the session, so the strip stops floating over a
+                    // surface it does not belong to (#3110).
+                    if let Some(bar) = topic_top {
+                        session = session.child(central(bar, centred_chat, chat_measure_px));
                     }
+                    session = session.child(middle);
+                    // The hint, the offers and the live plan card are
+                    // rows of the conversation now (#3139): they are built
+                    // in `chat_trailing` and handed to the transcript, so
+                    // they scroll with the turns instead of holding the
+                    // bottom of the window. What stays here is what names
+                    // something the window is doing right now, one line at
+                    // a time: the queue and the detached command.
                     let waiting = self.queued_for_strip();
                     if !waiting.is_empty() {
-                        above = above.child(central(
+                        above = above.child(session_row(
                             queue_strip(&waiting, self.composer.queue_expanded)
                                 .id("queue-strip-chat")
                                 .on_mouse_down(
@@ -2356,20 +2559,6 @@ impl Render for Dashboard {
                         ));
                         above_used = true;
                     }
-                    // The follow-up offer sits where the queue does, directly
-                    // above the composer it sends into (#2708).
-                    if let Some(sid) = self.chat_session {
-                        let offers = agent_bridge::options_snapshot(sid);
-                        if !offers.is_empty() {
-                            let rows = self.option_rows(sid, offers, cx);
-                            above = above.child(central(
-                                options_strip(&rows).into_any_element(),
-                                centred_chat,
-                                chat_measure_px,
-                            ));
-                            above_used = true;
-                        }
-                    }
                     // A detached command sits directly above the editor: the same
                     // place the TUI puts it (on the input box's top border), which
                     // is where the eye goes while waiting.
@@ -2377,14 +2566,27 @@ impl Render for Dashboard {
                         && let Some(sid) = self.chat_session
                         && let Some(area) = self.task_area(sid, &label, cx)
                     {
-                        above = above.child(central(area, centred_chat, chat_measure_px));
+                        // An open list is a card of the messages' size, so it
+                        // takes the strips' half-rem gutter. A closed list is
+                        // one bare line, like the hint strip and the footer, and
+                        // it already pads its own: handing it the gutter as well
+                        // put its right edge a second 8 in from the column every
+                        // other row ends on, which is the misalignment the owner
+                        // predicted for the detached-task row before he saw it
+                        // (#3114). `central` only centres and caps; it adds no
+                        // inset of its own.
+                        above = above.child(if self.tasks_open.contains(&sid) {
+                            session_row(area, centred_chat, chat_measure_px)
+                        } else {
+                            central(area, centred_chat, chat_measure_px)
+                        });
                         above_used = true;
                     }
                     // The strips take their room from the conversation before
                     // the composer does: the box goes in above the input, and
                     // an empty box adds no row at all.
                     if above_used {
-                        col = col.child(above);
+                        session = session.child(above);
                     }
                     // The unsplit chat uses the same composer swap as a split
                     // leaf (#2924). Without this arm the forward state changed
@@ -2394,7 +2596,7 @@ impl Render for Dashboard {
                     // the composer and the footer, because the footer now
                     // lives inside the same card as the composer.
                     if let Some(strip) = topic_bottom {
-                        col = col.child(central(strip, centred_chat, chat_measure_px));
+                        session = session.child(central(strip, centred_chat, chat_measure_px));
                     }
                     let composer_replacement =
                         if self.forward_pick.is_some() && self.forward_leaf.is_none() {
@@ -2419,7 +2621,7 @@ impl Render for Dashboard {
                         if self.topic_draft.is_none() {
                             let popup = self.composer.editor.read(cx).command_popup();
                             if let Some((names, selected)) = popup {
-                                col = col.child(central(
+                                session = session.child(session_row(
                                     command_popup_view(&names, selected).into_any_element(),
                                     centred_chat,
                                     chat_measure_px,
@@ -2427,7 +2629,7 @@ impl Render for Dashboard {
                             } else if let Some((items, selected)) =
                                 self.composer.editor.read(cx).emoji_popup()
                             {
-                                col = col.child(central(
+                                session = session.child(session_row(
                                     emoji_popup_view(&items, selected).into_any_element(),
                                     centred_chat,
                                     chat_measure_px,
@@ -2436,46 +2638,88 @@ impl Render for Dashboard {
                         }
                         self.composer.editor.clone().into_any_element()
                     };
-                    // The dock owns the composer: surface, border, radius and
-                    // the hairline above the key hints. The composer itself
-                    // paints none of them any more, so a single session reads
-                    // as one card instead of a floating pill parked above a
-                    // separate footer row (#2987). The column has no gap: the only
-                    // separation inside the card is the 1px hairline.
-                    col = col.child(central(
-                        div()
-                            .id("composer-dock")
-                            .flex()
-                            .flex_col()
-                            .gap_0()
-                            .bg(glass_fill(palette::current().panel))
-                            .border_1()
-                            .border_color(rgb(palette::current().panel_hi))
-                            .rounded(px(COMPOSER_RADIUS))
-                            .overflow_hidden()
-                            .child(composer)
-                            .child(
-                                div()
-                                    .w_full()
-                                    .h(px(1.))
-                                    .bg(rgb(palette::current().panel_hi)),
-                            )
-                            .child(footer.into_any_element())
-                            .into_any_element(),
+                    // The dock is the composer's column: the field, the
+                    // hairline, and the key hints under it. The surface, border
+                    // and radius live on the shell around it, so the field and
+                    // its footer read as one box instead of two stacked flush,
+                    // which would each round their own corners and leave a
+                    // notch where they meet.
+                    //
+                    // The card is the messages' size again (#3114). It ran edge
+                    // to edge after #3112, and the owner called that out on a
+                    // single pane: a full-bleed band under measure-wide cards
+                    // read as a slab from another window, and its words had to
+                    // be pushed back onto the conversation's column by hand.
+                    // The width comes from `session_row` below, the helper the
+                    // plan card and the queue already use, so the card's edge
+                    // lands where a message's edge lands and the rows inside it
+                    // pad the card's own column (`card_inset`) instead of the
+                    // pane's.
+                    let dock = div()
+                        .id("composer-dock")
+                        .flex()
+                        .flex_col()
+                        .gap_0()
+                        .child(composer)
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(1.))
+                                .bg(rgb(palette::current().panel_hi)),
+                        );
+                    // The composer's shell is the field and the footer, and
+                    // nothing else (#3102). The hint that used to ride on top
+                    // of it as a strip is now a card of its own above the
+                    // composer, where it can be read and dismissed instead of
+                    // being welded to the thing you type into.
+                    let shell = div()
+                        .flex()
+                        .flex_col()
+                        .gap_0()
+                        .w_full()
+                        .min_w_0()
+                        .bg(glass_fill(palette::current().panel))
+                        .border_1()
+                        .border_color(rgb(palette::current().panel_hi))
+                        .rounded(px(transcript::MESSAGE_RADIUS))
+                        .overflow_hidden();
+                    // The composer closes the session as its last row, a card of
+                    // the conversation's own size (#3110, #3114). `session_row`
+                    // spends the half rem on each side, so the card's edge is
+                    // where a message's edge is, and `pb_2` is that same step
+                    // below: a rounded card flush on the window's bottom edge is
+                    // a card whose bottom you cannot see.
+                    //
+                    // The footer is the last row of the card and it takes the
+                    // card's column like the field above it (#3114).
+                    session = session.child(div().w_full().min_w_0().pb_2().child(session_row(
+                        shell.child(dock.child(footer)).into_any_element(),
                         centred_chat,
                         chat_measure_px,
-                    ));
+                    )));
+                    // The session card takes the conversation's measure and
+                    // centres as a whole, so its own edges line up with the
+                    // text instead of the card being full width with the text
+                    // inset (#2586). `central` cannot do this job: its row is
+                    // `flex_none`, so a card that has to fill the height would
+                    // collapse inside it. This row grows, and the card is what
+                    // it centres.
+                    col = col.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .justify_center()
+                            .child(session),
+                    );
                 }
                 col
             }
-            Screen::Usage => right.child(footer),
-            Screen::Files => right.child(footer),
-            Screen::Models => right.child(footer),
-            Screen::Skills => right.child(footer),
-            Screen::Projects => right.child(footer),
-            Screen::DirectoryPicker => right.child(footer),
-            Screen::Onboard => right.child(footer),
-            Screen::MissionControl => right.child(footer),
+            // Every other screen is the body and then its footer, unchanged:
+            // only the chat has a session surface to build (#3110).
+            _ => right.child(middle).child(footer),
         };
 
         let mut root = div()
@@ -2518,6 +2762,12 @@ impl Render for Dashboard {
                     // take the keyboard, so the composer needed an Esc before
                     // it would type again.
                     this.rail_hands_back();
+                    // A press anywhere but the card is a press on the
+                    // conversation, so the offer's ring steps aside and the
+                    // keyboard goes back to wherever the press landed (#3101).
+                    if this.options_focus.take().is_some() {
+                        cx.notify();
+                    }
                     if this.sessions.rail_menu.take().is_some() {
                         cx.notify();
                     }
@@ -2657,6 +2907,15 @@ impl Render for Dashboard {
             .capture_any_mouse_up(cx.listener(|this, _ev: &MouseUpEvent, _window, _cx| {
                 this.rail_swipe = None;
             }));
+        // The instance strip is the outermost of the three columns: it picks
+        // the crab, the rail lists that crab's sessions, the panel shows one of
+        // them. Added first so it sits on the far left, and drawn on every
+        // screen, because which crab you are talking to is not a chat-only
+        // fact. Opt-in though (#3178): the gate is read once at window open,
+        // so a user who never turned the rail on keeps the width.
+        if self.instance_rail {
+            root = root.child(self.instance_strip_element(cx));
+        }
         if self.rail_open {
             let width = self.rail_width;
             let grab = cx.listener(move |this, _ev: &MouseDownEvent, window, _cx| {
@@ -2677,12 +2936,20 @@ impl Render for Dashboard {
         // and the whole centring slack opened between the two. The strip and
         // the column are centred as one block instead, so the topics sit beside
         // the conversation they belong to and the slack falls outside both.
+        // A selected remote replaces the conversation column: same slot, same
+        // measure, different source. The strip picked the crab, so what sits
+        // here is that crab's transcript, not this window's.
+        let right = if self.instance_remote_open() && self.screen == Screen::Chat {
+            self.remote_panel_element(chat_measure_px, centred_chat, cx)
+        } else {
+            right.into_any_element()
+        };
         match topic_side {
             Some((edge, strip)) => {
-                // The column pads itself with `px_6` on each side, so its own
-                // width is the measure plus 3rem. Capping it there puts its
+                // The column pads itself with `px_4` on each side, so its own
+                // width is the measure plus 2rem. Capping it there puts its
                 // children back on the axis they always centred on.
-                let pane_px = chat_measure_px + 3.0 * self.rem;
+                let pane_px = chat_measure_px + 2.0 * self.rem;
                 let pane = div()
                     .flex()
                     .flex_col()
@@ -3121,10 +3388,12 @@ impl Render for Dashboard {
             root = root.child(topic_info_overlay(&info, close));
         }
         // While a split waits for its session the chat dims, and a card says what
-        // to do. The sidebar is left bright so its rows can be picked (#2438).
+        // to do. The sidebar is left bright so its rows can be picked (#2438),
+        // and so is the topic row, on whichever edge it sits, for the same
+        // reason (#3097).
         if let Some(layout) = self.split_pick {
             let rail_px = px(self.visible_rail_width() * self.rem);
-            root = root.child(split_pick_overlay(layout, rail_px));
+            root = root.child(split_pick_overlay(layout, rail_px, pick_hole));
         }
         // The name prompt takes the whole window: the scrim darkens everything
         // else, and a click outside the panel cancels, as Esc does (#2398).
@@ -3355,13 +3624,16 @@ impl Render for Dashboard {
         // The window controls are the frame's, not a screen's (#2813): drawn
         // over the top-right corner so no screen's layout owns them, and before
         // the menus and modals below so a scrim that owns the pointer also owns
-        // the buttons. Windows has no caption to inherit, so the same cluster
-        // is drawn there and the platform runs its clicks (#2966).
-        let decorations =
-            effective_decorations(window.window_decorations(), PLATFORM_DRAWS_CAPTION);
-        #[cfg(target_os = "windows")]
-        let on_control: Option<window_controls::Handler> = None;
-        #[cfg(not(target_os = "windows"))]
+        // the buttons. Where the platform draws a caption, the cluster is not
+        // drawn at all: a second set of buttons in the same corner is exactly
+        // the bug #3083 reports, and the app's set was the one that went dead.
+        let decorations = effective_decorations(
+            window.window_decorations(),
+            platform_draws_caption(TITLEBAR_APPEARS_TRANSPARENT),
+        );
+        // Whichever platform draws the cluster also runs it. Only Windows has a
+        // path where the platform runs the buttons instead, and that is the
+        // path where the cluster is not drawn (see `platform_draws_caption`).
         let on_control: Option<window_controls::Handler> =
             Some(Rc::new(|control, _ev, window, cx| match control {
                 window_controls::Control::Minimize => window.minimize_window(),
@@ -3425,8 +3697,81 @@ impl Render for Dashboard {
         // The theme modal is attached last, so it paints over every other
         // surface: while it is open it is what the user is looking at, and the
         // scrim is what the pointer meets (#2619).
+        // The built-in editor, over the panes and the other overlays but
+        // under the settings and theme modals: it is where the user went to
+        // write, so a keystroke or a click meant for the buffer must not
+        // reach the panes behind it (#3163). Only the focused conversation's
+        // dialog draws; the other conversations' editors wait their turn,
+        // exactly like every other session state in this window.
+        if let Some(id) = self.editor_focus
+            && let Some(dialog) = self.editor_dialogs.get_mut(&id)
+        {
+            // The window's answers to the editor's gestures travel as one
+            // value, so the draw call stays three arguments deep instead of
+            // eight (#3163).
+            let handlers = editor_dialog::EditorHandlers {
+                dismiss: Box::new(cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+                    this.close_editor(cx);
+                })),
+                toggle_mode: Box::new(cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+                    this.toggle_editor_mode(cx);
+                })),
+                mouse_down: Box::new(cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
+                    this.editor_mouse_down(ev, cx);
+                })),
+                mouse_move: Box::new(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
+                    this.editor_mouse_move(ev, cx);
+                })),
+                mouse_up: Box::new(cx.listener(|this, ev: &MouseUpEvent, _window, cx| {
+                    this.editor_mouse_up(ev, cx);
+                })),
+                wheel: Box::new(cx.listener(|this, ev: &ScrollWheelEvent, _window, cx| {
+                    this.editor_wheel(ev, cx);
+                })),
+            };
+            // The window is only read here: the card is measured from the
+            // viewport size it carries (#3163).
+            root = root.child(editor_dialog::overlay(dialog, window, handlers));
+        }
         if self.themes_open {
             root = root.child(self.themes_modal(cx));
+        }
+        // The pairing form is a modal for the same reason every other one is:
+        // it takes a code and a URL, and a half-typed code must not fall into
+        // whatever composer is underneath it.
+        if self.instance_pairing.is_some() {
+            root = root.child(self.instance_pair_modal(cx));
+        }
+        // The mark's menu is a window-level card, at the press point, for the
+        // reason #2690 gives: a child of the strip would have its coordinates
+        // translated by the strip's own frame and land far from the pointer.
+        if self.instance_menu_at.is_some() {
+            let at = self.instance_menu_at.unwrap_or_default();
+            let items = self.instance_mark_menu_items(cx);
+            let dismiss = cx.listener(|this, _ev: &MouseDownEvent, _window, cx| {
+                this.instance_menu_at = None;
+                this.instance_menu_for = None;
+                cx.notify();
+            });
+            root = root.child(
+                gpui::deferred(menu::dismissible_menu_popover(
+                    "instance-mark-menu",
+                    items,
+                    at,
+                    dismiss,
+                ))
+                .with_priority(2),
+            );
+        }
+        // The badge's mark editor, above the strip it changes.
+        if self.instance_glyph.is_some() {
+            root = root.child(self.instance_glyph_modal(cx));
+        }
+        // The sharing card is the mirror of the pairing form: it hands a code
+        // out instead of taking one in, and it must sit above the strip that
+        // opened it.
+        if self.instance_share.is_some() {
+            root = root.child(self.instance_share_modal(cx));
         }
         // The settings modal follows the same rule (#2878).
         if self.settings_open {
@@ -3462,4 +3807,281 @@ impl Render for Dashboard {
         self.schedule_middle_scroll_frame(window, cx);
         root
     }
+}
+
+impl Dashboard {
+    /// The facts the hint row is decided from, read off state the app already
+    /// keeps for its own gauge, footer and update badge.
+    pub(crate) fn hint_state(&self) -> HintState {
+        let mut state = HintState {
+            processing: self.turn.busy,
+            context_used: u64::from(self.turn.ctx_tokens.unwrap_or(0)),
+            context_max: u64::from(self.ctx_max),
+            clear_base: 0,
+            update_version: self.update_available.clone(),
+            turns: self.chat_state.transcript.turns.len(),
+            // An offer waiting above the composer is the most actionable thing
+            // on screen, so the row says how to reach it (#3101). Read from the
+            // session on screen, the same one the card is drawn for.
+            offers: self
+                .chat_session
+                .map(|sid| agent_bridge::options_snapshot(sid).len())
+                .unwrap_or(0),
+            // The rail holding the keyboard changes what a typed character
+            // does, so the row says so instead of naming commands the field
+            // will never receive.
+            rail_focused: self.rail_open && self.rail_focused,
+            // A split waiting for its second session reads the same keys for a
+            // different promise, and one word apart is the difference between a
+            // shortcut and a surprise (#3102).
+            rail_split: self.split_target.is_some(),
+            // Filled from the dismissal store by the window itself; the engine
+            // stays free of the database.
+            dismissed: self.hint_dismissed.clone(),
+            // The same predicate the field's cold line uses, so the tip and the
+            // prompt never disagree about whether there is an engine to record
+            // with.
+            voice: crate::composer_view::voice_ready(),
+        };
+        // What a `/clear` leaves behind is the system prompt and the tool
+        // schemas. Counting it tokenises every tool schema, so it is measured
+        // only when the context rung is live: this runs on every frame, and
+        // the other rungs never print the number.
+        if state.context_percent() >= CONTEXT_TIGHT {
+            state.clear_base = agent_bridge::bridge()
+                .map(|b| u64::from(b.service.base_context_tokens_raw()))
+                .unwrap_or(0);
+        }
+        state
+    }
+}
+
+/// The rows that follow the last turn, inside the conversation (#3139).
+///
+/// The hint, the follow-up offers and the live plan card used to be children of
+/// the `above` box, which is a sibling of the scroll container: each of them
+/// took its height from the conversation, so a live plan plus a waiting offer
+/// plus the hint was most of the lower half of the window with no way to scroll
+/// any of it away. They are rows of the conversation now, handed to
+/// `transcript::view` and drawn under the turn they belong to, so they move
+/// with the chat and the reader gets that height back.
+///
+/// The order is the one the owner asked for: the hint comments on the turn that
+/// just finished, so it comes first; then the offers waiting on a click; then
+/// the plan the work belongs to. The queue strip and the detached-task row stay
+/// outside, because each is one line and each names something the window is
+/// doing right now rather than something the conversation said.
+///
+/// A split is the exception (#3145): the chat leaf is a pane there, and a pane
+/// already draws its plan card and its offers in its own chrome, compact for
+/// the width it has and pinned so the taps cannot scroll away. Only the hint
+/// is built here in that case, because no pane draws one.
+impl Dashboard {
+    fn chat_trailing(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if let Some(hint) = self.task_hint() {
+            rows.push(hint_line(&hint, cx).into_any_element());
+        }
+        // The offers and the plan card belong to the chrome in a split
+        // (#3145). The chat leaf draws both from its pane chrome there, the
+        // same compact strip every other leaf draws (#2624), pinned to the
+        // pane's bottom so a waiting plan's taps are never scrolled out of
+        // reach (#2755). Building them here as well put two of each on the
+        // chat leaf of every split. The hint has no pane copy, so it stays.
+        let split = self.window_is_split();
+        if !split && let Some(sid) = self.chat_session {
+            let offers = agent_bridge::options_snapshot(sid);
+            if !offers.is_empty() {
+                let buttons = self.option_rows(sid, offers, cx);
+                // The keyboard's ring, if this is the session it stands on
+                // (#3101). A ring left over from another session must not
+                // appear on this one's card.
+                let focus = self
+                    .options_focus
+                    .filter(|(session, _)| *session == sid)
+                    .map(|(_, at)| at);
+                rows.push(options_strip(&buttons, focus).into_any_element());
+            }
+        }
+        // In a split every pane carries its own plan, queue and composer
+        // (#2530), so the window-level copies stand down: drawing both would
+        // give the chat two composers.
+        if !split {
+            let open = self.chat_session;
+            let actions = open.map(|session| self.plan_actions(session, cx));
+            self.plan.refresh();
+            let card = self
+                .plan
+                .editing_view(actions.as_ref(), window)
+                .or_else(|| self.plan.view(window));
+            if let Some(plan_view) = card {
+                rows.push(plan_view.into_any_element());
+            }
+        }
+        rows
+    }
+}
+
+/// One card, on the bubbles' own column (#3110, #3114).
+///
+/// The ground runs edge to edge now, so the cards cannot simply take its
+/// width: they would be wider than every message above them. What they match is
+/// the CONTENT column, which is the conversation's measure when the pane is
+/// wider than it, and the pane itself when it is not. `px_2` is the transcript's
+/// own padding step, and it is a half rem rather than a pixel count, so the
+/// strip's left and right edges land exactly where a message bubble's do at any
+/// zoom level: both sit half a rem inside that column, and both are as wide as
+/// what the transcript hands its rows (`measure - rem`). That is what makes a
+/// plan card or an options card read as the same size as the messages above it
+/// instead of as a band cut out of the background with only its top and bottom
+/// visible.
+fn session_row(view: AnyElement, centred: bool, measure: f32) -> AnyElement {
+    div()
+        .flex()
+        .flex_row()
+        .justify_center()
+        .w_full()
+        .min_w_0()
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .px_2()
+                .when(centred, |d| d.w(px(measure)))
+                .child(view),
+        )
+        .into_any_element()
+}
+
+/// The hint line under the conversation (#3102, #3121, #3124, #3139).
+///
+/// It carries one line about the work: what the screen is asking for right now.
+/// The keys that act on the field itself stay inside the field, where the caret
+/// is, so the two never compete for the same glance.
+///
+/// It is a line, not a card (#3139). The card it used to be drew a fill, an
+/// edge and a curve around one sentence, which made a tip read as a third
+/// surface competing with the conversation it comments on. The ink already
+/// carries it: the accent at three quarters is louder than the muted chrome
+/// around it, so the box only added another border to look at. Hovering it
+/// still offers the one control it needs, a way to make it stop.
+///
+/// The hover state lives in the shared thread-local the player blocks use, so
+/// a repaint costs one map lookup and no view rebuild.
+fn hint_line(hint: &Hint, cx: &mut Context<Dashboard>) -> impl IntoElement {
+    let shown = palette::current();
+    let hover_id = format!("hint-line-{}", hint.id);
+    let over = crate::composer_orb::hovering(&hover_id);
+    // The id is what makes the line stateful, and `on_hover` only exists on a
+    // stateful element (#3121), so the line returns the element it builds
+    // rather than a plain `Div` it can no longer be.
+    let mut line = div()
+        .id("hint-line")
+        .flex()
+        .flex_row()
+        // The sentence breaks onto a second or third row in a narrow pane
+        // (#3162), so the row's children sit at the top of it: centred, the
+        // label and the dismiss control would drift down the middle of a
+        // three-row sentence.
+        .items_start()
+        .justify_between()
+        .gap_2()
+        .w_full()
+        .min_w_0()
+        // The conversation's column (#3124): the transcript already spends half
+        // a rem of gutter on each side, so this adds the other 16 and the words
+        // land on the messages' 24. No vertical padding and no surface: the
+        // transcript's own 8 is the whole gap to the turn above and the offer
+        // below.
+        .px(transcript::card_inset())
+        .on_hover(move |is_over: &bool, window, _cx| {
+            // Only a change is worth a frame: a pointer that rests on the line
+            // would otherwise repaint the window on every mouse move.
+            if crate::composer_orb::note_hover(&hover_id, *is_over) {
+                window.refresh();
+            }
+        })
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                // The sentence may take more than one row now (#3162), so the
+                // label stays on the first row of it instead of floating in
+                // the middle of the block.
+                .items_start()
+                .gap_2()
+                // The row takes the width the line has left, so the sentence
+                // has a width to break against. Without a bounded width the
+                // text would take its natural size and the pane would scroll
+                // instead of wrapping.
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .child(
+                    // The line names itself (#3124). A bare sentence over the
+                    // composer read as the app talking to itself, and the owner
+                    // asked what the line was supposed to be. The label is
+                    // faint and never shrinks, so the tip keeps the row.
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(rgb(shown.text_faint))
+                        .child(SharedString::from("Hint")),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        // The sentence is never cut (#3162): it breaks onto a
+                        // second or third row in a narrow pane, and the whole
+                        // line stays readable. The old truncate put an
+                        // ellipsis where the tail of the hint used to be, and
+                        // the tail is where the second command and the joke
+                        // live.
+                        .whitespace_normal()
+                        .text_xs()
+                        // The theme's accent at full strength shouted for a
+                        // line that is advice, not a warning (#3124). It is
+                        // mixed a quarter of the way into the surface it sits on,
+                        // which is the same ink at 75%, and the accent itself
+                        // is untouched: focus rings, the selection wash and
+                        // every other accent surface stay exactly as they were.
+                        .text_color(rgb(gui_theme::mix(
+                            shown.accent,
+                            transcript::surface_fill(shown.bg),
+                            25,
+                            100,
+                        )))
+                        .child(SharedString::from(hint.text.clone())),
+                ),
+        );
+    // Only a hint the reader may hide gets the control, and only while the
+    // pointer is on the line: a permanent × on every line would be a button
+    // asking to be pressed by accident. The class comes from the engine, which
+    // keeps the warnings (a context about to overflow) undismissable: hiding
+    // the one line that says the conversation is running out of room is not a
+    // preference, it is a way to lose work.
+    if over && dismissible(hint.id) {
+        let id = hint.id;
+        line = line.child(
+            div()
+                .id("hint-dismiss")
+                .flex_none()
+                .px_1()
+                .rounded(px(4.0))
+                .text_xs()
+                .text_color(rgb(shown.text_muted))
+                .cursor_pointer()
+                .hover(|d| d.bg(rgb(shown.track)).text_color(rgb(shown.text_normal)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this: &mut Dashboard, _ev, _window, cx| {
+                        cx.stop_propagation();
+                        this.dismiss_hint(id, cx);
+                    }),
+                )
+                .child(SharedString::from("×")),
+        );
+    }
+    line
 }

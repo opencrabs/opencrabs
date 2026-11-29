@@ -147,11 +147,24 @@ impl AgentService {
             .await
             .map_err(AgentError::db)?;
 
+        // `response.model` stays VERBATIM here (#3177, corrected): the
+        // endpoint's echo is the truth about what served the turn, and
+        // agent_model_selection_test pins that contract. Catalog-based
+        // repair at construction ate legitimate per-turn overrides whose
+        // echo is not in the provider's (live-fetched) list. Contamination
+        // is caught where it actually matters: at the session-row WRITE,
+        // see `validated_session_pair`.
+
         Ok(AgentResponse {
             message_id: assistant_db_msg.id,
             content: assistant_text,
             stop_reason: response.stop_reason,
-            context_tokens: response.usage.input_tokens,
+            // Same identity the live ctx counter reads (tool_loop.rs
+            // `call_context_tokens` = `usage.context_input()`): input +
+            // cache_creation + cache_read. input-only here made the settled
+            // footer repaint LOWER than the live reading on cache-served
+            // providers (97k in-turn -> 70k settled, no compaction between).
+            context_tokens: response.usage.context_input(),
             usage: response.usage,
             tokens_per_second: None,
             cost,

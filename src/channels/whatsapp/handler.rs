@@ -639,7 +639,17 @@ pub(crate) async fn handle_message(
     if let Some(ref t) = text
         && !t.is_empty()
     {
-        let chat_id = format!("{}", info.source.chat);
+        // #2928: key the row on the conversation, not on the address this
+        // stanza happened to arrive on. One contact addressed by PN one minute
+        // and by LID the next used to produce two threads, and the reply
+        // recorded in the one the next turn does not read.
+        let chat_id = wa_state
+            .canonical_chat_id(
+                &info.source.chat,
+                info.source.is_group,
+                info.source.sender_alt.as_ref().map(|j| j.user.as_str()),
+            )
+            .await;
         let is_group = info.source.is_group;
         let push_name = info.push_name.clone();
         let cm = DbChannelMessage::new(
@@ -1107,7 +1117,20 @@ pub(crate) async fn handle_message(
         // and is only that for a LID-addressed sender; for a PN-addressed one
         // it prefers the LID, so the session was keyed by an opaque id and its
         // label read "WhatsApp: 83911178752119" (#1533).
-        _ => canonical_phone.clone(),
+        //
+        // #2928: when the stanza names only the LID, the mapping mirror still
+        // answers with the PN the contact was first seen under, so one human
+        // keeps one session even on a stanza that carries no twin.
+        _ => {
+            if info.source.sender.server.is_lid_family() {
+                match wa_state.lid_pn_twin(&canonical_phone).await {
+                    Some(pn) => pn,
+                    None => canonical_phone.clone(),
+                }
+            } else {
+                canonical_phone.clone()
+            }
+        }
     };
 
     // Where ALL agent output for this turn is sent. For the owner self-chat the
@@ -2128,8 +2151,13 @@ pub(crate) async fn handle_message(
             // `reply_target` above.
             let reply_jid = reply_target.clone();
 
+            // A voice turn answers twice: the report in text, one short block
+            // for the ear (#3092). Splitting first keeps the block out of the
+            // message body.
+            let (answer, spoken) = crate::channels::voice::spoken::split(&response.content);
+
             // Extract <<IMG:path>> markers — send each as a real WhatsApp image message.
-            let (text_content, img_paths) = crate::utils::extract_img_markers(&response.content);
+            let (text_content, img_paths) = crate::utils::extract_img_markers(&answer);
             let text_content = crate::utils::sanitize::strip_llm_artifacts(&text_content);
             let text_content = redact_secrets(&text_content);
             let text_content = crate::utils::slack_fmt::markdown_to_mrkdwn(&text_content);
@@ -2244,6 +2272,58 @@ pub(crate) async fn handle_message(
                 // FIFO for the drainer; order is preserved across flush.
                 let rl_jid = reply_jid.to_string();
                 let rl_owner = wa_cfg.is_owner(rl_jid.split('@').next().unwrap_or(&rl_jid));
+
+                // #2927: a reply that carries a markdown table goes out as one
+                // rich message, so the reader gets a grid instead of a line of
+                // pipe characters. Whether WhatsApp draws this for a
+                // third-party account is unproven, so only a table takes the
+                // path, a refused or failed send falls through to the plain
+                // chunks below, and the log line names what went out.
+                let rich_text = if footer.is_empty() {
+                    tagged.clone()
+                } else {
+                    format!("{tagged}\n\n{footer}")
+                };
+                let mut rich_sent = false;
+                if let Some(rich) = super::rich_response::build(&rich_text) {
+                    let carried = super::rich_response::summary(&rich_text);
+                    // Same gate as a plain chunk: a capped chat queues the
+                    // reply in its plain form rather than jumping the limiter.
+                    match wa_state
+                        .rate_limiter
+                        .gate(&wa_cfg.rate_limit, &rl_jid, &rich_text, rl_owner)
+                        .await
+                    {
+                        super::rate_limit::GateOutcome::Queued { .. } => {}
+                        super::rate_limit::GateOutcome::SendNow => {
+                            match send_resilient(&client, reply_jid.clone(), rich).await {
+                                Some(message_id) => {
+                                    tracing::info!(
+                                        target: "whatsapp",
+                                        "rich reply sent ({carried}) as one message"
+                                    );
+                                    wa_state
+                                        .record_outbound(
+                                            session_id,
+                                            super::outbox::OutboxEntry::new(message_id, &rich_text),
+                                        )
+                                        .await;
+                                    rich_sent = true;
+                                }
+                                None => tracing::warn!(
+                                    target: "whatsapp",
+                                    "rich reply send failed ({carried}); sending plain text"
+                                ),
+                            }
+                        }
+                    }
+                }
+
+                // The rich message carried the whole reply, so the plain
+                // chunks have nothing left to send.
+                if rich_sent {
+                    chunks.clear();
+                }
                 let mut rl_queued = 0usize;
                 for chunk in &chunks {
                     match wa_state
@@ -2290,7 +2370,15 @@ pub(crate) async fn handle_message(
             // and Discord. Applies to both group and DM threads — WhatsApp
             // stores user messages for both, so we stay symmetric.
             if !text_content.trim().is_empty() {
-                let chat_id = format!("{}", info.source.chat);
+                // #2928: same key the inbound rows use, so the reply and the
+                // question it answers live in one thread.
+                let chat_id = wa_state
+                    .canonical_chat_id(
+                        &info.source.chat,
+                        info.source.is_group,
+                        info.source.sender_alt.as_ref().map(|j| j.user.as_str()),
+                    )
+                    .await;
                 let is_group = info.source.is_group;
                 let cm = DbChannelMessage::new(
                     "whatsapp".into(),
@@ -2332,6 +2420,15 @@ pub(crate) async fn handle_message(
 
             // If input was voice AND TTS is enabled, also send voice note after text
             if has_aud && voice_config.tts_enabled {
+                let speech = match spoken {
+                    Some(text) => text,
+                    None => {
+                        tracing::warn!(
+                            "WhatsApp: voice turn carried no spoken block, reading the first paragraph"
+                        );
+                        crate::channels::voice::spoken::first_paragraph(&answer)
+                    }
+                };
                 // Show "recording..." across synthesis and upload, the way a
                 // human preparing a voice note appears (#1486). Cleared on
                 // every exit path below, success or failure, so the chat is
@@ -2339,7 +2436,7 @@ pub(crate) async fn handle_message(
                 if let Err(e) = client.chatstate().send_recording(&reply_jid).await {
                     tracing::warn!(error = %e, "WhatsApp: recording indicator failed");
                 }
-                match crate::channels::voice::synthesize(&response.content, &voice_config).await {
+                match crate::channels::voice::synthesize(&speech, &voice_config).await {
                     Ok(audio_bytes) => {
                         // WhatsApp requires uploading media to its servers first,
                         // then sending the message with the returned URL + crypto keys.

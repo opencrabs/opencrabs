@@ -5,6 +5,7 @@
 //! comments and their tests are unchanged, only the module boundary is new.
 
 use super::*;
+use opencrabs::channels::voice::spoken;
 
 /// The card's single line for a turn running with no pane of its own (#2718).
 ///
@@ -24,7 +25,9 @@ pub(crate) fn rail_activity_line(live: &transcript::LiveTurn) -> String {
     let narration = live
         .narration()
         .last()
-        .map(transcript::collapsed_paragraph)
+        // A spoken block that arrived as intermediate text is hidden on the
+        // rail too, or the leak just moves one surface over (#3222).
+        .map(|text| transcript::collapsed_paragraph(&spoken::while_streaming(text)))
         .filter(|text| !text.is_empty());
     // `live_status_line` invents "OpenCrabs is thinking..." for a turn that has
     // produced nothing at all, which on a card would out-shout the preview it
@@ -56,6 +59,20 @@ pub(crate) fn rail_activity_line(live: &transcript::LiveTurn) -> String {
         parts.push(tail);
     }
     parts.join(" \u{b7} ")
+}
+
+/// The line a card shows while a send is being retried (#3152).
+///
+/// The wording is `send_label`'s, the same function the terminal and every
+/// channel print, so a retry reads the same wherever it is seen. It is built in
+/// one place because the window's own turn folds its events arm by arm instead
+/// of through `fold_live`, and two copies of a format string drift.
+pub(crate) fn retry_notice(attempt: u32, max: u32, reason: &str) -> String {
+    format!(
+        "{}: {}",
+        opencrabs::utils::retry::send_label(attempt, max),
+        reason
+    )
 }
 
 /// Fold one progress event into a live card.
@@ -134,12 +151,35 @@ pub(crate) fn fold_live(
             // A finish with no row is not an error: the turn may have settled.
             transcript::settle_detached(&mut live.tools, &task_id, success, elapsed_secs);
         }
-        ProgressEvent::QueuedUserMessage { text } => live.injected.push(text),
+        // The scaffold strip keeps a pasted compaction summary out of the
+        // live card: the event text is whatever the user queued, and a copy
+        // that rode in with the banner must not paint the whole summary back
+        // (2026-11-26 GUI leak). Same rule the reload path applies.
+        ProgressEvent::QueuedUserMessage { text } => {
+            live.injected
+                .push(opencrabs::utils::strip_embedded_compaction(&text).unwrap_or(text));
+        }
         // The service discarded what it had already streamed: a phantom
         // iteration, a gaslighting preamble, a thinking-loop timeout. The card
         // has to drop it too, or the working-out that just got retried stays on
         // screen as the answer until the turn settles (#3021).
         ProgressEvent::StripStreamedContent { bytes, .. } => live.strip_streamed(bytes),
+        // A retry ladder is silent by design (#3152): `utils::retry` does not
+        // fast-fail a dead link, it spends the whole budget and then walks the
+        // fallback chain, so the user stares at a counting clock with no word
+        // about the network. The terminal and every channel already print this
+        // line; the GUI was the one surface that dropped it.
+        //
+        // This arm covers a split leaf's pane, a parked turn and a rail card,
+        // because they all fold through here. The window's own turn does not:
+        // it folds its events arm by arm in `dashboard_turns`, so it carries the
+        // same notice in its own arm rather than silently keeping the old
+        // behaviour on the one card the user is looking at.
+        ProgressEvent::RetryAttempt {
+            attempt,
+            max,
+            reason,
+        } => live.notices.push(retry_notice(attempt, max, &reason)),
         _ => {}
     }
 }

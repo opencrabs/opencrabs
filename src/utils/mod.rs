@@ -24,14 +24,17 @@ pub mod internal_message;
 pub mod last_session;
 pub mod long_command;
 pub mod model_match;
+pub mod model_order;
 pub mod pdf_vision;
 pub mod plan_files;
 pub mod plan_mode;
+pub mod proc_snapshot;
 pub mod prompt_analyzer;
 pub mod provider_pair;
 pub mod providers;
 pub mod retry;
 pub mod sanitize;
+pub mod settle_ledger;
 pub mod shell;
 pub mod shell_scan;
 pub mod slack_fmt;
@@ -53,10 +56,14 @@ pub use image::{
     extract_local_files, extract_react_marker, extract_react_marker_lenient, extract_vid_markers,
     file_failure_notice, rewrite_local_files, strip_invalid_react_markers, validate_local_file,
 };
-pub use internal_message::is_internal_system_message;
+pub use internal_message::{
+    COMPACTION_BANNER, is_internal_system_message, strip_embedded_compaction,
+};
 pub use prompt_analyzer::PromptAnalyzer;
 pub use retry::{RetryConfig, RetryableError, retry, retry_with_check};
-pub use sanitize::{redact_secrets, redact_secrets_scoped, redact_tool_input};
+pub use sanitize::{
+    redact_secrets, redact_secrets_scoped, redact_tool_input, strip_comment_markers,
+};
 pub use string::{
     format_ctx_footer, prefix_before_last_char, strip_ctx_footer, truncate_chars, truncate_str,
     truncate_str_tail,

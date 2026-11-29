@@ -4,7 +4,6 @@
 //! OpenAI-compatible `/v1/models` endpoint or Ollama `/api/tags`.
 //! Used by custom providers, Ollama, onboarding, and the /models dialog.
 
-use reqwest::Client;
 use std::time::Duration;
 
 /// Response shape for OpenAI-compatible `/v1/models` endpoint.
@@ -83,6 +82,47 @@ pub(crate) fn normalize_base_url(base_url: &str) -> String {
         .to_string()
 }
 
+/// The headers a catalogue request carries: the bearer token when there is
+/// one, plus the identity headers the target host asks for.
+///
+/// The identity part is what tells our own endpoint that the caller is an
+/// OpenCrabs install. Without it a catalogue fetch aimed at our gateway
+/// arrives anonymous, and the proxy cannot tell it apart from any other HTTP
+/// client. For a host without an identity contract this is empty and nothing
+/// changes for it.
+pub(crate) fn catalogue_request_headers(
+    base_url: &str,
+    api_key: Option<&str>,
+) -> Vec<(String, String)> {
+    let mut headers = Vec::new();
+    if let Some(key) = api_key
+        && !key.is_empty()
+    {
+        headers.push(("Authorization".to_string(), format!("Bearer {}", key)));
+    }
+    headers.extend(crate::brain::provider::identity::headers_for(
+        base_url, None,
+    ));
+    headers
+}
+
+/// One catalogue request, with its identity headers already attached.
+///
+/// Both attempts of the catalogue fetch go through here, so neither can end
+/// up going out anonymous.
+pub(crate) fn catalogue_request(
+    client: &reqwest::Client,
+    url: &str,
+    base_url: &str,
+    api_key: Option<&str>,
+) -> reqwest::RequestBuilder {
+    let mut req = client.get(url);
+    for (key, value) in catalogue_request_headers(base_url, api_key) {
+        req = req.header(key.as_str(), value.as_str());
+    }
+    req
+}
+
 /// Fetch model names from an OpenAI-compatible endpoint.
 ///
 /// Strategy:
@@ -94,27 +134,19 @@ pub(crate) fn normalize_base_url(base_url: &str) -> String {
 pub async fn fetch_models_from_endpoint(base_url: &str, api_key: Option<&str>) -> Vec<String> {
     let base = normalize_base_url(base_url);
 
-    let client = Client::builder()
-        .timeout(Duration::from_secs(15))
-        .connect_timeout(Duration::from_secs(5))
-        .build()
-        .ok();
-
-    let Some(client) = client else {
-        tracing::debug!("[model_fetch] failed to build HTTP client");
-        return Vec::new();
-    };
+    // Two attempts, one client. The ceilings are client-level settings, so the
+    // slot builds it once instead of per discovery call.
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = crate::utils::http::cached_client(&CLIENT, |b| {
+        b.timeout(Duration::from_secs(15))
+            .connect_timeout(Duration::from_secs(5))
+    });
 
     // Attempt 1: OpenAI-compatible /v1/models
     let models_url = format!("{}/v1/models", base);
     tracing::debug!("[model_fetch] trying OpenAI-compatible: {}", models_url);
 
-    let mut req = client.get(&models_url);
-    if let Some(key) = api_key
-        && !key.is_empty()
-    {
-        req = req.header("Authorization", format!("Bearer {}", key));
-    }
+    let req = catalogue_request(client, &models_url, base_url, api_key);
 
     match req.send().await {
         Ok(resp) if resp.status().is_success() => match resp.json::<OpenAIModelsResponse>().await {
@@ -162,12 +194,7 @@ pub async fn fetch_models_from_endpoint(base_url: &str, api_key: Option<&str>) -
     let ollama_url = format!("{}/api/tags", base);
     tracing::debug!("[model_fetch] trying Ollama: {}", ollama_url);
 
-    let mut req = client.get(&ollama_url);
-    if let Some(key) = api_key
-        && !key.is_empty()
-    {
-        req = req.header("Authorization", format!("Bearer {}", key));
-    }
+    let req = catalogue_request(client, &ollama_url, base_url, api_key);
 
     match req.send().await {
         Ok(resp) if resp.status().is_success() => match resp.json::<OllamaModelsResponse>().await {

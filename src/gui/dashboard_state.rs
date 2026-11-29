@@ -167,10 +167,27 @@ pub(crate) struct Dashboard {
     /// The window's rem size in px. The zoom keys move it and every
     /// rem-based length in the theme follows.
     pub(crate) rem: f32,
+    /// The frame the window is showing (#3082), recorded on every paint because
+    /// that is the only place the window is in hand. `poll` writes it once it
+    /// stops moving, and `persist_layout` carries it with the pane tree.
+    pub(crate) window_frame: Option<layout_store::WindowState>,
+    /// The frame `poll` saw on its previous tick. A drag produces a new frame
+    /// on every paint, so the write waits for two ticks to agree before it
+    /// happens: one write at the end of a drag instead of twenty a second.
+    pub(crate) window_frame_seen: Option<layout_store::WindowState>,
+    /// The frame already on disk, so a settled window costs no write at all.
+    pub(crate) window_frame_saved: Option<layout_store::WindowState>,
     /// Ledger path resolved once at startup, before the window opens.
     /// Period fetches reuse it; they never re-read the config, because
     /// tiny-stack background threads must not run `Config::load`.
     pub(crate) db_path: std::path::PathBuf,
+    /// The hint ids the reader has hidden, read once at startup and appended
+    /// to on each dismissal (#3121).
+    ///
+    /// Held here rather than queried per frame: the engine asks on every
+    /// repaint which lines may print, and a database read behind a paint is a
+    /// stutter the reader would feel as the window thinking.
+    pub(crate) hint_dismissed: Vec<String>,
     /// The session rail's live state.
     pub(crate) sessions: sessions::SessionsState,
     /// Which rail rows have work in flight, and which plans wait (#2636).
@@ -221,12 +238,6 @@ pub(crate) struct Dashboard {
     /// a picker, not a setting, so it folds itself after a bounded idle period
     /// instead of staying open until the window restarts.
     pub(crate) rail_chips_expanded: std::collections::HashMap<Uuid, std::time::Instant>,
-    /// The conversations whose turn is running a voice message (#3044). A turn
-    /// started from a recording is answered with speech once it settles, the
-    /// way a channel answers a voice note, and this is how the settle knows
-    /// which turns those are: the transcript is ordinary text by the time it
-    /// reaches the bridge, and nothing downstream can tell it apart from typing.
-    pub(crate) voice_turns: std::collections::HashSet<Uuid>,
     /// The last voice state the window painted (#3054): active playback and
     /// waveform loads. The poll compares one snapshot, so position changes
     /// and completed background decodes both reach the visible previews.
@@ -316,6 +327,13 @@ pub(crate) struct Dashboard {
     pub(crate) pane_drop: Option<(Uuid, DropHalf)>,
     /// The layout a split is waiting on a session for; the sidebar picks it (#2438).
     pub(crate) split_pick: Option<Layout>,
+    /// Whether the pick is what opened the sidebar (#3104).
+    ///
+    /// The pick needs the rail up to name a session, so a closed rail opens for
+    /// it. Only that opening is undone when the pick lands: a rail the user
+    /// opened themselves, or one a row menu and the Seeker split into, stays
+    /// open because closing it would take away something they asked for.
+    pub(crate) split_opened_rail: bool,
     /// A split's new session is being created, so the created row fills the pane.
     pub(crate) split_creating: bool,
     /// The row whose message menu is open (#2613). One at a time, like the
@@ -457,6 +475,17 @@ pub(crate) struct Dashboard {
     /// scroll position. A generation rejects a response for an older file.
     pub(crate) preview_document: Option<preview_document::DocumentState>,
     pub(crate) preview_document_generation: u64,
+    /// The built-in editors the bang operator opened, one per conversation
+    /// (#3163). Keyed by the session that asked, so a split keeps every
+    /// pane's buffer, cwd and focus apart: pane A's `!vi` must never hand
+    /// pane B's text to the dialog, and each session resolves its file
+    /// against its own working directory.
+    pub(crate) editor_dialogs: HashMap<Uuid, editor_dialog::EditorDialog>,
+    /// Which conversation's editor is on top and holds the keyboard (#3163).
+    pub(crate) editor_focus: Option<Uuid>,
+    /// Bumps on every open and close, so a file read that lands late lands
+    /// on the dialog that actually asked for it (#2395).
+    pub(crate) editor_generation: u64,
     /// The chat's `...` menu, as the session it acts on (#2480).
     ///
     /// It carries the id, never a bare flag: a right press on a topic tab
@@ -484,6 +513,12 @@ pub(crate) struct Dashboard {
     pub(crate) pane_warning: Option<String>,
     /// Which side of the chat the topic row sits on (#2402).
     pub(crate) topic_edge: topic_tabs::Edge,
+    /// Where the chat's topic row landed on the last paint, in window
+    /// coordinates (#3097). A split pick's scrim leaves that band bright so a
+    /// press reaches a chip on any edge, and it is measured rather than
+    /// derived because a side row is centred beside the conversation, so no
+    /// constant knows where it starts.
+    pub(crate) topic_strip_rect: std::rc::Rc<std::cell::RefCell<Option<topic_tabs::StripRect>>>,
     /// Whether the chat's topic row shows its whole family (#2949). The row
     /// folds past `BAR_TOPICS_SHOWN` and prints a pill; the pill was a label,
     /// so the folded topics could only be reached from the rail. A press
@@ -562,9 +597,13 @@ pub(crate) struct Dashboard {
     /// The model picker's rows, built when the screen opens so a slow frame
     /// never rebuilds the catalogue.
     pub(crate) models_rows: Vec<models::Row>,
-    /// The live search text. Selection indexes the filtered rows, never the
+    /// The live search text, with a caret and a selection (#3186). It is the
+    /// same [`TextField`] engine the composer and the name prompts use, so
+    /// alt+backspace and ctrl+w remove a word, ctrl+u clears to the start,
+    /// ctrl+a selects all, and copy/cut/paste act on the selection exactly as
+    /// they do in the composer. Selection indexes the filtered rows, never the
     /// unfiltered catalogue underneath them.
-    pub(crate) models_query: String,
+    pub(crate) models_query: TextField,
     /// The row the arrows stand on.
     pub(crate) models_index: usize,
     /// The provider the models screen's list marks. A click sets it and moves
@@ -576,6 +615,14 @@ pub(crate) struct Dashboard {
     /// The session whose switch is in flight. A second Enter while this is
     /// set is ignored, so one pick cannot write the same confirmation twice.
     pub(crate) models_switching: Option<Uuid>,
+    /// Whether the picker's next pick applies to every non-archived session
+    /// (#3035). All-sessions is an explicit act, so it starts off and every
+    /// opening of the picker leaves it off.
+    pub(crate) models_scope_all: bool,
+    /// A scope-all pick that has been counted and is waiting for its second
+    /// tap (#3035): the pair, and how many other sessions the write would
+    /// change. The prompt names that number before anything is written.
+    pub(crate) models_apply_confirm: Option<(String, usize)>,
     /// Shared request lifecycle and pending providers. Static rows are only a
     /// fallback; every configured provider gets a live discovery request.
     pub(crate) models_fetch: Option<std::sync::mpsc::Receiver<(u64, model_fetch::FetchOutcome)>>,
@@ -613,12 +660,21 @@ pub(crate) struct Dashboard {
     /// The session whose task list holds the keyboard, after Down from its
     /// composer. The row the keys stand on is that session's `task_open`.
     pub(crate) task_focus: Option<Uuid>,
+    /// The follow-up offer holding the keyboard, after Up from a composer with
+    /// an offer waiting (#3101): the session it belongs to and the row the
+    /// keys stand on. One at a time, because the caret is in one place; `None`
+    /// while the field has it.
+    pub(crate) options_focus: Option<(Uuid, usize)>,
     /// The task whose output is showing, per session.
     pub(crate) task_open: HashMap<Uuid, Uuid>,
     /// The last output read for an open task, with when it was read and the
     /// file it came from once that file was found. Re-read on a one-second
     /// tick, the same cadence the strip's elapsed time moves at.
     pub(crate) task_tails: HashMap<Uuid, TaskTail>,
+    /// The task a copy drag just took the command of, and when (#3209). The
+    /// card repaints while tasks run, so the lit row goes out on its own a
+    /// moment later, with no timer of its own.
+    pub(crate) copied_task: Option<(Uuid, std::time::Instant)>,
     /// The task opened into its full view, with Enter on its row or the
     /// row's open door. It outlives the task: the view stays on the last
     /// output once the task ends, until the reader closes it.
@@ -628,11 +684,14 @@ pub(crate) struct Dashboard {
     /// Bumped on every open, so the repaint loop of a view that was closed
     /// and reopened ends instead of doubling up.
     pub(crate) task_detail_generation: u64,
-    /// Plan tasks whose completion already rang (#2691). One set for the
-    /// whole window, shared by the window strip and every pane strip, so a
-    /// plan drawn in two places rings once. The terminal keeps the same
-    /// single set (`tui::app::state::announced_task_completions`).
-    pub(crate) announced_task_completions: std::collections::HashSet<Uuid>,
+    /// Plan tasks whose settle already reached the rail flash (#2691),
+    /// durable across launches and keyed by session (#3004). One ledger for
+    /// the whole window, shared by the window strip and every pane strip, so a
+    /// plan drawn in two places flashes once. The terminal keeps its own
+    /// ledger over the same file (`utils::settle_ledger`), and each write
+    /// merges with what is on disk, so the two surfaces cannot erase each
+    /// other's records.
+    pub(crate) settle_ledger: opencrabs::utils::settle_ledger::SettleLedger,
     /// Until when each session's rail plan bar stays flashing orange, per
     /// session, keyed by the plan's own session id (#2701 follow-up).
     ///
@@ -670,6 +729,55 @@ pub(crate) struct Dashboard {
     /// The rail itself, drawn as a cached view so a repaint it has no stake in
     /// replays its last prepaint instead of rebuilding every row (#2933).
     pub(crate) rail_view: Entity<rail_view::RailView>,
+    /// The instance strip: the crabs this window can look at, and which one it
+    /// is looking at. Read once when the window opens and after a pairing; the
+    /// health of each one is the probe loop's business, not the render's.
+    pub(crate) instances: instances::Instances,
+    /// Whether the rail is on at all (#3178). Read once from the config when
+    /// the window opens, because the mount and the probe loop are both decided
+    /// there: the settings row therefore carries the restart chip.
+    pub(crate) instance_rail: bool,
+    /// The strip drawn as a cached view, the same way the rail is (#2933): a
+    /// keystroke in the composer replays its last prepaint instead of
+    /// rebuilding every badge.
+    pub(crate) instance_strip: Entity<instance_strip::InstanceStrip>,
+    /// The pairing form, and with it whether the form is open at all.
+    pub(crate) instance_pairing: Option<dashboard_instances::PairingForm>,
+    /// What the selected remote answered, or why it did not.
+    pub(crate) instance_remote: Option<dashboard_instances::RemoteView>,
+    /// The remote session being read, when one was opened. Its own field
+    /// rather than a variant of the view above, because the list and the
+    /// transcript arrive from two different calls.
+    pub(crate) remote_transcript: Option<dashboard_instances::RemoteTranscript>,
+    /// The remote composer's field. Kept apart from the local draft: the two go
+    /// to different machines and must not leak into each other. A real
+    /// `Editor`, built beside the chat's own, because the panel used to paint
+    /// spans and a fake caret and a remote question could not be edited,
+    /// selected or wrapped the way a local one can (#3133).
+    pub(crate) remote_editor: Entity<editor::Editor>,
+    /// Whether the remote panel is showing a conversation that has not started
+    /// yet (`/new` on an open crab). Nothing exists on the host until the first
+    /// message goes out, so the panel says so rather than asking for a pick
+    /// that has already been made (#3133).
+    pub(crate) remote_new: bool,
+    /// The last instance error, said in one line at the bottom of the strip's
+    /// column. `None` is the normal state.
+    pub(crate) instance_error: Option<SharedString>,
+    /// Where the workspace mark's context menu was asked for, in window
+    /// coordinates. `None` is the normal state.
+    pub(crate) instance_menu_at: Option<gpui::Point<gpui::Pixels>>,
+    /// Which crab the open menu belongs to. `None` means the workspace mark's
+    /// menu (share / pair / settings); `Some(host_id)` is that badge's own,
+    /// which today holds the one row that forgets it. Same card, same press
+    /// point, so the two never need two overlays.
+    pub(crate) instance_menu_for: Option<String>,
+    /// The sharing card: a fresh single-use code and the QR that carries it,
+    /// minted when the mark's menu asked for one and dropped when it closes.
+    pub(crate) instance_share: Option<dashboard_instances::ShareView>,
+    /// The badge's mark editor: which crab, and the one field. `None` is the
+    /// normal state. Kept beside the pairing form because it is the same kind
+    /// of surface (a modal that owns the keyboard) for a one-character job.
+    pub(crate) instance_glyph: Option<dashboard_instances::GlyphForm>,
     /// The composer and the queue: the field the user types in, the drafts kept
     /// per conversation, the messages waiting behind the turn, and the flags
     /// the hint and the spinner read. One value, so the chat leaf inherits one
@@ -704,6 +812,14 @@ pub(crate) struct Dashboard {
     /// screen and restores the destination's, and the window never has to
     /// guess which conversation a card belongs to.
     pub(crate) stashed: std::collections::HashMap<Uuid, chat_leaf::Turn>,
+    /// Sessions whose spoken reply is being made right now (#3092).
+    ///
+    /// The turn has settled and its card is on screen, and the clip is still a
+    /// network round trip away. Kept on the window rather than on the card
+    /// because the reload that follows `Done` rebuilds every card, so a flag
+    /// living on one of them would be erased by the next read. A split leaf
+    /// reads the same set, so a pane's card says it too.
+    pub(crate) voice_pending: std::collections::HashSet<Uuid>,
     /// The open conversation's context window: the compaction budget the
     /// service actually enforces for it, not a hardcoded 200K.
     pub(crate) ctx_max: u32,

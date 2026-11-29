@@ -27,17 +27,20 @@ use opencrabs::ui_core::message_reader;
 use opencrabs::ui_core::plan_history::CompletedPlanView;
 use opencrabs::ui_core::rail;
 use opencrabs::utils::is_internal_system_message;
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{
     AbsoluteLength, AnyElement, App, ClickEvent, Div, HighlightStyle, MouseButton, MouseDownEvent,
-    Pixels, Point, ScrollHandle, SharedString, Stateful, Styled, StyledText, TextLayout, TextStyle,
-    Window, div, point, prelude::*, px, rems, rgb, rgba,
+    Pixels, Point, Rems, ScrollHandle, SharedString, Stateful, Styled, StyledText, TextLayout,
+    TextStyle, Window, div, point, prelude::*, px, rems, rgb, rgba,
 };
 
+use opencrabs::channels::voice::spoken;
 use opencrabs::db::Database;
 use opencrabs::db::models::Message;
 use opencrabs::db::repository::message::MessageRepository;
@@ -584,6 +587,14 @@ impl LiveTurn {
     /// outlive the failure it described.
     pub fn begin(&mut self, user: String) {
         self.clear();
+        // A card draws the question the reader asked, never the note that told
+        // the model it was spoken (#3092). Stripping here covers both ways a
+        // turn starts, because `resume` is this call plus the ledger flag.
+        // The compaction strip rides the same seam: a question or a seeded
+        // resume question that carries the banner pasted inside it never paints
+        // the summary on the live card (2026-11-26 GUI leak).
+        let user = spoken::without_prefix(&user).to_string();
+        let user = opencrabs::utils::strip_embedded_compaction(&user).unwrap_or(user);
         self.user = Some(user);
         self.started = Some(std::time::Instant::now());
         self.sent_at = Some(chrono::Local::now());
@@ -720,6 +731,56 @@ impl LiveTurn {
             self.tps.advance(now);
         }
         self.stream.push_str(text);
+        // The answer bubble is drawn from this buffer and is never passed
+        // through the ledger walk the persisted rows get (#3217), so a
+        // provider that writes its tool envelope into answer text put the raw
+        // `<!-- tools-v2: [{...}] -->` block, tool output included, straight
+        // on screen. Stripped over the whole buffer, not over `text` alone: a
+        // marker arrives split across chunks, and a per-chunk pass would leave
+        // a half of it behind on either side. The same pass drops the
+        // `<!-- phantom_blocked=1 -->` iterations the service discarded.
+        //
+        // Three streaming rules keep the pass honest with the buffer it
+        // replaces (CI 46098029217, transcript tests):
+        // 1. The pass only runs when a `<!--` is in the buffer. The strip
+        //    trims, and a plain chunk like " Done." would get that trim
+        //    rubbed onto the answer through the replace below.
+        // 2. phantom_blocked runs BEFORE the comment sweep: the sweep eats
+        //    the marker lines themselves, and the blocked-section walk would
+        //    then find no markers and keep the discarded body.
+        // 3. A trailing unclosed `<!--` is held back verbatim. The sweep
+        //    strips an unclosed comment to the end of the buffer, so a
+        //    ledger split across chunks would lose its head on this chunk
+        //    and leak its tail on the next one. Held back, it completes on
+        //    a later chunk and strips whole.
+        if self.stream.contains("<!--") {
+            // The last `<!--` with no `-->` after it is an unclosed trailing
+            // comment: held back, never sliced.
+            let held = self
+                .stream
+                .rfind("<!--")
+                .filter(|at| self.stream.rfind("-->").is_none_or(|close| close < *at));
+            let (strippable, pending) = match held {
+                // `get` over byte offsets: a cut that cannot land
+                // mid-character leaves the buffer alone (byte-slice ratchet).
+                Some(at) => match (self.stream.get(..at), self.stream.get(at..)) {
+                    (Some(head), Some(tail)) => (head, Some(tail)),
+                    _ => (self.stream.as_str(), None),
+                },
+                None => (self.stream.as_str(), None),
+            };
+            let clean = opencrabs::utils::sanitize::strip_comment_markers(
+                &opencrabs::utils::sanitize::strip_phantom_blocked(strippable),
+            );
+            match pending {
+                Some(pending) => self.stream = format!("{clean}{pending}"),
+                None => {
+                    if clean != self.stream {
+                        self.stream = clean;
+                    }
+                }
+            }
+        }
         // The provider reports the same narration twice: once as intermediate
         // text and once as streamed chunks. `push_narration` drains the
         // streamed copy only when the paragraph arrives SECOND, so the other
@@ -764,16 +825,39 @@ impl LiveTurn {
         // card said it again. Cutting the one copy the card now owns leaves
         // whatever the turn really answered, and nothing of the paragraph.
         if let Some(at) = self.stream.find(text) {
-            let kept = format!("{}{}", &self.stream[..at], &self.stream[at + text.len()..]);
-            self.stream = kept.trim().to_string();
+            // `get` hands back None unless both ends land on a char boundary,
+            // so a cut that cannot land mid-character leaves the stream alone
+            // instead of panicking. The byte-slice ratchet wants the same
+            // thing: no `str[a..b]` on a live buffer.
+            let cut = self
+                .stream
+                .get(..at)
+                .zip(self.stream.get(at + text.len()..))
+                .map(|(head, tail)| format!("{head}{tail}"));
+            if let Some(kept) = cut {
+                self.stream = kept.trim().to_string();
+            }
         }
         self.push_narration_entry(text);
     }
 
     /// Put one narration paragraph in the card, unless the newest narration
     /// entry already ends with it.
+    ///
+    /// The ledger marker is stripped here so the card never paints one
+    /// (#3217): a newer provider narrates its tool envelope inline instead of
+    /// keeping it to the tool channel, and the persisted rows already lose it
+    /// through `next_ledger`. The live card had no such pass, so the raw
+    /// `<!-- tools-v2: [{...}] -->` block with the tool's own output inside
+    /// reached the bubble. A paragraph that is nothing but a ledger is the
+    /// tool's working-out, not the crab's words, so it adds no row at all.
+    /// `<!-- phantom_blocked=1 -->` sections go the same way: they are the
+    /// service's discarded iterations and were never meant for a reader.
     fn push_narration_entry(&mut self, text: &str) {
-        let text = text.trim();
+        let clean = opencrabs::utils::sanitize::strip_phantom_blocked(
+            &opencrabs::utils::sanitize::strip_comment_markers(text),
+        );
+        let text = clean.trim();
         if text.is_empty() {
             return;
         }
@@ -845,7 +929,13 @@ impl LiveTurn {
     /// here would measure the fold loop instead of the stream and collapse the
     /// rate window. The stamp travels from the bridge with the event.
     pub fn push_reasoning_at(&mut self, text: &str, now: std::time::Instant) {
-        let text = text.trim();
+        // Reasoning is model output too, so it carries the same risk of a tool
+        // envelope written into it (#3217). The card paints this text, and a
+        // ledger inside it leaked exactly the way the answer bubble did.
+        let reasoning = opencrabs::utils::sanitize::strip_phantom_blocked(
+            &opencrabs::utils::sanitize::strip_comment_markers(text),
+        );
+        let text = reasoning.trim();
         if text.is_empty() {
             return;
         }
@@ -892,6 +982,27 @@ impl LiveTurn {
             Some(self.stream.as_str())
         } else {
             self.settled.as_deref().filter(|t| !t.trim().is_empty())
+        }
+    }
+
+    /// The prose still arriving, and nothing else (#3190): the chunks the
+    /// turn is sending right now, gone the moment it settles. The card is
+    /// where that prose belongs while the turn runs, so the body paints it
+    /// in place and the bubble under the card is left for the settled
+    /// answer alone.
+    ///
+    /// A spoken block is hidden here (#3222). For most of a turn it has no
+    /// closing `>>`, so the settled-reply parse cannot see it and the raw
+    /// `<<SPOKEN:` reached the screen. The stream itself is untouched, so the
+    /// synthesizer still finds the block when the turn ends.
+    pub fn pending(&self) -> Option<Cow<'_, str>> {
+        if self.settled.is_some() {
+            return None;
+        }
+        if self.stream.trim().is_empty() {
+            None
+        } else {
+            Some(spoken::while_streaming(self.stream.as_str()))
         }
     }
 
@@ -1110,8 +1221,8 @@ async fn reactions_for(
 
 /// Toggle one reaction on one stored row (#2825).
 ///
-/// Its own thread with a real stack and its own runtime, the same shape as
-/// [`load_recent`]: the window never blocks a frame on a write, and the reply
+/// Its own worker thread with a real stack and its own runtime, the same shape
+/// as [`load_recent`]: the window never blocks a frame on a write, and the reply
 /// is whether the reaction is there afterwards so the caller can say which way
 /// the click went without a second read.
 pub async fn toggle_reaction(
@@ -1120,26 +1231,17 @@ pub async fn toggle_reaction(
     emoji: String,
 ) -> Result<bool, String> {
     let (tx, rx) = futures::channel::oneshot::channel::<Result<bool, String>>();
-    let spawned = std::thread::Builder::new()
-        .name("message-reaction".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => rt
-                    .block_on(async {
-                        let db = Database::connect(&db_path).await?;
-                        MessageReactionRepository::new(db.pool().clone())
-                            .toggle(message_id, &emoji)
-                            .await
-                    })
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("tokio runtime failed: {e}")),
-            };
-            let _ = tx.send(result);
-        });
+    let spawned = super::agent_bridge::spawn_worker("message-reaction", move |runtime| {
+        let result = runtime
+            .block_on(async {
+                let db = Database::connect(&db_path).await?;
+                MessageReactionRepository::new(db.pool().clone())
+                    .toggle(message_id, &emoji)
+                    .await
+            })
+            .map_err(|e| format!("{e:#}"));
+        let _ = tx.send(result);
+    });
     match spawned {
         Ok(_) => match rx.await {
             Ok(result) => result,
@@ -1150,7 +1252,7 @@ pub async fn toggle_reaction(
 }
 
 /// Drop every row after a point in one session (#2826), off the UI thread the
-/// same way [`load_recent`] reads: a std thread carrying its own runtime, so
+/// same way [`load_recent`] reads: a worker thread carrying its own runtime, so
 /// the window's executor never blocks on the pool.
 ///
 /// The row at `sequence` survives, because the edit replaces it and the resend
@@ -1161,25 +1263,16 @@ pub async fn truncate_after(
     sequence: i32,
 ) -> Result<usize, String> {
     let (tx, rx) = futures::channel::oneshot::channel::<Result<usize, String>>();
-    let spawned = std::thread::Builder::new()
-        .name("transcript-truncate".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => rt
-                    .block_on(async {
-                        let db = Database::connect(&db_path).await?;
-                        let repo = MessageRepository::new(db.pool().clone());
-                        repo.delete_after(session_id, sequence).await
-                    })
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("tokio runtime failed: {e}")),
-            };
-            let _ = tx.send(result);
-        });
+    let spawned = super::agent_bridge::spawn_worker("transcript-truncate", move |runtime| {
+        let result = runtime
+            .block_on(async {
+                let db = Database::connect(&db_path).await?;
+                let repo = MessageRepository::new(db.pool().clone());
+                repo.delete_after(session_id, sequence).await
+            })
+            .map_err(|e| format!("{e:#}"));
+        let _ = tx.send(result);
+    });
     match spawned {
         Ok(_) => match rx.await {
             Ok(result) => result,
@@ -1204,7 +1297,7 @@ fn family_row_order(m: &Message) -> (chrono::DateTime<chrono::Utc>, i32, uuid::U
 }
 
 /// Fetch the newest window of the conversation plus the session's total row
-/// count, on a thread with a real stack (crash receipt in `main.rs`).
+/// count, on a worker thread with a real stack (crash receipt in `main.rs`).
 /// `Database::connect` runs pragmas only, never migrations.
 ///
 /// A session that has topics comes back as its whole family: the parent plus
@@ -1216,77 +1309,66 @@ pub async fn load_recent(
     session_id: uuid::Uuid,
 ) -> Result<Loaded, String> {
     let (tx, rx) = futures::channel::oneshot::channel::<Result<Loaded, String>>();
-    let spawned = std::thread::Builder::new()
-        .name("transcript-fetch".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => rt
-                    .block_on(async {
-                        let db = Database::connect(&db_path).await?;
-                        let repo = MessageRepository::new(db.pool().clone());
-                        let sessions = SessionRepository::new(db.pool().clone());
-                        let family = sessions.family_of(session_id).await?;
-                        // One row in the family is the ordinary read this
-                        // function has always made.
-                        if family.len() <= 1 {
-                            let rows = repo.find_recent_by_session(session_id, WINDOW).await?;
-                            let total = repo.count_by_session(session_id).await?;
-                            let reactions = reactions_for(&db, &rows).await;
-                            return Ok::<_, anyhow::Error>(Loaded {
-                                rows,
-                                total,
-                                origins: HashMap::new(),
-                                reactions,
-                            });
-                        }
-                        let ids: Vec<uuid::Uuid> = family.iter().map(|(id, _)| *id).collect();
-                        let mut total: i64 = 0;
-                        for id in &ids {
-                            total += repo.count_by_session(*id).await?;
-                        }
-                        // One conversation, one window (#2805). A window per
-                        // member drew 3,627 rows for a 44-member family into a
-                        // pane built to show 200, and every one of them was
-                        // rebuilt on every keystroke.
-                        let mut rows = repo.find_recent_by_sessions(&ids, WINDOW).await?;
-                        let labels: HashMap<uuid::Uuid, String> = family
-                            .iter()
-                            .filter_map(|(id, title)| {
-                                topic_family_label(title).map(|label| (*id, label))
-                            })
-                            .collect();
-                        let mut origins: HashMap<uuid::Uuid, String> = HashMap::new();
-                        for row in &rows {
-                            if let Some(label) = labels.get(&row.session_id) {
-                                origins.insert(row.id, label.clone());
-                            }
-                        }
-                        // Same order the TUI's reader gets from SQL (#3018).
-                        // `created_at` places rows from different topics in
-                        // one stream, but it cannot order a turn: the answer
-                        // row is created at turn start, so it is stamped the
-                        // same second as the question it answers. `sequence`
-                        // is the per-session order the single-session read
-                        // already trusts, and `id` only keeps two different
-                        // sessions stamped the same second stable.
-                        rows.sort_by_key(family_row_order);
-                        let reactions = reactions_for(&db, &rows).await;
-                        Ok::<_, anyhow::Error>(Loaded {
-                            rows,
-                            total,
-                            origins,
-                            reactions,
-                        })
-                    })
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("tokio runtime failed: {e}")),
-            };
-            let _ = tx.send(result);
-        });
+    let spawned = super::agent_bridge::spawn_worker("transcript-fetch", move |runtime| {
+        let result = runtime
+            .block_on(async {
+                let db = Database::connect(&db_path).await?;
+                let repo = MessageRepository::new(db.pool().clone());
+                let sessions = SessionRepository::new(db.pool().clone());
+                let family = sessions.family_of(session_id).await?;
+                // One row in the family is the ordinary read this
+                // function has always made.
+                if family.len() <= 1 {
+                    let rows = repo.find_recent_by_session(session_id, WINDOW).await?;
+                    let total = repo.count_by_session(session_id).await?;
+                    let reactions = reactions_for(&db, &rows).await;
+                    return Ok::<_, anyhow::Error>(Loaded {
+                        rows,
+                        total,
+                        origins: HashMap::new(),
+                        reactions,
+                    });
+                }
+                let ids: Vec<uuid::Uuid> = family.iter().map(|(id, _)| *id).collect();
+                let mut total: i64 = 0;
+                for id in &ids {
+                    total += repo.count_by_session(*id).await?;
+                }
+                // One conversation, one window (#2805). A window per
+                // member drew 3,627 rows for a 44-member family into a
+                // pane built to show 200, and every one of them was
+                // rebuilt on every keystroke.
+                let mut rows = repo.find_recent_by_sessions(&ids, WINDOW).await?;
+                let labels: HashMap<uuid::Uuid, String> = family
+                    .iter()
+                    .filter_map(|(id, title)| topic_family_label(title).map(|label| (*id, label)))
+                    .collect();
+                let mut origins: HashMap<uuid::Uuid, String> = HashMap::new();
+                for row in &rows {
+                    if let Some(label) = labels.get(&row.session_id) {
+                        origins.insert(row.id, label.clone());
+                    }
+                }
+                // Same order the TUI's reader gets from SQL (#3018).
+                // `created_at` places rows from different topics in
+                // one stream, but it cannot order a turn: the answer
+                // row is created at turn start, so it is stamped the
+                // same second as the question it answers. `sequence`
+                // is the per-session order the single-session read
+                // already trusts, and `id` only keeps two different
+                // sessions stamped the same second stable.
+                rows.sort_by_key(family_row_order);
+                let reactions = reactions_for(&db, &rows).await;
+                Ok::<_, anyhow::Error>(Loaded {
+                    rows,
+                    total,
+                    origins,
+                    reactions,
+                })
+            })
+            .map_err(|e| format!("{e:#}"));
+        let _ = tx.send(result);
+    });
     let result = match spawned {
         Ok(_) => match rx.await {
             Ok(result) => result,
@@ -1334,6 +1416,27 @@ fn is_model_change_notice(content: &str) -> bool {
     text.starts_with("[Model changed to ") && text.ends_with(']')
 }
 
+/// The durable checklist row as the transcript draws it, or nothing when the
+/// row is not one.
+///
+/// A turn that finishes a plan writes this row at settle and hands the record
+/// back on its response, which is how the terminal shows the card without a
+/// second read (#2255). The window appends a finished turn from its own live
+/// state instead of refetching the window (#3032), and live state holds no
+/// database rows: without this the card only appeared once something else
+/// triggered a reload, so it vanished from the conversation it had just
+/// finished in.
+pub fn completed_plan_block(message: &Message) -> Option<Block> {
+    if message.role != PLAN_COMPLETED_ROLE {
+        return None;
+    }
+    let payload = CompletedPlanPayload::from_message(message)?;
+    Some(Block::CompletedPlan {
+        message_id: message.id,
+        plan: CompletedPlanView::new(&payload.plan),
+    })
+}
+
 /// Expand ONE stored row into its renderable blocks. Mirrors
 /// `TuiApp::expand_message` (`tui/app/messaging.rs`): compaction markers are
 /// context and never shown; tool ledgers become `Tools` blocks; reasoning
@@ -1344,32 +1447,47 @@ fn is_model_change_notice(content: &str) -> bool {
 fn row_blocks(m: &Message, forward: Option<ForwardMark>) -> Vec<Block> {
     let mut blocks: Vec<Block> = Vec::new();
     if m.role == PLAN_COMPLETED_ROLE {
-        if let Some(payload) = CompletedPlanPayload::from_message(m) {
-            blocks.push(Block::CompletedPlan {
-                message_id: m.id,
-                plan: CompletedPlanView::new(&payload.plan),
-            });
+        if let Some(block) = completed_plan_block(m) {
+            blocks.push(block);
         }
         return blocks;
     }
     if m.content.starts_with("[CONTEXT COMPACTION") {
         return blocks;
     }
+    // A row that QUOTES the scaffold must not paint it either. The summary is
+    // context wherever it sits, so an assistant reply citing the marker (or a
+    // user row carrying a copy of it) renders the words before the banner and
+    // a one-line placeholder after, never the scaffold itself (2026-11-26,
+    // session 00d3619d: the display painted a full delta-segment summary
+    // inside a quoted reply, which is the never-visible rule broken on the
+    // one row type the starts_with skip does not reach).
+    let content = opencrabs::utils::strip_embedded_compaction(&m.content)
+        .unwrap_or_else(|| m.content.clone());
     // A hidden prompt is not a conversation row (#2756). Rows written before
     // the display line existed still hold the `[SYSTEM: ...]` scaffolding, and
     // a row persisted while a turn was in flight can too; neither may render.
-    if m.role == "user" && is_internal_system_message(&m.content) {
+    if m.role == "user" && is_internal_system_message(&content) {
         return blocks;
     }
     if m.role != "assistant" {
-        let role = if m.role == "user" && is_model_change_notice(&m.content) {
+        let role = if m.role == "user" && is_model_change_notice(&content) {
             "system"
         } else {
             m.role.as_str()
         };
+        // The TUI strips tool ledgers and reasoning markers for every role
+        // (tui/render/panes.rs:271-277); the desktop must read the same rule.
+        // A queued user row can carry a glued `<!-- tools-v2: ... -->` tail
+        // from a mid-turn drain, and without this it paints raw JSON.
+        let content = if content.contains("<!--") {
+            opencrabs::utils::strip_comment_markers(&content)
+        } else {
+            content
+        };
         blocks.push(Block::Msg {
             role: role.to_string(),
-            content: m.content.clone(),
+            content: content.clone(),
             time: stamp(m),
             placeholder: false,
             message_id: Some(m.id),
@@ -1377,17 +1495,17 @@ fn row_blocks(m: &Message, forward: Option<ForwardMark>) -> Vec<Block> {
         });
         return blocks;
     }
-    let lower = m.content.to_lowercase();
+    let lower = content.to_lowercase();
     let has_db_thinking = m.thinking.as_deref().is_some_and(|t| !t.trim().is_empty());
-    let has_tool_tag = m.content.contains("\u{fe0f}\u{20e3}") || m.content.contains("<tool_call>");
-    let expandable = m.content.contains("<!-- tools")
-        || m.content.contains("<!-- reasoning -->")
+    let has_tool_tag = content.contains("\u{fe0f}\u{20e3}") || content.contains("<tool_call>");
+    let expandable = content.contains("<!-- tools")
+        || content.contains("<!-- reasoning -->")
         // A blocked section is a marker the split knows how to fold, so the row
         // must reach it. Without this arm a phantom iteration persisted by a
         // model that streams its chain inline (no `<!-- reasoning -->` block,
         // no tool ledger) missed the split entirely and painted both markers
         // plus the narration it was supposed to withhold (#3052).
-        || m.content.contains(reasoning_split::BLOCKED_OPEN)
+        || content.contains(reasoning_split::BLOCKED_OPEN)
         || lower.contains("<antthinking")
         || lower.contains("<think")
         || lower.contains("<mm:think")
@@ -1396,7 +1514,7 @@ fn row_blocks(m: &Message, forward: Option<ForwardMark>) -> Vec<Block> {
     if !expandable {
         blocks.push(Block::Msg {
             role: "assistant".into(),
-            content: m.content.clone(),
+            content: content.clone(),
             time: stamp(m),
             placeholder: false,
             message_id: Some(m.id),
@@ -1405,7 +1523,7 @@ fn row_blocks(m: &Message, forward: Option<ForwardMark>) -> Vec<Block> {
         return blocks;
     }
     let row_start = blocks.len();
-    let mut before: &str = m.content.as_str();
+    let mut before: &str = content.as_str();
     while let Some(ledger) = next_ledger(before) {
         if let Some(head) = before.get(..ledger.start) {
             let text_before = head.trim();
@@ -1652,7 +1770,7 @@ pub fn newest_live_turn_matches(turn: &Turn, live: &LiveTurn) -> bool {
     else {
         return false;
     };
-    if role != "user" || content.trim() != question {
+    if role != "user" || spoken::without_prefix(content).trim() != question {
         return false;
     }
     let Some(sent) = live.sent_at else {
@@ -1816,6 +1934,21 @@ fn message_surface(role: &str) -> u32 {
     message_surface_for(&palette::current(), role)
 }
 
+/// The fill a message card paints, for the strips that share its column
+/// (#3114).
+///
+/// Only the user's bubble carries a surface: the assistant's words sit on the
+/// history's own fill. So there is one message tone in the window, and the
+/// cards that stand in the conversation's column (the suggested options, the
+/// plan waiting on approval, the checklist once it runs, the finished plan in
+/// the transcript) read it from here instead of picking their own tone off the
+/// raised panel. Two tones that close together read as two families of card,
+/// and the owner saw exactly that: the plan card "looks very much mixed with
+/// the background" while the bubbles beside it did not.
+pub(crate) fn message_card_surface() -> u32 {
+    message_surface("user")
+}
+
 fn body_style(size: f32) -> TextStyle {
     TextStyle {
         font_family: crate::fonts::current_ui().into(),
@@ -1832,6 +1965,18 @@ pub(crate) fn small_style(size: f32, color: u32) -> TextStyle {
         font_family: crate::fonts::current_ui().into(),
         color: rgb(color).into(),
         font_size: AbsoluteLength::Pixels(px(size)),
+        ..Default::default()
+    }
+}
+
+/// The same small line, bold: for the row that leads a card, where the weight
+/// carries the hierarchy the colour alone lost (#3193).
+pub(crate) fn small_bold_style(size: f32, color: u32) -> TextStyle {
+    TextStyle {
+        font_family: crate::fonts::current_ui().into(),
+        color: rgb(color).into(),
+        font_size: AbsoluteLength::Pixels(px(size)),
+        font_weight: gpui::FontWeight::BOLD,
         ..Default::default()
     }
 }
@@ -2100,8 +2245,79 @@ const RHYTHM_CELL_PAD_X: f32 = 16.0;
 const RHYTHM_CELL_PAD_Y: f32 = 6.0;
 
 /// Message text sits inside the rounded surface, never on its curved edge.
-const MESSAGE_PAD_X: f32 = 16.0;
-const MESSAGE_PAD_Y: f32 = 12.0;
+///
+/// The composer's take preview reads them too (#3114): a recorded clip and the
+/// words the recogniser heard are the same card whether they are still a draft
+/// or already a message, so the inset they put their words at is one number
+/// rather than two that drift apart.
+pub(crate) const MESSAGE_PAD_X: f32 = 16.0;
+pub(crate) const MESSAGE_PAD_Y: f32 = 12.0;
+
+/// The conversation's left column, in rem steps (#3114).
+///
+/// Every row that carries words in this window starts here: a message's text
+/// (the transcript's half-rem gutter plus the bubble's 16), the field the
+/// reader types in, its paperclip and mic, the task strip above it, the key
+/// hints under it and the footer under those. It is one number because it
+/// drifted five times when it was five arithmetic guesses: `p_3` at 12, then
+/// 16, then a gutter that the flat footer took away without telling the rows
+/// that had shared it.
+///
+/// It is rem, not pixels, because the gutter it is built from is a rem step:
+/// the whole column has to scale with the reader's zoom, or the composer would
+/// hold still while the conversation moved under it.
+pub(crate) const CONVERSATION_INSET_REM: f32 = 1.5;
+
+/// The padding a hover pill adds inside a row, in rem steps (#3114).
+///
+/// The task strip and the footer are both rows of clickable labels: the label
+/// sits on the conversation's column, and the clickable box reaches the row's
+/// own padding. So the row pads `CONVERSATION_INSET_REM - HOVER_PILL_INSET_REM`
+/// and each label pads `HOVER_PILL_INSET_REM`.
+pub(crate) const HOVER_PILL_INSET_REM: f32 = 0.25;
+
+/// The conversation's column, resolved for a style call (#3114).
+///
+/// The constants above are the numbers; these are how a call site reads them.
+/// `.px(rems(a - b))` written out at every row was the same subtraction in six
+/// places, and a reader checking whether two rows line up had to do arithmetic
+/// across two files to answer.
+///
+/// They return `Rems` and not `Pixels` on purpose: the conversion happens where
+/// the style is resolved, so a zoom change moves the row with the text instead
+/// of freezing it at whatever the rem was when the view was built.
+pub(crate) fn conversation_inset() -> Rems {
+    rems(CONVERSATION_INSET_REM)
+}
+
+/// The padding a hover pill adds inside such a row (#3114).
+pub(crate) fn hover_pill_inset() -> Rems {
+    rems(HOVER_PILL_INSET_REM)
+}
+
+/// The column inside a card that already sits on the conversation's gutter
+/// (#3114).
+///
+/// A card of the session's own size (the plan, the queue, the composer) is
+/// placed by `session_row`, which spends half a rem on each side to put the
+/// card's edge where a message's edge is. Its words still have to reach the
+/// same column as a message's words, so a row inside such a card pads the
+/// conversation's inset LESS that half rem. Read as a pixel count the two
+/// disagree the moment the reader zooms, which is why the subtraction is here
+/// and in rem steps.
+pub(crate) const CARD_INSET_REM: f32 = CONVERSATION_INSET_REM - 0.5;
+
+/// The card's column, resolved for a style call (#3114).
+pub(crate) fn card_inset() -> Rems {
+    rems(CARD_INSET_REM)
+}
+
+/// The inset of a label row inside such a card (#3114): the card's column less
+/// the pill's own padding, so the label's glyph lands on the column and its
+/// clickable box reaches the card's edge step.
+pub(crate) fn card_row_inset() -> Rems {
+    rems(CARD_INSET_REM - HOVER_PILL_INSET_REM)
+}
 
 /// The shortest the conversation is ever allowed to be (#2980).
 ///
@@ -2138,9 +2354,19 @@ fn message_max_width(content_width: f32) -> f32 {
 const FORWARD_BAR_WIDTH: f32 = 3.0;
 /// The gap between that bar and the forwarded text.
 const FORWARD_BAR_GAP: f32 = 12.0;
-const MESSAGE_RADIUS: f32 = 12.0;
+/// The curve the message bubbles, the session surface and the composer all
+/// share (#3110).
+///
+/// It is the chat history's own radius, not `CARD_RADIUS`: the session
+/// background is the box the bubbles live in, so it has to carry the same
+/// curve they do or the two read as separate objects at the corners. The
+/// session surface in `dashboard_render` reads this same constant.
+pub(crate) const MESSAGE_RADIUS: f32 = 12.0;
 const USER_TEXT_SIZE: f32 = 16.0;
-const PLAIN_TEXT_SIZE: f32 = 13.0;
+/// The answer's body size. Public so the strips that stand in the same column
+/// can match it: an offer the user picks should not read smaller than the
+/// answer it follows (#3124).
+pub(crate) const PLAIN_TEXT_SIZE: f32 = 13.0;
 /// Tool calls and card lines: the `text_xs` size the pane draws them at, so a
 /// selectable segment measures exactly the box it paints in.
 pub(crate) const SMALL_TEXT_SIZE: f32 = 12.0;
@@ -2603,19 +2829,21 @@ fn bubble_has_surface(role: &str) -> bool {
 /// roles so a folded history holds one rhythm, and only the user message
 /// carries a surface behind them. That surface takes `MESSAGE_RADIUS`, so the
 /// message corners stay tighter than the cards around them (#2571).
-// A render call: the nine arguments are the row's shape and its content, so a
-// bundle would only move the same state one call away (#2972).
+// A render call: the arguments are the row's shape and its content, so a bundle
+// would only move the same state one call away (#2972).
 #[allow(clippy::too_many_arguments)]
 fn bubble(
     role: &str,
     content: &str,
     time: &str,
+    message_id: Option<uuid::Uuid>,
     content_width: f32,
     row_cap: f32,
     handlers: &HashMap<String, ClickHandler>,
     selection: Option<&SelectionContext>,
     full: bool,
     open: Option<&ClickHandler>,
+    voice_pending: bool,
 ) -> Div {
     // The cut happens on the raw source, before anything walks it (#2805): a
     // folded working-out body reads its first rows and the rest is one click
@@ -2704,6 +2932,32 @@ fn bubble(
                 .child(SharedString::from(time.to_string())),
         );
     }
+    // A voice note is a take the microphone heard (#3111): the clip is the
+    // message and the words are its reference, so the row draws the player
+    // first and keeps the transcription one click away. Every other row keeps
+    // its order, with the words leading and the files under them.
+    let voice = if role == "user" {
+        voice_note(&content)
+    } else {
+        None
+    };
+    // The fold exists only when there are words to fold away: a take the
+    // microphone heard with nothing transcribed is a player and nothing else,
+    // and a toggle that opens onto an empty line is a control that does nothing.
+    // The text is already stripped of every marker, so a body that carried only
+    // the clip reads as empty here.
+    let transcript = (voice.is_some() && !text.trim().is_empty())
+        .then(|| transcript_key(message_id, time, &content));
+    let transcript_open = transcript
+        .as_ref()
+        .is_some_and(|key| transcript_is_open(key));
+    // The player goes first, because it is the thing the row is about.
+    if voice.is_some() && !paths.is_empty() {
+        col = col.child(history_attachments(&paths, attachment_width, handlers));
+    }
+    if let Some(key) = &transcript {
+        col = col.child(transcript_toggle(key, transcript_open));
+    }
     // A user row that quotes other rows draws the quote above the reply
     // (#2827). The marker lines are part of the text, so the store keeps them
     // and the copy path carries them without a second field.
@@ -2712,10 +2966,12 @@ fn bubble(
     } else {
         (Vec::new(), text.as_ref())
     };
-    if !quote.is_empty() {
+    // A folded transcript keeps its quote with the words it belongs to: the
+    // quote is part of what the reader wrote, not a second message.
+    if (voice.is_none() || transcript_open) && !quote.is_empty() {
         col = col.child(quote_block(&quote, selection));
     }
-    if !text.trim().is_empty() {
+    if !text.trim().is_empty() && (voice.is_none() || transcript_open) {
         // Every role that carries prose is parsed the same way. The user row
         // renders at its own 16px with `Verbatim`, so a heading typed by hand
         // is a heading and a single Enter is still a line break. The harness
@@ -2741,11 +2997,32 @@ fn bubble(
     // is the control itself: one click opens the whole message in the reader
     // (#3064). A cut with no visible way back to the text is what #904 warns
     // about, and the row's own click is invisible, so the card carries it.
-    if let Some(fold) = &folded {
+    //
+    // A folded transcript keeps its card behind the same fold as its words
+    // (#3111): the card IS the words, so a row whose words are folded away
+    // draws neither.
+    if let Some(fold) = &folded
+        && (voice.is_none() || transcript_open)
+    {
         col = col.child(folded_document_cell(fold, open));
     }
-    if !paths.is_empty() {
+    if voice.is_none() && !paths.is_empty() {
         col = col.child(history_attachments(&paths, attachment_width, handlers));
+    }
+    // The clip for this answer is still being made (#3092), so the row holds the
+    // block it will land in: the same glass at the same size, drawn in the same
+    // column, and swapped for the player when the audio arrives. A placeholder
+    // anywhere else would be a second element that disappears the moment the
+    // real one appears, and the answer would jump.
+    //
+    // It waits on the marker, not only on the flag: a row that already carries
+    // its clip has nothing to wait for, and a second block would sit under a
+    // player that is already there.
+    if voice_pending && role == "assistant" && !paths.iter().any(|path| audio_path(path)) {
+        col = col.child(crate::composer_orb::pending(
+            &format!("voice-pending-{time}"),
+            attachment_width,
+        ));
     }
     if hidden > 0 {
         // Only a working-out body reaches this line now (#3053): every message
@@ -2946,6 +3223,117 @@ fn forward_block(
 /// gpui re-derives an image's height from its own aspect ratio whenever the
 /// height is left `Auto`, so every tile pins both sides here and lets
 /// `object_fit` crop inside the box instead of growing it.
+/// Whether a stored path is a clip, the kind of attachment the row draws as a
+/// player rather than a tile (#3092).
+fn audio_path(path: &std::path::Path) -> bool {
+    Attachment::for_display(path.to_path_buf()).is_audio()
+}
+
+/// The clip a message carries when the message is a voice note (#3111).
+///
+/// A voice note is not any audio file: it is a take the microphone heard, and
+/// the send path writes an `<<AUD:...>>` marker whose path sits in the
+/// conversation's own folder (its project's attachments dir, or the profile's
+/// `voice/` when it has no project) under the recording prefix (#3114).
+/// `voice_input::is_recording` is that rule, and it is the same one the turn
+/// list uses to decide a turn began as one, so the row and the send path cannot
+/// disagree about what a voice note is.
+///
+/// Returns only the clip: whether there are words to fold away is a question
+/// about the row's text, which the caller already has stripped of every marker.
+/// `None` is every other row, including a message that merely attaches a picked
+/// audio file: that one keeps its words in front and its player under them.
+pub(crate) fn voice_note(content: &str) -> Option<PathBuf> {
+    let mut rest = content;
+    while let Some(start) = rest.find("<<") {
+        let after = rest.get(start + 2..)?;
+        let end = after.find(">>")?;
+        let marker = after.get(..end)?;
+        if let Some((kind, path)) = marker.split_once(':')
+            && kind == "AUD"
+            && !path.is_empty()
+            && crate::voice_input::is_recording(Path::new(path))
+        {
+            return Some(PathBuf::from(path));
+        }
+        rest = after.get(end + 2..).unwrap_or_default();
+    }
+    None
+}
+
+thread_local! {
+    /// Which transcripts the reader has opened, keyed by row (#3111).
+    ///
+    /// Paint-time UI state, not model: `bubble` is a plain function with no
+    /// dashboard handle, and this module already keeps exactly this kind of
+    /// state in thread locals. Collapsed is the default every launch, so
+    /// nothing here is persisted.
+    static OPEN_TRANSCRIPTS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+/// The key one row's fold is remembered under (#3111).
+///
+/// A stored row is keyed by its message id, so a repaint, a scroll and a
+/// restart all find the same fold. A live row has no id yet, so it falls back
+/// to its clock reading plus a hash of the words: stable for as long as that
+/// row exists, which is all a fold needs.
+fn transcript_key(message_id: Option<uuid::Uuid>, time: &str, content: &str) -> String {
+    match message_id {
+        Some(id) => id.to_string(),
+        None => {
+            // FNV-1a: a short, stable digest of the words, and nothing that has
+            // to survive the process.
+            let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+            for byte in content.as_bytes() {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            format!("{time}-{hash:016x}")
+        }
+    }
+}
+
+/// Whether this row's transcript is open right now.
+fn transcript_is_open(key: &str) -> bool {
+    OPEN_TRANSCRIPTS.with(|open| open.borrow().contains(key))
+}
+
+/// The control that folds a voice note's words away (#3111).
+///
+/// A text row, not a chevron on the player: the block stays a pure player, so a
+/// press anywhere on it plays, and the one control that means something else is
+/// a line of its own with a word on it. The press is stopped on the way down so
+/// it never reaches the row's select or its menu.
+fn transcript_toggle(key: &str, open: bool) -> impl IntoElement {
+    let palette = palette::current();
+    let label = if open {
+        "\u{25be} Transcript"
+    } else {
+        "\u{25b8} Transcript"
+    };
+    let pressed = key.to_string();
+    div()
+        .id(SharedString::from(format!("transcript-toggle-{key}")))
+        .flex_none()
+        .cursor_pointer()
+        .text_size(px(12.0))
+        .text_color(rgb(palette.text_muted))
+        .hover(|style| style.text_color(rgb(palette.accent)))
+        .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+            cx.stop_propagation();
+        })
+        .on_click(move |_event, window, _cx| {
+            OPEN_TRANSCRIPTS.with(|open| {
+                let mut open = open.borrow_mut();
+                if !open.remove(&pressed) {
+                    open.insert(pressed.clone());
+                }
+            });
+            window.refresh();
+        })
+        .child(SharedString::from(label))
+}
+
 fn history_attachments(
     paths: &[std::path::PathBuf],
     content_width: f32,
@@ -2969,9 +3357,35 @@ fn history_attachments(
         .pt_1();
     for (index, path) in audio.into_iter().enumerate() {
         let key = path.to_string_lossy();
-        strip = strip.child(div().w_full().max_w(px(420.0)).min_w_0().child(
-            crate::voice_preview::player(&format!("history-{key}-{index}"), path, None, &[]),
-        ));
+        // The same glass block the composer shows for a take, so a sent clip
+        // and the take that produced it are one element with one behaviour.
+        // The transcript builds its rows from plain functions with no `App` in
+        // reach, which is why this calls the context-free entry point (#3092).
+        //
+        // The block is a fixed size, so the row keeps the label underneath it
+        // instead of stretching the glass across the bubble. The caption is
+        // what carries the length, exactly as it does in the composer.
+        strip = strip.child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .min_w_0()
+                .gap_1()
+                .child(crate::composer_orb::player_plain(
+                    &format!("history-{key}-{index}"),
+                    path,
+                    None,
+                    &[],
+                    content_width,
+                ))
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(rgb(palette::current().text_muted))
+                        .child(SharedString::from(crate::composer_orb::label(path, None))),
+                ),
+        );
     }
     if files.is_empty() {
         return strip;
@@ -3222,7 +3636,12 @@ fn tool_ledger_text(calls: &[ToolCall]) -> String {
 /// rounded box holding the head row, the working-out rows when the turn is
 /// open, and the footer that keeps the count, the ctx and the clock after the
 /// turn ends. `None` for a turn that did no work, which earns no card (#758).
-fn settled_card(turn: &Turn, body: Vec<AnyElement>, max_width: f32) -> Option<Stateful<Div>> {
+fn settled_card(
+    turn: &Turn,
+    body: Vec<AnyElement>,
+    max_width: f32,
+    voice_pending: bool,
+) -> Option<Stateful<Div>> {
     turn.header.as_ref()?;
     let (glyph, verb) = settled_verdict(turn);
     let failed = glyph == "\u{274c}";
@@ -3255,6 +3674,20 @@ fn settled_card(turn: &Turn, body: Vec<AnyElement>, max_width: f32) -> Option<St
                 .flex_shrink_0()
                 .min_w_0(),
         );
+    // The clip for this answer is being made (#3092). One grey segment says so
+    // while it happens, carrying the same braille cell the rail spins, so the
+    // reader watches the ear being served instead of meeting a finished card
+    // that grows a clip out of nowhere ten seconds later.
+    if voice_pending {
+        head = head.child(head_dot(palette::current().text_muted)).child(
+            head_run(
+                format!("{} speaking the reply", spin_frame()),
+                palette::current().text_muted,
+                Some(1),
+            )
+            .flex_shrink_0(),
+        );
+    }
     // The count, the ctx and the clock ride the verdict's own line (#3042),
     // behind the same dot the live head divides its segments with (#3046), so
     // the finished card is one sentence in one colour instead of a verdict with
@@ -3417,6 +3850,10 @@ pub enum LiveCardLine {
     },
     /// Narration between calls, drawn as markdown.
     Narration(String),
+    /// Prose still streaming, drawn as markdown like narration. It is the
+    /// text the turn is sending right now, so it lives in the card in the
+    /// order it happens instead of in a second bubble under it (#3190).
+    Pending(String),
     /// Reasoning, dimmed and capped.
     Reasoning(String),
 }
@@ -3482,14 +3919,14 @@ pub fn live_slot_sequence(live: &LiveTurn, rows: &[Message], slot: LiveSlot) -> 
     let text = text.trim();
     rows.iter()
         .rev()
-        .find(|row| row.role == "user" && row.content.trim() == text)
+        .find(|row| row.role == "user" && spoken::without_prefix(&row.content).trim() == text)
         .map(|row| row.sequence)
 }
 
 /// The card's body as data: every entry in order, resolved against the rows it
 /// names. The original entry index travels with the line so a menu acts on the
 /// exact row that was pressed, even when a stale tool index draws nothing.
-fn live_card_lines(live: &LiveTurn) -> Vec<(usize, LiveCardLine)> {
+pub(crate) fn live_card_lines(live: &LiveTurn) -> Vec<(usize, LiveCardLine)> {
     let mut lines = Vec::new();
     for (entry_index, entry) in live.entries.iter().enumerate() {
         match entry {
@@ -3507,13 +3944,24 @@ fn live_card_lines(live: &LiveTurn) -> Vec<(usize, LiveCardLine)> {
                     },
                 ));
             }
-            LiveEntry::Narration(text) => {
-                lines.push((entry_index, LiveCardLine::Narration(text.clone())))
-            }
+            LiveEntry::Narration(text) => lines.push((
+                entry_index,
+                // A spoken block can arrive as intermediate text too, so the
+                // narration row is stripped the same way the pending one is
+                // (#3222).
+                LiveCardLine::Narration(spoken::while_streaming(text).into_owned()),
+            )),
             LiveEntry::Reasoning(text) => {
                 lines.push((entry_index, LiveCardLine::Reasoning(fit(text.trim(), 600))));
             }
         }
+    }
+    // The prose still streaming draws inside the card, last, in the order it
+    // happens (#3190). The index is past the entries, so it never collides
+    // with a real one and a menu on it resolves to nothing the way a stale
+    // tool index already does.
+    if let Some(text) = live.pending() {
+        lines.push((live.entries.len(), LiveCardLine::Pending(text.into_owned())));
     }
     lines
 }
@@ -3676,6 +4124,9 @@ fn live_card_line_text(line: &LiveCardLine) -> String {
     match line {
         LiveCardLine::Tool { mark, text, .. } => format!("{mark} {text}"),
         LiveCardLine::Narration(text) => markdown_copy_text(text, markdown::MdFlow::Prose),
+        // The prose still streaming copies as prose: it is drawn as markdown
+        // below, so its copy text is the same parse (#3190).
+        LiveCardLine::Pending(text) => markdown_copy_text(text, markdown::MdFlow::Prose),
         // Reasoning is parsed for the pixels now, so its copy text is the
         // visible segments of that same parse.
         LiveCardLine::Reasoning(text) => markdown_copy_text(text, markdown::MdFlow::Prose),
@@ -3706,6 +4157,15 @@ fn live_card_line(line: LiveCardLine, selection: Option<&SelectionContext>) -> A
             )
             .into_any_element(),
         LiveCardLine::Narration(text) => md_block(
+            &text,
+            MdLook::body(SMALL_TEXT_SIZE),
+            markdown::MdFlow::Prose,
+            selection,
+        )
+        .into_any_element(),
+        // The prose still streaming draws like narration: same size, same
+        // parse, same selection (#3190).
+        LiveCardLine::Pending(text) => md_block(
             &text,
             MdLook::body(SMALL_TEXT_SIZE),
             markdown::MdFlow::Prose,
@@ -3783,7 +4243,9 @@ fn live_card(
     } else {
         let newest = collapsed_narration(live);
         lines.iter().rev().find_map(|(entry, line)| match line {
-            LiveCardLine::Narration(text) if Some(collapsed_paragraph(text)) == newest => {
+            LiveCardLine::Narration(text) | LiveCardLine::Pending(text)
+                if Some(collapsed_paragraph(text)) == newest =>
+            {
                 Some((*entry, collapsed_paragraph(text)))
             }
             _ => None,
@@ -3995,6 +4457,21 @@ fn live_card_footer(live: &LiveTurn, ctx: (Option<u32>, u32)) -> Option<String> 
     stats_line(parts)
 }
 
+/// How one row draws, as opposed to what it holds.
+///
+/// The three flags travel together because every caller decides them together,
+/// and passing them as loose arguments pushed `block_view` past clippy's
+/// argument budget.
+#[derive(Clone, Copy)]
+struct RowMode<'a> {
+    /// Draw the body whole instead of folding it to `row_cap`.
+    full: bool,
+    /// The reader's handler for opening a folded body, when there is one.
+    open: Option<&'a ClickHandler>,
+    /// This row carries the clip of the turn that just settled (#3092).
+    voice_pending: bool,
+}
+
 /// One block, drawn. The fold decides WHETHER a block renders; this decides
 /// only what it looks like.
 fn block_view(
@@ -4003,9 +4480,13 @@ fn block_view(
     row_cap: f32,
     handlers: &HashMap<String, ClickHandler>,
     selection: Option<&SelectionContext>,
-    full: bool,
-    open: Option<&ClickHandler>,
+    mode: RowMode<'_>,
 ) -> Div {
+    let RowMode {
+        full,
+        open,
+        voice_pending,
+    } = mode;
     match block {
         Block::Msg {
             role,
@@ -4029,17 +4510,20 @@ fn block_view(
             role,
             content,
             time,
+            message_id,
             ..
         } => bubble(
             role,
             content,
             time,
+            *message_id,
             content_width,
             row_cap,
             handlers,
             selection,
             full,
             open,
+            voice_pending,
         ),
         Block::Thinking { content } => thinking_block(content, false),
         Block::Tools { calls } => tools_block(calls, selection),
@@ -4166,6 +4650,17 @@ fn head_dot(colour: u32) -> AnyElement {
         .into_any_element()
 }
 
+/// The braille cell the settled card's speaking segment carries (#3092).
+///
+/// The rail's own frames ([`rail_activity::frame`]), read from an origin of the
+/// card's own: the rail asks for its own repaints, while the card is redrawn by
+/// the window's busy tick, which the pending session keeps running. Only the
+/// cadence has to match, and it does, because both read the same frame list.
+fn spin_frame() -> &'static str {
+    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    crate::rail_activity::frame(ORIGIN.get_or_init(std::time::Instant::now).elapsed())
+}
+
 /// What `live_status_line` answers while a turn has nothing at all, worded for
 /// the session rail's preview. The card drops it: the head's slot already shows
 /// the turn working, counting the seconds, so the sentence would only repeat it
@@ -4248,10 +4743,15 @@ fn live_block(
                 row_cap,
                 handlers,
                 Some(&selection),
-                true,
-                // A live row has no stored id yet, so there is no reader
-                // handler to open: it draws whole until it settles (#3064).
-                None,
+                RowMode {
+                    full: true,
+                    // A live row has no stored id yet, so there is no reader
+                    // handler to open: it draws whole until it settles (#3064).
+                    open: None,
+                    // A live turn has no clip in flight: the reply is still
+                    // being written (#3092).
+                    voice_pending: false,
+                },
             ),
         )
         .into_any_element(),
@@ -4273,9 +4773,12 @@ const COLLAPSED_NARRATION_CHARS: usize = 280;
 /// paragraph the newest intermediate opened with, so both surfaces clip the
 /// prose the same way.
 pub(crate) fn collapsed_narration(live: &LiveTurn) -> Option<String> {
-    live.narration()
-        .last()
-        .map(collapsed_paragraph)
+    // The prose still streaming leads, and the narration behind it waits (#3190):
+    // the sentence the turn is sending RIGHT NOW is what the card shows, and
+    // the paragraph it already owns is what it falls back to.
+    live.pending()
+        .or_else(|| live.narration().last().map(Cow::Borrowed))
+        .map(|text| collapsed_paragraph(&text))
         .filter(|text| !text.is_empty())
 }
 
@@ -4343,9 +4846,19 @@ fn live_row_body(
     // see, so it is the only copy there is to drag.
     match live_block(drag, block, content_width, row_cap, handlers) {
         Some(row) => row,
-        None => {
-            block_view(block, content_width, row_cap, handlers, None, true, None).into_any_element()
-        }
+        None => block_view(
+            block,
+            content_width,
+            row_cap,
+            handlers,
+            None,
+            RowMode {
+                full: true,
+                open: None,
+                voice_pending: false,
+            },
+        )
+        .into_any_element(),
     }
 }
 
@@ -4356,14 +4869,21 @@ fn live_row_body(
 /// A turn in flight is exactly when the reader wants to act on what he just
 /// said, so the row that says it cannot be the one row on screen with no menu
 /// and no pencil. Its identity is the slot it fills, because nothing has been
-/// stored under an id yet.
+/// stored under an id yet. Once the field is open the pencil goes, the same
+/// way the stored row's does (#3141).
 fn live_user_row(
     slot: LiveSlot,
     child: AnyElement,
     press: Option<&PressHandler>,
     edit: Option<&ClickHandler>,
+    edit_row: Option<&InlineEditView>,
 ) -> Stateful<Div> {
     let name = live_slot_name(slot);
+    // A row whose field is already open gets no second pencil on top of it:
+    // the field's confirm chip lands in the corner the pencil sits in, so the
+    // two would draw over each other (#3141). The stored row has carried this
+    // rule since the rewrite shipped; the live row had no way to know.
+    let edit = edit.filter(|_| !edit_row.is_some_and(|open| open.id == live_edit_id(slot)));
     let group = SharedString::from(format!("live-msg-hover-{name}"));
     let mut row = div()
         .id(SharedString::from(format!("live-msg-{name}")))
@@ -4465,11 +4985,16 @@ fn live_view(
             ),
             press.get(&LiveRow::User(LiveSlot::Question)),
             edit.get(&LiveSlot::Question),
+            edit_row,
         ));
     }
     for notice in &live.notices {
+        // The notice words land on the messages' column (#3169): the
+        // transcript spends half a rem of gutter on each side, and this pads
+        // the other 16, the same rule the hint rows follow (#3124).
         col = col.child(
             div()
+                .px(card_inset())
                 .text_xs()
                 .text_color(rgb(palette::current().amber))
                 .child(SharedString::from(notice.clone())),
@@ -4501,6 +5026,7 @@ fn live_view(
             ),
             press.get(&LiveRow::User(slot)),
             edit.get(&slot),
+            edit_row,
         ));
     }
     // ONE card for the whole turn: header, body when open, footer. The three
@@ -4523,7 +5049,15 @@ fn live_view(
             None => card,
         });
     }
-    if let Some(answer) = live.answer() {
+    // The bubble under the card holds the SETTLED answer (#3190). While the
+    // turn runs, the prose it is sending draws inside the card, so a bubble
+    // under it would print the same words twice: once in the block and once
+    // below it. The settled answer waits here until the rows take it over.
+    if let Some(answer) = live
+        .settled
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+    {
         let block = Block::Msg {
             role: "assistant".into(),
             content: answer.to_string(),
@@ -4535,8 +5069,19 @@ fn live_view(
         col = col.child(
             match live_block(drag, &block, content_width, row_cap, handlers) {
                 Some(row) => row,
-                None => block_view(&block, content_width, row_cap, handlers, None, true, None)
-                    .into_any_element(),
+                None => block_view(
+                    &block,
+                    content_width,
+                    row_cap,
+                    handlers,
+                    None,
+                    RowMode {
+                        full: true,
+                        open: None,
+                        voice_pending: false,
+                    },
+                )
+                .into_any_element(),
             },
         );
     }
@@ -4577,26 +5122,43 @@ struct PendingClick {
     links: Vec<(Range<usize>, String)>,
     /// Byte offset into `text`, as the shaped layout reported it.
     offset: usize,
+    /// Directories the press resolved against, snapshotted so a release
+    /// cannot resolve against roots that moved mid-gesture (#2846).
+    roots: Vec<PathBuf>,
 }
 
 impl PendingClick {
     /// The destination this press named, if any: the label it landed on
     /// first, then any path or url the token at that offset resolves to.
     fn target(&self) -> Option<ClickTarget> {
-        links::target_for_click(&self.text, &self.links, self.offset)
+        let roots: Vec<&Path> = self.roots.iter().map(PathBuf::as_path).collect();
+        let home = dirs::home_dir();
+        links::target_for_click_roots(
+            &self.text,
+            &self.links,
+            self.offset,
+            &roots,
+            home.as_deref(),
+        )
     }
 
-    /// The word the pointer was on, for the log line a miss writes. Clipped by
+    /// What the resolver tried at this offset, for the log line a miss writes.
+    ///
+    /// The whole token the pointer sat inside, not the text trailing it: a
+    /// click in the middle of `brain-audit-2026-11-17.md` logged
+    /// `26-11-17.md`, a string no resolver ever considered (#3085). Clipped by
     /// characters, never by bytes (#2271).
-    fn word(&self) -> String {
-        let start = self.offset.min(self.text.len());
-        let tail = self.text.get(start..).unwrap_or_default();
-        tail.chars()
-            .take_while(|c| !c.is_whitespace())
-            .take(40)
-            .collect()
+    fn token(&self) -> String {
+        match links::token_at_byte(&self.text, self.offset) {
+            Some(token) => token.chars().take(60).collect(),
+            None => "<no token>".to_string(),
+        }
     }
 }
+
+/// How close two identical misses must be to count as one gesture logged
+/// twice (#3085). The pairs in the report were ~300 ms apart.
+const REPEAT_CLICK_WINDOW: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Drag-to-copy over transcript rows (#2383) and their UTF-8 text ranges
 /// (#2529). Each row records the text its selectable segments render. GPUI's
@@ -4615,15 +5177,45 @@ pub struct CopyDrag {
     /// each used to run the whole release again: one click logged three times
     /// and refreshed the window three times (#2805).
     released: Cell<bool>,
+    /// The last miss the log wrote: when, which token, and at which offset.
+    /// One gesture reaches several elements, so the same miss could be
+    /// written more than once and nothing on the line said whether a pair was
+    /// one gesture or two (#3085). Two lines that agree on all three inside
+    /// the repeat window are one gesture.
+    last_miss: RefCell<Option<(std::time::Instant, String, usize)>>,
     /// Fired once a release or a copy chord actually put text on the
     /// clipboard, so the composer can say so (#2587). Empty until the view
     /// that owns the composer hands one over.
     on_copied: RefCell<Option<CopiedListener>>,
     /// Routes a resolved click through the window that owns this transcript.
     on_open_target: RefCell<Option<OpenTargetListener>>,
+    /// Directories a click resolves against, nearest first (#2846).
+    ///
+    /// The transcript cannot reach the session's working directory on its own:
+    /// it draws text, and a relative name needs a base. The view that owns the
+    /// session writes it here each frame, so a `/cd` takes effect on the next
+    /// repaint, and a press snapshots the list so a release cannot resolve
+    /// against roots that moved mid-gesture.
+    roots: RefCell<Vec<PathBuf>>,
 }
 
 impl CopyDrag {
+    /// Point click resolution at the session's working directory (#2846).
+    ///
+    /// Called per frame by the owner, so it has to be cheap: the list is
+    /// replaced only when it actually differs.
+    pub fn set_roots(&self, roots: Vec<PathBuf>) {
+        let mut current = self.roots.borrow_mut();
+        if *current != roots {
+            *current = roots;
+        }
+    }
+
+    /// The roots a press should snapshot.
+    fn roots_snapshot(&self) -> Vec<PathBuf> {
+        self.roots.borrow().clone()
+    }
+
     /// The owning view wires the acknowledgement here. The transcript cannot
     /// reach the composer, so the composer's parent is the only place that
     /// knows both halves of the gesture.
@@ -4707,13 +5299,7 @@ impl CopyDrag {
             return false;
         };
         let Some(target) = pending.target() else {
-            // A click that found nothing still gets a line, so "I clicked and
-            // nothing happened" can be told apart from a click that never
-            // arrived instead of guessed at.
-            crate::logging::info(&format!(
-                "transcript link: nothing to open at {:?}",
-                pending.word()
-            ));
+            self.note_miss(&pending);
             return false;
         };
         crate::logging::info(&format!("transcript link: open {}", target.label()));
@@ -4723,6 +5309,39 @@ impl CopyDrag {
         };
         listener(target, app);
         true
+    }
+
+    /// Write the miss line for a click that resolved to nothing (#3085).
+    ///
+    /// Two rules keep the log readable. A click on ordinary prose named no
+    /// file and no url, so it is not a miss at all and stays silent: only a
+    /// token the resolver would have probed is worth a line. And one gesture
+    /// reaches several elements, so the same token at the same offset inside
+    /// the repeat window is the gesture already written, not a new one.
+    fn note_miss(&self, pending: &PendingClick) {
+        if !links::click_names_target(&pending.text, pending.offset) {
+            return;
+        }
+        let token = pending.token();
+        let now = std::time::Instant::now();
+        let mut last = self.last_miss.borrow_mut();
+        let repeated = match last.as_ref() {
+            Some((at, last_token, last_offset)) => {
+                *last_offset == pending.offset
+                    && *last_token == token
+                    && now.duration_since(*at) < REPEAT_CLICK_WINDOW
+            }
+            None => false,
+        };
+        if repeated {
+            return;
+        }
+        *last = Some((now, token.clone(), pending.offset));
+        drop(last);
+        crate::logging::info(&format!(
+            "transcript link: nothing to open at {token:?} (offset {})",
+            pending.offset
+        ));
     }
 
     fn points(&self) -> Option<(TextPoint, TextPoint)> {
@@ -4916,6 +5535,7 @@ fn selectable_text_segment(
             text: click_text.clone(),
             links: click_links.clone(),
             offset: local,
+            roots: pressed.roots_snapshot(),
         });
         let offset = start + local;
         begin.anchor.set(Some(TextPoint::new(row, offset)));
@@ -5521,6 +6141,12 @@ pub struct ViewHooks {
     /// The row whose rewrite is open (#2826). Its message is replaced by a
     /// field and two buttons, in place, and the composer is not involved.
     pub edit_row: Option<InlineEditView>,
+    /// Whether this transcript's session has a spoken reply being made right
+    /// now (#3092). The window holds the set; the card only asks. Only the
+    /// newest turn's card draws the segment: the clip belongs to the answer
+    /// that just settled, and a history full of cards claiming to be speaking
+    /// would be a lie about every one of them.
+    pub voice_pending: bool,
     /// Whether this transcript is following its own bottom (#3027).
     ///
     /// The owner holds the state, because only it can tell a reader who scrolled
@@ -5528,9 +6154,17 @@ pub struct ViewHooks {
     /// transcript needs it to know whether a row running past its box is a
     /// frame to correct or a place the reader chose to be.
     pub following: bool,
+    /// Rows the caller wants under the last turn (#3139).
+    ///
+    /// The strips above the composer used to be siblings of the scroll
+    /// container, so each one took its height from the conversation and none of
+    /// them could be scrolled away. A row handed over here is a row of the
+    /// conversation: it scrolls with the turns and the reader keeps the height.
+    /// The order is the caller's, first handed over first drawn.
+    pub trailing: Vec<AnyElement>,
 }
 
-/// The callers measure the transcript's outer box. Its `.p_2()` consumes half
+/// The callers measure the transcript's outer box. Its `.px_2()` spends half
 /// a rem on each horizontal side, so rows and attachment plans get one rem
 /// less. Without this conversion a right-aligned bubble is capped to the outer
 /// box and its excess escapes through the left edge (#2947).
@@ -5548,7 +6182,7 @@ fn transcript_content_width(outer_width: f32, rem_size: f32) -> f32 {
 /// screen and exact under a pixel read, so the next screenshot answers the
 /// question by itself, and the answer is what the witness lines cannot give:
 /// whether this element painted.
-fn surface_fill(bg: u32) -> u32 {
+pub(crate) fn surface_fill(bg: u32) -> u32 {
     let lift = |shift: u32| {
         let channel = (bg >> shift) & 0xff;
         ((channel + 3).min(0xff)) << shift
@@ -5691,6 +6325,68 @@ pub fn row_reach(scroll: &ScrollHandle) -> RowReach {
     }
 }
 
+/// Appends the caller's trailing rows inside the transcript's own scroll
+/// (#3139).
+///
+/// The strips above the composer used to be siblings of the scroll container,
+/// so each one took its height from the conversation and none of them could be
+/// scrolled away. A row appended here is a row of the conversation: it moves
+/// with the turns and gives the reader their height back.
+///
+/// The column has already spent half a rem of gutter on each side, so the
+/// wrapper adds no inset of its own and a card handed in lands on the same
+/// column the messages do. `flex_none` keeps a tall card tall: a plan with eight
+/// tasks scrolls rather than being squeezed into what is left of the box.
+fn with_trailing(col: Stateful<Div>, trailing: Vec<AnyElement>) -> Stateful<Div> {
+    trailing.into_iter().fold(col, |col, row| {
+        col.child(div().flex_none().w_full().min_w_0().child(row))
+    })
+}
+
+/// What a prepaint reading asks the transcript to do about its offset (#3009).
+///
+/// Split out of the prepaint closure so the rule that ends the frame chain can
+/// be tested without a window. The chain has no screenshot: an idle window that
+/// asks for every frame looks exactly like an idle window that asks for none,
+/// and the only symptom is a core burning behind a window doing nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SnapStep {
+    /// Nothing an offset can fix: leave it alone and ask for nothing.
+    Settle,
+    /// Write this offset. This frame paints it, and another frame cannot change
+    /// anything, so none is asked for.
+    Paint(f32),
+    /// Write this offset and ask for the one extra frame that shows it.
+    Repaint(f32),
+}
+
+/// The correction this reading is worth, given what the last one asked for.
+///
+/// `last_snap` is the offset the previous frame requested. The correction is
+/// written after the container has clamped its own offset for the frame, so the
+/// frame paints right, but the next prepaint clamps it straight back: the
+/// maximum is derived from the content size the previous layout measured, which
+/// is the number that was short to begin with (#3027). So the same correction
+/// comes back needing itself, and asking for another frame then repaints the
+/// same pixels at the platform's maximum rate, which is the idle burn in #3009.
+/// One retry per correction is what the reader needs; the second is the loop.
+pub fn snap_step(reach: RowReach, following: bool, last_snap: Option<f32>) -> SnapStep {
+    // No rows, or no box to put them in: an offset fixes neither, and asking
+    // for a frame here repaints the same pixels forever (#2985).
+    if matches!(reach.frame(), Frame::NoRows | Frame::NoBox) {
+        return SnapStep::Settle;
+    }
+    if !(reach.is_blank() || (following && reach.overflows_below())) {
+        return SnapStep::Settle;
+    }
+    let wanted = reach.bottom_offset();
+    if last_snap.is_some_and(|prev| (prev - wanted).abs() < SCROLL_SLOP) {
+        SnapStep::Paint(wanted)
+    } else {
+        SnapStep::Repaint(wanted)
+    }
+}
+
 // A render entry point, so its arguments are the frame it draws rather than a
 // bundle a caller could assemble differently (#2972). Same shape as the other
 // render fns this tree already allows.
@@ -5732,6 +6428,8 @@ pub fn view(
         copy,
         copied,
         following,
+        voice_pending,
+        trailing,
     } = hooks;
     if let Some(d) = &drag {
         d.texts.borrow_mut().clear();
@@ -5760,12 +6458,34 @@ pub fn view(
         // a reader parked in history keeps the place they chose.
         .on_children_prepainted({
             let reach_scroll = scroll.clone();
+            // The last offset this handler asked a frame for (#3009). The
+            // correction is written after the container has clamped its own
+            // offset for this frame, so this frame paints it correctly, but the
+            // next prepaint clamps it straight back: the maximum comes from the
+            // content size the previous layout measured, which is the very
+            // number that was short in the first place (#3027). So the same
+            // correction can be needed again immediately, and asking for
+            // another frame then cannot change anything. Remembering the value
+            // stops the chain at the one extra frame that shows the corrected
+            // paint, instead of running back to back for as long as the window
+            // is visible, which is the idle burn in #3009.
+            let last_snap = Rc::new(Cell::new(None::<f32>));
             move |_children, window, _cx| {
                 let reach = row_reach(&reach_scroll);
-                let short = reach.is_blank() || (following && reach.overflows_below());
-                if short {
-                    let x = reach_scroll.offset().x;
-                    reach_scroll.set_offset(point(x, px(reach.bottom_offset())));
+                let (wanted, again) = match snap_step(reach, following, last_snap.get()) {
+                    SnapStep::Settle => {
+                        last_snap.set(None);
+                        return;
+                    }
+                    SnapStep::Paint(wanted) => (wanted, false),
+                    SnapStep::Repaint(wanted) => (wanted, true),
+                };
+                // Written every time, because prepaint has already clamped the
+                // offset back and this is the value this frame has to paint at.
+                let x = reach_scroll.offset().x;
+                reach_scroll.set_offset(point(x, px(wanted)));
+                if again {
+                    last_snap.set(Some(wanted));
                     window.request_animation_frame();
                 }
             }
@@ -5782,13 +6502,27 @@ pub fn view(
         .overflow_y_scroll()
         .track_scroll(scroll)
         .gap_2()
-        .p_2()
-        // The chat surface carries the same corner the plan card and the
-        // suggested options carry, so inside a pane its fill follows the ring
-        // instead of painting a square box over the corner arc. No clip here:
-        // `overflow_y_scroll` above is this element's scroll, and a later
-        // `overflow_hidden` would replace it and stop the transcript scrolling.
-        .rounded(px(CARD_RADIUS))
+        // Sides on the rem scale, like every other gutter in this window
+        // (#3114): the composer's rows are built from the same step, so a zoom
+        // moves the whole column together instead of sliding the field off the
+        // conversation.
+        //
+        // No bottom padding (#3114): the session's own 8 is the whole gap
+        // under the last row. This box used to add 8 of its own on top of the
+        // session's 12, so the last card sat 20 from the composer and 8 from
+        // the card above it, and the bottom of the conversation read as a
+        // wider, looser band than the conversation itself.
+        .px_2()
+        .pt_2()
+        // The chat history's own surface takes the message bubbles' curve, not
+        // the card's (#3110): it is the box the bubbles live in, so a rounder
+        // corner than theirs reads as two objects stacked at the edge instead
+        // of one surface. No clip here: `overflow_y_scroll` above is this
+        // element's scroll, and a later `overflow_hidden` would replace it and
+        // stop the transcript scrolling. The session surface around it owns the
+        // clip, which is why a scrolled row can no longer paint square over the
+        // arc.
+        .rounded(px(MESSAGE_RADIUS))
         .bg(rgb(surface_fill(palette::current().bg)));
     // The wheel is the reader's own hand on the transcript: the owning view
     // decides whether a tick releases its follow or gives it back (#2698).
@@ -5819,7 +6553,7 @@ pub fn view(
                 .text_color(rgb(palette::current().text_muted))
                 .child("Select a session to read its transcript"),
         );
-        return col;
+        return with_trailing(col, trailing);
     }
     // A read that failed must not erase a conversation the window already
     // holds (#2981). The error used to replace the whole transcript with one
@@ -5837,7 +6571,7 @@ pub fn view(
                 .text_color(rgb(palette::current().text_muted))
                 .child(err.clone()),
         );
-        return col;
+        return with_trailing(col, trailing);
     }
     if state.turns.is_empty() && live.is_empty() {
         col = col.child(
@@ -5846,15 +6580,18 @@ pub fn view(
                 .text_color(rgb(palette::current().text_muted))
                 .child("No messages in this session"),
         );
-        return col;
+        return with_trailing(col, trailing);
     }
 
     // The same notice, above the rows that are still there. It is the reason
     // the last reload did not land, which the reader needs, and it costs the
     // conversation nothing: the rows below it are the ones already on screen.
     if let Some(err) = &state.error {
+        // Same column as the messages (#3169): the transcript's half rem plus
+        // this 16 puts the words where every row above them sits.
         col = col.child(
             div()
+                .px(card_inset())
                 .text_xs()
                 .text_color(rgb(palette::current().amber))
                 .child(err.clone()),
@@ -5870,9 +6607,12 @@ pub fn view(
             row_cap,
             &attachment_handlers,
             None,
-            true,
-            // A marker is not a message: it has no body to fold (#3064).
-            None,
+            RowMode {
+                full: true,
+                // A marker is not a message: it has no body to fold (#3064).
+                open: None,
+                voice_pending: false,
+            },
         ));
     }
     // The turns past the drawn window wait behind their own marker (#2805),
@@ -5936,6 +6676,13 @@ pub fn view(
             _ => 0,
         };
         let carded = turn.header.is_some();
+        // The answer this turn ends on, which is the row the clip belongs to
+        // (#3092). A turn that answered twice draws the block once, under the
+        // answer the reader is waiting on.
+        let answer_at = turn
+            .blocks
+            .iter()
+            .rposition(|block| matches!(block, Block::Msg { role, .. } if role == "assistant"));
         let mut pre: Vec<AnyElement> = Vec::new();
         let mut body: Vec<AnyElement> = Vec::new();
         let mut post: Vec<AnyElement> = Vec::new();
@@ -5996,8 +6743,14 @@ pub fn view(
                             row_cap,
                             &attachment_handlers,
                             Some(&selection),
-                            full_body,
-                            open_click,
+                            RowMode {
+                                full: full_body,
+                                open: open_click,
+                                // The clip belongs to the answer of the turn
+                                // that just settled, which is the newest one
+                                // drawn (#3092).
+                                voice_pending: voice_pending && ti == last && answer_at == Some(i),
+                            },
                         ),
                     }
                 }
@@ -6009,8 +6762,11 @@ pub fn view(
                         row_cap,
                         &attachment_handlers,
                         None,
-                        full_body,
-                        open_click,
+                        RowMode {
+                            full: full_body,
+                            open: open_click,
+                            voice_pending: voice_pending && ti == last && answer_at == Some(i),
+                        },
                     ),
                 },
             };
@@ -6107,7 +6863,16 @@ pub fn view(
             }
         }
         col = col.children(pre);
-        if carded && let Some(card) = settled_card(turn, body, row_cap) {
+        if carded
+            && let Some(card) = settled_card(
+                turn,
+                body,
+                row_cap,
+                // The clip belongs to the answer that just settled, which is
+                // the newest turn drawn (#3092).
+                voice_pending && ti == last,
+            )
+        {
             // The listener is per turn and used exactly here, so it is taken
             // out of the map instead of cloned.
             col = col.child(match handlers.remove(&turn.anchor) {
@@ -6153,7 +6918,7 @@ pub fn view(
             on_out.release(window, app)
         });
     }
-    col
+    with_trailing(col, trailing)
 }
 
 /// The owner's test feedback, pinned as logic: a stored assistant row with a
@@ -6382,10 +7147,117 @@ mod tests {
         assert!(!corrected.is_blank());
     }
 
-    /// A stopped turn keeps the numbers it measured, and a turn that never
-    /// streamed keeps none (#2953). The record was removed when the stop
-    /// landed and never written back, so the card showed ctx and rate on
-    /// screen and lost both on the next read of the session.
+    /// The frame chain that burned a core in an idle window (#3009). The
+    /// correction is written after the container clamped its own offset, so the
+    /// next prepaint clamps it back and the same correction is needed again:
+    /// asking for a frame every time repaints identical pixels at the platform's
+    /// maximum rate for as long as the window is visible. One retry shows the
+    /// corrected paint; the second is the loop.
+    #[test]
+    fn a_blank_frame_asks_for_one_retry_then_settles() {
+        let blank = reach(1_042.0, -5_000.0, 26);
+        assert!(blank.is_blank(), "every row sits above the box");
+        assert_eq!(
+            snap_step(blank, true, None),
+            SnapStep::Repaint(-108.0),
+            "the first reading is the one worth a frame"
+        );
+        assert_eq!(
+            snap_step(blank, true, Some(-108.0)),
+            SnapStep::Paint(-108.0),
+            "the same correction again cannot change anything, so it paints \
+             and stops"
+        );
+        // And it stays settled on every later frame, not just the second.
+        assert_eq!(
+            snap_step(blank, true, Some(-108.0)),
+            SnapStep::Paint(-108.0)
+        );
+    }
+
+    /// The degenerate reading that made the chain unconditional: rows are
+    /// counted but no child bounds came back, so `row_reach` leaves the content
+    /// bottom at `f32::MIN`, the frame reads as blank, and the correction is
+    /// "offset 0" when the offset is already 0. Writing 0 over 0 changes
+    /// nothing, so asking for a frame there is a loop with no visible symptom
+    /// at all (#3009). It must stop on the second frame like every other
+    /// correction.
+    #[test]
+    fn a_blank_frame_already_at_offset_zero_asks_once() {
+        let nowhere = RowReach {
+            content_bottom: f32::MIN,
+            offset: 0.0,
+            ..reach(0.0, 0.0, 26)
+        };
+        assert_eq!(nowhere.frame(), Frame::RowsAbove);
+        assert_eq!(nowhere.bottom_offset(), 0.0, "nothing to move it to");
+        assert_eq!(snap_step(nowhere, true, None), SnapStep::Repaint(0.0));
+        assert_eq!(
+            snap_step(nowhere, true, Some(0.0)),
+            SnapStep::Paint(0.0),
+            "the same no-op correction again cannot change the frame"
+        );
+    }
+
+    /// The #3027 half of the same rule: a following transcript one row short of
+    /// its bottom is corrected once, and the retry is where it ends.
+    #[test]
+    fn an_overflowing_following_frame_asks_for_one_retry_then_settles() {
+        let short = reach(1_042.0, -84.0, 26);
+        assert!(short.overflows_below());
+        assert_eq!(snap_step(short, true, None), SnapStep::Repaint(-108.0));
+        assert_eq!(
+            snap_step(short, true, Some(-108.0)),
+            SnapStep::Paint(-108.0)
+        );
+    }
+
+    /// A reader parked in history keeps the place they chose, so the overflow
+    /// correction never runs for them (#3027).
+    #[test]
+    fn a_parked_reader_is_never_snapped_past_the_box() {
+        let short = reach(1_042.0, -84.0, 26);
+        assert_eq!(snap_step(short, false, None), SnapStep::Settle);
+    }
+
+    /// Nothing drawn and nothing to draw into: both are frames an offset cannot
+    /// fix, so neither asks for one (#2985).
+    #[test]
+    fn an_empty_surface_and_a_heightless_box_ask_for_no_frame() {
+        let empty = reach(0.0, -9_000.0, 0);
+        assert_eq!(empty.frame(), Frame::NoRows);
+        assert_eq!(snap_step(empty, true, None), SnapStep::Settle);
+        let collapsed = RowReach {
+            viewport_bottom: 42.0,
+            ..reach(1_042.0, -108.0, 26)
+        };
+        assert_eq!(collapsed.frame(), Frame::NoBox);
+        assert_eq!(snap_step(collapsed, true, None), SnapStep::Settle);
+    }
+
+    /// A correction that lands somewhere new is a new correction, and it gets
+    /// its own frame. Only the repeat of the same offset is the loop.
+    #[test]
+    fn a_correction_that_moves_again_asks_again() {
+        let blank = reach(1_042.0, -5_000.0, 26);
+        assert_eq!(
+            snap_step(blank, true, Some(-84.0)),
+            SnapStep::Repaint(-108.0),
+            "a stale request from a different frame must not silence this one"
+        );
+    }
+
+    /// A landed transcript settles and clears the memory of the last request,
+    /// so the next genuine short frame is corrected instead of being mistaken
+    /// for a repeat.
+    #[test]
+    fn a_landed_frame_settles_and_forgets_the_last_request() {
+        let landed = reach(1_042.0, -108.0, 26);
+        assert!(!landed.is_blank());
+        assert!(!landed.overflows_below());
+        assert_eq!(snap_step(landed, true, Some(-108.0)), SnapStep::Settle);
+    }
+
     #[test]
     fn a_stopped_turn_keeps_only_a_reading_of_its_own() {
         let kept = TurnMetrics::measured(120, Some(4_000), 200_000, 42.0, 6)
@@ -6437,6 +7309,40 @@ mod tests {
         assert_eq!(live.stopped_at, end, "a stop after the end keeps the end");
     }
 
+    /// The live card never paints compaction scaffold (2026-11-26 GUI leak).
+    /// A question can carry the banner pasted inside it, and a restart-resume
+    /// seeds `begin` from ledger rows, so the card's question text is stripped
+    /// at the seam rather than trusted at every caller.
+    #[test]
+    fn the_live_question_never_carries_the_compaction_banner() {
+        let mut live = LiveTurn::default();
+        live.begin(
+            "we are leaking the prompt [CONTEXT COMPACTION — DELTA SEGMENT. Obligation status: OPEN"
+                .to_string(),
+        );
+        let shown = live.user.as_deref().expect("the question is held");
+        assert!(
+            !shown.contains("[CONTEXT COMPACTION"),
+            "the banner never paints: {shown}"
+        );
+        assert!(
+            shown.starts_with("we are leaking the prompt"),
+            "the user's own words survive: {shown}"
+        );
+
+        // The full-context marker as the WHOLE question (the resume seed the
+        // restart bug shipped): the card holds the hidden note, not the
+        // summary.
+        live.begin(
+            "[CONTEXT COMPACTION — The conversation was automatically compacted.".to_string(),
+        );
+        let shown = live.user.as_deref().expect("the question is held");
+        assert!(
+            !shown.contains("automatically compacted"),
+            "the summary body never paints: {shown}"
+        );
+    }
+
     /// Perceived brightness of a packed RGB colour, 0..=255.
     fn luma(color: u32) -> u32 {
         let r = (color >> 16) & 0xff;
@@ -6456,7 +7362,7 @@ mod tests {
         (mix(16) << 16) | (mix(8) << 8) | mix(0)
     }
 
-    /// #2947: `.p_2()` spends half a rem at each side, at every UI scale.
+    /// #2947: `.px_2()` spends half a rem at each side, at every UI scale.
     #[test]
     fn transcript_width_excludes_both_horizontal_padding_sides() {
         assert_eq!(transcript_content_width(660.0, 16.0), 644.0);
@@ -6830,10 +7736,10 @@ mod tests {
         assert_eq!(opencrabs::ui_core::card::SEEKER_RADIUS, 32.0);
         // The token is declared once and applied where a message is painted:
         // the settled bubble, the settled card and the live card that becomes
-        // it. Every other rounded surface in this file still reads
-        // CARD_RADIUS. Count on the production half only: this file includes
-        // itself, so the literals in this test would otherwise match
-        // themselves.
+        // it, and the session card that clips them all (#3110). Every other
+        // rounded surface in this file still reads CARD_RADIUS. Count on the
+        // production half only: this file includes itself, so the literals in
+        // this test would otherwise match themselves.
         let production = src
             .split("\n#[cfg(test)]\nmod tests")
             .next()
@@ -6844,8 +7750,8 @@ mod tests {
             .filter(|line| line.contains("px(MESSAGE_RADIUS)"))
             .count();
         assert_eq!(
-            message_radius_uses, 3,
-            "the bubble, the settled card and the live card apply the message radius, found {message_radius_uses} uses"
+            message_radius_uses, 4,
+            "the bubble, the settled card, the live card and the session card apply the message radius, found {message_radius_uses} uses"
         );
         let settled = production
             .split("fn settled_card(")
@@ -7458,7 +8364,10 @@ mod tests {
         );
 
         let user = row("user", "<!-- reasoning --> is literal user text", 2);
-        assert_eq!(reply_text(&user), user.content);
+        // The user row runs the same all-roles ledger strip the terminal
+        // applies (#3190): the marker is never visible text, so the reply
+        // quote carries only the words outside it.
+        assert_eq!(reply_text(&user), "is literal user text");
     }
 
     #[test]
@@ -10157,5 +11066,84 @@ mod tests {
         // whole run goes instead of leaving the emptiness behind.
         assert_eq!(without_trailing_blanks("\n\n\n"), "");
         assert_eq!(without_trailing_blanks("   \n \t\n"), "");
+    }
+
+    /// The ledger a newer provider writes inline must never reach the card
+    /// (#3217). The persisted rows shed it in `next_ledger`, but the live card
+    /// paints the streaming buffer and the narration entries directly, so a
+    /// `<!-- tools-v2: [...] -->` block with the tool's own output inside
+    /// landed in the bubble, JSON escapes and all, until the reload swapped in
+    /// the stored row. The envelope is the tool's working-out, so nothing of
+    /// it, and nothing of the text it wrapped, is drawn.
+    #[test]
+    fn a_ledger_in_the_stream_never_reaches_the_card() {
+        // A real payload: rustc-style output carrying a `-->` arrow, exactly
+        // the shape that made a naive non-greedy match leak the tail.
+        // Written with escaped quotes rather than a raw literal: the payload
+        // carries `\"` internally and a raw string would need a `"#`
+        // terminator inside it.
+        const LEDGER: &str = "<!-- tools-v2: [{\"d\":\"bash: grep -n \\\"fn row_blocks\\\"\",\
+                              \"s\":\"true\",\"o\":\"STDOUT:\\n1372:fn row_blocks\\n \
+                              --> src/gui/transcript.rs:10\"}] -->";
+
+        let mut live = LiveTurn::default();
+        live.begin("audit it".into());
+        // The marker arrives split across chunks, the way the provider streams
+        // it, so a per-chunk pass would leave half of it behind on each side.
+        let (head, tail) = LEDGER.split_at(45);
+        live.note_chunk_at(head, std::time::Instant::now());
+        live.note_chunk_at(tail, std::time::Instant::now());
+
+        let body = live.answer().unwrap_or_default().to_string();
+        assert!(
+            !body.contains("tools-v2") && !body.contains("<!--"),
+            "the answer buffer must not carry the envelope, got {body:?}"
+        );
+        assert!(
+            body.is_empty(),
+            "a turn whose text was only a ledger has nothing to say, got {body:?}"
+        );
+
+        // The same envelope in narration and in reasoning is the same leak.
+        live.push_narration(&format!("before {LEDGER} after"));
+        live.push_reasoning_at(LEDGER, std::time::Instant::now());
+
+        for (_, line) in live_card_lines(&live) {
+            let text = match line {
+                LiveCardLine::Narration(t)
+                | LiveCardLine::Reasoning(t)
+                | LiveCardLine::Pending(t) => t,
+                LiveCardLine::Tool { text, .. } => text,
+            };
+            assert!(
+                !text.contains("tools-v2") && !text.contains("<!--"),
+                "a ledger reached the card's body: {text:?}"
+            );
+        }
+        let narration: Vec<&str> = live.narration().collect();
+        assert_eq!(narration.len(), 1, "one paragraph, not one per half");
+        assert!(
+            narration[0].starts_with("before") && narration[0].ends_with("after"),
+            "the prose around the envelope survives, got {:?}",
+            narration[0]
+        );
+    }
+
+    /// The discarded-iteration sections are stripped the same way (#3217):
+    /// the service writes them to the row under paired markers and the reload
+    /// keeps them for a human, but a card painting one live showed working-out
+    /// the turn had already thrown away.
+    #[test]
+    fn a_phantom_blocked_section_never_reaches_the_card() {
+        let mut live = LiveTurn::default();
+        live.begin("go".into());
+        live.note_chunk_at(
+            "real answer\n<!-- phantom_blocked=1 -->\ndiscarded narration\n<!-- /phantom_blocked=1 -->",
+            std::time::Instant::now(),
+        );
+        let body = live.answer().unwrap_or_default().to_string();
+        assert!(!body.contains("phantom_blocked"), "got {body:?}");
+        assert!(!body.contains("discarded narration"), "got {body:?}");
+        assert_eq!(body.trim(), "real answer");
     }
 }

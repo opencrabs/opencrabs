@@ -123,6 +123,25 @@ const fn window_row(
     }
 }
 
+/// A chord the terminal answers and the window does not.
+///
+/// The mirror of [`window_row`]: the window hides a hint by hovering its card
+/// and clicking the ×, so there is no chord to print there (#3122).
+const fn tui_row(
+    section: HelpSection,
+    neutral: &'static str,
+    tui: &'static str,
+    description: &'static str,
+) -> HelpRow {
+    HelpRow {
+        section,
+        neutral,
+        tui: Some(tui),
+        gui: None,
+        description,
+    }
+}
+
 /// The rows both frontends render, in display order.
 ///
 /// The TUI's `Ctrl+H` is missing from the GLOBAL block on purpose: in a
@@ -161,6 +180,15 @@ pub const ROWS: &[HelpRow] = &[
         "Ctrl+N",
         Some("ctrl-n"),
         "New session",
+    ),
+    // The window has no chord for this: its hint card is dismissed by hovering
+    // it and clicking the ×, so printing a key there would name one that does
+    // nothing (#3122).
+    tui_row(
+        HelpSection::Global,
+        "alt+h",
+        "Alt+H",
+        "Hide the hint row's tip for a week",
     ),
     row(
         HelpSection::Global,
@@ -402,6 +430,17 @@ pub const ROWS: &[HelpRow] = &[
         Some("enter"),
         "Open the highlighted session",
     ),
+    // The numbered jump (#3166): digit n opens the nth row, `0` the tenth,
+    // in the list the screen is showing; with a conversation's topics on
+    // screen it is the topic bar instead, `1` being `All`. Both surfaces
+    // answer it from anywhere the list or bar is the focus, so both print it.
+    row(
+        HelpSection::Sessions,
+        "ctrl+1..9,0",
+        "Ctrl+1..9, 0",
+        Some("ctrl-1..9,0"),
+        "Jump to the nth session or topic",
+    ),
     row(
         HelpSection::Sessions,
         "ctrl+f",
@@ -568,6 +607,7 @@ mod tests {
         "Alt+Space",
         "Ctrl+C",
         "Ctrl+N",
+        "Alt+H",
         "Alt+T",
         "Ctrl+S",
         "Ctrl+O",
@@ -596,6 +636,9 @@ mod tests {
         "Ctrl+U",
         "↑ / ↓",
         "Enter",
+        // Added by #3166: numbered jump, printed right after Enter
+        // because it is the sibling of opening the highlighted row.
+        "Ctrl+1..9, 0",
         "/",
         "Ctrl+Shift+P",
         "D",
@@ -640,8 +683,9 @@ mod tests {
                 r.neutral.chars().all(|c| c.is_ascii_lowercase()
                     || c.is_ascii_digit()
                     // `|` and `_` are the split chords' key glyphs: shift
-                    // and the glyph is the whole chord (#2438).
-                    || matches!(c, '+' | '/' | '@' | '|' | '_' | ',')),
+                    // and the glyph is the whole chord (#2438). `..` marks
+                    // a key range, so the numbered jump reads 1..9 (#3166).
+                    || matches!(c, '+' | '/' | '@' | '|' | '_' | ',' | '.')),
                 "{} is not a machine spelling",
                 r.neutral
             );
@@ -664,9 +708,11 @@ mod tests {
         for r in gui_rows() {
             let chord = r.gui.expect("gui_rows only yields rows with a chord");
             assert!(
-                chord
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || matches!(c, '-' | '/' | '|' | '_')),
+                chord.chars().all(|c| c.is_ascii_lowercase()
+                        || c.is_ascii_digit()
+                        // Digits and `..` ranges match the neutral
+                        // allow-list, for the numbered jump (#3166).
+                        || matches!(c, '-' | '/' | '|' | '_' | ',' | '.')),
                 "{chord} is not a window spelling"
             );
         }

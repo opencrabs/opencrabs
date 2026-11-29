@@ -130,20 +130,11 @@ pub const SPECS: &[SettingSpec] = &[
     },
     SettingSpec {
         section: "agent",
-        key: "completion_notification_enabled",
-        label: "Completion feedback",
+        key: "notify_on_plan_completed",
+        label: "Notify when a plan finishes",
         kind: SettingKind::Toggle,
         restart: false,
-        blurb: "master switch for sound and OS notifications; the four below need it on",
-        group: SettingsSection::Notifications,
-    },
-    SettingSpec {
-        section: "agent",
-        key: "notify_on_turn_completed",
-        label: "Notify when a turn finishes",
-        kind: SettingKind::Toggle,
-        restart: false,
-        blurb: "",
+        blurb: "plays the completion chime and raises an OS banner; one per plan",
         group: SettingsSection::Notifications,
     },
     SettingSpec {
@@ -152,25 +143,7 @@ pub const SPECS: &[SettingSpec] = &[
         label: "Notify when a turn fails",
         kind: SettingKind::Toggle,
         restart: false,
-        blurb: "",
-        group: SettingsSection::Notifications,
-    },
-    SettingSpec {
-        section: "agent",
-        key: "notify_on_task_completed",
-        label: "Notify when a plan task settles",
-        kind: SettingKind::Toggle,
-        restart: false,
-        blurb: "",
-        group: SettingsSection::Notifications,
-    },
-    SettingSpec {
-        section: "agent",
-        key: "notify_on_plan_completed",
-        label: "Notify when a plan finishes",
-        kind: SettingKind::Toggle,
-        restart: false,
-        blurb: "",
+        blurb: "raises an OS banner when a turn ends in an error",
         group: SettingsSection::Notifications,
     },
     SettingSpec {
@@ -242,6 +215,15 @@ pub const SPECS: &[SettingSpec] = &[
         kind: SettingKind::Toggle,
         restart: false,
         blurb: "hot-reloads; the --debug flag always wins",
+        group: SettingsSection::Advanced,
+    },
+    SettingSpec {
+        section: "gui",
+        key: "instance_rail",
+        label: "Remote instance rail",
+        kind: SettingKind::Toggle,
+        restart: true,
+        blurb: "the left column of remote crabs; off until you ask for it (#3178)",
         group: SettingsSection::Advanced,
     },
     SettingSpec {
@@ -372,18 +354,14 @@ pub fn step_number(spec: &SettingSpec, current: u64, dir: i32) -> u64 {
 /// Read every row's current value out of the loaded config, in SPECS order.
 pub fn current_values(config: &Config) -> Vec<RowValue> {
     let a = &config.agent;
+    let g = &config.gui;
     let m = &config.memory;
     SPECS
         .iter()
         .map(|spec| match (spec.section, spec.key) {
             ("agent", "approval_policy") => RowValue::Choice(a.approval_policy.clone()),
-            ("agent", "completion_notification_enabled") => {
-                RowValue::Bool(a.completion_notification_enabled)
-            }
-            ("agent", "notify_on_turn_completed") => RowValue::Bool(a.notify_on_turn_completed),
-            ("agent", "notify_on_turn_failed") => RowValue::Bool(a.notify_on_turn_failed),
-            ("agent", "notify_on_task_completed") => RowValue::Bool(a.notify_on_task_completed),
             ("agent", "notify_on_plan_completed") => RowValue::Bool(a.notify_on_plan_completed),
+            ("agent", "notify_on_turn_failed") => RowValue::Bool(a.notify_on_turn_failed),
             ("agent", "redact_sensitive_data") => RowValue::Bool(a.redact_sensitive_data),
             ("agent", "redact_group") => RowValue::OptBool(a.redact_group),
             ("agent", "redact_dm") => RowValue::OptBool(a.redact_dm),
@@ -393,6 +371,7 @@ pub fn current_values(config: &Config) -> Vec<RowValue> {
             }
             ("agent", "time_marker_interval_secs") => RowValue::Number(a.time_marker_interval_secs),
             ("agent", "debug_logs") => RowValue::Bool(a.debug_logs),
+            ("gui", "instance_rail") => RowValue::Bool(g.instance_rail),
             ("memory", "vector_enabled") => RowValue::Bool(m.vector_enabled),
             ("memory", "sweep_interval_secs") => RowValue::Number(m.sweep_interval_secs),
             ("memory", "backfill_interval_secs") => RowValue::Number(m.backfill_interval_secs),

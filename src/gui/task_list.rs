@@ -80,17 +80,26 @@ pub(crate) fn hint_text(focused: bool, selected_ours: Option<bool>) -> &'static 
     }
 }
 
-/// How much of the oldest task's name the collapsed strip prints. The window
-/// has the composer's whole width for it, where the terminal's border title
-/// has 28 columns, and a description cut at 28 said too little to tell two
-/// tasks apart.
-pub(crate) const STRIP_LABEL_CHARS: usize = 64;
+/// How much of the oldest task's name the collapsed strip prints.
+///
+/// The strip is a status line, not a command line: it exists to say WHAT is
+/// running and for HOW LONG in as little width as possible (#3207), which
+/// matters most in split panes where several strips share one column. The
+/// label that reaches it is already the payload statement with its paths
+/// folded, so 32 characters name the work; the full command lives in the
+/// detail modal, one click away.
+pub(crate) const STRIP_LABEL_CHARS: usize = 32;
 
 /// One running task, as the card prints it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TaskRow {
     pub(crate) id: Uuid,
     pub(crate) label: String,
+    /// The full command as handed to the shell, when this process spawned it.
+    /// The label is cut for the strip (#3207), so this is what the detail
+    /// modal prints in full. `None` for mirrored cli tasks, whose command was
+    /// never ours.
+    pub(crate) command: Option<String>,
     pub(crate) tag: &'static str,
     pub(crate) secs: u64,
     /// Whether this process spawned the task and can therefore stop it. A
@@ -119,6 +128,30 @@ pub(crate) fn header_text(count: usize) -> String {
     }
 }
 
+/// How long a copied mark stays lit on whatever the copy came from.
+pub(crate) const COPY_FLASH: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// What a copy gesture on the strip or a row hands the clipboard (#3209):
+/// every task's full command, one per line, or the label when the command
+/// was never ours (a mirrored cli task).
+///
+/// Neither surface can recover the whole statement from what it paints. The
+/// strip is cut to [`STRIP_LABEL_CHARS`] and a row's label is folded for the
+/// same reason, both deliberate for display (#3207). The roster holds the
+/// real command, so the clipboard takes it from there, not from the part
+/// that survived the fold.
+pub(crate) fn copy_text(rows: &[TaskRow]) -> Option<String> {
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        rows.iter()
+            .map(|row| row.command.as_deref().unwrap_or(&row.label).to_string())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
 /// What the output block says for an open task: its tail, or a line that
 /// explains the silence. A task with no file to read and one that has not
 /// written yet look the same on disk, and both are ordinary.
@@ -140,12 +173,14 @@ pub(crate) struct CardClicks {
 }
 
 /// The open card: a header that closes it, one row per task, and under the
-/// open row the last lines it wrote.
+/// open row the last lines it wrote. `copied` is the row a copy drag just
+/// took, lit until the flash runs out (#3209).
 pub(crate) fn task_card(
     session: Uuid,
     rows: &[TaskRow],
     open: Option<Uuid>,
     focused: bool,
+    copied: Option<Uuid>,
     tail: Option<&str>,
     clicks: CardClicks,
 ) -> Div {
@@ -224,7 +259,16 @@ pub(crate) fn task_card(
                         .min_w_0()
                         .overflow_hidden()
                         .truncate()
-                        .text_color(rgb(if is_open { pal.text } else { pal.text_normal }))
+                        // The row a copy drag just took glows the strip's
+                        // teal until the flash runs out (#3209), so the
+                        // copy visibly lands on the row it came from.
+                        .text_color(rgb(if copied == Some(row.id) {
+                            pal.teal
+                        } else if is_open {
+                            pal.text
+                        } else {
+                            pal.text_normal
+                        }))
                         .child(SharedString::from(row.label.clone())),
                 )
                 .child(
@@ -361,6 +405,39 @@ mod tests {
     fn the_header_counts_in_the_singular_and_the_plural() {
         assert_eq!(header_text(1), "1 task running");
         assert_eq!(header_text(3), "3 tasks running");
+    }
+
+    #[test]
+    fn the_clipboard_takes_the_full_commands_one_per_line() {
+        // #3209: neither the strip nor a row paints the whole statement, so
+        // the copy comes from the roster, not from the folded label.
+        let rows = vec![
+            TaskRow {
+                id: Uuid::new_v4(),
+                label: "cargo bui…".into(),
+                command: Some("cargo build --release".into()),
+                tag: "detached",
+                secs: 5,
+                ours: true,
+            },
+            TaskRow {
+                id: Uuid::new_v4(),
+                label: "claude on the f…".into(),
+                command: None,
+                tag: "claude",
+                secs: 9,
+                ours: false,
+            },
+        ];
+        assert_eq!(
+            copy_text(&rows).as_deref(),
+            Some("cargo build --release\nclaude on the f…")
+        );
+    }
+
+    #[test]
+    fn nothing_running_has_nothing_to_copy() {
+        assert_eq!(copy_text(&[]), None);
     }
 
     #[test]

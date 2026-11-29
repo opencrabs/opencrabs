@@ -1,6 +1,6 @@
 [package]
 name = "opencrabs"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 rust-version = "1.95"
 authors = ["Adolfo Usier <adolfo@meetneura.ai>"]
@@ -35,9 +35,22 @@ exclude = [
     "src/assets/onboard*.png",
     "src/assets/sessions_screen.png",
     "src/assets/usage_screen.png",
+    # README embed (see below) now points at the raw GitHub URL, so the
+    # 677 KiB full-res screenshot is docs art, not compiled bytes. Same
+    # class as onboard*.png above: kept in the repository, out of the
+    # published crate.
+    "src/assets/split-panes.png",
     "src/assets/splash.png",
     "src/assets/opencrabs-xiaomi-mimo-collab.png",
     "src/assets/opencrabs-logo.jpg",
+    # Brand art for posts and memes. The transparent-background logo is the
+    # source image those are made from, never a byte the crate compiles: no
+    # include_bytes! names it, and the only reference in the tree is a test
+    # asserting the sessions rail does NOT use it. It is 146 KiB of the
+    # budget for nothing, and the voice work this batch added pushed the
+    # packaged crate 9,345 bytes past the 10 MB line. Same class as the logo
+    # above: kept in the repository, out of the published crate.
+    "src/assets/opencrabs-logo-no-bg.png",
 ]
 
 [dependencies]
@@ -52,7 +65,10 @@ clap = { version = "4.5", features = ["derive", "env", "cargo"] }
 clap_complete = "4.6"
 
 # TUI
-ratatui = { version = "0.30", features = ["all-widgets"] }
+# `unstable-rendered-line-info` gives the terminal the wrapped line count of a
+# paragraph, so the hint row can reserve exactly the rows its sentence needs
+# instead of cutting the sentence at the edge of the terminal (#3161).
+ratatui = { version = "0.30", features = ["all-widgets", "unstable-rendered-line-info"] }
 crossterm = { version = "0.29", features = ["event-stream"] }
 
 # Native desktop app. Zed's GPU-accelerated UI framework. Optional on purpose:
@@ -364,6 +380,9 @@ code-graph = ["tree-sitter", "tree-sitter-rust"]
 # build with those features pays nothing extra.
 gui = [
     "dep:gpui",
+    # The sharing card prints a QR of the pairing link, so the crab next to you
+    # can be paired from a phone or a second machine without typing a URL.
+    "dep:qrcode",
     "dep:objc2",
     "dep:objc2-foundation",
     "dep:objc2-app-kit",
@@ -411,36 +430,6 @@ strip = true
 inherits = "release"
 lto = "thin"
 codegen-units = 16
-
-# Cheap profile for the test slices that do not exist to prove release
-# behaviour. `[profile.ci]` is release with thin LTO, which is right for a
-# shipped binary and wrong for 250k lines of test code that run once and
-# take 166 s: 43 of the 46 minutes that leg costs are rustc, not tests.
-#
-# The macOS leg keeps `ci` so every push still proves release-mode
-# correctness. This profile is only for the Linux leg. It is deliberately
-# NOT used by the Windows module slices: `citest` cannot link on Windows at
-# all (LNK2038, esaxx-rs /MT against llama /MD, and no LTO to dead-strip
-# the mismatch), so that step stays on `--profile ci`, the profile its build
-# step in the same job already used.
-#
-# debug-assertions and overflow-checks are pinned off deliberately.
-# `inherits = "dev"` turns both ON, which would make this leg assert a
-# different program than the macOS leg and turn any divergence into a
-# phantom platform bug.
-#
-# Do NOT raise CARGO_BUILD_JOBS on a job using this profile.
-# `[profile.dev.package."*"]` sets opt-level 2, so dependencies still build
-# at opt-level 2 and a dependency unit is as large as a release one: two
-# concurrent units evicted the 16 GB runner at 15.8 GB in run 43676233062.
-[profile.citest]
-inherits = "dev"
-opt-level = 1
-debug = 1
-codegen-units = 256
-lto = false
-debug-assertions = false
-overflow-checks = false
 
 [[bin]]
 name = "opencrabs"

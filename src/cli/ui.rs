@@ -1544,6 +1544,7 @@ async fn cmd_chat_inner(
 
                         // TUI: wire cancel token and send response via TuiEvent
                         // Non-TUI: send response back to the originating channel
+                        #[cfg(feature = "telegram")]
                         let tg = telegram_state.clone();
                         let transports = crate::cli::resume_delivery::ResumeTransports {
                             #[cfg(feature = "discord")]
@@ -1569,6 +1570,10 @@ async fn cmd_chat_inner(
                         // Telegram: use full streaming pipeline (typing, tool msgs, edit loop).
                         // The bot may not be authenticated yet at startup, so we spawn a
                         // task that waits for it before calling resume_session.
+                        // Telegram (#130): full streaming pipeline on resume.
+                        // The whole arm is telegram-only (teloxide types), so
+                        // the no-telegram build gets an empty stub arm below.
+                        #[cfg(feature = "telegram")]
                         if channel == "telegram"
                             && let Some(ref cid) = channel_chat_id
                             && let Ok(chat_id) = cid.parse::<i64>()
@@ -1676,6 +1681,12 @@ async fn cmd_chat_inner(
                                     }
                                 }
                             });
+                            continue;
+                        }
+                        // No-telegram build: consume the telegram branch so
+                        // the loop keeps compiling without teloxide.
+                        #[cfg(not(feature = "telegram"))]
+                        if channel == "telegram" {
                             continue;
                         }
                         // Discord (#1990): boot recovery rides the tracked
@@ -2298,14 +2309,15 @@ enum BannerKind {
 /// Play the plan-finished chime when the operator opted in (#2255).
 ///
 /// The fact itself arrives as `ProgressEvent::PlanCompleted` on every
-/// surface; only this TUI arm turns it into audio. The flag is read at the
-/// moment of the event, so flipping `[agent] completion_notification_enabled`
-/// in a live session takes effect without a restart. A build without the
-/// `notification-sound` feature stays silent.
+/// surface; only this TUI arm turns it into audio. It is the one completion
+/// sound (#3118): a plan that settles six tasks rings once, at the finish.
+/// The flag is read at the moment of the event, so flipping
+/// `[agent] notify_on_plan_completed` in a live session takes effect without a
+/// restart. A build without the `notification-sound` feature stays silent.
 #[cfg(feature = "notification-sound")]
 fn play_plan_completion_sound_if_enabled() {
     let enabled = crate::config::Config::load()
-        .map(|c| c.agent.completion_notification_enabled)
+        .map(|c| c.agent.notify_on_plan_completed)
         .unwrap_or(false);
     if enabled {
         crate::utils::completion_sound::play_completion_sound();

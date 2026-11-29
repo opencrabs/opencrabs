@@ -224,15 +224,35 @@ const FIELD_MIC_GAP: f32 = 14.0;
 const FIELD_MIC_TILE: f32 = 2.35;
 const FIELD_MIC_GLYPH: f32 = 1.65;
 
-/// The smoked glass the card floats on: near-black, faintly transparent, so
-/// white ink lands hard against it and the code behind reads as a shadow
-/// rather than as texture (#3066).
-const GLASS_TOP: u32 = 0x0b0b0ee8;
-const GLASS_BOTTOM: u32 = 0x0a0a0cd8;
+/// The near-opaque glass the card floats on (#3066, #3130). The measured fact
+/// the ramp must survive: the terminal behind is bright (up to 255), the
+/// scrim only knocks it to about 57, and anything at less than ~96 percent
+/// alpha lets that bleed back in as visible texture. At the old crown alpha
+/// (a0, 63 percent) the bleed was 21 units of borrowed brightness, which is
+/// why the pill's top rendered LIGHTER than its bottom and the ramp read
+/// inverted. So the glass is near-opaque (f2-f8) and the ramp is pure
+/// colour: ceiling at the pill's floor tone, floor a step into black.
+/// Less transparency is the only frost gpui 0.2.2 can give a single element;
+/// it has no backdrop blur (2026-11-27: "less transparency if we can't do
+/// the blur").
+const GLASS_TOP: u32 = 0x14141af6;
+const GLASS_BOTTOM: u32 = 0x0a0a0ef8;
 
-/// The field's fill: darker than the card, because the pill sits on top of the
-/// scrim and the card sits under it, and the stack has to read top-down.
-const PILL_FILL: u32 = 0x0c0c10f2;
+/// The field's fill: darker at the crown than at the floor, so the pill
+/// hands its bottom edge to the card's top at the same tone and the two
+/// read as one sheet of glass (#3130). The spread is 14 units now, because
+/// once the bleed-through is gone the ramp is colour-driven and needs real
+/// width to stay visible (2026-11-27: "darker and keep the gradient").
+const PILL_FILL: u32 = 0x14141af8;
+/// The pill's crown tone: a step darker than the pill's floor, near-opaque
+/// so the bright terminal behind cannot lift it (#3130).
+const PILL_CROWN: u32 = 0x06060af2;
+
+/// The idle card's floor tone: the idle menu still reads a shade deeper than
+/// the typed one, but through its COLOUR now instead of a lowered alpha. The
+/// old trick (dropping the bottom stop's alpha to b8) re-opened the bleed
+/// window the alphas exist to close (#3130).
+const GLASS_IDLE_BOTTOM: u32 = 0x08080bf8;
 
 /// The invitation's glass rim. Spotlight's edge is not a drawn border: it is a
 /// lit edge, brightest along the top where the light falls, thinning as it
@@ -701,13 +721,13 @@ pub(super) fn overlay(
     // Smoked, not slate (#3066). The old fill was a blue-grey close enough to
     // the dimmed code behind it that the two read as one surface; a near-black
     // crystal with a little transparency puts the white ink in hard contrast and
-    // lets the code show through as a shadow. The idle menu stays more
-    // transparent at the bottom, so it still reads as a hint rather than a wall.
+    // lets the code show through as a shadow. The idle menu keeps its deeper
+    // read through colour now, not through a lowered alpha (#3130).
     let glass = if idle && idle_revealed && !pick_armed {
         linear_gradient(
             180.0,
             linear_color_stop(rgba(GLASS_TOP), 0.0),
-            linear_color_stop(rgba((GLASS_BOTTOM & 0xffffff00) | 0xb8), 1.0),
+            linear_color_stop(rgba(GLASS_IDLE_BOTTOM), 1.0),
         )
     } else {
         linear_gradient(
@@ -752,7 +772,15 @@ pub(super) fn overlay(
         .pr(px(FIELD_PAD_RIGHT))
         .py(px(FIELD_PAD_Y))
         .rounded(px(PILL_RADIUS))
-        .bg(rgba(PILL_FILL))
+        // One ramp through the pill (#3130): the crown a step darker than the
+        // floor, so the pill hands its bottom edge off at exactly the tone the
+        // card's ceiling starts at and the seam reads as continuity, not as a
+        // step up.
+        .bg(linear_gradient(
+            180.0,
+            linear_color_stop(rgba(PILL_CROWN), 0.0),
+            linear_color_stop(rgba(PILL_FILL), 1.0),
+        ))
         .child(query_line(state, view, paint, caret_on));
     // The microphone closes the field's row in the one state this card paints
     // it: idle. A running take leaves the card entirely for its own bubble
@@ -787,7 +815,6 @@ pub(super) fn overlay(
         .rounded(px(SEEKER_RADIUS))
         .bg(glass)
         .overflow_hidden();
-
     if reveal {
         // The kind chips. Hidden while a session pick is armed: a narrowed
         // conversation list has no kinds to filter (#2491).
@@ -894,7 +921,10 @@ pub(super) fn overlay(
                     .flex_col()
                     .child(
                         div()
-                            .text_sm()
+                            // One step larger (#3130): measured 21 device px
+                            // cap-to-descender at 2x was too small to read at
+                            // a glance for the row's primary line.
+                            .text_base()
                             .text_color(rgb(if rowv.missing { INK_MUTED } else { INK }))
                             .truncate()
                             .child(SharedString::from(rowv.title.clone())),
@@ -902,7 +932,7 @@ pub(super) fn overlay(
                     .when(armed && !rowv.subtitle.is_empty(), |d| {
                         d.child(
                             div()
-                                .text_xs()
+                                .text_sm()
                                 .text_color(rgb(INK_MUTED))
                                 .truncate()
                                 .child(SharedString::from(rowv.subtitle.clone())),

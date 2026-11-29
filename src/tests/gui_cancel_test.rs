@@ -62,7 +62,17 @@ fn cancelled_arm() -> &'static str {
         .expect("the settle arm ends before the revert arm")
 }
 
-/// `ctrl_c_press`, from its signature to the hint sync that closes it.
+/// A source pin is about the call, not the line layout. There is no
+/// `rustfmt.toml`, so `chain_width` is the default 60% of `max_width`: a chain
+/// longer than 60 columns is always broken onto one line per link, and a pin
+/// that spells the call out as it happened to be formatted then fails on a
+/// reformat that changed no behaviour (#3221). Both sides are compared with
+/// whitespace removed.
+fn layout_free(src: &str) -> String {
+    src.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// `ctrl_c_press`, from its signature to the repaint that closes it.
 fn ctrl_c_press_body() -> &'static str {
     let start = DASHBOARD_NAV
         .find("fn ctrl_c_press(")
@@ -70,9 +80,11 @@ fn ctrl_c_press_body() -> &'static str {
     DASHBOARD_NAV
         .get(start..)
         .expect("the handler starts on a char boundary")
-        .split("sync_composer_hint")
+        // The handler ends on the repaint it asks for (#3102): the hint row is
+        // decided from live state now, so the notify is all the field needs.
+        .split("cx.notify();")
         .next()
-        .expect("the handler ends where the hint sync starts")
+        .expect("the handler ends where the repaint starts")
 }
 
 /// The Ctrl+C interceptor's judgement of the press, up to the point it
@@ -275,5 +287,70 @@ fn gui_cancel_stop_leaves_the_chat_leaves_turn_alone_from_a_pane() {
         !body.contains("[self.focused_pane(), self.chat_session]"),
         "the stop clears the offer of the session it can reach, not every \
          session in the split (#2885)"
+    );
+}
+
+/// #3216: a stopped exchange must survive the send that follows it.
+///
+/// The stop used to reload nothing, so the cancelled turn stayed marked live
+/// and `persisted_turn_is_hidden` kept skipping its persisted copy. The next
+/// send's `live.begin` then repointed the only copy of the exchange on screen
+/// at the new question, and the cancelled question, its answer and its stop
+/// marker vanished until a session switch rebuilt the rows from the ledger.
+/// Nothing was deleted; the render just had no owner for them.
+#[test]
+fn gui_cancel_arms_the_settle_handshake_so_the_exchange_reloads() {
+    // The call, spelled once: `layout_free` drops the whitespace rustfmt adds
+    // when it breaks the chain, so the pin holds either way (#3221).
+    const SETTLE_CALL: &str = "self.turn.settle.begin_after_stop(self.chat_state.row_total());";
+
+    let arm = layout_free(cancelled_arm());
+    assert!(
+        arm.contains(&layout_free(SETTLE_CALL)),
+        "the cancelled arm must arm the settle handshake, or the exchange stays \
+         hidden until a session switch (#3216)"
+    );
+    assert!(
+        arm.contains(&layout_free("self.reload_transcript(session, cx);")),
+        "the cancelled arm must read the ledger on a budget, not leave the \
+         exchange undrawn (#3216)"
+    );
+    assert!(
+        !arm.contains(&layout_free("No reload on purpose")),
+        "the old no-reload comment described the bug, not the behaviour (#3216)"
+    );
+}
+
+/// The count the handshake arms for: the stop writes three rows past what the
+/// window last read (question, the turn's own answer row, the stop marker),
+/// so a read short of that must keep waiting instead of drawing the exchange
+/// without its marker. The GUI is its own bin (`required-features` in
+/// Cargo.toml), so the lib tests cannot link `Settle` and the contract is
+/// pinned against the source, the way every other cancel pin here is.
+#[test]
+fn gui_cancel_settle_waits_for_all_three_rows() {
+    const CHAT_LEAF: &str = include_str!("../gui/chat_leaf.rs");
+    const TURN_SWAP: &str = include_str!("../gui/turn_swap.rs");
+
+    let arm = CHAT_LEAF
+        .split_once("pub(crate) fn begin_after_stop(")
+        .expect("the stop arms its own handshake")
+        .1
+        .split_once("/// What each settled turn cost")
+        .expect("the method ends where the metrics struct begins");
+    assert!(
+        arm.0.contains("self.expect = Some(row_total + 3);"),
+        "the stop expects question + answer row + stop marker, not just one \
+         new row, or the exchange draws before its marker is written (#3216)"
+    );
+
+    let landed = TURN_SWAP
+        .split_once("pub(crate) fn settle_landed(")
+        .expect("the shared landed predicate")
+        .1;
+    assert!(
+        landed.contains(">="),
+        "landed is a lower bound on the ledger, the same rule the Done path \
+         uses, so the two paths cannot disagree (#3216)"
     );
 }

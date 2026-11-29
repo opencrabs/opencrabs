@@ -30,8 +30,39 @@ use uuid::Uuid;
 
 /// A turn outcome the worker thread hands back to the UI thread.
 pub enum TurnEvent {
-    /// Output of a `!cmd` the user ran in the window (#2437).
-    BangOutput(String),
+    /// Output of a `!cmd` the user ran, with the conversation that ran it
+    /// (#3160).
+    ///
+    /// The id is what keeps the output in the conversation that asked for it.
+    /// The event used to carry the text alone, and the window painted it on
+    /// whichever conversation happened to be on screen when the command came
+    /// back: in a split, pane A's output landed in pane B's chat, and
+    /// switching conversations while a command ran put the output in the
+    /// conversation the reader had already moved to. The id travels with the
+    /// output, and the arrival is routed to its owner, the same door a
+    /// command reply takes (#3036).
+    BangOutput {
+        /// The conversation the command was run in.
+        session: Option<Uuid>,
+        /// The command's output, already formatted the way the terminal
+        /// prints it.
+        text: String,
+    },
+    /// An editor the user asked for with `!vi`, `!nano`, and the
+    /// conversation that asked for it (#3163).
+    ///
+    /// The window opens a built-in buffer instead of handing the editor to
+    /// Terminal.app. The request travels with the id of the conversation that
+    /// ran it, so the dialog opens on the pane that asked for it: a split
+    /// shows a pane per conversation and each one owns its own working
+    /// directory, so the id is what decides which pane answers and which
+    /// directory a relative path is read from.
+    EditorRequest {
+        /// The conversation the editor was asked for in.
+        session: Option<Uuid>,
+        /// The editor invocation: program, file, line, read-only.
+        command: opencrabs::ui_core::bang::EditorCommand,
+    },
     /// ctrl+k cleared this session's messages; the transcript empties (#2430).
     MessagesCleared(Uuid),
     /// ctrl+k could not clear the session: the reason, for the notices.
@@ -60,16 +91,38 @@ pub enum TurnEvent {
         /// the Telegram card prints. `None` when the provider or the CLI
         /// path could not measure it.
         tokens_per_second: Option<f64>,
+        /// Whether this turn's own input was a recording (#3096). The settle
+        /// reads it from the event, never from a set keyed by session: a
+        /// voice turn whose settle never arrived left its session flagged, so
+        /// the next TYPED turn of that conversation was answered aloud. A turn
+        /// can only speak for itself.
+        voice: bool,
     },
     /// The turn failed; carries the user-facing message the channels use
     /// and the session it belonged to, for the same reason as `Done` (#2614).
     Failed { session: Uuid, text: String },
+    /// A spoken reply for a voice-originated turn started (#3092). Sent after
+    /// the `Done` that settled the turn and before the synthesis call, because
+    /// making the clip is a network round trip per chunk: the answer is on
+    /// screen and the ear is still waiting. The window holds the session while
+    /// this is in flight and the settled card says the reply is being spoken,
+    /// instead of the card freezing and a clip appearing out of nowhere
+    /// seconds later.
+    VoiceReplyPending { session: Uuid },
+    /// The attempt ended, spoken or not (#3092). Always follows the pending
+    /// one, on every failure path, so a card can never keep claiming a clip is
+    /// on the way.
+    VoiceReplyDone { session: Uuid },
     /// A spoken reply for a voice-originated turn is on disk and its marker is
     /// in the assistant row (#3044). Sent after the `Done` that settled the
     /// turn, because synthesis is a network call the settle must not wait on:
     /// the answer is drawn as text first, and the clip appears under it when
     /// the audio lands.
-    VoiceReplySaved { session: Uuid },
+    ///
+    /// It carries the file so the window can start it without waiting for the
+    /// row to reload and hand the path back (#3092): the clip the reader just
+    /// waited for plays itself.
+    VoiceReplySaved { session: Uuid, path: PathBuf },
     /// The user stopped this turn and the stop dropped it where it stood
     /// (#2657). No `Done` and no `Failed` follows a dropped future, so this is
     /// the only thing that tells the window the turn is gone. It carries no
@@ -117,6 +170,13 @@ pub enum TurnEvent {
     /// A model switch could not be attempted; carries the session that asked
     /// and the reason.
     ModelSwitchFailed { session: Uuid, error: String },
+    /// A scope-all pick has been counted and waits for its second tap
+    /// (#3035): the pair, and how many other sessions it would change.
+    ModelScopeCounted {
+        session: Uuid,
+        pair: String,
+        count: usize,
+    },
     /// A stopped turn's rows are gone: reload the conversation without the
     /// user bubble that was handed back to the composer (#2635).
     TurnReverted { session: Uuid },
@@ -170,38 +230,123 @@ pub struct AgentBridge {
 /// worker threads; drained by the window's poll tick.
 pub type EventSink = std::sync::mpsc::Sender<TurnEvent>;
 
+/// The stack every worker here runs on: sqlx and the provider clients recurse
+/// deeper than gpui's dispatch-queue threads allow.
+const WORKER_STACK: usize = 4 * 1024 * 1024;
+
+/// One operation's work, with the runtime it runs on already inside it.
+type WorkerJob = Box<dyn FnOnce() + Send + 'static>;
+
+/// One thread of an operation's lane, and whether it is waiting for work.
+struct LaneThread {
+    queue: tokio::sync::mpsc::UnboundedSender<WorkerJob>,
+    free: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// The threads each operation has started, by operation name.
+static LANES: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<&'static str, Vec<LaneThread>>>,
+> = std::sync::OnceLock::new();
+
+/// Run `job` on the lane named `name` (#3033).
+///
+/// The guarantee is the one every copy this replaces spelled out: the work runs
+/// off the window's thread on a 4 MB stack with its own `current_thread`
+/// runtime, so every DB path in this file has a reactor. What
+/// changes is who pays for it. The runtime is built here, on the caller's
+/// thread, so a failed build comes back as `Err` and the operation reports it
+/// through the same arm it used for a failed thread spawn. The thread is
+/// reused: a repeat of one operation costs a channel send instead of a thread,
+/// a runtime and a stack, which is why the process used to gain a thread every
+/// time the window did anything. A burst grows the lane and every job in it
+/// runs at once: a split with ten panes runs ten turns, because waiting behind
+/// another operation's job is never the right trade (#3033).
+pub(crate) fn spawn_worker<F>(name: &'static str, job: F) -> Result<(), String>
+where
+    F: FnOnce(&tokio::runtime::Runtime) + Send + 'static,
+{
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("{name} runtime: {e}"))?;
+    let job: WorkerJob = Box::new(move || job(&runtime));
+
+    let mut lanes = LANES
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let lane = lanes.entry(name).or_default();
+    // A job that panics takes its thread with it, so a lane whose receiver is
+    // closed holds a dead thread, not a place to hand work.
+    lane.retain(|thread| !thread.queue.is_closed());
+
+    // A parked thread takes the job: this is the reuse.
+    let parked = lane
+        .iter()
+        .find(|thread| thread.free.swap(false, std::sync::atomic::Ordering::AcqRel))
+        .map(|thread| thread.queue.clone());
+
+    let queue = match parked {
+        Some(queue) => queue,
+        // Every thread in the lane is busy, so this operation gets its own.
+        // Nothing ever waits behind another job: the runtime is async but a job
+        // here is a whole turn, and a turn can run for minutes, so queueing one
+        // behind another would stall a pane for the length of someone else's
+        // work (#3033).
+        None => {
+            let (queue, mut receiver) = tokio::sync::mpsc::unbounded_channel::<WorkerJob>();
+            // Born busy: this thread is about to take the job below, so a
+            // second caller must not mistake it for a parked one and stack its
+            // work behind the same thread. It marks itself free only after a
+            // job finishes, which is exactly when reuse is safe.
+            let free = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let thread_free = free.clone();
+            std::thread::Builder::new()
+                .name(name.to_string())
+                .stack_size(WORKER_STACK)
+                .spawn(move || {
+                    loop {
+                        let Some(job) = receiver.blocking_recv() else {
+                            break;
+                        };
+                        job();
+                        // Free before the next wait, so a job sent right after
+                        // this one still finds a thread instead of making one.
+                        thread_free.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                })
+                .map_err(|e| format!("{name} thread: {e}"))?;
+            lane.push(LaneThread {
+                queue: queue.clone(),
+                free,
+            });
+            queue
+        }
+    };
+    queue
+        .send(job)
+        .map_err(|_| format!("{name}: the worker stopped before it took the job"))
+}
+
 /// How often the window asks GitHub for a newer release: twice a day (#2406).
 const UPDATE_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(12 * 60 * 60);
 
 /// Check for a newer release now and then twice a day, on its own thread. A
 /// release found comes back as `UpdateAvailable` (#2406).
 pub fn spawn_update_checks(sink: EventSink) {
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-update-check".into())
-        .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    crate::logging::error(&format!("update check runtime: {e}"));
+    let spawned = spawn_worker("gui-update-check", move |runtime| {
+        runtime.block_on(async move {
+            loop {
+                if let Some(latest) = opencrabs::brain::tools::evolve::check_for_update().await
+                    && let Err(e) = sink.send(TurnEvent::UpdateAvailable(latest))
+                {
+                    crate::logging::error(&format!("update notice not delivered: {e}"));
                     return;
                 }
-            };
-            runtime.block_on(async move {
-                loop {
-                    if let Some(latest) = opencrabs::brain::tools::evolve::check_for_update().await
-                        && let Err(e) = sink.send(TurnEvent::UpdateAvailable(latest))
-                    {
-                        crate::logging::error(&format!("update notice not delivered: {e}"));
-                        return;
-                    }
-                    tokio::time::sleep(UPDATE_CHECK_EVERY).await;
-                }
-            });
+                tokio::time::sleep(UPDATE_CHECK_EVERY).await;
+            }
         });
+    });
     if let Err(e) = spawned {
         crate::logging::error(&format!("update check thread: {e}"));
     }
@@ -210,87 +355,62 @@ pub fn spawn_update_checks(sink: EventSink) {
 /// Delete one session's messages from the ledger, as the TUI's ctrl+k does. The
 /// session row stays, so the conversation is kept and only its history clears (#2430).
 pub fn spawn_clear_messages(db_path: PathBuf, session_id: Uuid, sink: EventSink) {
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-clear-messages".into())
-        .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    crate::logging::error(&format!("clear runtime: {e}"));
-                    let _ = sink.send(TurnEvent::ClearFailed(format!("clear: {e}")));
-                    return;
-                }
+    // Both arms report: the job may fail to reach a worker, and the worker may
+    // fail to run it, and the window must not keep the old rows either way.
+    let thread_sink = sink.clone();
+    let spawned = spawn_worker("gui-clear-messages", move |runtime| {
+        let event = runtime.block_on(async move {
+            let db = match Database::connect(&db_path).await {
+                Ok(db) => db,
+                Err(e) => return TurnEvent::ClearFailed(format!("clear: {e}")),
             };
-            let event = runtime.block_on(async move {
-                let db = match Database::connect(&db_path).await {
-                    Ok(db) => db,
-                    Err(e) => return TurnEvent::ClearFailed(format!("clear: {e}")),
-                };
-                let service = opencrabs::services::MessageService::new(ServiceContext::new(
-                    db.pool().clone(),
-                ));
-                match service.delete_messages_for_session(session_id).await {
-                    Ok(()) => TurnEvent::MessagesCleared(session_id),
-                    Err(e) => TurnEvent::ClearFailed(format!("clear: {e}")),
-                }
-            });
-            if let Err(e) = sink.send(event) {
-                crate::logging::error(&format!("clear result not delivered: {e}"));
+            let service =
+                opencrabs::services::MessageService::new(ServiceContext::new(db.pool().clone()));
+            match service.delete_messages_for_session(session_id).await {
+                Ok(()) => TurnEvent::MessagesCleared(session_id),
+                Err(e) => TurnEvent::ClearFailed(format!("clear: {e}")),
             }
         });
+        if let Err(e) = thread_sink.send(event) {
+            crate::logging::error(&format!("clear result not delivered: {e}"));
+        }
+    });
     if let Err(e) = spawned {
         crate::logging::error(&format!("clear thread: {e}"));
+        let _ = sink.send(TurnEvent::ClearFailed(format!("clear: {e}")));
     }
 }
 
 /// Run `/evolve` on its own thread, as the TUI does: download the latest
 /// release and report the outcome. The text comes back as `EvolveDone` (#2406).
 pub fn spawn_evolve(sink: EventSink, session_id: Uuid) {
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-evolve".into())
-        .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    crate::logging::error(&format!("evolve runtime: {e}"));
-                    let _ = sink.send(TurnEvent::EvolveDone(format!("Evolve error: {e}")));
-                    return;
-                }
-            };
-            let text = runtime.block_on(async move {
-                let tool = opencrabs::brain::tools::evolve::EvolveTool::new(None);
-                let ctx = opencrabs::brain::tools::ToolExecutionContext::new(session_id);
-                match opencrabs::brain::tools::Tool::execute(&tool, serde_json::json!({}), &ctx)
-                    .await
-                {
-                    Ok(result) if result.success => {
-                        if result.output.is_empty() {
-                            "Evolve finished.".to_string()
-                        } else {
-                            result.output
-                        }
+    let thread_sink = sink.clone();
+    let spawned = spawn_worker("gui-evolve", move |runtime| {
+        let text = runtime.block_on(async move {
+            let tool = opencrabs::brain::tools::evolve::EvolveTool::new(None);
+            let ctx = opencrabs::brain::tools::ToolExecutionContext::new(session_id);
+            match opencrabs::brain::tools::Tool::execute(&tool, serde_json::json!({}), &ctx).await {
+                Ok(result) if result.success => {
+                    if result.output.is_empty() {
+                        "Evolve finished.".to_string()
+                    } else {
+                        result.output
                     }
-                    Ok(result) => format!(
-                        "Evolve failed: {}",
-                        result.error.unwrap_or_else(|| "unknown error".to_string())
-                    ),
-                    Err(e) => format!("Evolve error: {e}"),
                 }
-            });
-            if let Err(e) = sink.send(TurnEvent::EvolveDone(text)) {
-                crate::logging::error(&format!("evolve result not delivered: {e}"));
+                Ok(result) => format!(
+                    "Evolve failed: {}",
+                    result.error.unwrap_or_else(|| "unknown error".to_string())
+                ),
+                Err(e) => format!("Evolve error: {e}"),
             }
         });
+        if let Err(e) = thread_sink.send(TurnEvent::EvolveDone(text)) {
+            crate::logging::error(&format!("evolve result not delivered: {e}"));
+        }
+    });
     if let Err(e) = spawned {
         crate::logging::error(&format!("evolve thread: {e}"));
+        let _ = sink.send(TurnEvent::EvolveDone(format!("Evolve error: {e}")));
     }
 }
 
@@ -660,55 +780,39 @@ pub fn spawn_create_session(
     model: Option<String>,
 ) {
     let thread_sink = sink.clone();
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-session-create".into())
-        .spawn(move || {
-            let sink = thread_sink;
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    let _ = sink.send(TurnEvent::SessionCreateFailed(format!(
-                        "session runtime: {e}"
-                    )));
-                    return;
-                }
-            };
-            let result = runtime.block_on(async move {
-                let db = Database::connect(&db_path)
-                    .await
-                    .map_err(|e| format!("db connect: {e}"))?;
-                let service = opencrabs::services::SessionService::new(ServiceContext::new(
-                    db.pool().clone(),
-                ));
-                let working_directory = Some(
-                    opencrabs::utils::cwd::launch_cwd()
-                        .to_string_lossy()
-                        .to_string(),
-                );
-                service
-                    .create_session_with_provider(
-                        Some("New Chat".to_string()),
-                        provider,
-                        model,
-                        working_directory,
-                    )
-                    .await
-                    .map(|s| s.id)
-                    .map_err(|e| format!("create session: {e}"))
-            });
-            match result {
-                Ok(id) => {
-                    let _ = sink.send(TurnEvent::SessionCreated(id));
-                }
-                Err(e) => {
-                    let _ = sink.send(TurnEvent::SessionCreateFailed(e));
-                }
-            }
+    let spawned = spawn_worker("gui-session-create", move |runtime| {
+        let sink = thread_sink;
+        let result = runtime.block_on(async move {
+            let db = Database::connect(&db_path)
+                .await
+                .map_err(|e| format!("db connect: {e}"))?;
+            let service =
+                opencrabs::services::SessionService::new(ServiceContext::new(db.pool().clone()));
+            let working_directory = Some(
+                opencrabs::utils::cwd::launch_cwd()
+                    .to_string_lossy()
+                    .to_string(),
+            );
+            service
+                .create_session_with_provider(
+                    Some("New Chat".to_string()),
+                    provider,
+                    model,
+                    working_directory,
+                )
+                .await
+                .map(|s| s.id)
+                .map_err(|e| format!("create session: {e}"))
         });
+        match result {
+            Ok(id) => {
+                let _ = sink.send(TurnEvent::SessionCreated(id));
+            }
+            Err(e) => {
+                let _ = sink.send(TurnEvent::SessionCreateFailed(e));
+            }
+        }
+    });
     if let Err(e) = spawned {
         let _ = sink.send(TurnEvent::SessionCreateFailed(format!(
             "session thread spawn: {e}"
@@ -735,42 +839,48 @@ pub fn spawn_track_files(db_path: PathBuf, session_id: Uuid, paths: Vec<PathBuf>
     if paths.is_empty() {
         return;
     }
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-file-track".into())
-        .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
+    let spawned = spawn_worker("gui-file-track", move |runtime| {
+        runtime.block_on(async move {
+            let db = match Database::connect(&db_path).await {
+                Ok(db) => db,
                 Err(e) => {
-                    crate::logging::error(&format!("file track runtime: {e}"));
+                    crate::logging::error(&format!("file track db connect: {e}"));
                     return;
                 }
             };
-            runtime.block_on(async move {
-                let db = match Database::connect(&db_path).await {
-                    Ok(db) => db,
-                    Err(e) => {
-                        crate::logging::error(&format!("file track db connect: {e}"));
-                        return;
-                    }
-                };
-                let service =
-                    opencrabs::services::FileService::new(ServiceContext::new(db.pool().clone()));
-                for path in paths {
-                    // The name in the log is the file's own: a failure has to
-                    // say which attachment did not get tracked.
-                    let name = path.display().to_string();
-                    if let Err(e) = service.get_or_create_file(session_id, path, None).await {
-                        crate::logging::error(&format!("file track {name}: {e}"));
-                    }
+            let service =
+                opencrabs::services::FileService::new(ServiceContext::new(db.pool().clone()));
+            for path in paths {
+                // The name in the log is the file's own: a failure has to
+                // say which attachment did not get tracked.
+                let name = path.display().to_string();
+                if let Err(e) = service.get_or_create_file(session_id, path, None).await {
+                    crate::logging::error(&format!("file track {name}: {e}"));
                 }
-            });
+            }
         });
+    });
     if let Err(e) = spawned {
         crate::logging::error(&format!("file track thread spawn: {e}"));
+    }
+}
+
+/// Clears the window's in-flight marker however the attempt ends (#3092).
+///
+/// Every early return in the thread below is a way for the clip to never
+/// arrive, and a card left saying "speaking the reply" is worse than one that
+/// said nothing at all. A `Drop` covers all of them, panics included, so the
+/// clear is not something each new return has to remember.
+struct VoiceReplyGuard {
+    sink: EventSink,
+    session: Uuid,
+}
+
+impl Drop for VoiceReplyGuard {
+    fn drop(&mut self) {
+        let _ = self.sink.send(TurnEvent::VoiceReplyDone {
+            session: self.session,
+        });
     }
 }
 
@@ -795,84 +905,106 @@ pub fn spawn_speak_reply(db_path: PathBuf, sink: EventSink, session_id: Uuid, te
     if text.trim().is_empty() {
         return;
     }
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-voice-reply".into())
-        .spawn(move || {
-            let voice = Config::current().voice_config();
-            if !voice.tts_enabled {
-                // A recording is answered in text when speech output is off.
-                // The mic works either way; this is the same switch that
-                // decides whether a Telegram voice note gets a voice back.
-                crate::logging::info("voice reply: tts disabled, answering in text only");
+    // The job reports through `thread_sink`; the outer `sink` stays here for
+    // the arm where the job never reached a worker (#3092).
+    let thread_sink = sink.clone();
+    let spawned = spawn_worker("gui-voice-reply", move |runtime| {
+        let voice = Config::current().voice_config();
+        if !voice.tts_enabled {
+            // A recording is answered in text when speech output is off.
+            // The mic works either way; this is the same switch that
+            // decides whether a Telegram voice note gets a voice back.
+            crate::logging::info("voice reply: tts disabled, answering in text only");
+            return;
+        }
+        // The card already carries the whole report, so only the spoken
+        // half is needed here. A model that skipped the block is still
+        // read aloud, from the paragraph it led with: a voice turn gets a
+        // voice back either way (#3092).
+        let (answer, spoken) = opencrabs::channels::voice::spoken::split(&text);
+        let speech = match spoken {
+            Some(spoken) => spoken,
+            None => {
+                crate::logging::warn("voice reply: no spoken block, reading the first paragraph");
+                opencrabs::channels::voice::spoken::first_paragraph(&answer)
+            }
+        };
+        // The card is told the clip is coming before the first chunk goes
+        // out (#3092). Synthesis is a network round trip per chunk, and the
+        // window has nothing else to paint in the meantime.
+        let _ = thread_sink.send(TurnEvent::VoiceReplyPending {
+            session: session_id,
+        });
+        let _cleared = VoiceReplyGuard {
+            sink: thread_sink.clone(),
+            session: session_id,
+        };
+        let audio = match runtime
+            .block_on(async { opencrabs::channels::voice::synthesize(&speech, &voice).await })
+        {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                crate::logging::error(&format!("voice reply synthesis: {e:#}"));
                 return;
             }
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
+        };
+        let path = match crate::voice_input::save_reply_audio(&audio, Some(session_id)) {
+            Ok(path) => path,
+            Err(e) => {
+                crate::logging::error(&format!("voice reply save: {e}"));
+                return;
+            }
+        };
+        runtime.block_on(async move {
+            let db = match Database::connect(&db_path).await {
+                Ok(db) => db,
                 Err(e) => {
-                    crate::logging::error(&format!("voice reply runtime: {e}"));
+                    crate::logging::error(&format!("voice reply db connect: {e}"));
                     return;
                 }
             };
-            let audio = match runtime
-                .block_on(async { opencrabs::channels::voice::synthesize(&text, &voice).await })
-            {
-                Ok(bytes) => bytes,
+            let repo = opencrabs::db::repository::MessageRepository::new(db.pool().clone());
+            // The row this turn wrote. It settles just before this thread
+            // starts, so the last assistant row in the session is the
+            // answer being spoken.
+            let row = match repo.get_last_assistant_message(session_id).await {
+                Ok(row) => row,
                 Err(e) => {
-                    crate::logging::error(&format!("voice reply synthesis: {e:#}"));
+                    crate::logging::error(&format!("voice reply row lookup: {e}"));
                     return;
                 }
             };
-            let path = match crate::voice_input::save_reply_audio(&audio) {
-                Ok(path) => path,
-                Err(e) => {
-                    crate::logging::error(&format!("voice reply save: {e}"));
-                    return;
-                }
+            let Some(row) = row else {
+                crate::logging::error("voice reply: the answer row is not in the ledger");
+                return;
             };
-            runtime.block_on(async move {
-                let db = match Database::connect(&db_path).await {
-                    Ok(db) => db,
-                    Err(e) => {
-                        crate::logging::error(&format!("voice reply db connect: {e}"));
-                        return;
-                    }
-                };
-                let repo = opencrabs::db::repository::MessageRepository::new(db.pool().clone());
-                // The row this turn wrote. It settles just before this thread
-                // starts, so the last assistant row in the session is the
-                // answer being spoken.
-                let row = match repo.get_last_assistant_message(session_id).await {
-                    Ok(row) => row,
-                    Err(e) => {
-                        crate::logging::error(&format!("voice reply row lookup: {e}"));
-                        return;
-                    }
-                };
-                let Some(row) = row else {
-                    crate::logging::error("voice reply: the answer row is not in the ledger");
-                    return;
-                };
-                let marker = format!("\n\n<<AUD:{}>>", path.display());
-                if let Err(e) = repo.append_content(row.id, &marker).await {
-                    crate::logging::error(&format!("voice reply marker: {e}"));
-                    return;
-                }
-                crate::logging::info(&format!(
-                    "voice reply: {} bytes spoken into {}",
-                    audio.len(),
-                    path.display()
-                ));
-                let _ = sink.send(TurnEvent::VoiceReplySaved {
-                    session: session_id,
-                });
+            let marker = format!("\n\n<<AUD:{}>>", path.display());
+            if let Err(e) = repo.append_content(row.id, &marker).await {
+                crate::logging::error(&format!("voice reply marker: {e}"));
+                return;
+            }
+            crate::logging::info(&format!(
+                "voice reply: {} bytes spoken into {}",
+                audio.len(),
+                path.display()
+            ));
+            let _ = thread_sink.send(TurnEvent::VoiceReplySaved {
+                session: session_id,
+                // The thread is done with it: the marker above is the last
+                // read of the file, so the event takes ownership instead of
+                // leaving a clone to be dropped (#3092).
+                path,
             });
         });
+    });
     if let Err(e) = spawned {
+        // The job never reached a worker, so the guard that clears the card
+        // never existed. Clear it here or the card says "speaking the reply"
+        // for the rest of the session (#3092).
         crate::logging::error(&format!("voice reply thread spawn: {e}"));
+        let _ = sink.send(TurnEvent::VoiceReplyDone {
+            session: session_id,
+        });
     }
 }
 
@@ -890,89 +1022,60 @@ pub struct SessionFile {
 /// stacks and sqlx needs a Tokio reactor.
 pub async fn load_files(db_path: PathBuf, session_id: Uuid) -> Result<Vec<SessionFile>, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-file-list".into())
-        .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    let _ = tx.send(Err(format!("tokio runtime failed: {e}")));
-                    return;
-                }
-            };
-            let result = runtime.block_on(async move {
-                let db = Database::connect(&db_path)
-                    .await
-                    .map_err(|e| format!("db connect: {e:#}"))?;
-                let service =
-                    opencrabs::services::FileService::new(ServiceContext::new(db.pool().clone()));
-                let files = service
-                    .list_files_for_session(session_id)
-                    .await
-                    .map_err(|e| format!("{e:#}"))?;
-                Ok(files
-                    .into_iter()
-                    .map(|f| SessionFile {
-                        path: f.path,
-                        size: f.size,
-                    })
-                    .collect())
-            });
-            let _ = tx.send(result);
+    let spawned = spawn_worker("gui-file-list", move |runtime| {
+        let result = runtime.block_on(async move {
+            let db = Database::connect(&db_path)
+                .await
+                .map_err(|e| format!("db connect: {e:#}"))?;
+            let service =
+                opencrabs::services::FileService::new(ServiceContext::new(db.pool().clone()));
+            let files = service
+                .list_files_for_session(session_id)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            Ok(files
+                .into_iter()
+                .map(|f| SessionFile {
+                    path: f.path,
+                    size: f.size,
+                })
+                .collect())
         });
+        let _ = tx.send(result);
+    });
     match spawned {
         Ok(_) => match rx.await {
             Ok(result) => result,
             Err(_) => Err("file list thread dropped its result".into()),
         },
-        Err(e) => Err(format!("file list thread failed to spawn: {e}")),
+        Err(e) => Err(format!("file list worker: {e}")),
     }
 }
 
 pub fn spawn_delete_session(db_path: std::path::PathBuf, session_id: Uuid, sink: EventSink) {
     let thread_sink = sink.clone();
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-session-delete".into())
-        .spawn(move || {
-            let sink = thread_sink;
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    let _ = sink.send(TurnEvent::SessionDeleteFailed(format!(
-                        "session runtime: {e}"
-                    )));
-                    return;
-                }
-            };
-            let result = runtime.block_on(async move {
-                let db = Database::connect(&db_path)
-                    .await
-                    .map_err(|e| format!("db connect: {e}"))?;
-                let service = opencrabs::services::SessionService::new(ServiceContext::new(
-                    db.pool().clone(),
-                ));
-                service
-                    .delete_session(session_id)
-                    .await
-                    .map_err(|e| format!("delete session: {e}"))
-            });
-            match result {
-                Ok(()) => {
-                    let _ = sink.send(TurnEvent::SessionDeleted(session_id));
-                }
-                Err(e) => {
-                    let _ = sink.send(TurnEvent::SessionDeleteFailed(e));
-                }
-            }
+    let spawned = spawn_worker("gui-session-delete", move |runtime| {
+        let sink = thread_sink;
+        let result = runtime.block_on(async move {
+            let db = Database::connect(&db_path)
+                .await
+                .map_err(|e| format!("db connect: {e}"))?;
+            let service =
+                opencrabs::services::SessionService::new(ServiceContext::new(db.pool().clone()));
+            service
+                .delete_session(session_id)
+                .await
+                .map_err(|e| format!("delete session: {e}"))
         });
+        match result {
+            Ok(()) => {
+                let _ = sink.send(TurnEvent::SessionDeleted(session_id));
+            }
+            Err(e) => {
+                let _ = sink.send(TurnEvent::SessionDeleteFailed(e));
+            }
+        }
+    });
     if let Err(e) = spawned {
         let _ = sink.send(TurnEvent::SessionDeleteFailed(format!(
             "session delete thread spawn: {e}"
@@ -988,48 +1091,31 @@ pub fn spawn_delete_session(db_path: std::path::PathBuf, session_id: Uuid, sink:
 /// result back over the event channel.
 pub fn spawn_plan_path(db_path: std::path::PathBuf, session_id: Uuid, sink: EventSink) {
     let thread_sink = sink.clone();
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-plan-path".into())
-        .spawn(move || {
-            let sink = thread_sink;
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    let _ = sink.send(TurnEvent::PlanPath {
-                        session: session_id,
-                        path: None,
-                    });
-                    crate::logging::error(&format!("plan path runtime: {e}"));
-                    return;
-                }
-            };
-            // Reproduce `plan_json_path`'s resolution: the project dir when
-            // the session is bound, the profile `session/` fallback when it
-            // is not (or the DB is unreachable). Never the global pool.
-            let dir = runtime
-                .block_on(async move {
-                    match Database::connect(&db_path).await {
-                        Ok(db) => {
-                            opencrabs::utils::plan_files::project_session_dir(session_id, db.pool())
-                                .await
-                        }
-                        Err(e) => {
-                            crate::logging::error(&format!("plan path db: {e}"));
-                            None
-                        }
+    let spawned = spawn_worker("gui-plan-path", move |runtime| {
+        let sink = thread_sink;
+        // Reproduce `plan_json_path`'s resolution: the project dir when
+        // the session is bound, the profile `session/` fallback when it
+        // is not (or the DB is unreachable). Never the global pool.
+        let dir = runtime
+            .block_on(async move {
+                match Database::connect(&db_path).await {
+                    Ok(db) => {
+                        opencrabs::utils::plan_files::project_session_dir(session_id, db.pool())
+                            .await
                     }
-                })
-                .unwrap_or_else(|| opencrabs::config::opencrabs_home().join("session"));
-            let path = dir.join(format!(".opencrabs_plan_{session_id}.json"));
-            let _ = sink.send(TurnEvent::PlanPath {
-                session: session_id,
-                path: Some(path),
-            });
+                    Err(e) => {
+                        crate::logging::error(&format!("plan path db: {e}"));
+                        None
+                    }
+                }
+            })
+            .unwrap_or_else(|| opencrabs::config::opencrabs_home().join("session"));
+        let path = dir.join(format!(".opencrabs_plan_{session_id}.json"));
+        let _ = sink.send(TurnEvent::PlanPath {
+            session: session_id,
+            path: Some(path),
         });
+    });
     if spawned.is_err() {
         let _ = sink.send(TurnEvent::PlanPath {
             session: session_id,
@@ -1144,76 +1230,75 @@ pub fn spawn_turn(
     session_id: Uuid,
     content: String,
     display: Option<String>,
+    // Whether this turn's input was a recording (#3096): the flag rides the
+    // turn, so nothing keyed by session can outlive it.
+    voice: bool,
     sink: EventSink,
     cancel: tokio_util::sync::CancellationToken,
 ) {
     let thread_sink = sink.clone();
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-agent-turn".into())
-        .spawn(move || {
-            let sink = thread_sink;
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
+    let spawned = spawn_worker("gui-agent-turn", move |runtime| {
+        let sink = thread_sink;
+        runtime.block_on(async move {
+            // Before the turn writes its rows: a resend of the text an
+            // unanswered turn left behind must not stack a second copy of
+            // it in history (#2697).
+            // Compare against the row history will actually hold, which is
+            // the display line when a turn hides its prompt (#2756).
+            let persisted = display.as_deref().unwrap_or(&content);
+            let messages = opencrabs::services::MessageService::new(service.context().clone());
+            drop_unanswered_duplicate(&messages, session_id, persisted).await;
+            let turn = service.send_message_with_tools_and_display(
+                session_id,
+                content,
+                display,
+                None,
+                Some(cancel.clone()),
+                None,
+                None,
+                "tui",
+                None,
+                None,
+            );
+            // A cooperative token only lands where the service looks for
+            // it, and inside one provider stream it never looks (#2657).
+            let Some(outcome) = race_turn(turn, &cancel).await else {
+                let _ = sink.send(TurnEvent::Cancelled {
+                    session: session_id,
+                });
+                return;
+            };
+            match outcome {
+                Ok(response) => {
+                    // A text turn never carries a spoken block (#3096). The
+                    // model is told to write one only when the message
+                    // begins with the voice note, and a model that drifts
+                    // must not print it into the card or hand it to any
+                    // later reader. Stripped here, before the settle draws
+                    // the answer and before anything can speak it.
+                    let content = if voice {
+                        response.content
+                    } else {
+                        opencrabs::channels::voice::spoken::visible(&response.content)
+                    };
+                    let _ = sink.send(TurnEvent::Done {
+                        session: session_id,
+                        content,
+                        context_tokens: response.context_tokens,
+                        tokens_per_second: response.tokens_per_second,
+                        voice,
+                    });
+                }
                 Err(e) => {
+                    let msg = opencrabs::brain::agent::format_user_error(&e);
                     let _ = sink.send(TurnEvent::Failed {
                         session: session_id,
-                        text: format!("turn runtime: {e}"),
+                        text: msg,
                     });
-                    return;
                 }
-            };
-            runtime.block_on(async move {
-                // Before the turn writes its rows: a resend of the text an
-                // unanswered turn left behind must not stack a second copy of
-                // it in history (#2697).
-                // Compare against the row history will actually hold, which is
-                // the display line when a turn hides its prompt (#2756).
-                let persisted = display.as_deref().unwrap_or(&content);
-                let messages = opencrabs::services::MessageService::new(service.context().clone());
-                drop_unanswered_duplicate(&messages, session_id, persisted).await;
-                let turn = service.send_message_with_tools_and_display(
-                    session_id,
-                    content,
-                    display,
-                    None,
-                    Some(cancel.clone()),
-                    None,
-                    None,
-                    "tui",
-                    None,
-                    None,
-                );
-                // A cooperative token only lands where the service looks for
-                // it, and inside one provider stream it never looks (#2657).
-                let Some(outcome) = race_turn(turn, &cancel).await else {
-                    let _ = sink.send(TurnEvent::Cancelled {
-                        session: session_id,
-                    });
-                    return;
-                };
-                match outcome {
-                    Ok(response) => {
-                        let _ = sink.send(TurnEvent::Done {
-                            session: session_id,
-                            content: response.content,
-                            context_tokens: response.context_tokens,
-                            tokens_per_second: response.tokens_per_second,
-                        });
-                    }
-                    Err(e) => {
-                        let msg = opencrabs::brain::agent::format_user_error(&e);
-                        let _ = sink.send(TurnEvent::Failed {
-                            session: session_id,
-                            text: msg,
-                        });
-                    }
-                }
-            });
+            }
         });
+    });
     if let Err(e) = spawned {
         let _ = sink.send(TurnEvent::Failed {
             session: session_id,
@@ -1238,74 +1323,67 @@ fn spawn_resume(
 ) {
     let thread_sink = sink.clone();
     let thread_pending = pending.clone();
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-agent-resume".into())
-        .spawn(move || {
-            let sink = thread_sink;
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    let _ = sink.send(TurnEvent::Failed {
-                        session: session_id,
-                        text: format!("resume runtime: {e}"),
-                    });
-                    finish_boot_resume(&thread_pending, &sink);
-                    return;
-                }
+    let spawned = spawn_worker("gui-agent-resume", move |runtime| {
+        let sink = thread_sink;
+        let turn_sink = sink.clone();
+        runtime.block_on(async move {
+            let turn = service.resume_interrupted_turn(
+                session_id,
+                content,
+                None,
+                Some(cancel.clone()),
+                None,
+                None,
+                "tui",
+                None,
+            );
+            // A resumed turn is a turn: the same stop applies, and the
+            // same cooperative gap (#2657).
+            let Some(outcome) = race_turn(turn, &cancel).await else {
+                // It answered nobody, so it is not a delivered resume; the
+                // summary must not claim otherwise.
+                opencrabs::brain::agent::service::boot_report::record_failed();
+                let _ = turn_sink.send(TurnEvent::Cancelled {
+                    session: session_id,
+                });
+                return;
             };
-            let turn_sink = sink.clone();
-            runtime.block_on(async move {
-                let turn = service.resume_interrupted_turn(
-                    session_id,
-                    content,
-                    None,
-                    Some(cancel.clone()),
-                    None,
-                    None,
-                    "tui",
-                    None,
-                );
-                // A resumed turn is a turn: the same stop applies, and the
-                // same cooperative gap (#2657).
-                let Some(outcome) = race_turn(turn, &cancel).await else {
-                    // It answered nobody, so it is not a delivered resume; the
-                    // summary must not claim otherwise.
-                    opencrabs::brain::agent::service::boot_report::record_failed();
-                    let _ = turn_sink.send(TurnEvent::Cancelled {
+            match outcome {
+                Ok(response) => {
+                    opencrabs::brain::agent::service::boot_report::record_delivered();
+                    let _ = turn_sink.send(TurnEvent::Done {
                         session: session_id,
+                        content: response.content,
+                        context_tokens: response.context_tokens,
+                        tokens_per_second: response.tokens_per_second,
+                        // A resumed turn re-runs a prompt parked by a dead
+                        // process, and that prompt is the words only: the
+                        // recording it came from is not in hand here. It
+                        // answers in text rather than guessing at speech
+                        // (#3096).
+                        voice: false,
                     });
-                    return;
-                };
-                match outcome {
-                    Ok(response) => {
-                        opencrabs::brain::agent::service::boot_report::record_delivered();
-                        let _ = turn_sink.send(TurnEvent::Done {
-                            session: session_id,
-                            content: response.content,
-                            context_tokens: response.context_tokens,
-                            tokens_per_second: response.tokens_per_second,
-                        });
-                    }
-                    Err(e) => {
-                        opencrabs::brain::agent::service::boot_report::record_failed();
-                        let msg = opencrabs::brain::agent::format_user_error(&e);
-                        let _ = turn_sink.send(TurnEvent::Failed {
-                            session: session_id,
-                            text: msg,
-                        });
-                    }
                 }
-            });
-            finish_boot_resume(&thread_pending, &sink);
+                Err(e) => {
+                    opencrabs::brain::agent::service::boot_report::record_failed();
+                    let msg = opencrabs::brain::agent::format_user_error(&e);
+                    let _ = turn_sink.send(TurnEvent::Failed {
+                        session: session_id,
+                        text: msg,
+                    });
+                }
+            }
         });
+        finish_boot_resume(&thread_pending, &sink);
+    });
     if let Err(e) = spawned {
-        // A thread that never started must still resolve the boot line, or the
-        // summary is never emitted at all.
+        // A worker that never took the job must still resolve the boot line, or
+        // the summary is never emitted at all.
         crate::logging::error(&format!("resume thread spawn failed: {e}"));
+        let _ = sink.send(TurnEvent::Failed {
+            session: session_id,
+            text: format!("resume runtime: {e}"),
+        });
         finish_boot_resume(&pending, &sink);
     }
 }
@@ -1352,22 +1430,9 @@ fn short_session(id: Uuid) -> String {
 /// turn could double-execute the side effect, so it is re-delivered through the
 /// wake path instead, exactly as the terminal does (#12).
 pub fn spawn_boot_resume(service: Arc<AgentService>, pool: opencrabs::db::Pool, sink: EventSink) {
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-boot-resume".into())
-        .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    crate::logging::error(&format!("boot resume runtime: {e}"));
-                    return;
-                }
-            };
-            runtime.block_on(boot_resume(service, pool, sink));
-        });
+    let spawned = spawn_worker("gui-boot-resume", move |runtime| {
+        runtime.block_on(boot_resume(service, pool, sink));
+    });
     if let Err(e) = spawned {
         crate::logging::error(&format!("boot resume thread spawn: {e}"));
     }
@@ -1437,6 +1502,37 @@ fn boot_plan(requests: &[opencrabs::db::PendingRequest]) -> BootPlan {
     plan
 }
 
+/// The newest question the ledger holds for a session, marker and all (#3092).
+///
+/// A resumed turn's parked prompt is what was sent, and a voice turn's prompt is
+/// the transcript with the note in front of it: no marker, so a card drawing it
+/// showed `[voice note]` and no player. The row written before the process died
+/// carries both halves, so the card draws that instead.
+///
+/// `None` when the read fails or the session holds no question yet, which leaves
+/// the parked prompt as the only thing left to draw.
+async fn ledger_question(
+    messages: &opencrabs::db::repository::MessageRepository,
+    session: Uuid,
+) -> Option<String> {
+    let rows = messages.find_recent_by_session(session, 16).await.ok()?;
+    rows.into_iter()
+        .rev()
+        // Compaction markers are user-role rows the model needs, not questions
+        // a reader asked. After a delta compaction the newest user row IS the
+        // marker, so a blind walk-back seeded the resumed card with the whole
+        // summary and painted it on the live bubble after a restart
+        // (2026-11-26 GUI leak, session 00d3619d). Skip them, and the internal
+        // system seeds with them, so the card draws the last question a human
+        // actually asked.
+        .find(|row| {
+            row.role == "user"
+                && !row.content.starts_with(opencrabs::utils::COMPACTION_BANNER)
+                && !opencrabs::utils::is_internal_system_message(&row.content)
+        })
+        .map(|row| row.content)
+}
+
 /// The scan half of [`spawn_boot_resume`], on the caller's runtime.
 async fn boot_resume(service: Arc<AgentService>, pool: opencrabs::db::Pool, sink: EventSink) {
     use opencrabs::brain::agent::service::boot_report;
@@ -1470,6 +1566,7 @@ async fn boot_resume(service: Arc<AgentService>, pool: opencrabs::db::Pool, sink
         crate::logging::warn(&format!("boot resume: clearing the ledger failed: {e:#}"));
     }
 
+    let messages = opencrabs::db::repository::MessageRepository::new(pool.clone());
     let sessions = opencrabs::db::SessionRepository::new(pool);
     // What the scan decided, decided once and testable on its own: the async
     // half below only carries it out.
@@ -1562,6 +1659,16 @@ async fn boot_resume(service: Arc<AgentService>, pool: opencrabs::db::Pool, sink
                 service.set_session_only_working_directory(session_id, path);
             }
         }
+        // The card draws the question the ledger holds, not the parked prompt
+        // (#3092). A voice turn's prompt is the transcript with the note in
+        // front of it and no marker, so drawing it put `[voice note]` on the
+        // card and left the clip with no player. The row written before the
+        // process died carries both halves: the note the model needs and the
+        // marker the player reads.
+        let user_message = match ledger_question(&messages, session_id).await {
+            Some(question) => question,
+            None => user_message,
+        };
         let cancel = tokio_util::sync::CancellationToken::new();
         // The card first: the window has to know this conversation is busy
         // before the first chunk arrives, or the turn paints into a window
@@ -1820,35 +1927,58 @@ pub fn spawn_switch_model(
     sink: EventSink,
 ) {
     let error_sink = sink.clone();
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-model-switch".into())
-        .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    let _ = sink.send(TurnEvent::ModelSwitchFailed {
-                        session: session_id,
-                        error: format!("switch runtime: {e}"),
-                    });
-                    return;
-                }
-            };
-            let line = runtime.block_on(opencrabs::channels::commands::direct_model_switch(
-                &service, session_id, &pair,
-            ));
-            let _ = sink.send(TurnEvent::ModelSwitched {
-                session: session_id,
-                line,
-            });
+    let spawned = spawn_worker("gui-model-switch", move |runtime| {
+        let line = runtime.block_on(opencrabs::channels::commands::direct_model_switch(
+            &service, session_id, &pair,
+        ));
+        let _ = sink.send(TurnEvent::ModelSwitched {
+            session: session_id,
+            line,
         });
+    });
     if let Err(e) = spawned {
         let _ = error_sink.send(TurnEvent::ModelSwitchFailed {
             session: session_id,
             error: format!("switch thread: {e}"),
+        });
+    }
+}
+
+/// Count what a scope-all pick would change, so the window can ask before it
+/// writes (#3035).
+///
+/// Same worker shape as `spawn_switch_model`: the count is a database read,
+/// so it runs on its own thread with its own runtime and answers over the
+/// event sink. Nothing is written here; the switch itself still goes through
+/// `direct_model_switch`, which owns the bulk write and its receipt.
+pub fn spawn_scope_count(
+    service: Arc<AgentService>,
+    session_id: Uuid,
+    pair: String,
+    sink: EventSink,
+) {
+    let error_sink = sink.clone();
+    let spawned = spawn_worker("gui-model-scope", move |runtime| {
+        let count = runtime.block_on(async {
+            let Some((provider, model)) = pair.split_once('/') else {
+                return 0;
+            };
+            let sessions = opencrabs::services::SessionService::new(service.context().clone());
+            sessions
+                .count_provider_model_all_sessions(provider, model)
+                .await
+                .unwrap_or(0)
+        });
+        let _ = sink.send(TurnEvent::ModelScopeCounted {
+            session: session_id,
+            pair,
+            count,
+        });
+    });
+    if let Err(e) = spawned {
+        let _ = error_sink.send(TurnEvent::ModelSwitchFailed {
+            session: session_id,
+            error: format!("scope count thread: {e}"),
         });
     }
 }
@@ -1863,62 +1993,46 @@ pub fn spawn_switch_model(
 /// turn, or anything a tool wrote, stops the walk.
 pub fn spawn_undo_last_turn(service: Arc<AgentService>, session_id: Uuid, sink: EventSink) {
     let done_sink = sink.clone();
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-turn-undo".into())
-        .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
+    let spawned = spawn_worker("gui-turn-undo", move |runtime| {
+        runtime.block_on(async move {
+            let messages = opencrabs::services::MessageService::new(service.context().clone());
+            let rows = match messages.list_messages_for_session(session_id).await {
+                Ok(rows) => rows,
                 Err(e) => {
-                    crate::logging::error(&format!("turn undo runtime: {e}"));
-                    let _ = done_sink.send(TurnEvent::TurnReverted {
-                        session: session_id,
-                    });
+                    crate::logging::error(&format!("turn undo read: {e}"));
                     return;
                 }
             };
-            runtime.block_on(async move {
-                let messages = opencrabs::services::MessageService::new(service.context().clone());
-                let rows = match messages.list_messages_for_session(session_id).await {
-                    Ok(rows) => rows,
-                    Err(e) => {
-                        crate::logging::error(&format!("turn undo read: {e}"));
-                        return;
-                    }
-                };
-                // Newest first: the placeholder, then the question it echoed.
-                let Some(placeholder) = rows.last() else {
-                    return;
-                };
-                if placeholder.role != "assistant" || !placeholder.content.trim().is_empty() {
-                    // The turn had already answered, or wrote nothing yet. An
-                    // answer that landed between the stop and this thread is
-                    // the user's: only the empty placeholder is ever cut.
-                    return;
-                }
-                if let Err(e) = messages.delete_message(placeholder.id).await {
-                    crate::logging::error(&format!("turn undo assistant row: {e}"));
-                    return;
-                }
-                let Some(question) = rows.get(rows.len().saturating_sub(2)) else {
-                    let _ = done_sink.send(TurnEvent::TurnReverted {
-                        session: session_id,
-                    });
-                    return;
-                };
-                if question.role == "user"
-                    && let Err(e) = messages.delete_message(question.id).await
-                {
-                    crate::logging::error(&format!("turn undo user row: {e}"));
-                }
+            // Newest first: the placeholder, then the question it echoed.
+            let Some(placeholder) = rows.last() else {
+                return;
+            };
+            if placeholder.role != "assistant" || !placeholder.content.trim().is_empty() {
+                // The turn had already answered, or wrote nothing yet. An
+                // answer that landed between the stop and this thread is
+                // the user's: only the empty placeholder is ever cut.
+                return;
+            }
+            if let Err(e) = messages.delete_message(placeholder.id).await {
+                crate::logging::error(&format!("turn undo assistant row: {e}"));
+                return;
+            }
+            let Some(question) = rows.get(rows.len().saturating_sub(2)) else {
                 let _ = done_sink.send(TurnEvent::TurnReverted {
                     session: session_id,
                 });
+                return;
+            };
+            if question.role == "user"
+                && let Err(e) = messages.delete_message(question.id).await
+            {
+                crate::logging::error(&format!("turn undo user row: {e}"));
+            }
+            let _ = done_sink.send(TurnEvent::TurnReverted {
+                session: session_id,
             });
         });
+    });
     if let Err(e) = spawned {
         crate::logging::error(&format!("turn undo thread: {e}"));
         let _ = sink.send(TurnEvent::TurnReverted {
@@ -1954,36 +2068,22 @@ pub fn spawn_record_turn_stopped(
     session_id: Uuid,
     answer: Option<String>,
 ) {
-    let spawned = std::thread::Builder::new()
-        .stack_size(1024 * 1024)
-        .name("gui-turn-stopped".into())
-        .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    crate::logging::error(&format!("turn stopped runtime: {e}"));
-                    return;
-                }
-            };
-            runtime.block_on(async move {
-                let messages = opencrabs::services::MessageService::new(service.context().clone());
-                // What the card streamed goes in first (#2851), so the turn
-                // reads question, answer, verdict, the order the user saw.
-                if let Err(e) = messages.record_stopped_turn(session_id, answer).await {
-                    crate::logging::error(&format!("turn stopped row: {e}"));
-                }
-                // The recovery ticket goes with it (#2850): the turn is over
-                // because the user ended it, so no later boot may replay it.
-                let pending =
-                    opencrabs::db::PendingRequestRepository::new(service.context().pool());
-                if let Err(e) = pending.delete_session(session_id).await {
-                    crate::logging::error(&format!("turn stopped recovery row: {e}"));
-                }
-            });
+    let spawned = spawn_worker("gui-turn-stopped", move |runtime| {
+        runtime.block_on(async move {
+            let messages = opencrabs::services::MessageService::new(service.context().clone());
+            // What the card streamed goes in first (#2851), so the turn
+            // reads question, answer, verdict, the order the user saw.
+            if let Err(e) = messages.record_stopped_turn(session_id, answer).await {
+                crate::logging::error(&format!("turn stopped row: {e}"));
+            }
+            // The recovery ticket goes with it (#2850): the turn is over
+            // because the user ended it, so no later boot may replay it.
+            let pending = opencrabs::db::PendingRequestRepository::new(service.context().pool());
+            if let Err(e) = pending.delete_session(session_id).await {
+                crate::logging::error(&format!("turn stopped recovery row: {e}"));
+            }
         });
+    });
     if let Err(e) = spawned {
         crate::logging::error(&format!("turn stopped thread: {e}"));
     }
@@ -2003,77 +2103,62 @@ pub fn spawn_brain_generation(
     sink: EventSink,
 ) {
     let error_sink = sink.clone();
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-brain-gen".into())
-        .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    let _ = sink.send(TurnEvent::BrainFailed(format!("runtime: {e}")));
-                    return;
-                }
-            };
-            let provider = service.provider().clone();
-            let model = service.provider_model().to_string();
-            let request = opencrabs::brain::provider::LLMRequest::new(
-                model,
-                vec![opencrabs::brain::provider::Message::user(prompt)],
-            )
-            .with_max_tokens(65536);
-            let result = runtime.block_on(async move {
-                match tokio::time::timeout(Duration::from_secs(120), provider.complete(request))
-                    .await
-                {
-                    Ok(Ok(response)) => {
-                        let text: String = response
-                            .content
-                            .iter()
-                            .filter_map(|block| match block {
-                                opencrabs::brain::provider::ContentBlock::Text { text } => {
-                                    Some(text.as_str())
-                                }
-                                _ => None,
-                            })
-                            .collect();
-                        let parsed = opencrabs::tui::onboarding::parse_brain_sections(&text);
-                        // SOUL and USER are the two a setup cannot do without;
-                        // without them the reply was prose, not sections.
-                        if parsed[0].is_none() || parsed[1].is_none() {
-                            return Err("the answer had no brain sections".to_string());
-                        }
-                        let files = [
-                            ("SOUL.md", &parsed[0]),
-                            ("USER.md", &parsed[1]),
-                            ("AGENTS.md", &parsed[2]),
-                            ("TOOLS.md", &parsed[3]),
-                            ("MEMORY.md", &parsed[4]),
-                        ];
-                        let mut written = 0;
-                        for (name, content) in &files {
-                            if let Some(content) = content {
-                                if let Err(e) = std::fs::write(workspace.join(name), content) {
-                                    return Err(format!("writing {name}: {e}"));
-                                }
-                                written += 1;
+    let spawned = spawn_worker("gui-brain-gen", move |runtime| {
+        let provider = service.provider().clone();
+        let model = service.provider_model().to_string();
+        let request = opencrabs::brain::provider::LLMRequest::new(
+            model,
+            vec![opencrabs::brain::provider::Message::user(prompt)],
+        )
+        .with_max_tokens(65536);
+        let result = runtime.block_on(async move {
+            match tokio::time::timeout(Duration::from_secs(120), provider.complete(request)).await {
+                Ok(Ok(response)) => {
+                    let text: String = response
+                        .content
+                        .iter()
+                        .filter_map(|block| match block {
+                            opencrabs::brain::provider::ContentBlock::Text { text } => {
+                                Some(text.as_str())
                             }
-                        }
-                        Ok(written)
+                            _ => None,
+                        })
+                        .collect();
+                    let parsed = opencrabs::tui::onboarding::parse_brain_sections(&text);
+                    // SOUL and USER are the two a setup cannot do without;
+                    // without them the reply was prose, not sections.
+                    if parsed[0].is_none() || parsed[1].is_none() {
+                        return Err("the answer had no brain sections".to_string());
                     }
-                    Ok(Err(e)) => Err(format!("generation failed: {e}")),
-                    Err(_) => Err("generation timed out after 120s".to_string()),
+                    let files = [
+                        ("SOUL.md", &parsed[0]),
+                        ("USER.md", &parsed[1]),
+                        ("AGENTS.md", &parsed[2]),
+                        ("TOOLS.md", &parsed[3]),
+                        ("MEMORY.md", &parsed[4]),
+                    ];
+                    let mut written = 0;
+                    for (name, content) in &files {
+                        if let Some(content) = content {
+                            if let Err(e) = std::fs::write(workspace.join(name), content) {
+                                return Err(format!("writing {name}: {e}"));
+                            }
+                            written += 1;
+                        }
+                    }
+                    Ok(written)
                 }
-            });
-            let _ = match result {
-                Ok(written) => sink.send(TurnEvent::BrainReady(format!(
-                    "{written} brain files personalized"
-                ))),
-                Err(e) => sink.send(TurnEvent::BrainFailed(e)),
-            };
+                Ok(Err(e)) => Err(format!("generation failed: {e}")),
+                Err(_) => Err("generation timed out after 120s".to_string()),
+            }
         });
+        let _ = match result {
+            Ok(written) => sink.send(TurnEvent::BrainReady(format!(
+                "{written} brain files personalized"
+            ))),
+            Err(e) => sink.send(TurnEvent::BrainFailed(e)),
+        };
+    });
     if let Err(e) = spawned {
         let _ = error_sink.send(TurnEvent::BrainFailed(format!("thread: {e}")));
     }
@@ -2102,34 +2187,17 @@ pub fn spawn_apply_operator_cd(
     sink: EventSink,
 ) {
     let done_sink = sink.clone();
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-operator-cd".into())
-        .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    crate::logging::error(&format!("operator cd runtime: {e}"));
-                    let _ = done_sink.send(TurnEvent::CommandReply {
-                        session: Some(session_id),
-                        text: format!("/cd: {e}"),
-                    });
-                    return;
-                }
-            };
-            let applied = runtime.block_on(service.apply_operator_cd(session_id, &dir));
-            crate::logging::info(&format!(
-                "operator cd: session {session_id} -> {}",
-                applied.display()
-            ));
-            let _ = done_sink.send(TurnEvent::CommandReply {
-                session: Some(session_id),
-                text: super::text_commands::cd_reply(&applied.display().to_string()),
-            });
+    let spawned = spawn_worker("gui-operator-cd", move |runtime| {
+        let applied = runtime.block_on(service.apply_operator_cd(session_id, &dir));
+        crate::logging::info(&format!(
+            "operator cd: session {session_id} -> {}",
+            applied.display()
+        ));
+        let _ = done_sink.send(TurnEvent::CommandReply {
+            session: Some(session_id),
+            text: super::text_commands::cd_reply(&applied.display().to_string()),
         });
+    });
     if let Err(e) = spawned {
         crate::logging::error(&format!("operator cd thread: {e}"));
         let _ = sink.send(TurnEvent::CommandReply {
@@ -2154,34 +2222,22 @@ pub fn spawn_text_command(
     arg: String,
     sink: EventSink,
 ) {
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-text-command".into())
-        .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    crate::logging::error(&format!("command runtime: {e}"));
-                    let _ = sink.send(TurnEvent::CommandReply {
-                        session: Some(session_id),
-                        text: format!("command: {e}"),
-                    });
-                    return;
-                }
-            };
-            let events = runtime.block_on(run_text_command(&db_path, session_id, &name, &arg));
-            for event in events {
-                if let Err(e) = sink.send(event) {
-                    crate::logging::error(&format!("command result not delivered: {e}"));
-                    break;
-                }
+    let thread_sink = sink.clone();
+    let spawned = spawn_worker("gui-text-command", move |runtime| {
+        let events = runtime.block_on(run_text_command(&db_path, session_id, &name, &arg));
+        for event in events {
+            if let Err(e) = thread_sink.send(event) {
+                crate::logging::error(&format!("command result not delivered: {e}"));
+                break;
             }
-        });
+        }
+    });
     if let Err(e) = spawned {
         crate::logging::error(&format!("command thread: {e}"));
+        let _ = sink.send(TurnEvent::CommandReply {
+            session: Some(session_id),
+            text: format!("command: {e}"),
+        });
     }
 }
 
@@ -3140,5 +3196,89 @@ mod tests {
             guard < send,
             "the guard has to run before the turn persists its rows (#2697)"
         );
+    }
+
+    // ── 2026-11-26 GUI leak: a resumed card must never draw the marker ──────
+
+    /// A ledger whose newest user row is a compaction marker, the exact shape
+    /// a session reaches after a delta compaction. `ledger_question` is what
+    /// seeded the resumed card, and it took the newest user row blind, so the
+    /// whole summary painted as the question bubble after a restart.
+    async fn ledger_with_marker() -> (
+        opencrabs::db::repository::MessageRepository,
+        opencrabs::db::Database,
+        Uuid,
+    ) {
+        let db = Database::connect_in_memory().await.expect("in-memory db");
+        db.run_migrations().await.expect("migrations");
+        let context = ServiceContext::new(db.pool().clone());
+        let sessions = opencrabs::services::SessionService::new(context.clone());
+        let session = sessions
+            .create_session(Some("leak".to_string()))
+            .await
+            .expect("session");
+        let repo = opencrabs::db::repository::MessageRepository::new(db.pool().clone());
+        use opencrabs::db::models::Message;
+        repo.create(&Message::new(
+            session.id,
+            "user".to_string(),
+            "ship it".to_string(),
+            0,
+        ))
+        .await
+        .expect("the real question");
+        repo.create(&Message::new(
+            session.id,
+            "assistant".to_string(),
+            "on it".to_string(),
+            1,
+        ))
+        .await
+        .expect("the answer");
+        repo.create(&Message::new(
+            session.id,
+            "user".to_string(),
+            "[CONTEXT COMPACTION — DELTA SEGMENT. This block summarises only the messages since the previous compaction marker.".to_string(),
+            2,
+        ))
+        .await
+        .expect("the delta marker");
+        (repo, db, session.id)
+    }
+
+    /// The walk-back skips the marker row and returns the human question.
+    #[tokio::test]
+    async fn ledger_question_skips_the_compaction_marker() {
+        let (repo, _db, session) = ledger_with_marker().await;
+        let question = ledger_question(&repo, session)
+            .await
+            .expect("a real question exists behind the marker");
+        assert_eq!(question, "ship it");
+        assert!(!question.contains("CONTEXT COMPACTION"));
+    }
+
+    /// A session whose ONLY user rows are markers has no question to draw.
+    /// `None` sends the resume down the parked-prompt fallback instead of
+    /// painting scaffold.
+    #[tokio::test]
+    async fn ledger_question_returns_none_when_only_markers_exist() {
+        use opencrabs::db::models::Message;
+        let (repo, db, _session) = ledger_with_marker().await;
+        // A second session with nothing but marker rows.
+        let context = ServiceContext::new(db.pool().clone());
+        let sessions = opencrabs::services::SessionService::new(context);
+        let fresh = sessions
+            .create_session(Some("markers only".to_string()))
+            .await
+            .expect("session");
+        repo.create(&Message::new(
+            fresh.id,
+            "user".to_string(),
+            "[CONTEXT COMPACTION — The conversation was automatically compacted.".to_string(),
+            0,
+        ))
+        .await
+        .expect("marker row");
+        assert!(ledger_question(&repo, fresh.id).await.is_none());
     }
 }

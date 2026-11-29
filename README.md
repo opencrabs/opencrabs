@@ -263,7 +263,7 @@ https://github.com/user-attachments/assets/7f45c5f8-acdf-48d5-b6a4-0e4811a9ee23
 
 ## 🖥️ Split Panes
 
-![Split Panes](src/assets/split-panes.png)
+![Split Panes](https://raw.githubusercontent.com/opencrabs/opencrabs/main/src/assets/split-panes.png)
 
 ---
 
@@ -274,7 +274,7 @@ https://github.com/user-attachments/assets/7f45c5f8-acdf-48d5-b6a4-0e4811a9ee23
 |---------|-------------|
 | **Multi-Provider** | **OpenCrabs** (built in: no account or key to set up), **Xiaomi MiMo**, Anthropic Claude, OpenAI, GitHub Copilot (uses your Copilot subscription), OpenRouter (400+ models), MiniMax, Google Gemini, z.ai GLM (General API + Coding API), Moonshot Kimi (API plan + Coding plan), Claude CLI, OpenCode CLI, Codex CLI (uses your ChatGPT/Codex subscription), Qwen Native (free OAuth with multi-account rotation), Qwen Code CLI (1k free req/day), and any OpenAI-compatible API (Ollama, LM Studio, LocalAI). Model lists fetched live from provider APIs. New models available instantly. Custom provider dialog: paste-by-default for API keys, Enter-to-load live models, typed-not-in-list models accepted and merged. Each session remembers its provider + model and restores it on switch |
 | **Fallback Providers** | Configure a chain of fallback providers — if the primary fails, each fallback is tried in sequence automatically. Any configured provider can be a fallback. Config: `[providers.fallback] providers = ["openrouter", "anthropic"]` |
-| **Per-Provider Timeouts** | `timeout_secs` caps a non-streaming request (one that buffers a whole body); it never caps a stream. `stream_idle_timeout_secs` is the only stream timer; it caps inter-chunk silence before the stream is treated as dropped and retried, so a long turn that keeps delivering is never cut. Defaults when unset: 3600s for CLI and local providers, 120s for every OpenAI-compatible remote provider (z.ai included), 20s for the native Anthropic and Gemini families. A separate handshake budget bounds connect + TLS + response headers on each send, and `timeout_secs` cannot move it: 600s for CLI providers, 90s for local servers, 120s for the built-in OpenCrabs endpoint (a proxy in front of upstream models, so a slow upstream is not a dead one), 60s for every other cloud provider. The built-in endpoint rides the same retry ladder as every other provider, so every handshake timeout is retried until the attempts are spent |
+| **Per-Provider Timeouts** | `timeout_secs` caps a non-streaming request (one that buffers a whole body); it never caps a stream. A stream meets two clocks instead of one: a **prefill clock** bounds the wait before the first chunk (`max(stream_idle_timeout_secs, handshake budget, 120s)`), because a big request queued behind a cold upstream is a slow start, not a dead connection (#3212); and `stream_idle_timeout_secs` bounds silence **between** chunks after the first one lands, where a stall really is a dropped stream. Defaults when unset: 3600s for CLI and local providers, 120s for every OpenAI-compatible remote provider (z.ai included), 20s for the native Anthropic and Gemini families. A separate handshake budget bounds connect + TLS + response headers on each send, and `timeout_secs` cannot move it: 600s for CLI providers, 90s for local servers, 120s for the built-in OpenCrabs endpoint (a proxy in front of upstream models, so a slow upstream is not a dead one), 60s for every other cloud provider. The built-in endpoint rides the same retry ladder as every other provider, so every handshake timeout is retried until the attempts are spent. A retry after a prefill cut does **not** reuse the 1s transport backoff: it waits a quarter of the budget that expired (floored at 10s, capped at 60s), because re-posting the same body one second later lands in the same cold queue (#3213) |
 | **Per-Provider Vision** | Set `vision_model` per provider — the LLM calls `analyze_image` as a tool, which uses the vision model on the same provider API to describe images. The chat model stays the same and gets vision capability via tool call. Gemini vision takes priority when configured. Auto-configured for known providers (e.g. MiniMax) on first run |
 | **Prompt Caching** | Caches the stable context prefix (system prompt, brain files, earlier turns) on every caching-capable provider — Anthropic native (default), OpenAI/OpenRouter (`cache_enabled`), Qwen/Alibaba (zero-config auto), Xiaomi (server-side). Averaging ~87% cache efficiency in real use; watch it live in the Cache Efficiency card of `/usage`. Big reason a larger context window stays affordable |
 | **Context Window & Auto-Compaction** | Per-provider `context_window` override (default 200k, works on every provider except the built-in one, whose window is fixed at 200k); transparent auto-compaction at 65% (soft, background) / 90% (hard) of the window gives effectively unlimited session memory with no manual clearing |
@@ -622,13 +622,13 @@ This solves the core UX problem in mention-only groups: previously, tagging the 
 | Feature | Description |
 |---------|-------------|
 | **Cursor Navigation** | Full cursor movement: Left/Right arrows, Ctrl+Left/Right word jump, Home/End, Delete, Backspace at position |
-| **Input History** | Persistent command history (`~/.opencrabs/history.txt`), loaded on startup, shared live with the window's composers, capped at 500 entries. A typed draft survives Arrow Up then Down, Esc twice, a pane focus change, and a session switch; see [Composer drafts and history](#composer-drafts-and-history) |
+| **Input History** | Persistent command history (`~/.opencrabs/history.txt`), loaded on startup, shared live with the window's composers, capped at 500 entries. A pasted block stays one entry, so it comes back whole. A typed draft survives Arrow Up then Down, Esc twice, a pane focus change, and a session switch; see [Composer drafts and history](#composer-drafts-and-history) |
 | **Inline Tool Approval** | Claude Code-style `❯ Yes / Always / No` selector with arrow key navigation |
 | **Inline Plan Approval** | Interactive plan review selector (Approve / Reject / Request Changes / View Plan) |
 | **Session Management** | Create, rename, delete sessions with persistent SQLite storage; each session remembers its provider + model, and switching sessions auto-restores the provider (no manual `/models` needed); token counts and context % per session. New sessions auto-generate a meaningful title from the first user message (no more "New Chat"). `Ctrl+Shift+P` in the sessions list pins the selected session to the top with a ★ marker in the terminal and a quiet pin icon in the window (the window answers `ctrl-shift-p` too); pins survive restarts, unpinning restores the real recency slot, and the order beneath the pins never changes. The window's rename dialog also picks a session icon: eight built-in marks or your own image (png, jpg, jpeg, webp, gif, bmp, tiff or svg, up to 5 MB), stored under `~/.opencrabs/gui-icons/` and shown on the rail card and the tab; renaming keeps the picked icon. `Alt+Space` opens **Seeker** on both surfaces, one field that finds a conversation, a slash command, a screen, a skill, the matching docs.opencrabs.com page or the setup for a messaging channel and runs it on Enter; a channel that is not configured yet prints the steps it takes under the field. Typing `create topic` arms the same session list so the pick names a new topic under it, `favorite` pins the picked session through that list, and a query that matches nothing offers to start a session with your words as the request. The window also opens the same card with `cmd-k`, and `ctrl-f` there narrows the rail instead. Busy sessions carry a live activity line on both surfaces, naming the running tool, thinking, or responding as it happens. The rail filters: in the terminal `s` cycles the plan-state chip (all, in progress, finished, no plan), `a` shows or hides cron and RSI automation sessions (hidden by default), and `/` searches keywords across titles and stored message content, rendering the matching snippet beside the title; the window tucks the same filters behind a funnel toggle and answers `ctrl-f` with a rail search that reads message content too |
 | **Direct Model Switch** | `/models <provider/model>` switches the current session instantly — no picker — on the TUI and every channel. You can also name it the way you say it: `/models xiaomi mimo v2.5 pro` resolves the same as `/models xiaomi/mimo-v2.5-pro`, with spacing, hyphens, dots and case interchangeable. Matching is programmatic against the provider's own catalogue, so it costs no model call and never invents a model that provider doesn't serve; an ambiguous reference is refused with the candidates listed rather than guessed. Add `all` (`/models minimax/MiniMax-M3 all`) to apply to every non-archived session (Telegram also offers an inline "Apply to all sessions" button). `opencrabs session set-model` does the same from the terminal, and `[providers.<name>] force_default = true` pushes the section's default pair to all sessions on config reload |
 | **Theme Switching** | `/theme` opens an interactive picker — arrow through the roster with **live preview** (the whole UI recolors under the cursor), Enter applies + persists, Esc reverts. 8 hand-built presets (`crab-dark` default, dracula, alucard, monokai, solarized-light, solarized-dark, catppuccin-mocha, catppuccin-latte) plus a 31-theme curated pack converted from the opencode and alacritty-theme catalogs (tokyonight + storm, nord, gruvbox + light, kanagawa, everforest, rosepine + dawn, catppuccin-macchiato/frappe, github, material, palenight, zenburn, aura, ayu, and more — `/theme list` shows the full roster), plus your own presets: drop a TOML in `~/.opencrabs/themes/*.toml` and it hot-loads into the picker, and `cargo run --example theme_pack_gen -- <sources-dir>` (the generator that built the curated pack) converts any alacritty-theme TOML or opencode theme JSON into a ready-to-drop file with a provenance header, including `#RGB`/`#RRGGBBAA` colors, defs refs and dark/light variants; fetch loop and curation notes live in `src/tui/theme_catalog/pack/README.md`. `/theme list`, `/theme set <name>`, `/theme reset` keep the text surface; the active theme persists via the `[tui.theme]` config key and survives restarts. Every widget resolves its colours through the theme engine, with no raw ANSI remaining (a suite-level guard fails on any new raw site), and themes can declare an optional canvas background (#1634). Non-truecolor terminals automatically get an ANSI-mapped fallback tier instead of broken colors |
-| **Split Panes** | Horizontal (`\|` in sessions) and vertical (`_` in sessions) pane splitting — tmux-style. Each pane runs its own session with independent provider, model, and context. Run 10 sessions side by side, all processing in parallel. `Tab` to cycle focus, `Ctrl+X` to close pane |
+| **Split Panes** | Horizontal (`\|` in sessions) and vertical (`_` in sessions) pane splitting — tmux-style. Each pane runs its own session with independent provider, model, and context. Run 10 sessions side by side, all processing in parallel. `Alt+Tab` to rotate focus to the next pane clockwise, `Alt+Shift+Tab` anticlockwise, `Ctrl+X` to close the pane holding the caret (a bare `Tab` accepts the emoji-picker or follow-up suggestion instead) |
 | **Parallel Sessions** | Multiple sessions can have in-flight requests to different providers simultaneously. Send a message in one session, switch to another, send another — both process in parallel. Background sessions auto-approve tool calls; you'll see results when you switch back |
 | **Scroll While Streaming** | Scroll up during streaming without being yanked back to bottom; auto-scroll re-enables when you scroll back down or send a message |
 | **Path Normalization** | Home paths (`/home/user/...`) automatically collapsed to `~` in system prompt, tool call display, and brain files — keeps context lean and readable |
@@ -642,7 +642,7 @@ This solves the core UX problem in mention-only groups: previously, tagging the 
 | **Abort Processing** | Escape×2 within 3 seconds to cancel any in-progress request |
 | **Clipboard Image Paste** | Copy an image from a browser, screenshot tool, or any app and paste it directly into the input. Raw image bytes are read from the OS clipboard (macOS: osascript, Linux: wl-paste/xclip), written to a temp file, and attached through the existing image pipeline. No need to save to disk first. `Ctrl+V` in the chat input reads the clipboard directly and works in every terminal, including a screenshot copied to the clipboard (image data, no text). `Cmd+V` works where the terminal pastes or passes the key through; iTerm2 and Terminal.app swallow `Cmd+V` for an image-only clipboard, so use `Ctrl+V` there. While the chat input is focused on macOS, an unpasted screenshot in the clipboard also shows a vanishing `Image in clipboard - Ctrl+V to paste` hint inside the input area, like the other notices, until you paste or the clipboard changes |
 | **File Drag & Drop** | Drag a file onto the TUI and the terminal inserts its path; OpenCrabs unescapes it and takes it from there. Images attach as vision content, text files (`.txt`, `.md`, `.json`, source code) are read from disk and inlined into the message, and PDFs surface a hint pointing the agent at `pdf_to_images` + `analyze_image`. Over SSH the dropped path names a file on the wrong machine; see [Dropping files into a TUI running on a VPS](#dropping-files-into-a-tui-running-on-a-vps) |
-| **Bang Operator (`!cmd`)** | Run any shell command directly from the input — no LLM round-trip. Output is shown as a system message in the working directory context. Full-screen editors (`!vi`, `!vim`, `!nano`, `!emacs`) are the exception on Unix terminals: the TUI hands the real terminal to the editor, so you edit in place and return to the chat when it exits (a mid-edit Ctrl+Z ends the editor instead of hanging the TUI); on Windows, editors are pipe-captured like any other command |
+| **Bang Operator (`!cmd`)** | Run any shell command directly from the input — no LLM round-trip. Output is shown as a system message in the working directory context, in the conversation that ran the command (a split pane keeps its own output, and a command that answers after you switch conversations is waiting in the one that asked). Full-screen editors (`!vi`, `!vim`, `!nano`, `!emacs`) are the exception on Unix terminals: the TUI hands the real terminal to the editor, so you edit in place and return to the chat when it exits (a mid-edit Ctrl+Z ends the editor instead of hanging the TUI); on Windows, editors are pipe-captured like any other command. The GUI has its own built-in editor instead: `!vi notes.md` (also `!vim`, `!nvim`, `!nano`, `!emacs`, `!helix`, `!micro`) opens the file in an editable dialog inside the window, with `+N` jumping to a line, `-R` opening read-only, `cmd-s` saving, and Esc closing (a second Esc discards unsaved text). Bare `!vi` opens an empty buffer and asks for a name on first save; a file that is not valid UTF-8 opens read-only so nothing corrupts it; a relative path resolves against the conversation's own working directory, and a split pane opens the editor in the pane that ran the command. No terminal app is involved
 | **Auto-Update** | Checks GitHub for new releases on startup and once every 24h in the background. When a new version is found it silently installs and hot-restarts. Disable via `[agent] auto_update = false` in `config.toml` to be prompted instead |
 
 ### Agent Capabilities
@@ -666,7 +666,7 @@ This solves the core UX problem in mention-only groups: previously, tagging the 
 | **Live Settings** | Agent can read/write `config.toml` at runtime; Settings TUI screen (press `S`) shows current config; approval policy persists across restarts. Default: auto-approve (use `/approve` to change) |
 | **Web Search** | DuckDuckGo (built-in, no key needed) + EXA AI (neural, free via MCP) by default; Brave Search optional (key in `keys.toml`) |
 | **Debug Logging** | `--debug` flag or `debug_logs = true` in config enables file logging; config toggle hot-reloads live without restart; `DEBUG_LOGS_LOCATION` env var for custom log directory |
-| **Agent-to-Agent (A2A)** | HTTP gateway implementing A2A Protocol RC v1.0 — peer-to-peer agent communication via JSON-RPC 2.0. Supports `message/send`, `message/stream` (SSE), `tasks/get`, `tasks/cancel`. Built-in `a2a_send` tool lets the agent proactively call remote A2A agents. Optional Bearer token auth. Includes multi-agent debate (Bee Colony) with confidence-weighted consensus. Task persistence across restarts |
+| **Agent-to-Agent (A2A)** | HTTP gateway implementing A2A Protocol RC v1.0 — peer-to-peer agent communication via JSON-RPC 2.0. Supports `message/send`, `message/stream` (SSE), `tasks/get`, `tasks/cancel`, `session/list`, `session/transcript`, `tasks/list`. Built-in `a2a_send` tool lets the agent proactively call remote A2A agents. Optional Bearer token auth. Includes multi-agent debate (Bee Colony) with confidence-weighted consensus. Task persistence across restarts |
 | **Profiles** | Run multiple isolated instances from the same installation. Each profile gets its own config, keys, memory, sessions, and database. Create with `opencrabs profile create <name>`, switch with `-p <name>`. Migrate config between profiles with `profile migrate`. Export/import for sharing. Token-lock isolation prevents two profiles from using the same bot credential |
 
 ### CLI
@@ -737,11 +737,15 @@ Both surfaces keep what you typed. The rules are the same in the terminal and in
 
 History is one list, shared in real time. The terminal and the window read and write the same `~/.opencrabs/history.txt` (500 entries, consecutive duplicates collapsed), and inside the window the single composer and every split pane walk one in-memory list, so a message sent in a pane is recalled in the window and the other way round. A restart keeps the list.
 
+One entry is one record in that file, so a pasted block of text comes back as the block you pasted, newlines and blank lines included, instead of one entry per line.
+
+The arrows walk the text in the field first, line by line, and only a caret that is out of the way hands the key to the history, which then moves one entry per press. The window and the terminal ask the same question about that (`src/ui_core/input_history.rs`), so the two walk the history the same way.
+
 #### Voice messages
 
 The microphone sits at the right end of the composer and records a real message, not a dictation draft: click it, or press `ctrl+alt+r`, or pick `start dictation` in Seeker, and one control takes over the row. While the microphone is open it counts the take, draws a wave of what the device is actually hearing, and turns its mark into the stop square, so the thing that started the recording is the thing that ends it. Escape stops it too, and a click on the square; every way out of a take goes through the same stop (#3044).
 
-A finished take is transcribed through whichever STT engine the profile is configured with, the same chain every channel uses, so nothing new to set up. The recording is encoded to OGG/Opus and written to `~/.opencrabs/voice/` as `voice-<milliseconds>.ogg`. The take then waits in its own preview above the input row instead of dropping words into the field: a play control with the clip's real length, the wave it was recorded with, and the transcript beneath both, so what the microphone thinks it heard can be read before it becomes a message. The ✕ throws the whole take away, and it never rides the next message: a sent take is spent, and switching conversations drops it with the draft. Enter is the one thing that puts it on the wire. The words then go to the agent with a `[voice note]` prefix, because a transcript handed over as ordinary prose gets an ordinary answer, and the clip rides along as `<<AUD:path>>`, which is how an image or a video already travels. The transcript strips the marker into a card that plays where it sits, with the clip's real length under the play glyph; while it plays the glyph becomes the stop square and the bars take the accent colour.
+A finished take is transcribed through whichever STT engine the profile is configured with, the same chain every channel uses, so nothing new to set up. The recording is encoded to OGG/Opus and written to `~/.opencrabs/voice/` as `voice-<milliseconds>.ogg`. The take then waits in its own preview above the input row instead of dropping words into the field: a play control with the clip's real length, the wave it was recorded with, and the transcript beneath both, so what the microphone thinks it heard can be read before it becomes a message. The ✕ throws the whole take away, and it never rides the next message: a sent take is spent, and switching conversations drops it with the draft. Enter is the one thing that puts it on the wire. The words then go to the agent with a `[voice note]` prefix, because a transcript handed over as ordinary prose gets an ordinary answer, and the clip rides along as `<<AUD:path>>`, which is how an image or a video already travels. A stored voice note leads its row with that player, twice the height of the strip it replaced, and the words the microphone heard sit under it behind a `▸ Transcript` line, folded until the reader opens it: the clip is the message and the transcription is its reference. The player carries the clip's real length under the play mark, and while it plays the mark becomes the stop square and the bars take the accent colour.
 
 When the answer settles, a turn that began as a recording is answered out loud. The reply goes through the same `synthesize` the channels call, the audio is saved beside the take as `reply-<milliseconds>.ogg`, and the marker goes on the answer row, so the same card plays the agent's voice back. Both are ordinary OGG/Opus files you can open from disk. Two things keep the loop honest: the reply and the take never share a name, so the player can tell them apart, and the marker is stripped before a stored row becomes model context, so the agent never reads a path it wrote itself.
 
@@ -793,7 +797,7 @@ The window runs the terminal's whole slash-command surface, not a subset, and ad
 
 `/whisper` installs and launches the same WhisperCrabs binary the terminal uses (the install path is not reimplemented here), and `/cowork` composes the tool turn, so neither one asks the model to guess at a shell command.
 
-`ctrl+k` opens the command palette: every command the window knows, plus every channel, session, skill and screen, filtered as you type. `ctrl+g` opens the session files browser. Picking a row and pressing the key land in the same place, because the palette routes through the same toggles. The chat, usage and files footers name the Seeker door and `ctrl+s · sidebar`, so both are discoverable without reading anything. Both sidebar states use the same 24px filled OpenCrabs app icon with 5px rounded corners. Closing the sidebar leaves a 32px rail with that icon above a reopen button; session rows, filters and the resize handle stay hidden until the rail expands again. Opening All or any topic keeps the parent session's orange left bar visible, while the active topic keeps its own thin accent outline and standard vertical padding. In split view, moving the caret to another pane moves both focus marks to that pane's conversation. A card's `+N` pill opens the rest of its topics, and that disclosure is temporary: picking a topic or a session row folds it at once, and an untouched strip folds itself after 30 seconds, so an abandoned strip never leaves the rail several screens tall. Folding never hides a topic with work in flight: a running turn, a plan waiting for approval or a plan with tasks open keeps its chip on the card, and idle chips are the ones that go behind the `+N` pill.
+`ctrl+k` opens the command palette: every command the window knows, plus every channel, session, skill and screen, filtered as you type. `ctrl+g` opens the session files browser. Picking a row and pressing the key land in the same place, because the palette routes through the same toggles. The chat footer keeps one permanent door at its right edge, a clickable Seeker pill that names the chord the window answers, while the live identity (session, provider, model, directory, branch) reads from the left; the `ctrl+s · sidebar` label it used to print is gone, because the hint line teaches that chord from the fifth exchange and the sidebar has its own two click doors (the icon in the rail header, the reopen button on the collapsed rail). The Usage and Files footers keep both labels: neither screen has a Seeker pill or a rail of its own to click, so the sentence is the only thing naming either chord there. Both sidebar states use the same 24px filled OpenCrabs app icon with 5px rounded corners. Closing the sidebar leaves a 32px rail with that icon above a reopen button; session rows, filters and the resize handle stay hidden until the rail expands again. That open-or-closed state is part of the saved layout, so a sidebar closed before a restart opens closed, the same way the split panes and the window frame already come back. Starting a split opens the rail to name the session, and the pick puts it back the way it found it: a rail the pick opened closes when the session lands or the pick is cancelled, and a rail the user had open stays open. Opening All or any topic keeps the parent session's orange left bar visible, while the active topic keeps its own thin accent outline and standard vertical padding. In split view, moving the caret to another pane moves both focus marks to that pane's conversation. A card's `+N` pill opens the rest of its topics, and that disclosure is temporary: picking a topic or a session row folds it at once, and an untouched strip folds itself after 30 seconds, so an abandoned strip never leaves the rail several screens tall. Folding never hides a topic with work in flight: a running turn, a plan waiting for approval or a plan with tasks open keeps its chip on the card, and idle chips are the ones that go behind the `+N` pill.
 
 #### Skills screen
 
@@ -1343,7 +1347,7 @@ The CLI `migrate` command currently supports OpenClaw and Hermes. For everything
 | Provider | Auth | Models | Streaming | Tools | Notes |
 |----------|------|--------|-----------|-------|-------|
 | **Xiaomi (MiMo)** | API key | mimo-v2.5-pro (1M ctx), v2-pro, v2.5, omni, flash | ✅ | ✅ | OpenAI-compatible. Get a key at platform.xiaomimimo.com. MiMo v2.5 is multimodal (native vision) |
-| [OpenCrabs (built in)](#opencrabs-built-in) | Automatic (install token, no key to paste) | deepseek-v4.1-flash (200k ctx, multimodal) | ✅ | ✅ | Set up on first run with no account. No charge and no usage caps during the experimental phase |
+| [OpenCrabs (built in)](#opencrabs-built-in) | Automatic (install token, no key to paste) | combo (200k ctx, multimodal) | ✅ | ✅ | Set up on first run with no account. No charge and no usage caps during the experimental phase |
 | [Anthropic Claude](#anthropic-claude) | API key | Claude Opus 4.6, Sonnet 4.5, Haiku 4.5+ | ✅ | ✅ | Cost tracking, automatic retry |
 | [OpenAI](#openai) | API key | GPT-5 Turbo, GPT-5 | ✅ | ✅ | |
 | [GitHub Copilot](#github-copilot) | OAuth | GPT-4o, Claude Sonnet 4+ | ✅ | ✅ | Uses your Copilot subscription — no API charges |
@@ -1469,7 +1473,7 @@ Model list is **fetched live** from the OpenRouter API during onboarding and via
 OpenCrabs ships its own provider, so a new install can chat without creating an account or pasting a key.
 
 **What you get on a fresh install**
-- **Chat model:** `deepseek-v4.1-flash`, 200k context window. The window is fixed at 200k on this provider: the endpoint is free and serves one model, so `context_window` is not honoured here.
+- **Chat model:** `combo`, 200k context window. The window is fixed at 200k on this provider: the endpoint is free and serves one model id, so `context_window` is not honoured here. The older `deepseek-v4.1-flash` name still answers on the same endpoint for clients built before the rename, and an upgraded install is moved onto `combo` on its next start.
 - **Vision:** `vision_model` is set to the same model, so attached images work on day 0.
 - **Image generation:** on by default for fresh installs through `gemini-2.5-flash-image`, which is image-only and never offered as a chat model. Existing installs set `generation_model` on `[providers.opencrabs]` to get it (see [Image Generation & Vision](#-image-generation--vision)).
 - **Voice (in):** transcription works on day 0. The built-in provider answers no `/v1/audio/*` route, so the shipped config sets `stt_model = "qwen3.8-omni-flash"` and the audio is sent as an `input_audio` part on `/v1/chat/completions` alongside the transcription instruction. An engine you configure yourself (Groq, an [OI]-compatible endpoint, Voicebox, local whisper.cpp) stays available, and the active provider's route is the primary one.
@@ -1486,8 +1490,8 @@ OpenCrabs ships its own provider, so a new install can chat without creating an 
 ```toml
 [providers.opencrabs]
 enabled = false                       # chosen through onboarding, not by hand
-default_model = "deepseek-v4.1-flash"
-models = ["deepseek-v4.1-flash"]
+default_model = "combo"
+models = ["combo"]
 # context_window is not honoured here: the built-in endpoint is free and fixed
 # at 200k, so any value set in this section is ignored.
 vision_model = "deepseek-v4.1-flash"       # vision on day 0, same endpoint
@@ -1499,7 +1503,7 @@ stt_model = "qwen3.8-omni-flash"             # transcription on day 0, sent as i
 
 ### Google Gemini
 
-**Models:** `gemini-2.5-flash`, `gemini-2.0-flash`, `gemini-1.5-pro` — fetched live from the Gemini API
+**Models:** resolved live from the Gemini models API at startup when `default_model` is unset, preferring Google's rolling `gemini-flash-latest` alias. Nothing is pinned, so a retired version cannot break the provider.
 
 **Setup** in `keys.toml` — get a key at [aistudio.google.com](https://aistudio.google.com):
 ```toml
@@ -1893,7 +1897,9 @@ A `0` at either tier is skipped, not honoured: a zero-second timer fires on the 
 
 They do not overlap, and neither one is a budget on how long a turn may take. `timeout_secs` bounds a request that buffers its whole body. It has **no effect on streaming**: streams run on an HTTP client built without a total timeout, because reqwest's `.timeout()` covers the response body read and would therefore guillotine any stream that outlives the number, however healthily it was delivering (#1687 — GLM 5.3 flash on z.ai died this way on every long turn, then retried into the same wall five times before the fallback chain was consulted).
 
-`stream_idle_timeout_secs` is the one that bites on long-context turns, and the only timer a stream ever meets. It is not a total budget: the clock restarts on every chunk, so it only fires when the provider goes quiet for that long in a single gap. When it fires, the stream is abandoned with no stop reason and the tool loop retries the identical request, which re-sends the whole conversation.
+A stream meets two clocks, not one (#3212). **Before the first chunk** the budget is the prefill clock: `max(stream_idle_timeout_secs, handshake budget for that endpoint, 120s)`. That window is where a turn following a long detached task lands: the request carries the whole history plus the tool output, and a proxy in front of an upstream has to route it and warm that upstream before it can emit a single token, so a first-token gap there is a slow request rather than a dead connection. **After the first chunk** the clock is `stream_idle_timeout_secs` and nothing else: it bites on long-context turns, it is not a total budget, and it restarts on every chunk, so it only fires when the provider goes quiet for that long in a single gap.
+
+When the prefill clock expires the stream is abandoned as a `PrefillTimeout`, not a dropped stream, and the retry waits a **quarter of the budget that just expired** (floor 10s, per-attempt cap 30s, doubling to a 60s ceiling) rather than the 1s transport default. The request was accepted and queued, so a one-second re-send lands in the same cold position and pays the warm-up again (#3213). When the inter-chunk clock expires instead, the stream is abandoned with no stop reason and the tool loop retries the identical request on the unchanged 500ms → 8s ladder. Either way the whole conversation is re-sent. A server's own `Retry-After` hint still wins over both ladders.
 
 Defaults when the key is absent:
 
@@ -1903,7 +1909,7 @@ Defaults when the key is absent:
 | Every OpenAI-compatible remote provider (OpenRouter, z.ai, Moonshot, MiniMax, custom, ...) | 120s, one shared value (#2021) |
 | Native `anthropic` and `gemini` remote | 20s |
 
-`0` means "use the default", not "no timer". Raise the value if you see `Stream ended without [DONE] ... connection likely dropped` on turns with a long prefill pause: that message means our own idle timer fired, not that the network died.
+`0` means "use the default", not "no timer". The two clocks log different lines so you can tell them apart: `No first token after Ns` is the prefill clock (the request was accepted but never started, and the retry now waits a scaled backoff), while `Stream idle timeout after Ns` is the inter-chunk clock (a stream that had started and then went quiet, retried on the transport ladder). Neither of those is the network dying; both mean our own timer fired.
 
 ### The Thinking-Loop Guard (`thinking_loop_timeout_secs`)
 
@@ -2102,8 +2108,32 @@ port = 18790          # Gateway port
 | Endpoint | Method | Description |
 |----------|--------|-------------|
 | `/.well-known/agent.json` | GET | Agent Card — discover skills, capabilities, supported content types |
-| `/a2a/v1` | POST | JSON-RPC 2.0 — `message/send`, `message/stream` (SSE), `tasks/get`, `tasks/cancel` |
+| `/a2a/v1` | POST | JSON-RPC 2.0 — `message/send`, `message/stream` (SSE), `tasks/get`, `tasks/cancel`, `session/list`, `session/transcript`, `tasks/list` |
 | `/a2a/health` | GET | Health check |
+
+### Authentication
+
+`/a2a/v1` sits behind `Authorization: Bearer <token>`. Two kinds of credential
+are accepted, and they differ in what they grant:
+
+| Credential | Grants | How it is obtained |
+|------------|--------|--------------------|
+| `[a2a].api_key` | every scope | you write it in `config.toml` |
+| `ocpair_` session token | only the scopes its pairing code carried | `opencrabs connect` prints a one-time code, the client trades it at `POST /a2a/pair` |
+
+Discovery (`/.well-known/agent.json`), `/a2a/health` and `POST /a2a/pair` are
+public, so a client can find the agent and earn a token without one. When no
+`api_key` is set the gateway accepts every caller, and startup refuses a
+non-loopback bind in that state rather than exposing the tool surface (#1473).
+
+**No OAuth, so an MCP client cannot authorize itself.** The MCP authorization
+specification expects an OAuth 2.1 authorization server, and none of that
+exists here (#2875): no protected resource metadata (RFC 9728), no
+authorization server metadata (RFC 8414), no PKCE (RFC 7636), no resource
+indicator (RFC 8707). An MCP client pointed at this gateway has to be handed a
+bearer out of band, through its own header configuration, instead of running a
+discovery and consent flow. Everything else in the MCP transport works, which
+is why clients that accept a static header run fine today.
 
 ### `a2a_send` Tool
 
@@ -2117,6 +2147,15 @@ The agent has a built-in `a2a_send` tool to communicate with remote A2A agents:
 | `cancel` | Cancel a running remote task |
 
 The tool supports optional `api_key` for authenticated endpoints and `context_id` for multi-turn conversations.
+
+`send` is at-least-once from your side, because a relay-free gateway keeps no
+spool for a message it never received (#2874). When nothing answers, the tool
+says `NOT DELIVERED` and hands back an `idempotency_key`; pass that same key on
+the retry and the remote answers with the task the first attempt created
+instead of running the agent a second time. A timeout reports `DELIVERY
+UNKNOWN`, since the request may have arrived, and the same key makes the
+resend safe. The key travels as the message's `messageId`, which is a standard
+A2A field rather than a new one.
 
 ### Connecting Two Agents
 
@@ -2183,6 +2222,10 @@ OpenCrabs supports multi-agent structured debate via the **Bee Colony** protocol
 - **Task persistence** — active tasks survive restarts via SQLite
 - For public exposure, use `opencrabs connect` below (managed tunnel + pairing), or a reverse proxy (nginx/Caddy) with TLS + the `api_key` auth
 
+### The instance rail: another window's crab, read in place
+
+The window can also drive another OpenCrabs window, not only its own crab. A 56 px strip of paired crabs sits at the far left of the dashboard, opened from the rail's mark: probes run every five seconds in the background and show which crabs answer, and picking one hands the rail and the panel to that crab. The rail then lists the remote's sessions, a pick on one fetches `session/transcript` and draws the conversation read-only in place, and the composer sends `message/send` to the remote crab. `Esc` goes back to the local crab. Pairing rides the same `opencrabs connect` flow as [Remote Access](#-remote-access-connect--pairing-routes): the code mints a scoped `ocpair_` session token, and `--ttl` can shorten its life (30 days by default, `--ttl 1h` for a guest), so a crab only ever holds the scopes its code carried.
+
 ---
 
 ## 🔭 Remote Access (connect · pairing · routes)
@@ -2193,6 +2236,7 @@ Reach this machine's agent from anywhere without an open gate. Three pieces, bui
 
 ```bash
 opencrabs connect                     # tunnel + one-time pairing code
+opencrabs connect --ttl 1h            # guest link: the token dies after an hour
 opencrabs connect --status            # the current tunnel
 opencrabs connect --stop
 opencrabs connect --list-sessions     # paired clients (no secrets)
@@ -2200,6 +2244,8 @@ opencrabs connect --revoke <id|label>
 ```
 
 `connect` manages a pinned `cloudflared` quick tunnel (an existing binary on PATH wins; otherwise the pinned release is downloaded into `state/remote/bin/` and version-smoke-checked) in front of the A2A gateway, prints the public HTTPS URL plus a single-use 8-char pairing code (5-minute TTL), and refuses to run against a keyless gateway.
+
+A code redeems into a session token that lives 30 days by default. `--ttl` shortens that grant (`900`, `30m`, `1h`, `7d`, capped at 30 days) and the lifetime is stored with the code, so the client cannot ask for more than the operator minted. `--ttl 1h` is the guest case: someone can be let in for one sitting without holding a month of access, and `--revoke` still kills the token immediately.
 
 ### Pairing & scopes
 
@@ -2273,6 +2319,17 @@ curl -sL "$(curl -s https://api.github.com/repos/opencrabs/opencrabs/releases/la
 # macOS (Intel): the same, for x86_64
 curl -sL "$(curl -s https://api.github.com/repos/opencrabs/opencrabs/releases/latest | sed -n 's/.*"\(https:\/\/[^"]*macos-amd64\.tar\.gz\)".*/\1/p')" | tar xz && sudo cp -R OpenCrabs.app /Applications/ && sudo cp -R "OpenCrabs Desktop.app" /Applications/ && sudo mkdir -p /usr/local/bin && sudo ln -sf /Applications/OpenCrabs.app/Contents/MacOS/opencrabs /usr/local/bin/opencrabs && command -v opencrabs
 ```
+
+> **macOS first launch: the bundles are unsigned.** A copy downloaded with a browser carries the quarantine flag, so the first launch fails with "'OpenCrabs Desktop' is damaged and can't be opened. You should move it to the Bin." That dialog offers only Cancel and Move to Bin, with no Open Anyway button. Two ways past it:
+>
+> - Install with the one-line installer instead: `curl -fsSL https://opencrabs.com/install.sh | bash -s -- --client desktop`. Files fetched by curl carry no quarantine flag, so the app opens straight away.
+> - Keep the browser download, move the app into `/Applications`, then clear the flag once:
+
+```bash
+xattr -cr "/Applications/OpenCrabs Desktop.app"
+```
+
+Double-click the app after that and it opens.
 
 ```powershell
 # Windows (PowerShell): installs to %LOCALAPPDATA%\OpenCrabs\bin and adds it to your user PATH
@@ -2393,7 +2450,7 @@ cargo install opencrabs --no-default-features --features "telegram,whatsapp,disc
 | `code-graph` | tree-sitter | Symbol/call-graph index for structural code queries (see [Structural code search](#-benchmarks)) |
 | `rtk` | — | Bash output filtering via RTK, cutting tokens on supported commands |
 | `pdfium` | pdfium-render | PDF page rendering, the primary renderer; falls back to `pdftoppm` when the system Pdfium library is absent |
-| `notification-sound` | rodio | Plan chime: plays the embedded notification WAV when a plan task settles and when the plan reaches 100% at turn settle. Opt-in via `[agent] completion_notification_enabled` (default false), TUI and GUI. OS banners are a separate, always-compiled transport (`src/utils/desktop_notify.rs`, #2729) with its own four keys |
+| `notification-sound` | rodio | Plan chime: plays the embedded notification WAV once when a plan finishes, TUI and GUI. Opt-in via `[agent] notify_on_plan_completed` (default false). Per-task chimes were retired in #3118: one sound per plan. OS banners are a separate, always-compiled transport (`src/utils/desktop_notify.rs`, #2729) with two keys of its own |
 | `gui` | gpui | Builds the desktop app (`opencrabs-gui`). A build toggle, not a capability: the terminal app and the desktop app are peers, and either one owns the profile, serves channels, runs cron and keeps background work alive. Off by default so a plain build stays free of the gpui tree |
 
 ### Option 4: Build from Source (full control)
@@ -2545,7 +2602,7 @@ A 10-step setup wizard covers the rest of the setup. On a fresh install it does 
 
 ### First Run
 
-On a fresh install there is no setup step for the LLM. The session runs on the built-in OpenCrabs provider with `deepseek-v4.1-flash`, and the first screen goes straight to chat.
+On a fresh install there is no setup step for the LLM. The session runs on the built-in OpenCrabs provider with `combo`, and the first screen goes straight to chat.
 
 - The welcome names what is already set (provider, model, vision, transcription, image generation) and asks only about what is still missing: your profile in `USER.md` and text to speech. Answer what you want and skip the rest.
 - To use another provider, type `/models`, or run `/onboard` and choose Advanced. On a first run, Advanced preselects OpenCrabs with its key and model already filled in, and you can pick any other provider instead.
@@ -3108,19 +3165,18 @@ plan_auto_start = false          # default false: completing a plan task NEVER s
 plan_worker_allow_nested = false # default false: isolated plan workers are pure - they cannot spawn further sub-agents
 plan_worker_allow_write = false  # default false: isolated plan workers run READ-ONLY (#1173 grant) - they verify/report; mutations stay with the parent
                                  # or background tasks (their long bash runs attached). true lets them nest.
-completion_notification_enabled = false # default false (#2255): play src/assets/sound/notification.wav when a
-                                 # plan task settles and when the plan reaches 100% at turn settle. TUI and
-                                 # GUI (#2691). Opt-in, because an agent that chirps unasked is noise.
-                                 # This switch also ARMS the four desktop-notification keys below; they
-                                 # stay independent of each other, so a banner is possible without the chime.
-notify_on_plan_completed = false # default false (#2729): raise an OS notification when a whole plan finishes.
-notify_on_task_completed = false # default false (#2729): raise one when a single plan task settles.
-notify_on_turn_completed = false # default false (#2729): raise one when a turn finishes and the agent waits.
-notify_on_turn_failed = false    # default false (#2729): raise one when a turn stops on an error.
-                                 # All four require completion_notification_enabled. They are suppressed
-                                 # while the window or terminal holds focus, and a settle never announces
-                                 # twice. Set OPENCRABS_NO_DESKTOP_NOTIFY=1 (or true/yes/on) in the
-                                 # environment to mute banners for one process without editing this file.
+notify_on_plan_completed = false # default false (#3118): the one completion signal, and its own enable.
+                                 # Plays src/assets/sound/notification.wav and raises an OS banner when a
+                                 # whole plan finishes, once per plan, TUI and GUI (#2691). Never per task:
+                                 # a six-task plan chimes at the finish, not six times. Opt-in, because an
+                                 # agent that chirps unasked is noise.
+notify_on_turn_failed = false    # default false (#2729): raise an OS notification when a turn stops on an
+                                 # error. Independent of the switch above: a failure is news even when
+                                 # you never asked to hear about plans.
+                                 # Both are suppressed while the window or terminal holds focus, and a
+                                 # finished plan never announces twice. Set OPENCRABS_NO_DESKTOP_NOTIFY=1
+                                 # (or true/yes/on) in the environment to mute banners for one process
+                                 # without editing this file.
 subagent_session_ttl_days = 7    # days a spawned sub-agent's session is kept before pruning. Nothing revisits
                                  # them, so they accumulate with their messages, tool rows and plan files. 0 keeps forever
 
@@ -4191,6 +4247,7 @@ Any tool on your `$PATH` works. If it runs in your terminal, OpenCrabs can use i
 | `Mouse click` | Inside the input box: move the cursor to the click, on any line, including wrapped lines and a box that has scrolled. On a URL or an existing file path: open it in the default app (browser, Finder/Explorer, `xdg-open`). Elsewhere: expand/collapse blocks and select messages; click-drag still selects text to copy |
 | `F12` | Toggle mouse capture: off gives native terminal drag-select and copy (browser-style), on restores in-app click, right-click, and scroll. Works even inside dialogs |
 | `Escape` | Clear input / close overlay |
+| `Cmd/Ctrl+1..9` (window) | Jump to the nth row of what the dashboard is showing: the open conversation's topics win when it has any, the session list otherwise, and with the side list open the chord aims at its rows. `1` opens All, `0` the tenth. The key is consumed even when the position lands past the list's end, so it is never a digit |
 
 ### Chat Mode
 
@@ -5324,8 +5381,8 @@ cargo build --release
 # Small release build
 cargo build --profile release-small
 
-# Run tests (12,611 tests: 1,301 test files under src/tests/, where tests
-# belong, beside 206 inline #[cfg(test)] blocks in 130 files);
+# Run tests (13,214 tests: 1,350 test files under src/tests/, where tests
+# belong, beside 238 inline #[cfg(test)] blocks in 162 files);
 # 34 slower ones are #[ignore]d to keep the default
 # run fast: profile tests that touch ~/.opencrabs, browser end-to-end
 # tests, and opencode provider tests. Opt in with
@@ -5360,7 +5417,7 @@ cargo clippy -- -D warnings
 | `rtk` | Bash output filtering via RTK (default: enabled) |
 | `code-graph` | tree-sitter symbol/call-graph index behind `memory_search`'s structural lane (default: enabled) |
 | `pdfium` | PDF page rendering via the system Pdfium library, ahead of the `pdftoppm` fallback (default: enabled) |
-| `notification-sound` | Plan-finished chime from the embedded notification WAV, behind `[agent] completion_notification_enabled` (default: enabled feature, sound itself off by default). Desktop banners do not need this feature |
+| `notification-sound` | Plan-finished chime from the embedded notification WAV, behind `[agent] notify_on_plan_completed` (default: enabled feature, sound itself off by default). Desktop banners do not need this feature |
 | `profiling` | Enable pprof flamegraph profiling (Unix only) |
 | `eval` | Offline + live evaluation harness. Compiled automatically under `cfg(test)`, and present in release binaries, which are built with `--all-features` |
 
@@ -6068,7 +6125,7 @@ cargo test
 <!-- sponsors:start -->
 ### Community funded
 
-OpenCrabs has no investors. The people below cover the subscriptions, the inference and the credits, and some of them write the code too. Totals as of November 13, 2026.
+OpenCrabs has no investors. The people below cover the subscriptions, the inference and the credits, and some of them write the code too. Totals as of November 25, 2026.
 
 | Sponsor | Role | Sponsoring since |
 |---|---|---|
@@ -6076,7 +6133,7 @@ OpenCrabs has no investors. The people below cover the subscriptions, the infere
 | Daniel Carneiro | Core maintainer | August 12, 2026 |
 | Miguel Carneiro | Financial sponsor | August 12, 2026 |
 
-To date: **€30** + **$133.25** contributed, **$450** in subscriptions, **8B to 9B tokens** of granted credits.
+To date: **€30** + **$188.25** contributed, **$500** in subscriptions, **8B to 9B tokens** of granted credits.
 
 Full ledger: [SPONSORS.md](SPONSORS.md)
 <!-- sponsors:end -->

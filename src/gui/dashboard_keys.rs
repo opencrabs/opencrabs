@@ -1,4 +1,5 @@
-//! Key handling for the whole window, and the chime a settled plan plays.
+//! Key handling for the whole window, and the settle pass a plan's tasks run
+//! through, plus the one chime a finished plan plays.
 //!
 //! Part of the dashboard split (#2822): the same inherent impl, moved out of
 //! `main.rs` so a rail change and an onboarding change stop sharing a file.
@@ -61,6 +62,26 @@ impl Dashboard {
             self.preview_key(ev, window, cx);
             return;
         }
+        // The editor dialog owns every key while it is up (#3163): a typed
+        // character belongs to the buffer, never to the composer underneath,
+        // the same law the preview and the settings modal answer to.
+        if self.editor_focus.is_some() {
+            self.editor_key(ev, window, cx);
+            return;
+        }
+        // The pairing modal owns every key while it is open: three fields and
+        // a submit, so nothing it does not use may reach the composer under it.
+        if self.instance_pairing.is_some() {
+            self.pair_key(&ev.keystroke, cx);
+            return;
+        }
+        // The badge's mark editor is one field, and it owns the keyboard for
+        // the same reason: a character typed into it must not also land in the
+        // composer underneath.
+        if self.instance_glyph.is_some() {
+            self.glyph_key(&ev.keystroke, cx);
+            return;
+        }
         // The settings modal owns every key while it is open, on every screen
         // (#2878): an armed credential edit must not leak a typed character
         // into the composer, and the rows' arrows belong to the modal alone.
@@ -83,6 +104,15 @@ impl Dashboard {
                 return;
             }
             self.theme_modal_key(ks, cx);
+            return;
+        }
+        // A pending scope-all ask owns the keyboard on the conversation
+        // (#3168): the typed command landed the question in the chat, and
+        // the picker's second-tap law holds here too. While it waits, every
+        // key is the ask's, so a line aimed at the answer cannot leak into
+        // the composer underneath.
+        if self.screen == Screen::Chat && self.models_apply_confirm.is_some() {
+            self.shared_models_key(ev, false, cx);
             return;
         }
         // The Seeker card owns every key while it is up, and the chord that
@@ -109,6 +139,15 @@ impl Dashboard {
         // task never stops the whole turn.
         if self.task_detail.is_some() {
             self.task_detail_key(&ev.keystroke, cx);
+            return;
+        }
+        // The follow-up offer holds the keyboard after Up from the composer
+        // (#3101): the arrows walk it, Enter sends the row the ring stands on,
+        // Esc hands the keys back without sending anything. It reads here, in
+        // front of the task list, because only one of the two can be armed and
+        // this one is the direction the user just pressed.
+        if self.options_focus.is_some() {
+            self.options_key(&ev.keystroke, cx);
             return;
         }
         if let Some(session) = self.task_focus
@@ -274,9 +313,10 @@ impl Dashboard {
         }
         // ctrl+n opens a new conversation, the terminal's own chord. The row
         // is created in the ledger first, so the rail and the transcript agree
-        // on which session the next turn is written to.
+        // on which session the next turn is written to. With a crab open the
+        // conversation on screen is that crab's, so the new one is too (#3133).
         if ev.keystroke.modifiers.control && ev.keystroke.key == "n" {
-            self.new_session(cx);
+            self.new_conversation(cx);
             return;
         }
         // ctrl+s shows or hides the rail: the sidebar is the window's own
@@ -287,6 +327,64 @@ impl Dashboard {
         // exits.
         if ev.keystroke.modifiers.control && (ev.keystroke.key == "s" || ev.keystroke.key == "l") {
             self.toggle_rail(cx);
+            return;
+        }
+        // cmd/ctrl+1..9 jumps (#3166): the nth entry of what the user is
+        // looking at, `0` being position ten. The rail holding the keyboard
+        // aims the chord at the rows the rail paints; otherwise the open
+        // conversation's topics win when it has any, the open session never
+        // changing, and the rail's rows are the fallback when it has none.
+        // It sits with the screen keys so it answers while the composer holds
+        // the caret, and claims the chord even when the position lands past
+        // the list's end: a jump chord is never text.
+        use opencrabs::ui_core::numbered_jump as jump;
+        if let Some(digit) = ev.keystroke.key.chars().next()
+            && let Some(position) = jump::chord_position(
+                ev.keystroke.modifiers.control,
+                ev.keystroke.modifiers.platform,
+                digit,
+            )
+        {
+            let list_open = self.rail_focused && self.rail_open;
+            let root = self
+                .chat_session
+                .map(|open| self.sessions.parents.get(&open).copied().unwrap_or(open));
+            let has_topics = root.is_some_and(|root| self.sessions.has_live_topics(root));
+            let scope = jump::scope_for(list_open, has_topics);
+            // The topic list the bar draws before it folds its tail: `All`
+            // first, then the family in ledger order, so a position past the
+            // pill still resolves (#3166).
+            let topic_ids: Vec<Uuid> = root
+                .map(|root| {
+                    let mut list = vec![root];
+                    list.extend(
+                        self.sessions
+                            .items
+                            .iter()
+                            .filter(|s| self.sessions.parents.get(&s.id) == Some(&root))
+                            .map(|s| s.id),
+                    );
+                    list
+                })
+                .unwrap_or_default();
+            let row_ids = self.sessions.painted_row_ids();
+            if let Some(target) = jump::resolve_target(scope, position, &topic_ids, &row_ids) {
+                match scope {
+                    jump::JumpScope::Topics => {
+                        // `All` opens the root, a topic opens the topic: the
+                        // same ids the bar's own tabs commit (#2480).
+                        self.open_session(target, cx);
+                    }
+                    jump::JumpScope::Sessions => {
+                        // The rail's own commit path: the row opens in the
+                        // pane holding the caret and the keyboard goes back
+                        // to the composer. The ring follows the jump.
+                        self.sessions.cursor = Some(target);
+                        self.open_picked_in_focused_pane(target, true, cx);
+                    }
+                }
+            }
+            cx.notify();
             return;
         }
         // ctrl+f is the rail's find field: it narrows the session list to
@@ -613,6 +711,15 @@ impl Dashboard {
                 cx.notify();
                 return;
             }
+            // An open remote crab is the nearest surface under the menus, and
+            // Esc is the way back to this window's own crab. It has to answer
+            // before the turn gate below: that gate cancels the *local* turn,
+            // which while a remote is on screen is work the user cannot see
+            // and did not ask to stop (#3133).
+            if self.instance_remote_open() {
+                self.remote_key(&ev.keystroke, cx);
+                return;
+            }
             // The command list lives inside the composer, so with it open Esc
             // closes the list and keeps the draft: the terminal's behaviour,
             // and the nearest thing answers first.
@@ -779,8 +886,7 @@ impl Dashboard {
                     .push("Operation cancelled.".to_string());
             }
             logging::info("turn cancelled by Esc");
-            let (hint, panes) = (self.composer_hint(), self.pane_editors(cx));
-            self.composer.sync_composer_hint(hint, &panes, cx);
+            self.sync_composer_hint(cx);
             cx.notify();
             return;
         }
@@ -876,6 +982,51 @@ impl Dashboard {
             // holds the keyboard, the composer once it hands back.
             self.refocus_screen();
             cx.notify();
+            return;
+        }
+        // The strip is the outermost column and holds no focus of its own, so
+        // its step chord is global: Ctrl+Alt+Up/Down walks the crabs and
+        // fetches the one it lands on, the same fetch a click on the badge
+        // does. Without it the strip is mouse-only, which for a column that
+        // picks "who am I talking to" is a hole.
+        if self.screen == Screen::Chat
+            && ev.keystroke.modifiers.control
+            && ev.keystroke.modifiers.alt
+            && !ev.keystroke.modifiers.platform
+            && matches!(ev.keystroke.key.as_str(), "up" | "down")
+        {
+            let delta = if ev.keystroke.key == "up" { -1 } else { 1 };
+            if let Some(host_id) = self.instances.select_step(delta).map(str::to_string) {
+                self.remote_transcript = None;
+                self.instance_fetch_remote(host_id, cx);
+                cx.notify();
+            }
+            return;
+        }
+        // A remote crab owns the composer while it is open, and its field is
+        // the chat's own `Editor` (#3133), so the keyboard is that field's the
+        // way it is the local one's: the keymap binds the editing chords, Enter
+        // sends, and this handler only keeps what the field has no opinion
+        // about (Esc). It sits ahead of the local editor gate, which is what
+        // this handler used to be *instead of*, and ahead of the Ctrl+C quit
+        // ladder, because with the caret in the remote field Ctrl+C is copy,
+        // not a request to close the window.
+        if self.screen == Screen::Chat && self.instance_remote_open() {
+            if self.remote_key(&ev.keystroke, cx) {
+                return;
+            }
+            if self.remote_editor.read(cx).focus_handle.is_focused(window) {
+                // Focused field: the binding already ran, and raw keys reaching
+                // this handler would double-handle Enter and friends, exactly
+                // as they would with the local composer focused.
+                return;
+            }
+            // On screen but not focused yet (the frame before the field takes
+            // the keyboard): the keys are still the remote's, so they are not
+            // dropped into the rail behind it.
+            self.remote_editor.update(cx, |editor, _| {
+                editor.focus_pending = true;
+            });
             return;
         }
         // Ctrl+C is the terminal's own ladder (#2308): scrolled up it gives
@@ -1102,15 +1253,21 @@ impl Dashboard {
         }
     }
 
-    /// Ring for plan tasks that settled since the last frame (#2691).
+    /// Settle plan tasks finished since the last frame: pulse the rail, no
+    /// sound (#2691, #3118).
     ///
     /// The terminal does this from its tick (`tui::app::state`), reading the
     /// plan file the tool writes. A gpui window has no tick, so the render
     /// path is the equivalent place: it already re-reads the strips by
-    /// mtime, and this pass turns the settled tasks into one chime. The
-    /// window strip and every pane strip share one seen set, so a plan drawn
-    /// twice rings once, and a reload of an unchanged file rings not at all.
-    pub(crate) fn chime_settled_plan_tasks(&mut self, cx: &mut Context<Self>) {
+    /// mtime, and this pass turns the settled tasks into one rail flash. The
+    /// window strip and every pane strip share one ledger, so a plan drawn
+    /// twice flashes once, and a reload of an unchanged file does nothing at
+    /// all. That ledger is durable per session (#3004): a relaunch after a
+    /// clean exit, a panic or a machine restart resumes where the last
+    /// process stopped instead of flashing every settled task again. The one
+    /// completion sound is the plan-finished chime, raised from
+    /// `ProgressEvent::PlanCompleted`.
+    pub(crate) fn settle_plan_tasks(&mut self, cx: &mut Context<Self>) {
         // Four passes a second, not one per frame (#2899). The pass clones
         // every plan document, resolves the settled ids in each and asks the
         // notification layer about them, and a frame can arrive as often as
@@ -1134,69 +1291,61 @@ impl Dashboard {
             pane.update(cx, |pane, _| pane.plan.refresh());
         }
 
-        // Every plan in this frame, each paired with the row that draws it, in
-        // one order so a settled task reaches the chime, the banner, and the
-        // flash from a single pass. A pre-init plan writes the nil session
+        // Every plan in this frame, each paired with the session that owns it,
+        // so a settled task is recorded against the right conversation and
+        // flashed from a single pass. A pre-init plan writes the nil session
         // until the hook stamps it, so the drawing row is the honest fallback.
         // Owned snapshots: a pane is an entity now (#2805), so a borrowed
-        // document would keep its handle borrowed across the announce. One
+        // document would keep its handle borrowed across the record. One
         // snapshot per pane per frame, and a plan is a handful of tasks.
-        let mut plans: Vec<Option<opencrabs::tui::plan::PlanDocument>> =
+        let mut plans: Vec<(Uuid, opencrabs::tui::plan::PlanDocument)> =
             Vec::with_capacity(1 + self.pane_states.len());
-        let mut owners: Vec<Uuid> = Vec::with_capacity(1 + self.pane_states.len());
 
-        plans.push(self.plan.document().cloned());
-        owners.push(self.chat_session.unwrap_or(Uuid::nil()));
-        for (pane_id, pane) in &self.pane_states {
-            plans.push(pane.read(cx).plan.document().cloned());
-            owners.push(*pane_id);
-        }
-
-        let seen = &mut self.announced_task_completions;
-
-        // Which sessions settle in this pass. Read before the announce, because
-        // the announce is what writes them into `seen`, the only record of what
-        // already rang. Asking `contains` rather than `insert` keeps that write
-        // in one place, so the flash and the chime cannot disagree about which
-        // task was fresh.
-        let mut settled: Vec<Uuid> = Vec::new();
-        for (slot, owner) in plans.iter().zip(owners.iter()) {
-            let Some(doc) = slot else {
-                continue;
-            };
-            let fresh = opencrabs::utils::completion_sound::resolved_task_ids(Some(doc))
-                .into_iter()
-                .any(|id| !seen.contains(&id));
-            if !fresh {
-                continue;
-            }
-            settled.push(if doc.session_id == Uuid::nil() {
-                *owner
+        if let Some(doc) = self.plan.document().cloned() {
+            let session = if doc.session_id == Uuid::nil() {
+                self.chat_session.unwrap_or(Uuid::nil())
             } else {
                 doc.session_id
-            });
+            };
+            plans.push((session, doc));
+        }
+        for (pane_id, pane) in &self.pane_states {
+            let Some(doc) = pane.read(cx).plan.document().cloned() else {
+                continue;
+            };
+            let session = if doc.session_id == Uuid::nil() {
+                *pane_id
+            } else {
+                doc.session_id
+            };
+            plans.push((session, doc));
         }
 
-        // #2729: the same set drives the OS banner, so a task that rings also
-        // reaches the Notification Center, and neither can fire twice for one
-        // settle.
-        let borrowed: Vec<Option<&opencrabs::tui::plan::PlanDocument>> =
-            plans.iter().map(Option::as_ref).collect();
-        if opencrabs::utils::desktop_notify::announce_settled_tasks(seen, &borrowed) == 0 {
-            return;
-        }
-        // One flash per settled session, on the same instant the chime rings:
-        // the sound and the blink are two surfaces of one event.
-        for session in settled {
-            if session == Uuid::nil() {
+        // Record each plan against its own session's durable ledger (#3004).
+        // The first pass after a launch folds in what a previous process
+        // already flashed, so a plan that has not moved does not blink again;
+        // a task that settled while the window was closed is still new, so it
+        // blinks once. The ledger is the one record of what was fresh, so the
+        // flash and the record cannot disagree.
+        let mut settled: Vec<Uuid> = Vec::new();
+        for (session, doc) in &plans {
+            let fresh = self.settle_ledger.record(*session, Some(doc));
+            if fresh.is_empty() || *session == Uuid::nil() {
                 continue;
             }
+            settled.push(*session);
+        }
+        if settled.is_empty() {
+            return;
+        }
+        // One flash per settled session: the blink is the per-task signal, and
+        // the plan-finished chime is the only sound.
+        for session in settled {
             self.plan_flash_until.insert(
                 session,
                 now + opencrabs::utils::completion_sound::FLASH_WINDOW,
             );
         }
-        Self::play_task_chime();
     }
 
     /// Whether any rail flash window is still open, dropping the expired ones.
@@ -1210,14 +1359,14 @@ impl Dashboard {
         !self.plan_flash_until.is_empty()
     }
 
-    /// The chime itself, honouring the operator's opt-in and the build
-    /// feature (#2691). The flag is read at the moment of the chime, so
-    /// flipping `[agent] completion_notification_enabled` in a live session
-    /// takes effect without a restart, exactly as the terminal's arm does.
+    /// The plan-finished chime, honouring the operator's opt-in and the build
+    /// feature (#2691, #3118). The flag is read at the moment of the chime, so
+    /// flipping `[agent] notify_on_plan_completed` in a live session takes
+    /// effect without a restart, exactly as the terminal's arm does.
     #[cfg(feature = "notification-sound")]
-    pub(crate) fn play_task_chime() {
+    pub(crate) fn play_plan_chime() {
         let enabled = opencrabs::config::Config::load()
-            .map(|c| c.agent.completion_notification_enabled)
+            .map(|c| c.agent.notify_on_plan_completed)
             .unwrap_or(false);
         if enabled {
             opencrabs::utils::completion_sound::play_completion_sound();
@@ -1225,5 +1374,5 @@ impl Dashboard {
     }
 
     #[cfg(not(feature = "notification-sound"))]
-    pub(crate) fn play_task_chime() {}
+    pub(crate) fn play_plan_chime() {}
 }
