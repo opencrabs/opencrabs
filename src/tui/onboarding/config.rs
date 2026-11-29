@@ -917,7 +917,7 @@ impl OnboardingWizard {
             if matches!(self.tts_provider, TtsProvider::Local | TtsProvider::Kokoro) {
                 #[cfg(feature = "local-tts")]
                 {
-                    use crate::channels::voice::kokoro_tts::{KOKORO_VOICES, kokoro_model_exists};
+                    use crate::channels::voice::kokoro_tts::KOKORO_VOICES;
                     use crate::channels::voice::local_tts::PIPER_VOICES;
                     if self.tts_provider == TtsProvider::Kokoro {
                         let kokoro_base = PIPER_VOICES.len();

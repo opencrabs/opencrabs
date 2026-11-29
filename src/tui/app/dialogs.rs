@@ -333,6 +333,9 @@ impl App {
                                             "OpenAI-compatible"
                                         }
                                         super::onboarding::TtsProvider::Voicebox => "Voicebox",
+                                        super::onboarding::TtsProvider::Kokoro => {
+                                            "Local Kokoro"
+                                        }
                                     };
                                     let mut parts = vec![
                                         format!("STT: {}", stt_name),
