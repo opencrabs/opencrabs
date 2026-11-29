@@ -108,7 +108,16 @@ pub struct TaskRow {
     pub label: String,
     /// The full command as handed to the shell, when the crab knows it.
     /// `None` for mirrored tasks and for a crab that predates the field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ///
+    /// A local surface reads the row in process and sees the command whole.
+    /// Only the wire serializes it, and there it goes through the secret
+    /// redactor: a command line can carry a bearer token or an `api_key=`,
+    /// and a remote reader with `a2a:read` must not get one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "redacted_command"
+    )]
     pub command: Option<String>,
     /// Where it came from.
     pub kind: TaskKind,
@@ -116,6 +125,17 @@ pub struct TaskRow {
     pub secs: u64,
     /// Whether this crab spawned it and can therefore stop it.
     pub ours: bool,
+}
+
+/// Serializes a task's shell command with its secrets masked.
+fn redacted_command<S: serde::Serializer>(
+    command: &Option<String>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match command {
+        Some(cmd) => serializer.serialize_some(&crate::utils::sanitize::redact_command(cmd)),
+        None => serializer.serialize_none(),
+    }
 }
 
 impl From<RunningTask> for TaskRow {
@@ -611,6 +631,26 @@ mod tests {
         // And a row without a command leaves the field off the wire.
         let json = serde_json::to_string(&row).expect("encode");
         assert!(!json.contains("command"), "{json}");
+    }
+
+    #[test]
+    fn a_command_leaves_the_crab_without_its_secrets() {
+        let secret = "sk-live-0123456789abcdef";
+        let row = TaskRow {
+            task_id: Uuid::nil(),
+            label: "curl".into(),
+            kind: TaskKind::Detached,
+            secs: 1,
+            ours: true,
+            command: Some(format!(
+                "curl -H \"Authorization: Bearer {secret}\" https://user:{secret}@host/x?api_key={secret}"
+            )),
+        };
+        let json = serde_json::to_string(&row).expect("encode");
+        assert!(!json.contains(secret), "{json}");
+        assert!(json.contains("curl"), "{json}");
+        // The row held in process keeps the command whole for the local modal.
+        assert!(row.command.as_deref().is_some_and(|c| c.contains(secret)));
     }
 
     #[test]
