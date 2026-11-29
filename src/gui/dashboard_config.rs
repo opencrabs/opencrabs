@@ -144,7 +144,7 @@ impl Dashboard {
                         cx.notify();
                     });
                 }
-                download.await.map_err(anyhow::Error::from)
+                download.await.map_err(anyhow::Error::from).and_then(|r| r)
             }
             .await;
             let _ = this.update(cx, |this, cx| {
