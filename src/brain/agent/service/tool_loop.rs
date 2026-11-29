@@ -91,6 +91,128 @@ pub(crate) fn is_implausible_token_report(
     expected >= 1000 && reported > expected.saturating_mul(2)
 }
 
+/// How many emergency compactions a single turn may run for
+/// context-too-large refusals (413 / `input_too_large`) before the error
+/// goes back to the fallback chain like any other provider failure (#3231).
+/// Two: one compaction plus one retry covers the observed case; a provider
+/// that refuses even the compacted payload cannot loop compaction forever.
+pub(crate) const CONTEXT_TOO_LARGE_COMPACTION_BUDGET: usize = 2;
+
+/// Text signals that a provider refusal means the REQUEST ITSELF exceeded
+/// the upstream context window. Matched lowercase against the error body.
+fn context_too_large_signal(text: &str) -> bool {
+    let hay = text.to_ascii_lowercase();
+    hay.contains("input_too_large")
+        || hay.contains("context length")
+        || hay.contains("context_length_exceeded")
+        || hay.contains("prompt is too long")
+        || hay.contains("too many input tokens")
+        || hay.contains("request too large")
+}
+
+/// True when this provider error means the payload was refused for size —
+/// 413, `input_too_large`, an explicit context-length variant. Such a
+/// refusal is NOT a provider problem: walking the fallback chain ships the
+/// same oversized payload to the next provider and fails there too (#3231).
+/// The payload must shrink first, then the same provider gets the retry.
+pub(crate) fn is_context_too_large_error(err: &crate::brain::provider::ProviderError) -> bool {
+    use crate::brain::provider::ProviderError;
+    match err {
+        ProviderError::ContextLengthExceeded(_) => true,
+        ProviderError::ApiError {
+            status,
+            message,
+            error_type,
+        } => {
+            *status == 413
+                || context_too_large_signal(&format!(
+                    "{message} {}",
+                    error_type.as_deref().unwrap_or("")
+                ))
+        }
+        // A stream that died carrying a too-large body (the SSE opened, the
+        // server sent the refusal as an event). Transport-shaped, but the
+        // content names a size refusal, so route it to compaction too.
+        ProviderError::StreamError(s) => context_too_large_signal(s),
+        _ => false,
+    }
+}
+
+/// First run of ASCII digits in `text`, parsed. Byte-based: the callers feed
+/// lowercased ASCII text, so digit runs are byte-aligned.
+fn first_number_in(text: &str) -> Option<u64> {
+    let mut start: Option<usize> = None;
+    for (i, b) in text.bytes().enumerate() {
+        if b.is_ascii_digit() {
+            if start.is_none() {
+                start = Some(i);
+            }
+        } else if let Some(s) = start {
+            return text[s..i].parse::<u64>().ok();
+        }
+    }
+    let s = start?;
+    text[s..].parse::<u64>().ok()
+}
+
+/// Pull the payload token figure out of a too-large error body.
+///
+/// Priority: the number after the word "estimated" — the proxy shape:
+/// `estimated total input tokens 222519 exceeds 200000` (session 988ac28a,
+/// 2026-11-29). Otherwise the largest `<N> token` figure: in a too-large
+/// refusal every reported number is either the limit or the payload, and
+/// the payload is never smaller than the limit, so the max is the payload.
+/// OpenAI: "you requested 200000 tokens" → 200000. Anthropic:
+/// "prompt is too long: 250000 tokens > 200000 maximum" → 250000.
+pub(crate) fn parse_estimated_tokens_from_message(message: &str) -> Option<u64> {
+    let lower = message.to_ascii_lowercase();
+    if let Some(idx) = lower.find("estimated") {
+        if let Some(n) = first_number_in(&lower[idx + "estimated".len()..]) {
+            return Some(n);
+        }
+    }
+    let mut best: Option<u64> = None;
+    let mut search_from = 0usize;
+    while let Some(rel) = lower[search_from..].find("token") {
+        let marker_idx = search_from + rel;
+        // Digits (with , and _ separators) immediately before the marker.
+        let prefix = &lower[..marker_idx];
+        let mut digits_start = prefix.len();
+        while digits_start > 0 {
+            let c = prefix.as_bytes()[digits_start - 1];
+            if c.is_ascii_digit() || c == b',' || c == b'_' {
+                digits_start -= 1;
+            } else {
+                break;
+            }
+        }
+        if digits_start < prefix.len() {
+            let cleaned: String = prefix[digits_start..]
+                .chars()
+                .filter(|c| c.is_ascii_digit())
+                .collect();
+            if let Ok(n) = cleaned.parse::<u64>() {
+                best = Some(best.map_or(n, |b| b.max(n)));
+            }
+        }
+        search_from = marker_idx + "token".len();
+    }
+    best
+}
+
+/// Same, straight off a provider error.
+pub(crate) fn parse_estimated_tokens_from_error(
+    err: &crate::brain::provider::ProviderError,
+) -> Option<u64> {
+    use crate::brain::provider::ProviderError;
+    match err {
+        ProviderError::ContextLengthExceeded(n) => Some(u64::from(*n)),
+        ProviderError::ApiError { message, .. } => parse_estimated_tokens_from_message(message),
+        ProviderError::StreamError(s) => parse_estimated_tokens_from_message(s),
+        _ => None,
+    }
+}
+
 /// Emit every retry the provider recorded, then drain them.
 ///
 /// Called on both the success and the failure path. The success path had the
@@ -1979,6 +2101,12 @@ impl AgentService {
         // can be joined onto it rather than replacing it (#859).
         let mut truncation_partial: Option<String> = None;
         let mut rotation_retry_used = false; // Single retry when Qwen rotation yields 0 tools
+        // #3231: emergency-compaction budget for context-too-large refusals
+        // (413 / input_too_large) in this turn. Reset per run_tool_loop call,
+        // so a payload that still refuses after the budget walks the fallback
+        // chain (which will fail the same way, and surface the real error)
+        // instead of looping compaction → 413 → compaction forever.
+        let mut context_too_large_attempts: usize = 0;
 
         // Ordered content segments for CLI providers — tracks text and tool markers
         // in the exact order they stream, so DB persistence preserves interleaving.
@@ -3263,7 +3391,12 @@ impl AgentService {
                         crate::brain::provider::ProviderError::StreamError(_)
                             | crate::brain::provider::ProviderError::Timeout(_)
                     ) && !e.to_string().contains("rate limit")
-                        && !e.to_string().contains("hit your limit") =>
+                        && !e.to_string().contains("hit your limit")
+                        // #3231: a stream that died carrying a too-large body
+                        // must not burn 5 retries and a fallback walk on the
+                        // same fat payload — the 413 arm below compacts and
+                        // retries the same provider instead.
+                        && !is_context_too_large_error(&e) =>
                 {
                     // Timeout covers the new handshake-timeout path: a wedged
                     // local server that accepts TCP but never emits headers.
@@ -4083,6 +4216,119 @@ impl AgentService {
                             return Err(AgentError::Provider(last_err));
                         }
                     }
+                }
+                // #3231: the request itself exceeded the upstream window —
+                // 413 / input_too_large / ContextLengthExceeded. This is NOT
+                // a provider failure: the observed regression walked the
+                // fallback chain with the identical 158-message payload and
+                // the next provider refused it too, while the user watched a
+                // "Context at 55%" footer that the anchor wipe had frozen on
+                // the local estimate. Shrink first (same emergency sequence
+                // as the CLI 'Prompt is too long' path below), anchor the
+                // budget on the figure the refusing endpoint computed, then
+                // retry the SAME provider. Budgeted so a payload that still
+                // refuses walks the chain (the guard drops out and the
+                // generic arm below handles it) instead of looping.
+                Err(e)
+                    if is_context_too_large_error(&e)
+                        && context_too_large_attempts < CONTEXT_TOO_LARGE_COMPACTION_BUDGET =>
+                {
+                    context_too_large_attempts += 1;
+                    let err_msg = e.to_string();
+                    let active_name = self.provider_name_for_session(session_id);
+                    tracing::warn!(
+                        "Context too large from {} ({}): {} — emergency compaction instead of fallback walk (attempt {}/{})",
+                        active_name,
+                        model_name,
+                        err_msg,
+                        context_too_large_attempts,
+                        CONTEXT_TOO_LARGE_COMPACTION_BUDGET
+                    );
+                    // The error body carries the token figure the refusing
+                    // endpoint itself computed (222519 in the observed 413).
+                    // Anchor the budget on it so the MidLoop gate measures
+                    // the payload that actually bounced, not the local
+                    // estimate that under-fired the TurnStart gate.
+                    if let Some(estimated) = parse_estimated_tokens_from_error(&e) {
+                        context.record_provider_reported_tokens(estimated as usize);
+                        self.store_provider_anchor(
+                            session_id,
+                            (estimated as usize, context.token_count),
+                        );
+                        tracing::info!(
+                            "Anchored context budget from 413 error body: {} tokens",
+                            estimated
+                        );
+                    }
+                    if let Some(ref cb) = progress_callback {
+                        cb(
+                            session_id,
+                            ProgressEvent::SelfHealingAlert {
+                                message: format!(
+                                    "Context exceeded {}/{} window — compacting and retrying (attempt {}/{})",
+                                    active_name,
+                                    model_name,
+                                    context_too_large_attempts,
+                                    CONTEXT_TOO_LARGE_COMPACTION_BUDGET
+                                ),
+                            },
+                        );
+                    }
+                    // Emergency pre-truncate to 85% of max (scales with custom
+                    // providers) — identical to the CLI too-long sequence.
+                    let too_long_pre_truncate =
+                        (context.max_tokens as f64 * 0.85).max(16_000.0) as usize;
+                    if context.token_count > too_long_pre_truncate {
+                        context.hard_truncate_to(too_long_pre_truncate);
+                    }
+                    let compacted = self
+                        .compact_context(
+                            session_id,
+                            &mut context,
+                            &model_name,
+                            cancel_token.as_ref(),
+                            CompactionNotifier::auto_from(session_id, progress_callback.as_ref()),
+                        )
+                        .await;
+                    emit_retry_notices(
+                        &self.provider_for_session(session_id),
+                        session_id,
+                        progress_callback.as_ref(),
+                    );
+                    match compacted {
+                        Ok((_summary, applied_marker)) => {
+                            // #1928: persist the marker the apply welded in.
+                            let _ = message_service
+                                .create_message(session_id, "user".to_string(), applied_marker)
+                                .await;
+                        }
+                        Err(compact_err) => {
+                            tracing::error!(
+                                "Emergency compaction also failed: {} — hard truncating",
+                                compact_err
+                            );
+                            const KEEP_MESSAGES: usize = 24;
+                            let total = context.messages.len();
+                            if total > KEEP_MESSAGES {
+                                context.messages.drain(..total - KEEP_MESSAGES);
+                            }
+                            // The drain rewrote history; the ledger anchor's
+                            // basis is gone, so the next rebuild must not
+                            // restore it. The in-context anchor stays: its
+                            // (reported, estimate) gap is what makes the
+                            // MidLoop gate see the refusal the local
+                            // estimate misses, and the retry's success
+                            // re-anchors it properly.
+                            self.clear_provider_anchor(session_id);
+                        }
+                    }
+                    if let Some(ref cb) = progress_callback {
+                        cb(session_id, ProgressEvent::TokenCount(context.token_count));
+                    }
+                    // Retry the SAME provider with the shrunk payload. A
+                    // second refusal drops out of this arm's guard and the
+                    // generic arm below walks the fallback chain.
+                    continue;
                 }
                 Err(e) => {
                     // Any non-5xx provider error (405, 404, 400, etc.) —
