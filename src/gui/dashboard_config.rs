@@ -110,7 +110,7 @@ impl Dashboard {
         cx.notify();
         tracing::info!("kokoro download: starting (venv_exists={}, model_exists={})",
             kokoro_venv_exists(), opencrabs::channels::voice::kokoro_tts::kokoro_model_exists());
-        let _ = cx.spawn(async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             tracing::info!("kokoro download: gpui task entered, tokio reactor ok={}",
                 tokio::runtime::Handle::try_current().is_ok());
             let result = async {
@@ -186,7 +186,8 @@ impl Dashboard {
                 }
                 cx.notify();
             });
-        });
+        })
+        .detach();
     }
 
     /// An audible preview of the picked Kokoro voice, after the model exists.
@@ -199,7 +200,7 @@ impl Dashboard {
         cx.notify();
         tracing::info!("kokoro preview: starting voice={voice_id}");
         let voice_id = voice_id.to_string();
-        let _ = cx.spawn(async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             tracing::info!("kokoro preview: gpui task entered, tokio reactor ok={}",
                 tokio::runtime::Handle::try_current().is_ok());
             let result = opencrabs::channels::voice::kokoro_tts::preview_voice(&voice_id).await;
@@ -211,6 +212,7 @@ impl Dashboard {
                 }
                 cx.notify();
             });
-        });
+        })
+        .detach();
     }
 }
