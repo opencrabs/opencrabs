@@ -1067,7 +1067,8 @@ impl OnboardingWizard {
         if wizard.tts_provider == TtsProvider::Local
             && !crate::channels::voice::local_tts_available()
         {
-            wizard.tts_provider = SttProvider::Kokoro;
+            wizard.tts_provider = TtsProvider::Off;
+            wizard.tts_enabled = false;
         }
 
         // Resolve selected Piper voice index from config
