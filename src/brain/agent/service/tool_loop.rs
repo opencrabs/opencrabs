@@ -166,10 +166,10 @@ fn first_number_in(text: &str) -> Option<u64> {
 /// "prompt is too long: 250000 tokens > 200000 maximum" → 250000.
 pub(crate) fn parse_estimated_tokens_from_message(message: &str) -> Option<u64> {
     let lower = message.to_ascii_lowercase();
-    if let Some(idx) = lower.find("estimated") {
-        if let Some(n) = first_number_in(&lower[idx + "estimated".len()..]) {
-            return Some(n);
-        }
+    if let Some(idx) = lower.find("estimated")
+        && let Some(n) = first_number_in(&lower[idx + "estimated".len()..])
+    {
+        return Some(n);
     }
     let mut best: Option<u64> = None;
     let mut search_from = 0usize;
