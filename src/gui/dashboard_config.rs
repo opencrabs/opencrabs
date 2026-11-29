@@ -125,25 +125,26 @@ impl Dashboard {
                 let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel::<
                     opencrabs::channels::voice::local_tts::DownloadProgress,
                 >();
-                let pump = tokio::spawn(async move {
-                    while let Some(p) = progress_rx.recv().await {
-                        let frac = match p.total {
-                            Some(t) if t > 0 => p.downloaded as f64 / t as f64,
-                            _ => 0.0,
-                        };
-                        let _ = this.update(cx, |this, cx| {
-                            if p.done {
-                                this.kokoro_download_progress = None;
-                            } else if this.kokoro_download_progress.is_some() {
-                                this.kokoro_download_progress = Some(frac.clamp(0.0, 1.0));
-                            }
-                            cx.notify();
-                        });
-                    }
-                });
-                let out = kokoro_download(progress_tx).await;
-                let _ = pump.await;
-                out
+                // The download runs on a tokio worker (its future is Send);
+                // the progress pump cannot be one: `this`/`cx` are gpui's
+                // non-Send AppCell, so the updates land on the UI thread from
+                // this gpui task instead (E0308 follow-up to 0c34f7f50).
+                let download = tokio::spawn(kokoro_download(progress_tx));
+                while let Some(p) = progress_rx.recv().await {
+                    let frac = match p.total {
+                        Some(t) if t > 0 => p.downloaded as f32 / t as f32,
+                        _ => 0.0,
+                    };
+                    let _ = this.update(cx, |this, cx| {
+                        if p.done {
+                            this.kokoro_download_progress = None;
+                        } else if this.kokoro_download_progress.is_some() {
+                            this.kokoro_download_progress = Some(frac.clamp(0.0, 1.0));
+                        }
+                        cx.notify();
+                    });
+                }
+                download.await
             }
             .await;
             let _ = this.update(cx, |this, cx| {
