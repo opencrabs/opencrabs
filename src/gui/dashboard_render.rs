@@ -1924,14 +1924,21 @@ impl Render for Dashboard {
                                             )
                                             .on_click(cx.listener(
                                                 move |this, _ev, _window, cx| {
+                                                    // Set first, then read: set_kokoro_voice
+                                                    // refreshes tts_voice_downloaded from
+                                                    // kokoro_model_exists(). Reading it
+                                                    // before the set saw the flag as it was
+                                                    // when the wizard opened, so a stale
+                                                    // "downloaded" fired a dead preview
+                                                    // instead of the download dialog.
+                                                    if let Some(ob) = this.onboard.as_mut() {
+                                                        ob.set_kokoro_voice(&voice_id);
+                                                    }
                                                     let downloaded = this
                                                         .onboard
                                                         .as_ref()
                                                         .map(|ob| ob.wizard.tts_voice_downloaded)
                                                         .unwrap_or(false);
-                                                    if let Some(ob) = this.onboard.as_mut() {
-                                                        ob.set_kokoro_voice(&voice_id);
-                                                    }
                                                     if !downloaded {
                                                         // Nothing to hear yet: offer the
                                                         // fetch instead of a failed preview.
