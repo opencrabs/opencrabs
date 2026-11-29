@@ -262,7 +262,7 @@ fn advance_from_tts(wizard: &mut OnboardingWizard) {
     match wizard.tts_provider {
         TtsProvider::Off => wizard.voice_field = VoiceField::Continue,
         TtsProvider::OpenAi => wizard.voice_field = VoiceField::TtsApiVoiceSelect,
-        TtsProvider::Local => {
+        TtsProvider::Local | TtsProvider::Kokoro => {
             wizard.voice_field = VoiceField::TtsLocalVoiceSelect;
             refresh_tts_voice_status(wizard);
         }
@@ -360,7 +360,7 @@ fn handle_continue(wizard: &mut OnboardingWizard, key: KeyCode) -> WizardAction 
             wizard.voice_field = match wizard.tts_provider {
                 TtsProvider::Voicebox => VoiceField::TtsVoiceboxEngine,
                 TtsProvider::OpenAiCompatible => VoiceField::TtsOpenaiCompatKey,
-                TtsProvider::Local => VoiceField::TtsLocalVoiceSelect,
+                TtsProvider::Local | TtsProvider::Kokoro => VoiceField::TtsLocalVoiceSelect,
                 TtsProvider::OpenAi => VoiceField::TtsApiKey,
                 TtsProvider::Off => VoiceField::TtsModeSelect,
             };
@@ -532,7 +532,7 @@ pub fn render(lines: &mut Vec<Line<'static>>, wizard: &OnboardingWizard) {
     match wizard.tts_provider {
         TtsProvider::Off => {}
         TtsProvider::OpenAi => render_tts_api_fields(lines, wizard),
-        TtsProvider::Local => render_local_tts_fields(lines, wizard),
+        TtsProvider::Local | TtsProvider::Kokoro => render_local_tts_fields(lines, wizard),
         TtsProvider::OpenAiCompatible => render_tts_openai_compat_fields(lines, wizard),
         TtsProvider::Voicebox => render_tts_voicebox_fields(lines, wizard),
     }
@@ -761,10 +761,28 @@ fn render_local_tts_fields(lines: &mut Vec<Line<'static>>, wizard: &OnboardingWi
 
     #[cfg(feature = "local-tts")]
     {
+        use crate::channels::voice::kokoro_tts::{KOKORO_VOICES, kokoro_model_exists};
         use crate::channels::voice::local_tts::{PIPER_VOICES, piper_voice_exists};
         for (i, voice) in PIPER_VOICES.iter().enumerate() {
             let selected = i == wizard.selected_tts_voice;
             let downloaded = piper_voice_exists(voice.id);
+            let label = format!(
+                "{}{}",
+                voice.label,
+                if downloaded { " \u{2713}" } else { "" }
+            );
+            render_radio(lines, focused, selected, &label);
+        }
+        lines.push(Line::from(Span::styled(
+            "  Kokoro-82M:",
+            Style::default()
+                .fg(theme::role(Role::AccentSoft))
+                .add_modifier(Modifier::BOLD),
+        )));
+        for (i, voice) in KOKORO_VOICES.iter().enumerate() {
+            let idx = PIPER_VOICES.len() + i;
+            let selected = idx == wizard.selected_tts_voice;
+            let downloaded = kokoro_model_exists();
             let label = format!(
                 "{}{}",
                 voice.label,

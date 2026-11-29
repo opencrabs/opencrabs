@@ -616,7 +616,7 @@ impl Onboard {
             SttProvider::Voicebox => rows.push(("base url", SttVoiceboxUrl)),
         }
         match w.tts_provider {
-            TtsProvider::Off | TtsProvider::Local => {}
+            TtsProvider::Off | TtsProvider::Local | TtsProvider::Kokoro => {}
             TtsProvider::OpenAi => rows.push(("api key (optional)", TtsApiKey)),
             TtsProvider::OpenAiCompatible => {
                 rows.push(("tts base url", TtsBaseUrl));
@@ -667,6 +667,9 @@ impl Onboard {
         }
         if w.tts_provider == TtsProvider::Local {
             notes.push("piper speaks on this machine, free and offline");
+        }
+        if w.tts_provider == TtsProvider::Kokoro {
+            notes.push("kokoro speaks on this machine: 54 voices, 9 languages, free and offline");
         }
         if w.tts_provider == TtsProvider::OpenAi {
             notes.push("openai voices: the key falls back to your openai chat key");

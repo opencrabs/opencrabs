@@ -741,8 +741,22 @@ async fn try_tts(kind: TtsProviderKind, text: &str, cfg: &VoiceConfig) -> Result
             #[cfg(feature = "local-tts")]
             {
                 let voice_id = cfg.local_tts_voice.clone();
-                tracing::info!("TTS dispatch → Local Piper (voice={})", voice_id);
-                synthesize_speech_local(text, &voice_id).await
+                if cfg.local_tts_engine.eq_ignore_ascii_case("kokoro") {
+                    tracing::info!("TTS dispatch → Local Kokoro (voice={})", voice_id);
+                    let text = text.to_string();
+                    let handle = tokio::task::spawn_blocking(move || {
+                        let engine = super::kokoro_tts::KokoroTts::new(&voice_id)?;
+                        engine.synthesize_opus(&text, &voice_id)
+                    });
+                    match tokio::time::timeout(std::time::Duration::from_secs(120), handle).await {
+                        Ok(Ok(result)) => result,
+                        Ok(Err(e)) => anyhow::bail!("Local TTS task panicked: {}", e),
+                        Err(_) => anyhow::bail!("Local TTS timed out after 120s"),
+                    }
+                } else {
+                    tracing::info!("TTS dispatch → Local Piper (voice={})", voice_id);
+                    synthesize_speech_local(text, &voice_id).await
+                }
             }
             #[cfg(not(feature = "local-tts"))]
             {

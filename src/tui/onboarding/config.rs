@@ -905,18 +905,34 @@ impl OnboardingWizard {
                 }
             }
 
-            // TTS: Local Piper
+            // TTS: Local Piper / Kokoro
+            let engine = if self.tts_provider == TtsProvider::Kokoro { "kokoro" } else { "piper" };
             try_write!(
                 write_errors,
                 "providers.tts.local",
                 "enabled",
-                &(self.tts_provider == TtsProvider::Local).to_string()
+                &(matches!(self.tts_provider, TtsProvider::Local | TtsProvider::Kokoro)).to_string()
             );
-            if self.tts_provider == TtsProvider::Local {
+            try_write!(write_errors, "providers.tts.local", "engine", engine);
+            if matches!(self.tts_provider, TtsProvider::Local | TtsProvider::Kokoro) {
                 #[cfg(feature = "local-tts")]
                 {
+                    use crate::channels::voice::kokoro_tts::{KOKORO_VOICES, kokoro_model_exists};
                     use crate::channels::voice::local_tts::PIPER_VOICES;
-                    if self.selected_tts_voice < PIPER_VOICES.len() {
+                    if self.tts_provider == TtsProvider::Kokoro {
+                        let kokoro_base = PIPER_VOICES.len();
+                        if self.selected_tts_voice >= kokoro_base {
+                            let idx = self.selected_tts_voice - kokoro_base;
+                            if idx < KOKORO_VOICES.len() {
+                                try_write!(
+                                    write_errors,
+                                    "providers.tts.local",
+                                    "voice",
+                                    KOKORO_VOICES[idx].id
+                                );
+                            }
+                        }
+                    } else if self.selected_tts_voice < PIPER_VOICES.len() {
                         try_write!(
                             write_errors,
                             "providers.tts.local",

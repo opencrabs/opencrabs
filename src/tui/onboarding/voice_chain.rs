@@ -39,11 +39,12 @@ const STT_PRIORITY: [(SttProvider, &str); 4] = [
     (SttProvider::Local, "local"),
 ];
 
-const TTS_PRIORITY: [(TtsProvider, &str); 4] = [
+const TTS_PRIORITY: [(TtsProvider, &str); 5] = [
     (TtsProvider::Voicebox, "voicebox"),
     (TtsProvider::OpenAiCompatible, "openai_compatible"),
     (TtsProvider::OpenAi, "openai"),
     (TtsProvider::Local, "local"),
+    (TtsProvider::Kokoro, "local"),
 ];
 
 pub(crate) fn stt_chain(selected: SttProvider, ready: SttReady) -> Vec<String> {
@@ -75,7 +76,7 @@ pub(crate) fn tts_chain(selected: TtsProvider, ready: TtsReady) -> Vec<String> {
     let usable = |p: TtsProvider| match p {
         TtsProvider::Off => false,
         TtsProvider::OpenAi => ready.openai_key,
-        TtsProvider::Local => ready.local,
+        TtsProvider::Local | TtsProvider::Kokoro => ready.local,
         TtsProvider::OpenAiCompatible => ready.openai_compatible,
         TtsProvider::Voicebox => ready.voicebox,
     };

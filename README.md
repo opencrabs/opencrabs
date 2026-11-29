@@ -297,7 +297,7 @@ https://github.com/user-attachments/assets/7f45c5f8-acdf-48d5-b6a4-0e4811a9ee23
 | **Document Parsing** | Built-in `parse_document` tool extracts text from PDF, DOC, DOCX, XLSX, XLSM, XLSB, XLS, ODS, CSV, HTML, TXT, MD, JSON, XML. All native Rust, zero external services: PDF text via `pdf-extract`, legacy Word 97-2003 `.doc` via `rwml`, DOCX/XML via a `quick-xml` streaming walk, spreadsheets (all five Excel/ODS variants) via `calamine`, CSV via `csv`. Scanned/image-only PDFs fall back to page-image rendering for vision models (see **PDF Support** above). Spreadsheet files are parsed into readable table format with sheet headers. Reading legacy binary `.ppt` is out of scope by design |
 | **Document Generation** | Built-in `generate_document` tool creates XLSX (live Excel formulas), DOCX, and PDF natively in Rust with zero host dependencies, plus PPTX via python-pptx when present. Full styling per format: brand colors, page headers/footers with logos and page numbers, zebra tables, frozen headers, autofilters, number formats, PowerPoint brand templates. Image blocks embed PNG/JPEG inline with optional captions in PDF and DOCX. Generated files are delivered as downloadable attachments on Telegram/WhatsApp/Discord. See [Document Generation](#-document-generation) |
 | **Voice (STT)** | Voice notes transcribed via **Groq Whisper API** (`whisper-large-v3-turbo`), any **OpenAI-compatible STT endpoint** (set `base_url` + `model` under `[providers.stt.openai_compatible]` — works with self-hosted Whisper, Deepgram-compatible proxies, etc.), **Voicebox STT** (self-hosted open-source voice stack — point the `base_url` of `[providers.stt.voicebox]` at your instance; 2s liveness probe runs before each request so a dead voicebox fails fast), or **Local** whisper.cpp via `whisper-rs` (runs on-device, Tiny 75 MB / Base 142 MB / Small 466 MB / Medium 1.5 GB, zero API cost). All dispatched through a single entry point so every channel gets the same provider priority chain — and an optional `[providers.stt].fallback_chain` lets the user codify "if my local voicebox is down, try Groq, then OpenAI" so transient outages auto-route to the next provider with zero user action. Voice notes keep working: transcription runs through whichever STT engine above is configured, and the built-in OpenCrabs provider transcribes out of the box. It answers no `/v1/audio/transcriptions` route, so the audio travels as an `input_audio` part on `/v1/chat/completions` alongside the transcription instruction, and the shipped config sets `stt_model = "qwen3.8-omni-flash"` there. Setting `stt_model` on any other active provider sends transcription through that provider's own endpoint, ahead of `[providers.stt.openai_compatible]`. Choose mode in `/voice`. Included by default |
-| **Voice (TTS)** | Agent replies to voice notes with audio via **OpenAI TTS API** (`gpt-4o-mini-tts`), any **OpenAI-compatible TTS endpoint** (set `base_url` + `model` + `voice` under `[providers.tts.openai_compatible]` — works with self-hosted Coqui/Bark, ElevenLabs-compatible proxies, etc.), **Voicebox TTS** (async `/generate` → poll `/generate/{id}/status` → fetch audio; set the `base_url` + `profile_id` of `[providers.tts.voicebox]`), or **Local** Piper TTS (runs on-device via Python venv, Ryan / Amy / Lessac / Kristin / Joe / Cori, zero API cost). All outputs normalised to OGG/Opus via `ensure_opus` before delivery — consistent format across every channel regardless of backend. `[providers.tts].fallback_chain` provides the same auto-failover behaviour as the STT side. The built-in OpenCrabs provider does not serve synthesis yet: it answers no `/v1/audio/speech` route, so the shipped config leaves `tts_model` unset there. Setting `tts_model` on any active provider that exposes the route sends speech through that provider's own endpoint, ahead of `[providers.tts.openai_compatible]`. A voice note is still transcribed and still answered when no synthesis engine is available: the reply arrives as text. |
+| **Voice (TTS)** | Agent replies to voice notes with audio via **OpenAI TTS API** (`gpt-4o-mini-tts`), any **OpenAI-compatible TTS endpoint** (set `base_url` + `model` + `voice` under `[providers.tts.openai_compatible]` — works with self-hosted Coqui/Bark, ElevenLabs-compatible proxies, etc.), **Voicebox TTS** (async `/generate` → poll `/generate/{id}/status` → fetch audio; set the `base_url` + `profile_id` of `[providers.tts.voicebox]`), **Local** Piper TTS (runs on-device via Python venv, Ryan / Amy / Lessac / Kristin / Joe / Cori, zero API cost) or **Local** Kokoro-82M TTS (runs on-device via Python venv + `kokoro-onnx`, 54 voices across nine languages, zero API cost, no system `espeak-ng` needed; set `engine = "kokoro"` under `[providers.tts.local]`). All outputs normalised to OGG/Opus via `ensure_opus` before delivery — consistent format across every channel regardless of backend. `[providers.tts].fallback_chain` provides the same auto-failover behaviour as the STT side. The built-in OpenCrabs provider does not serve synthesis yet: it answers no `/v1/audio/speech` route, so the shipped config leaves `tts_model` unset there. Setting `tts_model` on any active provider that exposes the route sends speech through that provider's own endpoint, ahead of `[providers.tts.openai_compatible]`. A voice note is still transcribed and still answered when no synthesis engine is available: the reply arrives as text. |
 | **Attachment Indicator** | Attached images show as `[IMG1:filename.png]` in the input title bar |
 | **Image Generation** | Agent generates images with the `generate_image` tool. The default route is Google Gemini (`gemini-3.1-flash-image-preview` "Nano Banana"), enabled via `/image`. The built-in OpenCrabs provider serves it out of the box on fresh installs (`gemini-2.5-flash-image`). Returned as native images/attachments in all channels |
 
@@ -1477,7 +1477,7 @@ OpenCrabs ships its own provider, so a new install can chat without creating an 
 - **Vision:** `vision_model` is set to the same model, so attached images work on day 0.
 - **Image generation:** on by default for fresh installs through `gemini-2.5-flash-image`, which is image-only and never offered as a chat model. Existing installs set `generation_model` on `[providers.opencrabs]` to get it (see [Image Generation & Vision](#-image-generation--vision)).
 - **Voice (in):** transcription works on day 0. The built-in provider answers no `/v1/audio/*` route, so the shipped config sets `stt_model = "qwen3.8-omni-flash"` and the audio is sent as an `input_audio` part on `/v1/chat/completions` alongside the transcription instruction. An engine you configure yourself (Groq, an [OI]-compatible endpoint, Voicebox, local whisper.cpp) stays available, and the active provider's route is the primary one.
-- **Voice (out):** speech is not served by this provider yet. It answers no `/v1/audio/speech` route, so the shipped config leaves `tts_model` unset there. A spoken reply still works through [OI] TTS, Voicebox, or local Piper once one is configured; with none set the reply arrives as text, and a `tts_model` set here would outrank your chosen engine and pay a failed round trip first (see [Core Features](#-core-features)).
+- **Voice (out):** speech is not served by this provider yet. It answers no `/v1/audio/speech` route, so the shipped config leaves `tts_model` unset there. A spoken reply still works through [OI] TTS, Voicebox, or local Piper / Kokoro once one is configured; with none set the reply arrives as text, and a `tts_model` set here would outrank your chosen engine and pay a failed round trip first (see [Core Features](#-core-features)).
 
 **How the key works.** On first use, the install asks `inference.opencrabs.com` for its own token once and saves it in `keys.toml` under `[providers.opencrabs]`. The binary holds no shared upstream key, and the server keeps only a hash of each token. If `keys.toml` is lost, the install requests a new token automatically.
 
@@ -2389,7 +2389,7 @@ Then just type `opencrabs` to start. The onboarding wizard handles everything on
 > ```
 > `libgomp1` is required for the binary to start at all: it is a hard link-time dependency of the local embedding engine (`llama-cpp-2`), and without it every command fails with `error while loading shared libraries: libgomp.so.1`. OpenSSL 3 is a hard dependency as well: `libssl.so.3` and `libcrypto.so.3` are in the shipped binary's `NEEDED` list (checked with `objdump -p` on the linux-amd64 archive), which Ubuntu 24.04 and newer package as `libssl3t64`. ALSA is not: `libasound.so.2` does not appear in that list, so `apt-get install libasound2` is not needed and the virtual-package trap there no longer applies. macOS binaries have no extra prerequisites. The Windows zip carries its four MSVC runtime DLLs beside the exes, so it needs no vc_redist install either, provided you keep the archive layout.
 >
-> **Local TTS (Piper) additionally requires Python 3 with the `venv` module:**
+> **Local TTS (Piper or Kokoro) additionally requires Python 3 with the `venv` module:**
 > ```bash
 > # Debian/Ubuntu
 > sudo apt-get install python3 python3-venv
@@ -2616,7 +2616,7 @@ On a fresh install there is no setup step for the LLM. The session runs on the b
 | 3 | **Workspace** | Set brain workspace path (default `~/.opencrabs/`) → seed template files (SOUL.md, etc.) |
 | 4 | **Gateway** | Configure HTTP API gateway: port, bind address, auth mode |
 | 5 | **Channels** | Toggle messaging integrations (Telegram, Discord, WhatsApp, Slack, Trello) |
-| 6 | **Voice** | Choose STT provider: **Off** / **Groq Whisper (API)** / **OpenAI-compatible (API)** / **Voicebox (self-hosted)** / **Local whisper.cpp**. Choose TTS provider: **Off** / **OpenAI TTS (API)** / **OpenAI-compatible (API)** / **Voicebox (self-hosted)** / **Local Piper**. Local modes show model/voice picker with download progress. OpenAI-compatible modes take base URL + model + key. Voicebox modes take base URL + profile_id (TTS) / base URL (STT) |
+| 6 | **Voice** | Choose STT provider: **Off** / **Groq Whisper (API)** / **OpenAI-compatible (API)** / **Voicebox (self-hosted)** / **Local whisper.cpp**. Choose TTS provider: **Off** / **OpenAI TTS (API)** / **OpenAI-compatible (API)** / **Voicebox (self-hosted)** / **Local Piper** / **Local Kokoro-82M**. Local modes show model/voice picker with download progress (Piper: per-voice models; Kokoro: one shared 142 MB download covering all 54 voices). OpenAI-compatible modes take base URL + model + key. Voicebox modes take base URL + profile_id (TTS) / base URL (STT) |
 | 7 | **Image Handling** | On a fresh install, OpenCrabs already serves vision and image generation with no key. Gemini stays optional for image generation and vision and uses a separate Google AI key |
 | 8 | **Daemon** | Install background service (systemd on Linux, LaunchAgent on macOS) |
 | 9 | **Health Check** | Verify API key, config, workspace — shows pass/fail summary |
@@ -2709,12 +2709,18 @@ engine     = "kokoro"           # kokoro, qwen, qwen_custom_voice
 [providers.tts.local]
 enabled = false
 voice   = "ryan"                # ryan, amy, lessac, kristin, joe, cori
+engine  = "piper"               # piper (default) or kokoro
+
+# --- TTS: Local Kokoro-82M (on-device, 54 voices, no API key) ---
+# Set engine = "kokoro" above. No system espeak-ng needed; the venv
+# installs kokoro-onnx + soundfile and downloads ~142 MB (int8 model
+# + shared voices file) under ~/.local/share/opencrabs/models/kokoro/.
 ```
 
 **Provider priority** (first match wins, enforced in `voice::transcribe` and `voice::synthesize`):
 
 - **STT:** Voicebox → OpenAI-compatible → Groq API → Local whisper.cpp
-- **TTS:** Voicebox → OpenAI-compatible → OpenAI TTS API → Local Piper
+- **TTS:** Voicebox → OpenAI-compatible → OpenAI TTS API → Local Piper / Local Kokoro
 
 **Fallback chain** (auto-failover when the primary fails — set under `[providers.stt]` / `[providers.tts]` in `keys.toml`):
 
@@ -5412,7 +5418,7 @@ cargo clippy -- -D warnings
 | `slack` | Slack bot integration (default: enabled) |
 | `trello` | Trello board polling + card management (default: enabled) |
 | `local-stt` | Local speech-to-text via rwhisper (candle-based, pure Rust) |
-| `local-tts` | Local text-to-speech via Piper (requires `python3` + `python3-venv` at runtime) |
+| `local-tts` | Local text-to-speech via Piper or Kokoro-82M (requires `python3` + `python3-venv` at runtime; Kokoro needs no system `espeak-ng`) |
 | `browser` | Browser automation via CDP (default: enabled) |
 | `rtk` | Bash output filtering via RTK (default: enabled) |
 | `code-graph` | tree-sitter symbol/call-graph index behind `memory_search`'s structural lane (default: enabled) |

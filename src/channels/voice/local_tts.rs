@@ -452,7 +452,7 @@ fn pcm_to_opus(samples: &[i16], sample_rate: u32) -> Result<Vec<u8>> {
 }
 
 /// Resample i16 PCM from one rate to another using rubato.
-fn resample_i16(samples: &[i16], from_rate: u32, to_rate: u32) -> Result<Vec<i16>> {
+pub(crate) fn resample_i16(samples: &[i16], from_rate: u32, to_rate: u32) -> Result<Vec<i16>> {
     use rubato::{
         Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
     };
