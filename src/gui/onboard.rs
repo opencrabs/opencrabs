@@ -700,6 +700,20 @@ impl Onboard {
             .collect()
     }
 
+    /// Pick a Kokoro voice from the window. The apply path at
+    /// config.rs:920 reads `selected_tts_voice` (the index, offset by the
+    /// Piper list), so a click must land there, not only in `tts_api_voice`;
+    /// otherwise the dot moves and nothing persists.
+    pub fn set_kokoro_voice(&mut self, voice_id: &str) {
+        use opencrabs::channels::voice::kokoro_tts::{KOKORO_VOICES, kokoro_model_exists};
+        use opencrabs::channels::voice::local_tts::PIPER_VOICES;
+        if let Some(idx) = KOKORO_VOICES.iter().position(|v| v.id == voice_id) {
+            self.wizard.selected_tts_voice = PIPER_VOICES.len() + idx;
+            self.wizard.tts_api_voice = voice_id.to_string();
+            self.wizard.tts_voice_downloaded = kokoro_model_exists();
+        }
+    }
+
     /// The Kokoro model is ~142 MB (int8 weights plus the shared voices file)
     /// on its own venv. One entry point, so the radio row and the TUI download
     /// handler can never drift apart on what a download actually means.
@@ -709,6 +723,14 @@ impl Onboard {
         // voice.rs:764 drives: kokoro venv + int8 model + voices file.
         self.wizard.tts_voice_downloaded =
             opencrabs::channels::voice::kokoro_tts::kokoro_model_exists();
+    }
+
+    /// The id behind a Kokoro voice label, for the click handler.
+    pub fn kokoro_voice_id(&self, label: &str) -> Option<String> {
+        opencrabs::channels::voice::kokoro_tts::KOKORO_VOICES
+            .iter()
+            .find(|v| v.label == label)
+            .map(|v| v.id.to_string())
     }
 
     /// The string behind a text row. One place, so the paint and the keyboard

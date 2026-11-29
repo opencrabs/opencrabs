@@ -15,7 +15,7 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, IntoElement, SharedString, Stateful, Window, div, prelude::*,
-    px, rems, rgb, rgba,
+    px, relative, rems, rgb, rgba,
 };
 use opencrabs::ui_core::card::{CARD_RADIUS, glass_fill};
 use opencrabs::ui_core::split::Layout;
@@ -790,4 +790,94 @@ pub(crate) fn cd_entries_for(dir: &std::path::Path, show_hidden: bool) -> Vec<st
     }
     files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
     files
+}
+
+/// The Kokoro download confirmation: names what lands on disk (the
+/// kokoro-onnx venv, the int8 weights, the shared voices file) and the total
+/// size, and only its own button starts the fetch. Same dim-card shape as the
+/// delete dialog, so a 142 MB fetch is never one mis-click away.
+pub(crate) fn confirm_kokoro_download_overlay(
+    confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cancel: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id("kokoro-download-scrim")
+        .occlude()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .bg(rgba(0x0a0a0acc))
+        .child(
+            div()
+                .id("kokoro-download")
+                .flex()
+                .flex_col()
+                .gap_3()
+                .w(rems(26.0))
+                .p_4()
+                .rounded(px(CARD_RADIUS))
+                .border_1()
+                .border_color(rgb(palette::current().panel_hi))
+                .bg(glass_fill(palette::current().panel))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(palette::current().text))
+                        .child(SharedString::from(
+                            "Download the Kokoro-82M voice model?",
+                        )),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette::current().text_muted))
+                        .child(SharedString::from(
+                            "Runs a private Python venv (kokoro-onnx), then fetches \
+                             the int8 weights (114 MB) and the shared voices file \
+                             (28 MB). About 142 MB total, stored under \
+                             ~/.opencrabs/models/kokoro/. No API key, fully local, \
+                             54 voices in nine languages.",
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("kokoro-download-cancel")
+                                .px_3()
+                                .py_1()
+                                .rounded(px(4.0))
+                                .text_xs()
+                                .text_color(rgb(palette::current().text_normal))
+                                .cursor_pointer()
+                                .hover(|d| d.bg(rgb(palette::current().panel_hi)))
+                                .child(SharedString::from("cancel"))
+                                .on_click(cancel),
+                        )
+                        .child(
+                            div()
+                                .id("kokoro-download-yes")
+                                .px_3()
+                                .py_1()
+                                .rounded(px(4.0))
+                                .text_xs()
+                                .text_color(rgb(palette::current().accent))
+                                .cursor_pointer()
+                                .border_1()
+                                .border_color(rgb(palette::current().accent))
+                                .hover(|d| d.bg(rgb(palette::current().selection)))
+                                .child(SharedString::from("download"))
+                                .on_click(confirm),
+                        ),
+                ),
+        )
 }
