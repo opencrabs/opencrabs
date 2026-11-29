@@ -12,6 +12,7 @@
 //! Part of the dashboard split (#2822).
 
 use super::*;
+use super::agent_bridge::SURFACE_RUNTIME;
 
 impl Dashboard {
     /// Drain every reload the watcher thread has queued.
@@ -119,7 +120,10 @@ impl Dashboard {
                             opencrabs::channels::voice::local_tts::SetupProgress,
                         >();
                     tracing::info!("kokoro download: spawning setup forwarder");
-                    let fwd = tokio::spawn(async move {
+                    let rt = SURFACE_RUNTIME.get_or_init(|| {
+                        tokio::runtime::Runtime::new().expect("kokoro surface runtime")
+                    });
+                    let fwd = rt.spawn(async move {
                         while let Some(p) = setup_rx.recv().await {
                             tracing::info!("Kokoro setup: {}", p.stage);
                         }
@@ -135,7 +139,10 @@ impl Dashboard {
                 // non-Send AppCell, so the updates land on the UI thread from
                 // this gpui task instead (E0308 follow-up to 0c34f7f50).
                 tracing::info!("kokoro download: spawning model download");
-                let download = tokio::spawn(kokoro_download(progress_tx));
+                let rt = SURFACE_RUNTIME.get_or_init(|| {
+                    tokio::runtime::Runtime::new().expect("kokoro surface runtime")
+                });
+                let download = rt.spawn(kokoro_download(progress_tx));
                 tracing::info!("kokoro download: draining progress channel");
                 while let Some(p) = progress_rx.recv().await {
                     tracing::debug!(downloaded = p.downloaded, total = ?p.total, "kokoro download: tick");
