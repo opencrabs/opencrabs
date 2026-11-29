@@ -107,13 +107,18 @@ impl Dashboard {
         }
         self.kokoro_download_progress = Some(0.0);
         cx.notify();
+        tracing::info!("kokoro download: starting (venv_exists={}, model_exists={})",
+            kokoro_venv_exists(), opencrabs::channels::voice::kokoro_tts::kokoro_model_exists());
         let _ = cx.spawn(async move |this, cx| {
+            tracing::info!("kokoro download: gpui task entered, tokio reactor ok={}",
+                tokio::runtime::Handle::try_current().is_ok());
             let result = async {
                 if !kokoro_venv_exists() {
                     let (setup_tx, mut setup_rx) =
                         tokio::sync::mpsc::unbounded_channel::<
                             opencrabs::channels::voice::local_tts::SetupProgress,
                         >();
+                    tracing::info!("kokoro download: spawning setup forwarder");
                     let fwd = tokio::spawn(async move {
                         while let Some(p) = setup_rx.recv().await {
                             tracing::info!("Kokoro setup: {}", p.stage);
@@ -129,8 +134,11 @@ impl Dashboard {
                 // the progress pump cannot be one: `this`/`cx` are gpui's
                 // non-Send AppCell, so the updates land on the UI thread from
                 // this gpui task instead (E0308 follow-up to 0c34f7f50).
+                tracing::info!("kokoro download: spawning model download");
                 let download = tokio::spawn(kokoro_download(progress_tx));
+                tracing::info!("kokoro download: draining progress channel");
                 while let Some(p) = progress_rx.recv().await {
+                    tracing::debug!(downloaded = p.downloaded, total = ?p.total, "kokoro download: tick");
                     let frac = match p.total {
                         Some(t) if t > 0 => p.downloaded as f32 / t as f32,
                         _ => 0.0,
@@ -150,6 +158,7 @@ impl Dashboard {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => {
+                        tracing::info!("kokoro download: finished ok");
                         this.kokoro_download_progress = None;
                         if let Some(ob) = this.onboard.as_mut() {
                             ob.wizard.tts_voice_downloaded =
@@ -158,6 +167,7 @@ impl Dashboard {
                         }
                     }
                     Err(e) => {
+                        tracing::error!("kokoro download: failed: {e}");
                         this.kokoro_download_progress = None;
                         logging::error(&format!("kokoro download: {e}"));
                         this.turn.live.notices.push(format!("kokoro download: {e}"));
@@ -180,8 +190,11 @@ impl Dashboard {
         }
         self.kokoro_preview_pending = Some(voice_id.to_string());
         cx.notify();
+        tracing::info!("kokoro preview: starting voice={voice_id}");
         let voice_id = voice_id.to_string();
         let _ = cx.spawn(async move |this, cx| {
+            tracing::info!("kokoro preview: gpui task entered, tokio reactor ok={}",
+                tokio::runtime::Handle::try_current().is_ok());
             let result = opencrabs::channels::voice::kokoro_tts::preview_voice(&voice_id).await;
             let _ = this.update(cx, |this, cx| {
                 this.kokoro_preview_pending = None;
