@@ -479,13 +479,17 @@ fn read_wav_i16(path: &std::path::Path) -> Result<Vec<i16>> {
                 }
                 let samples: Vec<i16> = match bits {
                     16 => body
-                        .chunks_exact(2)
-                        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| i16::from_le_bytes(*c))
                         .collect(),
                     32 => body
-                        .chunks_exact(4)
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
                         .map(|c| {
-                            let f = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                            let f = f32::from_le_bytes(*c);
                             (f * i16::MAX as f32).clamp(i16::MIN as f32, i16::MAX as f32) as i16
                         })
                         .collect(),
@@ -494,7 +498,9 @@ fn read_wav_i16(path: &std::path::Path) -> Result<Vec<i16>> {
                 // Downmix stereo to mono if needed.
                 if channels == 2 {
                     return Ok(samples
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|c| {
                             (((c[0] as i32) + (c[1] as i32)) / 2).clamp(i16::MIN as i32, i16::MAX as i32)
                                 as i16
