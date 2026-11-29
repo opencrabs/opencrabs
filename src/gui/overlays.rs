@@ -15,7 +15,7 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, IntoElement, SharedString, Stateful, Window, div, prelude::*,
-    px, relative, rems, rgb, rgba,
+    px, rems, rgb, rgba,
 };
 use opencrabs::ui_core::card::{CARD_RADIUS, glass_fill};
 use opencrabs::ui_core::split::Layout;
