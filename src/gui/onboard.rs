@@ -714,17 +714,6 @@ impl Onboard {
         }
     }
 
-    /// The Kokoro model is ~142 MB (int8 weights plus the shared voices file)
-    /// on its own venv. One entry point, so the radio row and the TUI download
-    /// handler can never drift apart on what a download actually means.
-    pub fn request_kokoro_download(&mut self) {
-        self.wizard.tts_voice_download_progress = Some(0.0);
-        // The actual fetch runs the same setup the TUI handler at
-        // voice.rs:764 drives: kokoro venv + int8 model + voices file.
-        self.wizard.tts_voice_downloaded =
-            opencrabs::channels::voice::kokoro_tts::kokoro_model_exists();
-    }
-
     /// The id behind a Kokoro voice label, for the click handler.
     pub fn kokoro_voice_id(&self, label: &str) -> Option<String> {
         opencrabs::channels::voice::kokoro_tts::KOKORO_VOICES

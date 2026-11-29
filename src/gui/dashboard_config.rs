@@ -107,7 +107,7 @@ impl Dashboard {
         }
         self.kokoro_download_progress = Some(0.0);
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        let _ = cx.spawn(async move |this, cx| {
             let result = async {
                 if !kokoro_venv_exists() {
                     let (setup_tx, mut setup_rx) =
@@ -181,7 +181,7 @@ impl Dashboard {
         self.kokoro_preview_pending = Some(voice_id.to_string());
         cx.notify();
         let voice_id = voice_id.to_string();
-        cx.spawn(async move |this, cx| {
+        let _ = cx.spawn(async move |this, cx| {
             let result = opencrabs::channels::voice::kokoro_tts::preview_voice(&voice_id).await;
             let _ = this.update(cx, |this, cx| {
                 this.kokoro_preview_pending = None;
