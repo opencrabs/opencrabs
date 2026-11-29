@@ -62,6 +62,13 @@ pub enum Event {
         tool_input: serde_json::Value,
         /// What the tool may touch.
         capabilities: Vec<String>,
+        /// How long the crab still waits for the answer, in milliseconds,
+        /// counted when the event left the crab. A surface that opens the
+        /// session while the request waits gets it again with what is left,
+        /// so its countdown ends when the crab's does. Absent from a crab
+        /// that predates it: the surface then counts the whole wait.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expires_in_ms: Option<u64>,
     },
 }
 
@@ -249,6 +256,7 @@ mod tests {
                 tool_description: "run a command".into(),
                 tool_input: serde_json::json!({"command": "ls"}),
                 capabilities: vec!["ExecuteShell".into()],
+                expires_in_ms: Some(300_000),
             },
         ] {
             let json = serde_json::to_string(&event).expect("encode");

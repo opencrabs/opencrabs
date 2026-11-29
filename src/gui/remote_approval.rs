@@ -47,9 +47,9 @@ pub(crate) struct PendingApproval {
     pub(crate) tool_name: String,
     /// Everything the model gave the tool, as the card prints it.
     pub(crate) input: String,
-    /// When the crab stops waiting and denies the tool. The event carries no
-    /// deadline, so it is the crab's own wait counted from the moment the
-    /// request reached this window.
+    /// When the crab stops waiting and denies the tool: what the event says
+    /// is left of the crab's wait, counted from the moment it reached this
+    /// window (the whole wait when the crab does not say).
     pub(crate) deadline: Instant,
     /// An answer is on its way to the crab: the buttons stand down.
     pub(crate) sending: bool,
@@ -65,18 +65,24 @@ pub(crate) fn from_event(event: &Event, now: Instant) -> Option<(Uuid, PendingAp
         request_id,
         tool_name,
         tool_input,
+        expires_in_ms,
         ..
     } = event
     else {
         return None;
     };
+    // What the crab says is left of its wait; a crab that predates the field
+    // waits the whole of it from here.
+    let left = expires_in_ms.map_or(APPROVAL_TIMEOUT, |ms| {
+        std::time::Duration::from_millis(*ms).min(APPROVAL_TIMEOUT)
+    });
     Some((
         *session_id,
         PendingApproval {
             request_id: *request_id,
             tool_name: tool_name.clone(),
             input: describe(tool_input),
-            deadline: now + APPROVAL_TIMEOUT,
+            deadline: now + left,
             sending: false,
             refusal: None,
         },

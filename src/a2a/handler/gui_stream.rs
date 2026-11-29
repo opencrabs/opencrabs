@@ -11,6 +11,12 @@
 //! never sees B's turn. An event that names none (`RailChanged`,
 //! `TasksChanged`) is news for every surface and goes to all of them.
 //!
+//! A question a turn waits on ([`Event::ApprovalRequested`]) is published
+//! with [`publish_waiting`] and stays held until [`answered`] drops it. A
+//! surface that subscribes while it is held gets it first, with the wait
+//! that is left, so a window that left the session and came back sees the
+//! card again instead of a turn that hangs until the crab gives up.
+//!
 //! A subscription cleans up after itself: when the stream drops (the client
 //! went away), the last receiver of a session removes the session's channel.
 //! There is no reaper.
@@ -33,9 +39,9 @@
 //! Events carry what a surface shows, a turn's text included, and never a
 //! key or a token: [`Event`] has no field that could hold one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Extension;
 use axum::extract::ws::{
@@ -62,21 +68,62 @@ const CAPACITY: usize = 1024;
 #[derive(Default)]
 pub struct Hub {
     channels: Mutex<HashMap<Uuid, broadcast::Sender<Event>>>,
+    /// Questions a turn still waits on, by request: the event and when the
+    /// wait runs out. Locked only while `channels` is held, so a question is
+    /// either in a new subscriber's backlog or on its receiver, never both
+    /// and never neither.
+    waiting: Mutex<HashMap<Uuid, (Event, Instant)>>,
 }
 
 impl Hub {
     /// Watch `session`. The first subscriber opens the session's channel,
     /// later ones share it.
+    ///
+    /// The questions the session's turns still wait on come first, each with
+    /// the wait that is left.
     pub fn subscribe(self: &Arc<Self>, session: Uuid) -> Subscription {
-        let rx = lock(&self.channels)
+        let mut channels = lock(&self.channels);
+        let rx = channels
             .entry(session)
             .or_insert_with(|| broadcast::channel(CAPACITY).0)
             .subscribe();
+        let now = Instant::now();
+        let mut held: Vec<(Instant, Event)> = lock(&self.waiting)
+            .values()
+            .filter(|(event, deadline)| session_of(event) == Some(session) && *deadline > now)
+            .map(|(event, deadline)| (*deadline, with_time_left(event, *deadline - now)))
+            .collect();
+        drop(channels);
+        held.sort_by_key(|(deadline, _)| *deadline);
         Subscription {
             hub: Arc::clone(self),
             session,
             rx,
+            backlog: held.into_iter().map(|(_, event)| event).collect(),
         }
+    }
+
+    /// [`publish`](Self::publish) a question the turn waits on for `wait`,
+    /// and hold it for whoever subscribes before it is [`answered`](Self::answered).
+    pub fn publish_waiting(&self, event: &Event, wait: Duration) -> usize {
+        let channels = lock(&self.channels);
+        if let Event::ApprovalRequested { request_id, .. } = event {
+            lock(&self.waiting).insert(*request_id, (event.clone(), Instant::now() + wait));
+        }
+        let event = with_time_left(event, wait);
+        match session_of(&event) {
+            Some(session) => channels
+                .get(&session)
+                .map_or(0, |tx| tx.send(event).unwrap_or(0)),
+            None => 0,
+        }
+    }
+
+    /// The question `request_id` is settled: answered, timed out, or gone
+    /// with its turn. A later subscriber no longer gets it.
+    pub fn answered(&self, request_id: Uuid) {
+        let _channels = lock(&self.channels);
+        lock(&self.waiting).remove(&request_id);
     }
 
     /// Hand `event` to everyone watching. Returns how many subscribers it
@@ -106,6 +153,9 @@ pub struct Subscription {
     hub: Arc<Hub>,
     session: Uuid,
     rx: broadcast::Receiver<Event>,
+    /// The questions still waiting when the subscription opened, handed out
+    /// before anything live.
+    backlog: VecDeque<Event>,
 }
 
 impl Subscription {
@@ -115,6 +165,9 @@ impl Subscription {
     /// It gets `TranscriptChanged` in their place, the event that already
     /// tells a surface to reload the session rather than patch it.
     pub async fn next(&mut self) -> Option<Event> {
+        if let Some(event) = self.backlog.pop_front() {
+            return Some(event);
+        }
         match self.rx.recv().await {
             Ok(event) => Some(event),
             Err(broadcast::error::RecvError::Lagged(missed)) => {
@@ -160,6 +213,16 @@ fn session_of(event: &Event) -> Option<Uuid> {
     }
 }
 
+/// `event` stamped with `left` as the wait still ahead of it. Every other
+/// event comes back as it was.
+fn with_time_left(event: &Event, left: Duration) -> Event {
+    let mut event = event.clone();
+    if let Event::ApprovalRequested { expires_in_ms, .. } = &mut event {
+        *expires_in_ms = Some(u64::try_from(left.as_millis()).unwrap_or(u64::MAX));
+    }
+    event
+}
+
 /// The channel map. A subscriber that panicked while holding the lock left
 /// the map itself intact, so a poisoned lock is read through.
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -178,6 +241,17 @@ pub fn hub() -> &'static Arc<Hub> {
 /// [`Hub::publish`].
 pub fn publish(event: &Event) -> usize {
     hub().publish(event)
+}
+
+/// Ask every surface watching on this process, and every one that opens the
+/// session within `wait`. See [`Hub::publish_waiting`].
+pub fn publish_waiting(event: &Event, wait: Duration) -> usize {
+    hub().publish_waiting(event, wait)
+}
+
+/// The question `request_id` no longer waits. See [`Hub::answered`].
+pub fn answered(request_id: Uuid) {
+    hub().answered(request_id);
 }
 
 /// The query of `GET /gui/events`.
@@ -368,7 +442,9 @@ mod tests {
 
     /// The events already waiting for `sub`, without waiting for more.
     fn drain(sub: &mut Subscription) -> Vec<Event> {
-        std::iter::from_fn(|| sub.rx.try_recv().ok()).collect()
+        let mut out: Vec<Event> = sub.backlog.drain(..).collect();
+        out.extend(std::iter::from_fn(|| sub.rx.try_recv().ok()));
+        out
     }
 
     #[test]
@@ -413,10 +489,108 @@ mod tests {
             tool_description: "run a command".into(),
             tool_input: serde_json::json!({"command": "ls"}),
             capabilities: Vec::new(),
+            expires_in_ms: None,
         };
         assert_eq!(hub.publish(&event), 1);
         assert_eq!(drain(&mut on_a), vec![event]);
         assert_eq!(drain(&mut on_b), Vec::<Event>::new(), "b was asked for a");
+    }
+
+    fn asking(session_id: Uuid, request_id: Uuid) -> Event {
+        Event::ApprovalRequested {
+            session_id,
+            request_id,
+            tool_name: "bash".into(),
+            tool_description: "run a command".into(),
+            tool_input: serde_json::json!({"command": "pwd"}),
+            capabilities: Vec::new(),
+            expires_in_ms: None,
+        }
+    }
+
+    fn left_ms(event: &Event) -> Option<u64> {
+        match event {
+            Event::ApprovalRequested { expires_in_ms, .. } => *expires_in_ms,
+            _ => None,
+        }
+    }
+
+    /// A surface that opens the session while a question waits is asked
+    /// again, with no more than the wait that is left. The window clears its
+    /// cards when it leaves a crab; without this, coming back showed a turn
+    /// hanging on a question nobody could see until the crab denied it.
+    #[test]
+    fn a_waiting_question_reaches_a_surface_that_opens_the_session_later() {
+        let hub = Arc::new(Hub::default());
+        let (session, request) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut first = hub.subscribe(session);
+        let wait = Duration::from_secs(300);
+        assert_eq!(hub.publish_waiting(&asking(session, request), wait), 1);
+        let live = drain(&mut first);
+        assert_eq!(live.len(), 1);
+        assert_eq!(
+            left_ms(&live[0]),
+            Some(300_000),
+            "the live copy names the wait"
+        );
+        drop(first);
+
+        let mut later = hub.subscribe(session);
+        let replayed = drain(&mut later);
+        assert_eq!(replayed.len(), 1, "the waiting question is asked again");
+        let left = left_ms(&replayed[0]).expect("a replay names what is left");
+        assert!(left <= 300_000 && left > 0, "left {left}ms");
+        let Event::ApprovalRequested { request_id, .. } = &replayed[0] else {
+            panic!("not a question: {:?}", replayed[0]);
+        };
+        assert_eq!(*request_id, request);
+    }
+
+    /// Once settled, a question is not asked of anyone who opens the session
+    /// afterwards, and it is never asked of another session.
+    #[test]
+    fn a_settled_or_foreign_question_is_not_replayed() {
+        let hub = Arc::new(Hub::default());
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let (settled, open) = (Uuid::new_v4(), Uuid::new_v4());
+        hub.publish_waiting(&asking(a, settled), Duration::from_secs(300));
+        hub.publish_waiting(&asking(a, open), Duration::from_secs(300));
+        hub.answered(settled);
+
+        let on_a = drain(&mut hub.subscribe(a));
+        let ids: Vec<Uuid> = on_a
+            .iter()
+            .filter_map(|e| match e {
+                Event::ApprovalRequested { request_id, .. } => Some(*request_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, vec![open], "only the open question comes back");
+        assert!(
+            drain(&mut hub.subscribe(b)).is_empty(),
+            "b was asked a's question"
+        );
+    }
+
+    /// A question whose wait already ran out is not replayed: the crab has
+    /// denied it, so a card would ask about a tool that will never run.
+    #[test]
+    fn an_expired_question_is_not_replayed() {
+        let hub = Arc::new(Hub::default());
+        let session = Uuid::new_v4();
+        hub.publish_waiting(&asking(session, Uuid::new_v4()), Duration::ZERO);
+        assert!(drain(&mut hub.subscribe(session)).is_empty());
+    }
+
+    /// A question published while a surface subscribes lands exactly once:
+    /// either in the backlog or on the receiver, never on both.
+    #[test]
+    fn a_question_is_seen_once_by_a_subscriber_that_was_already_there() {
+        let hub = Arc::new(Hub::default());
+        let session = Uuid::new_v4();
+        let mut sub = hub.subscribe(session);
+        hub.publish_waiting(&asking(session, Uuid::new_v4()), Duration::from_secs(300));
+        assert_eq!(drain(&mut sub).len(), 1);
     }
 
     #[test]

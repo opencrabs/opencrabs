@@ -586,6 +586,8 @@ struct PendingGuard(Uuid);
 impl Drop for PendingGuard {
     fn drop(&mut self) {
         pending().remove(&self.0);
+        // A surface that opens the session from now on is not asked again.
+        gui_stream::answered(self.0);
     }
 }
 
@@ -684,14 +686,21 @@ async fn ask_for(
         },
     );
     let _pending = PendingGuard(request_id);
-    let asked = gui_stream::publish(&Event::ApprovalRequested {
-        session_id,
-        request_id,
-        tool_name: tool_name.clone(),
-        tool_description,
-        tool_input,
-        capabilities,
-    });
+    // Held for the whole wait: a window that leaves the session and comes
+    // back is asked again with what is left, instead of watching the turn
+    // hang until the wait runs out.
+    let asked = gui_stream::publish_waiting(
+        &Event::ApprovalRequested {
+            session_id,
+            request_id,
+            tool_name: tool_name.clone(),
+            tool_description,
+            tool_input,
+            capabilities,
+            expires_in_ms: None,
+        },
+        timeout,
+    );
     if asked == 0 {
         return Err(unanswered(&tool_name, "no remote surface is watching"));
     }

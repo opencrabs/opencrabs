@@ -94,7 +94,7 @@ JSON-RPC response whose `result` is one `Event`, tagged by `kind`:
 | `rail_changed` | none | reloads the rail, never patches it |
 | `transcript_changed` | `session_id` | reloads that transcript |
 | `tasks_changed` | none | reloads the background tasks |
-| `approval_requested` | `session_id`, `request_id`, `tool_name`, `tool_description`, `tool_input`, `capabilities` | asks its user, then answers with `turn.approval_answer` |
+| `approval_requested` | `session_id`, `request_id`, `tool_name`, `tool_description`, `tool_input`, `capabilities`, `expires_in_ms` (optional) | asks its user, then answers with `turn.approval_answer` |
 
 ### Tool approval
 
@@ -102,6 +102,12 @@ A turn this client started by `gui/call` (`turn.send`, `turn.resume`) that
 reaches a tool needing approval, under a policy that does not grant it,
 publishes `approval_requested` on its session and waits. `tool_input` is the
 JSON the model gave the tool; `capabilities` lists what the tool may touch.
+`expires_in_ms` is how long the crab still waits for the answer, counted when
+the event left it. The request is held for the whole wait: a client that
+opens the session's event stream while it waits (it left the session and came
+back, or another surface joined) receives it first, with the wait that is
+left. Once answered, timed out or stopped with its turn it is no longer
+replayed. A crab without the field waits `APPROVAL_TIMEOUT` (300 s).
 
 The client answers with `turn.approval_answer`, params
 `{"session_id", "request_id", "approved", "always"}`, the ids copied from the

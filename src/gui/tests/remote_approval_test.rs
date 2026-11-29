@@ -48,6 +48,7 @@ fn approval_event(session_id: Uuid, request_id: Uuid) -> Event {
         tool_description: "run a command".into(),
         tool_input: serde_json::json!({"command": "ls -la /tmp"}),
         capabilities: vec!["ExecuteShell".into()],
+        expires_in_ms: None,
     }
 }
 
@@ -150,6 +151,28 @@ fn an_approval_request_becomes_a_card_for_its_session() {
         }
         _ => panic!("an approval request must reach the window"),
     }
+}
+
+/// A request replayed to a window that came back to the session counts down
+/// what the crab says is left, not a fresh whole wait: the card must not
+/// promise minutes the crab no longer gives. A value past the whole wait is
+/// held to it.
+#[test]
+fn a_replayed_request_counts_down_what_the_crab_has_left() {
+    let session = Uuid::new_v4();
+    let mut event = approval_event(session, Uuid::new_v4());
+    if let Event::ApprovalRequested { expires_in_ms, .. } = &mut event {
+        *expires_in_ms = Some(40_000);
+    }
+    let before = Instant::now();
+    let (_, approval) = from_event(&event, before).expect("a card");
+    assert_eq!(approval.deadline, before + Duration::from_secs(40));
+
+    if let Event::ApprovalRequested { expires_in_ms, .. } = &mut event {
+        *expires_in_ms = Some(u64::MAX);
+    }
+    let (_, approval) = from_event(&event, before).expect("a card");
+    assert_eq!(approval.deadline, before + APPROVAL_TIMEOUT);
 }
 
 #[test]
