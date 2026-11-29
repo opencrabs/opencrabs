@@ -393,6 +393,7 @@ mod tests {
             kind: TaskKind::Detached,
             secs: 3,
             ours: true,
+            command: None,
         };
         cache.store_tasks(
             &[busy, idle],
@@ -434,6 +435,7 @@ mod tests {
             kind: TaskKind::Detached,
             secs: 3,
             ours: true,
+            command: None,
         };
         // Read for the first time and idle: nothing ran, nothing runs.
         assert!(!cache.store_tasks(&[session], Vec::new()));

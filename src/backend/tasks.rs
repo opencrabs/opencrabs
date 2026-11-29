@@ -106,6 +106,10 @@ pub struct TaskRow {
     pub task_id: Uuid,
     /// The command or description the row prints.
     pub label: String,
+    /// The full command as handed to the shell, when the crab knows it.
+    /// `None` for mirrored tasks and for a crab that predates the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
     /// Where it came from.
     pub kind: TaskKind,
     /// Seconds since it started, read when the snapshot was taken.
@@ -122,6 +126,7 @@ impl From<RunningTask> for TaskRow {
             secs: t.started.elapsed().as_secs(),
             ours: t.cancel.is_some(),
             label: t.label,
+            command: t.command,
         }
     }
 }
@@ -424,7 +429,12 @@ mod tests {
     #[tokio::test]
     async fn without_a_manager_nothing_runs() {
         let ctx = booted_ctx().await;
-        assert!(ctx.service().expect("booted").background_manager().is_none());
+        assert!(
+            ctx.service()
+                .expect("booted")
+                .background_manager()
+                .is_none()
+        );
         let (session, task) = (Uuid::new_v4(), Uuid::new_v4());
         assert_eq!(
             TasksSnapshot {
@@ -556,7 +566,13 @@ mod tests {
         .answer(&ctx)
         .expect("tail")
         .expect("a manager");
-        assert_eq!(read, TailRead { path: None, text: None });
+        assert_eq!(
+            read,
+            TailRead {
+                path: None,
+                text: None
+            }
+        );
     }
 
     #[test]
@@ -586,6 +602,18 @@ mod tests {
     }
 
     #[test]
+    fn a_row_from_a_crab_without_the_full_command_still_reads() {
+        // A crab built before rows carried the shell command sends none; the
+        // surface must still draw the row, falling back to the label.
+        let old = r#"{"task_id":"00000000-0000-0000-0000-000000000000","label":"cargo test","kind":"claude","secs":1,"ours":false}"#;
+        let row: TaskRow = serde_json::from_str(old).expect("decode an old row");
+        assert_eq!(row.command, None);
+        // And a row without a command leaves the field off the wire.
+        let json = serde_json::to_string(&row).expect("encode");
+        assert!(!json.contains("command"), "{json}");
+    }
+
+    #[test]
     fn answers_survive_the_wire() {
         let read = DetailRead {
             running: true,
@@ -606,6 +634,7 @@ mod tests {
                 kind: TaskKind::Claude,
                 secs: 32,
                 ours: false,
+                command: Some("cargo test --lib".into()),
             }],
         }];
         let json = serde_json::to_string(&rows).expect("encode");
