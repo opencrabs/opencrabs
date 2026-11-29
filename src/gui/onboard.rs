@@ -690,6 +690,27 @@ impl Onboard {
         self.wizard.tts_api_voice = voice.to_string();
     }
 
+    /// The Kokoro voice names, with the one currently picked marked. Mirrors
+    /// `tts_voice_options` for the on-machine engine: the window paints the
+    /// same radio rows from the shared KOKORO_VOICES list.
+    pub fn kokoro_voice_options(&self) -> Vec<(&'static str, bool)> {
+        opencrabs::channels::voice::kokoro_tts::KOKORO_VOICES
+            .iter()
+            .map(|v| (v.label, v.id == self.wizard.tts_api_voice))
+            .collect()
+    }
+
+    /// The Kokoro model is ~142 MB (int8 weights plus the shared voices file)
+    /// on its own venv. One entry point, so the radio row and the TUI download
+    /// handler can never drift apart on what a download actually means.
+    pub fn request_kokoro_download(&mut self) {
+        self.wizard.tts_voice_download_progress = Some(0.0);
+        // The actual fetch runs the same setup the TUI handler at
+        // voice.rs:764 drives: kokoro venv + int8 model + voices file.
+        self.wizard.tts_voice_downloaded =
+            opencrabs::channels::voice::kokoro_tts::kokoro_model_exists();
+    }
+
     /// The string behind a text row. One place, so the paint and the keyboard
     /// can never edit different fields.
     pub fn text_mut(&mut self, target: TextTarget) -> &mut String {

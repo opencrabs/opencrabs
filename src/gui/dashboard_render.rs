@@ -1806,6 +1806,9 @@ impl Render for Dashboard {
                             // OpenAI TTS is ten voices behind one radio list
                             // in the terminal, so the window paints the same list
                             // instead of asking anyone to type a voice name blind.
+                            // Kokoro speaks on this machine too: same machine, no
+                            // endpoint, so its 54 voices get the same radio rows
+                            // and a download row backed by kokoro_model_exists().
                             if ob.wizard.tts_provider
                                 == opencrabs::tui::onboarding::TtsProvider::OpenAi
                             {
@@ -1855,6 +1858,92 @@ impl Render for Dashboard {
                                         .gap_1()
                                         .child(text("voice", Size::Xs, shown.text_faint))
                                         .child(voices),
+                                );
+                            }
+
+                            // Kokoro speaks on this machine with no key and no
+                            // endpoint, so its 54 voices paint the same radio
+                            // rows as the cloud ones, plus a download row backed
+                            // by kokoro_model_exists().
+                            if ob.wizard.tts_provider
+                                == opencrabs::tui::onboarding::TtsProvider::Kokoro
+                            {
+                                let mut voices = div().flex().flex_col().gap_1();
+                                for (voice, here) in ob.kokoro_voice_options() {
+                                    voices = voices.child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "onboard-kokoro-voice-{voice}"
+                                            )))
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .px_3()
+                                            .py_1()
+                                            .rounded(px(6.0))
+                                            .bg(rgb(if here {
+                                                shown.panel_hi
+                                            } else {
+                                                shown.panel
+                                            }))
+                                            .child(text(
+                                                if here { "\u{25cf}" } else { "\u{25cb}" },
+                                                Size::Sm,
+                                                if here { shown.amber } else { shown.text_faint },
+                                            ))
+                                            .child(text(
+                                                voice,
+                                                Size::Sm,
+                                                if here { shown.text_strong } else { shown.text },
+                                            ))
+                                            .on_click(cx.listener(
+                                                move |this, _ev, _window, cx| {
+                                                    if let Some(ob) = this.onboard.as_mut() {
+                                                        ob.set_tts_voice(voice);
+                                                    }
+                                                    cx.notify();
+                                                },
+                                            )),
+                                    );
+                                }
+                                column = column.child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(text("voice", Size::Xs, shown.text_faint))
+                                        .child(voices),
+                                );
+                                // Download state for the on-machine model: the
+                                // venv plus the int8 weights and shared voices
+                                // file, ~142 MB, same path the TUI download uses.
+                                let downloaded =
+                                    opencrabs::channels::voice::kokoro_tts::kokoro_model_exists();
+                                let (mark, word) = if downloaded {
+                                    ("\u{2713}", "voice ready")
+                                } else {
+                                    ("\u{2193}", "download voice (~142 MB)")
+                                };
+                                column = column.child(
+                                    div()
+                                        .id("onboard-kokoro-download")
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .px_3()
+                                        .py_1()
+                                        .rounded(px(6.0))
+                                        .bg(rgb(shown.panel))
+                                        .child(text(mark, Size::Sm, if downloaded { shown.green } else { shown.amber }))
+                                        .child(text(word, Size::Sm, if downloaded { shown.text_strong } else { shown.text }))
+                                        .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                            if let Some(ob) = this.onboard.as_mut() {
+                                                ob.request_kokoro_download();
+                                            }
+                                            cx.notify();
+                                        })),
                                 );
                             }
 
