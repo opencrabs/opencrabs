@@ -139,12 +139,12 @@ impl Dashboard {
                         if p.done {
                             this.kokoro_download_progress = None;
                         } else if this.kokoro_download_progress.is_some() {
-                            this.kokoro_download_progress = Some(frac.clamp(0.0, 1.0));
+                            this.kokoro_download_progress = Some(frac.clamp(0.0, 1.0) as f64);
                         }
                         cx.notify();
                     });
                 }
-                download.await
+                download.await.map_err(anyhow::Error::from)
             }
             .await;
             let _ = this.update(cx, |this, cx| {

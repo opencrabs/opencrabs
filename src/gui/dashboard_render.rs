@@ -1914,7 +1914,7 @@ impl Render for Dashboard {
                                                                 .child(
                                                                     div()
                                                                         .h_full()
-                                                                        .w(relative(frac))
+                                                                        .w(relative(frac as f32))
                                                                         .rounded(px(2.0))
                                                                         .bg(rgb(shown.amber)),
                                                                 )
