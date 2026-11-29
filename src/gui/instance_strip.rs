@@ -328,6 +328,16 @@ pub(crate) enum StripCard {
     Manage(ManageView),
 }
 
+/// The managed crab's card subtitle. The modal shell truncates its subtitle
+/// to one line, so this has to fit the card's 26rem width on its own.
+pub(crate) const MANAGE_SUBTITLE: &str = "abrir mostra as sessões; esquecer desfaz o par";
+
+/// The managed crab's card is titled with that crab's own name: "Este crab"
+/// over a paired crab's card read as this machine's.
+pub(crate) fn manage_card_title(label: &str) -> String {
+    format!("Crab {label}")
+}
+
 /// The crab a right-click asked about, held by value so the card still names
 /// it while the store is being rewritten.
 pub(crate) struct ManageView {
@@ -870,7 +880,7 @@ impl InstanceStrip {
                 let form = form.clone();
                 (
                     "instance-pair-modal",
-                    "Emparelhar um crab",
+                    "Emparelhar um crab".to_string(),
                     "o outro crab mostra o endereço e um código de uso único",
                     "tab campos · enter emparelha · esc fecha",
                     self.pair_body(&form, cx),
@@ -878,7 +888,7 @@ impl InstanceStrip {
             }
             StripCard::Minting => (
                 "instance-share-modal",
-                "Partilhar este crab",
+                "Partilhar este crab".to_string(),
                 "a gerar um código de uso único",
                 "esc fecha",
                 self.minting_body(cx),
@@ -887,8 +897,8 @@ impl InstanceStrip {
                 let body = self.manage_body(view, cx);
                 (
                     "instance-manage-modal",
-                    "Este crab",
-                    "abrir mostra as sessões dele; esquecer apaga o emparelhamento",
+                    manage_card_title(&view.label),
+                    MANAGE_SUBTITLE,
                     "enter muda o endereço · esc fecha",
                     body,
                 )
@@ -897,7 +907,7 @@ impl InstanceStrip {
                 let share = share.clone();
                 (
                     "instance-share-modal",
-                    "Partilhar este crab",
+                    "Partilhar este crab".to_string(),
                     "o outro crab lê o QR ou cola o link",
                     "esc fecha · fechar não revoga o código",
                     self.share_body(&share, cx),
@@ -909,7 +919,7 @@ impl InstanceStrip {
         let modal = modal_shell::render(
             modal_shell::ModalView {
                 id,
-                title: title.to_string(),
+                title,
                 subtitle: subtitle.to_string(),
                 actions: None,
                 header_close: true,

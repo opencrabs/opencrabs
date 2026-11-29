@@ -901,3 +901,18 @@ fn the_seeker_lists_the_crabs_only_behind_the_flag() {
         assert!(run.contains(handler), "{handler} not reused: {run}");
     }
 }
+
+/// A paired crab's card carries that crab's name, not "Este crab", and its
+/// subtitle fits the line the modal shell truncates to.
+#[test]
+fn a_paired_crab_card_is_titled_with_its_own_name() {
+    let title = crate::instance_strip::manage_card_title("BB");
+    assert!(title.contains("BB"));
+    assert!(!title.to_lowercase().contains("este crab"));
+    assert!(
+        crate::instance_strip::MANAGE_SUBTITLE.chars().count() <= 48,
+        "the subtitle is truncated to one line of a 26rem card"
+    );
+    let overlay = fn_body(STRIP, "card_overlay");
+    assert!(!overlay.contains("\"Este crab\""));
+}
