@@ -311,6 +311,18 @@ pub struct AgentService {
     /// emit; same per-session map pattern as `session_pressure_warned`.
     pub(super) last_compaction_elapsed: std::sync::RwLock<HashMap<Uuid, std::time::Duration>>,
 
+    /// Per-session provider-reported token anchor that survives the per-turn
+    /// context rebuild (#3231). `AgentContext::from_db_messages` rebuilds the
+    /// context estimate-only at the top of every turn, so the TurnStart
+    /// compaction gate measured the payload with the local tokenizer alone:
+    /// session 988ac28a read 55% while the upstream refused a 222,519-token
+    /// request. `run_tool_loop` stores the last successful response's anchor
+    /// here (and the 413 handler stores the refusing endpoint's own figure);
+    /// the rebuild sites restore it, and every compaction apply clears it
+    /// (the anchor's estimate basis dies with the rewrite, same rule the
+    /// in-context anchor follows, #211).
+    pub(super) provider_anchor_ledger: std::sync::RwLock<HashMap<Uuid, (usize, usize)>>,
+
     /// Mirrors `[agent] background_compaction` from config.toml. Default true.
     pub(super) background_compaction: bool,
     /// Summariser tasks running against a snapshot of a session's context
@@ -540,6 +552,7 @@ impl AgentService {
             },
             session_pressure_warned: std::sync::RwLock::new(HashMap::new()),
             last_compaction_elapsed: std::sync::RwLock::new(HashMap::new()),
+            provider_anchor_ledger: std::sync::RwLock::new(HashMap::new()),
             session_outgoing_text_ring: std::sync::RwLock::new(HashMap::new()),
             tool_health_cache: std::sync::Arc::new(std::sync::RwLock::new(
                 super::feedback::ToolHealthCache::default(),

@@ -1405,6 +1405,22 @@ impl AgentService {
             }
         }
 
+        // #3231: restore the provider-reported token anchor the last
+        // successful response (or 413 refusal) recorded. from_db_messages
+        // rebuilds the context estimate-only, so without this the TurnStart
+        // gate below measures the payload with the local tokenizer alone:
+        // session 988ac28a sat at "Context at 55%" for over an hour while
+        // the upstream counted ~222k and finally refused with 413. The
+        // anchor pair is (reported, estimate-at-anchor) and the delta math
+        // tracks every append and trim since; both halves were taken on the
+        // same system-brain + skills basis this rebuild now has. Skipped
+        // after any compaction apply, which clears the ledger entry — the
+        // rewrite kills the estimate basis, same rule as the in-context
+        // anchor (#211).
+        if let Some((reported, estimated_at_anchor)) = self.peek_provider_anchor(session_id) {
+            context.provider_anchor = Some((reported, estimated_at_anchor));
+        }
+
         // Emit token count immediately after DB reload so the TUI reflects the
         // real post-compaction value. Without this, the TUI shows the stale
         // pre-compaction count from the previous request until the API responds.
@@ -2496,6 +2512,10 @@ impl AgentService {
                             if total > KEEP_MESSAGES {
                                 let dropped = total - KEEP_MESSAGES;
                                 context.messages = context.messages.split_off(dropped);
+                                // #3231: the split rewrote history — the
+                                // ledger anchor's basis is gone, so the next
+                                // rebuild must not restore it.
+                                self.clear_provider_anchor(session_id);
                                 tracing::warn!(
                                     "Hard truncated context: dropped {} messages, kept {}",
                                     dropped,
@@ -4365,6 +4385,10 @@ impl AgentService {
                         if total > KEEP_MESSAGES {
                             context.messages.drain(..total - KEEP_MESSAGES);
                         }
+                        // #3231: the drain rewrote history — the ledger
+                        // anchor's basis is gone, so the next rebuild must
+                        // not restore it.
+                        self.clear_provider_anchor(session_id);
                     }
                 }
                 // Emit updated token count so TUI reflects post-compaction value.
@@ -4457,6 +4481,14 @@ impl AgentService {
                 )
             {
                 context.record_provider_reported_tokens(call_context_tokens as usize);
+                // #3231: carry the anchor across the per-turn rebuild. The
+                // next turn's from_db_messages starts estimate-only, which
+                // froze the TurnStart gate on the local tokenizer while the
+                // upstream counted ~2x — the observed 55%-forever footer
+                // that ended in a 222,519-token 413. Same guard, same pair.
+                if let Some(anchor) = context.provider_anchor {
+                    self.store_provider_anchor(session_id, anchor);
+                }
             }
             total_input_tokens += call_input_tokens;
             last_iter_input_tokens = call_context_tokens;

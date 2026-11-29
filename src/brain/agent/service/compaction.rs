@@ -195,6 +195,41 @@ pub(crate) fn must_wait_for_compaction(phase: BudgetPhase, usage_pct: f64) -> bo
 }
 
 impl AgentService {
+    /// Store the session's last provider-reported token anchor so the next
+    /// turn's rebuild can restore it (#3231). `anchor` is the exact
+    /// `(reported, estimated_at_anchor)` pair the context carries — never
+    /// hand-build one: the delta math needs both halves from the same
+    /// moment. Cleared by every compaction apply (`clear_provider_anchor`)
+    /// because the rewrite invalidates the estimate basis, same rule the
+    /// in-context anchor follows (#211).
+    pub(super) fn store_provider_anchor(&self, session_id: Uuid, anchor: (usize, usize)) {
+        if let Ok(mut map) = self.provider_anchor_ledger.write() {
+            map.insert(session_id, anchor);
+        }
+    }
+
+    /// The session's surviving anchor, if the last provider truth postdates
+    /// the last rewrite. Peek, not take: the entry stays valid until a
+    /// compaction applies or a newer response overwrites it.
+    pub(super) fn peek_provider_anchor(&self, session_id: Uuid) -> Option<(usize, usize)> {
+        self.provider_anchor_ledger
+            .read()
+            .ok()?
+            .get(&session_id)
+            .copied()
+    }
+
+    /// Drop the session's anchor ledger entry. Called wherever a compaction
+    /// summary is APPLIED — the rewrite recounts tokens from scratch, so the
+    /// stored `(reported, estimated_at_anchor)` pair describes a history
+    /// that no longer exists, and restoring it would inflate the budget by
+    /// the whole pre-compaction gap on every later turn.
+    pub(super) fn clear_provider_anchor(&self, session_id: Uuid) {
+        if let Ok(mut map) = self.provider_anchor_ledger.write() {
+            map.remove(&session_id);
+        }
+    }
+
     /// Enforce context budget with non-blocking compaction.
     ///
     /// Tier 1 — soft trigger at 65%: spawns an async LLM compaction task in
@@ -678,6 +713,10 @@ impl AgentService {
             Ok(Ok(summary)) => {
                 let applied_marker =
                     Self::apply_compaction_summary_after(context, scope, &summary, snapshot_len);
+                // #3231: the apply rewrote the history the ledger anchor
+                // described — the next rebuild must start estimate-only,
+                // not restore a pre-compaction gap.
+                self.clear_provider_anchor(session_id);
                 self.note_compaction_success(
                     session_id,
                     context,
