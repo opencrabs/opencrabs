@@ -72,6 +72,8 @@ pub enum TaskKind {
     Claude,
     /// Any other mirrored task.
     Mirror,
+    /// A process a Bash call left running, adopted afterwards (#3219).
+    Survivor,
 }
 
 impl TaskKind {
@@ -81,6 +83,7 @@ impl TaskKind {
             TaskKind::Detached => "detached",
             TaskKind::Claude => "claude",
             TaskKind::Mirror => "task",
+            TaskKind::Survivor => "survivor",
         }
     }
 }
@@ -91,6 +94,7 @@ impl From<&TaskSource> for TaskKind {
             TaskSource::Detached => TaskKind::Detached,
             TaskSource::Claude { .. } => TaskKind::Claude,
             TaskSource::Mirror => TaskKind::Mirror,
+            TaskSource::Survivor { .. } => TaskKind::Survivor,
         }
     }
 }
@@ -546,7 +550,7 @@ mod tests {
         let read = TaskTail {
             session,
             task,
-            path: Some(secret),
+            path: Some(TaskOutput::log(secret)),
             lines: 5,
         }
         .answer(&ctx)
@@ -561,6 +565,7 @@ mod tests {
             TaskSource::Detached,
             TaskSource::Claude { id: "x".into() },
             TaskSource::Mirror,
+            TaskSource::Survivor { pid: 1 },
         ] {
             assert_eq!(TaskKind::from(&source).tag(), source.tag());
         }
