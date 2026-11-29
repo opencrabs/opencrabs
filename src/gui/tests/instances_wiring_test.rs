@@ -916,3 +916,27 @@ fn a_paired_crab_card_is_titled_with_its_own_name() {
     let overlay = fn_body(STRIP, "card_overlay");
     assert!(!overlay.contains("\"Este crab\""));
 }
+
+/// Every crab row of the unfolded list answers a right-click: a paired crab
+/// opens its card, "este crab" opens the share card. A row that answered
+/// nothing read as a broken menu next to rows that did.
+#[test]
+fn every_crab_row_answers_a_right_click() {
+    let list = fn_body(RAIL_VIEW, "crabs_list");
+    for id in ["\"rail-crab-home\"", "\"rail-crab-{}\""] {
+        let (_, row) = list
+            .split_once(id)
+            .unwrap_or_else(|| panic!("crabs_list builds the {id} row"));
+        let row = row.split("crab_row(").next().unwrap_or(row);
+        assert!(
+            row.contains("on_mouse_down(MouseButton::Right"),
+            "the {id} row answers no right-click"
+        );
+    }
+    let share = fn_body(WIRING, "instance_share_home");
+    assert!(
+        share.contains("self.instance_rail"),
+        "the home card stays behind [gui] instance_rail"
+    );
+    assert!(share.contains("open_share"));
+}

@@ -311,6 +311,12 @@ impl RailView {
                 link.act(cx, |dash, cx| dash.instance_clear(cx));
             })
         };
+        let share_home = {
+            let link = self.dashboard.clone();
+            cx.listener(move |_rail, _ev: &MouseDownEvent, _window, cx| {
+                link.act(cx, |dash, cx| dash.instance_share_home(cx));
+            })
+        };
         col = col.child(
             crab_row(
                 SharedString::from("rail-crab-home"),
@@ -318,7 +324,8 @@ impl RailView {
                 SharedString::from("este crab"),
                 selected.is_none(),
             )
-            .on_click(home),
+            .on_click(home)
+            .on_mouse_down(MouseButton::Right, share_home),
         );
 
         for badge in &crabs.list.badges {
