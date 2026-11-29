@@ -679,7 +679,7 @@ fn input_too_large_error_type_is_detected() {
         error_type: Some("input_too_large".to_string()),
     };
     assert!(is_context_too_large_error(&err));
-    // No usable figure in that body — parse must not invent one.
+    // No usable figure in that body, so parse must not invent one.
     assert_eq!(parse_estimated_tokens_from_error(&err), None);
 }
 
@@ -727,7 +727,7 @@ fn stream_error_carrying_a_413_body_is_detected() {
     );
     assert!(is_context_too_large_error(&err));
     assert_eq!(parse_estimated_tokens_from_error(&err), Some(999999));
-    // Ordinary transport failure — must NOT hijack the compaction path.
+    // Ordinary transport failure: it must NOT hijack the compaction path.
     assert!(!is_context_too_large_error(&ProviderError::StreamError(
         "connection reset by peer".to_string()
     )));
@@ -735,7 +735,7 @@ fn stream_error_carrying_a_413_body_is_detected() {
 
 #[test]
 fn ordinary_provider_failures_are_not_context_too_large() {
-    // The 429/auth/quota family walks the fallback chain by design — the
+    // The 429/auth/quota family walks the fallback chain by design, so the
     // detector must leave it alone or rate-limit recovery would compact
     // instead of switching providers.
     assert!(!is_context_too_large_error(
@@ -768,12 +768,12 @@ fn estimated_figure_wins_over_the_token_scan() {
         Some(222519)
     );
     // "estimated" with no payload figure still anchors on whatever number
-    // follows the word — here the limit, better than nothing.
+    // follows the word; here the limit, better than nothing.
     assert_eq!(
         parse_estimated_tokens_from_message("estimated payload exceeds the 200000 token limit"),
         Some(200000)
     );
-    // No digits at all — no anchor.
+    // No digits at all, no anchor.
     assert_eq!(parse_estimated_tokens_from_message("input too large"), None);
     // Comma-grouped figures survive the scan.
     assert_eq!(

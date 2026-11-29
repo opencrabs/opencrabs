@@ -110,7 +110,7 @@ fn context_too_large_signal(text: &str) -> bool {
         || hay.contains("request too large")
 }
 
-/// True when this provider error means the payload was refused for size —
+/// True when this provider error means the payload was refused for size:
 /// 413, `input_too_large`, an explicit context-length variant. Such a
 /// refusal is NOT a provider problem: walking the fallback chain ships the
 /// same oversized payload to the next provider and fails there too (#3231).
@@ -157,7 +157,7 @@ fn first_number_in(text: &str) -> Option<u64> {
 
 /// Pull the payload token figure out of a too-large error body.
 ///
-/// Priority: the number after the word "estimated" — the proxy shape:
+/// Priority: the number after the word "estimated", the proxy shape:
 /// `estimated total input tokens 222519 exceeds 200000` (session 988ac28a,
 /// 2026-11-29). Otherwise the largest `<N> token` figure: in a too-large
 /// refusal every reported number is either the limit or the payload, and
@@ -1536,7 +1536,7 @@ impl AgentService {
         // anchor pair is (reported, estimate-at-anchor) and the delta math
         // tracks every append and trim since; both halves were taken on the
         // same system-brain + skills basis this rebuild now has. Skipped
-        // after any compaction apply, which clears the ledger entry — the
+        // after any compaction apply, which clears the ledger entry, and the
         // rewrite kills the estimate basis, same rule as the in-context
         // anchor (#211).
         if let Some((reported, estimated_at_anchor)) = self.peek_provider_anchor(session_id) {
@@ -3394,7 +3394,7 @@ impl AgentService {
                         && !e.to_string().contains("hit your limit")
                         // #3231: a stream that died carrying a too-large body
                         // must not burn 5 retries and a fallback walk on the
-                        // same fat payload — the 413 arm below compacts and
+                        // same fat payload; the 413 arm below compacts and
                         // retries the same provider instead.
                         && !is_context_too_large_error(&e) =>
                 {
@@ -4237,7 +4237,7 @@ impl AgentService {
                     let err_msg = e.to_string();
                     let active_name = self.provider_name_for_session(session_id);
                     tracing::warn!(
-                        "Context too large from {} ({}): {} — emergency compaction instead of fallback walk (attempt {}/{})",
+                        "Context too large from {} ({}): {}: emergency compaction instead of fallback walk (attempt {}/{})",
                         active_name,
                         model_name,
                         err_msg,
@@ -4265,7 +4265,7 @@ impl AgentService {
                             session_id,
                             ProgressEvent::SelfHealingAlert {
                                 message: format!(
-                                    "Context exceeded {}/{} window — compacting and retrying (attempt {}/{})",
+                                    "Context exceeded {}/{} window; compacting and retrying (attempt {}/{})",
                                     active_name,
                                     model_name,
                                     context_too_large_attempts,
@@ -4275,7 +4275,7 @@ impl AgentService {
                         );
                     }
                     // Emergency pre-truncate to 85% of max (scales with custom
-                    // providers) — identical to the CLI too-long sequence.
+                    // providers), identical to the CLI too-long sequence.
                     let too_long_pre_truncate =
                         (context.max_tokens as f64 * 0.85).max(16_000.0) as usize;
                     if context.token_count > too_long_pre_truncate {
@@ -4304,7 +4304,7 @@ impl AgentService {
                         }
                         Err(compact_err) => {
                             tracing::error!(
-                                "Emergency compaction also failed: {} — hard truncating",
+                                "Emergency compaction also failed: {}; hard truncating",
                                 compact_err
                             );
                             const KEEP_MESSAGES: usize = 24;
