@@ -1,11 +1,11 @@
-//! A `/cd` moves the whole project, not one conversation (#3036).
+//! A `/cd` moves ONLY the conversation it was typed in (owner ruling
+//! 2026-11-30, reversal of #3036).
 //!
-//! A topic is a session inside a session (#2301), and a parent with its topics
-//! is one project: the same tree, the same repo, the same rules. Moving only
-//! the session the operator typed in left the group reading two directories
-//! nobody chose, which is what the report showed after a picker landed in a
-//! split window. These tests pin the family resolution and the move, on the
-//! handle the next turn reads and on the row the next process restores.
+//! Each session is isolated: it carries its own path. A topic is a session
+//! inside a session (#2301), but the group is no longer one project for the
+//! working directory: two conversations in one group legitimately work
+//! different trees, so `/cd` moves the asked-for session's handle for this
+//! turn and its row for the next process, and nothing else.
 
 use crate::brain::agent::service::AgentService;
 use crate::brain::provider::Provider;
@@ -17,8 +17,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 /// An in-memory service plus the pool its rows live in. No global cwd is
-/// touched by these tests: they call `set_project_directory`, not
-/// `apply_operator_cd`, so one test cannot move what another one reads.
+/// touched by these tests: they call `apply_operator_cd`, so one test cannot
+/// move what another one reads.
 async fn service() -> (AgentService, SessionRepository) {
     let db = Database::connect_in_memory().await.unwrap();
     db.run_migrations().await.unwrap();
@@ -36,58 +36,68 @@ async fn session(repo: &SessionRepository, title: &str) -> Uuid {
     id
 }
 
-/// The parent plus every topic under it: one project, one directory.
+/// A `/cd` on a parent moves that parent and NOT its topics.
 #[tokio::test]
-async fn a_cd_on_the_parent_moves_every_topic() {
+async fn a_cd_moves_only_the_session_asked_for() {
     let (svc, repo) = service().await;
     let parent = session(&repo, "project").await;
     let first = repo.create_topic(parent, "topic one").await.unwrap();
     let second = repo.create_topic(parent, "topic two").await.unwrap();
 
     let dir = std::path::PathBuf::from("/tmp/project-root");
-    svc.set_project_directory(parent, dir.clone()).await;
+    svc.apply_operator_cd(parent, &dir).await;
 
-    for id in [parent, first, second] {
-        assert_eq!(
+    assert_eq!(
+        svc.get_working_directory_for_session(parent),
+        dir,
+        "the asked-for session reads the new directory"
+    );
+    for id in [first, second] {
+        assert_ne!(
             svc.get_working_directory_for_session(id),
             dir,
-            "session {id} reads the project's directory"
-        );
-        let row = crate::services::SessionService::new(svc.context().clone())
-            .get_session_required(id)
-            .await
-            .unwrap();
-        assert_eq!(
-            row.working_directory,
-            Some(dir.display().to_string()),
-            "and the row a resume reads carries it too"
+            "topic {id} keeps its own directory"
         );
     }
+    let row = crate::services::SessionService::new(svc.context().clone())
+        .get_session_required(parent)
+        .await
+        .unwrap();
+    assert_eq!(
+        row.working_directory,
+        Some(dir.display().to_string()),
+        "and the row a resume reads carries it too"
+    );
 }
 
-/// A topic asked for directly moves the parent and its siblings: the project
-/// is the group, not the row the cursor happened to be on.
+/// A `/cd` typed in a topic moves that topic and NOT the parent or its
+/// siblings: the conversation is the unit, not the row the cursor was on.
 #[tokio::test]
-async fn a_cd_on_a_topic_moves_the_parent_and_its_siblings() {
+async fn a_cd_on_a_topic_leaves_the_family_alone() {
     let (svc, repo) = service().await;
     let parent = session(&repo, "project").await;
     let first = repo.create_topic(parent, "topic one").await.unwrap();
     let second = repo.create_topic(parent, "topic two").await.unwrap();
 
     let dir = std::path::PathBuf::from("/tmp/from-a-topic");
-    svc.set_project_directory(second, dir.clone()).await;
+    svc.apply_operator_cd(second, &dir).await;
 
-    for id in [parent, first, second] {
-        assert_eq!(
+    assert_eq!(
+        svc.get_working_directory_for_session(second),
+        dir,
+        "the topic moved"
+    );
+    for id in [parent, first] {
+        assert_ne!(
             svc.get_working_directory_for_session(id),
             dir,
-            "the whole project moved"
+            "session {id} was not asked to move"
         );
     }
 }
 
-/// A session with no topics is a project of one: nothing else moves, and the
-/// session still moves.
+/// A session with no topics moves alone, and an unrelated session keeps its
+/// own directory.
 #[tokio::test]
 async fn a_lone_session_moves_alone() {
     let (svc, repo) = service().await;
@@ -95,7 +105,7 @@ async fn a_lone_session_moves_alone() {
     let other = session(&repo, "somebody else").await;
 
     let dir = std::path::PathBuf::from("/tmp/lonely");
-    svc.set_project_directory(lonely, dir.clone()).await;
+    svc.apply_operator_cd(lonely, &dir).await;
 
     assert_eq!(svc.get_working_directory_for_session(lonely), dir);
     assert_ne!(
@@ -103,23 +113,4 @@ async fn a_lone_session_moves_alone() {
         dir,
         "an unrelated session keeps its own directory"
     );
-}
-
-/// The family always names the session the operator asked about, so a read
-/// that fails can never leave that one behind.
-#[tokio::test]
-async fn the_family_always_contains_the_session_asked_for() {
-    let (svc, repo) = service().await;
-    let parent = session(&repo, "project").await;
-    let topic = repo.create_topic(parent, "topic").await.unwrap();
-
-    for asked in [parent, topic] {
-        let family = svc.project_family(asked).await;
-        assert!(
-            family.contains(&asked),
-            "a topic asked for directly is part of its own project"
-        );
-        assert!(family.contains(&parent), "and so is the parent");
-        assert_eq!(family.len(), 2, "one parent and one topic, no duplicates");
-    }
 }
