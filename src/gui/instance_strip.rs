@@ -921,6 +921,20 @@ impl InstanceStrip {
         // a click lands on the scrim and closes the card (the tunnel button
         // closed the share card and stopped the tunnel it had just asked for).
         let max_height = (36.0 * rem).min((f32::from(viewport.height) - 48.0).max(12.0 * rem));
+        // The share card carries a QR, the code, the tunnel and the setup
+        // block: at 26rem it was a tall column that scrolled its own actions
+        // away. It takes up to 40rem, never more than the window.
+        let wide = matches!(self.card, Some(StripCard::Share(_)));
+        let width = if wide {
+            (40.0 * rem).min((f32::from(viewport.width) - 48.0).max(26.0 * rem))
+        } else {
+            26.0 * rem
+        };
+        let max_height = if wide {
+            (44.0 * rem).min((f32::from(viewport.height) - 48.0).max(12.0 * rem))
+        } else {
+            max_height
+        };
         let body = div()
             .id(SharedString::from(format!("{id}-body")))
             .flex_1()
@@ -938,7 +952,7 @@ impl InstanceStrip {
                 header_close: true,
                 body,
                 footer: Some(modal_shell::footer(footer.to_string()).into_any_element()),
-                width: 26.0 * rem,
+                width,
                 max_height,
             },
             dismiss,
@@ -1252,54 +1266,6 @@ impl InstanceStrip {
     fn share_body(&self, share: &ShareView, cx: &mut Context<Self>) -> AnyElement {
         let p = palette::current();
         let mut body: Vec<AnyElement> = Vec::new();
-        body.push(qr_element(share));
-        body.push(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_size(rems(0.6875))
-                        .text_color(rgb(p.text_faint))
-                        .child(SharedString::from("endereço deste crab")),
-                )
-                .child(
-                    div()
-                        .text_size(rems(0.8125))
-                        .text_color(rgb(p.text))
-                        .child(SharedString::from(share.url.clone())),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_size(rems(0.6875))
-                                .text_color(rgb(p.text_faint))
-                                .child(SharedString::from("código")),
-                        )
-                        .child(
-                            div()
-                                .text_size(rems(1.1))
-                                .text_color(rgb(p.accent))
-                                .child(SharedString::from(share.code.clone())),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(rems(0.6875))
-                        .text_color(rgb(p.text_faint))
-                        .child(SharedString::from(format!(
-                            "vale {} minutos e só serve uma vez",
-                            CODE_TTL_SECS / 60
-                        ))),
-                )
-                .into_any_element(),
-        );
         // One click, one paste, whole pairing: the link carries address, code
         // and name together, and the far side's form fills all three from it.
         let copy_all = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
@@ -1309,32 +1275,106 @@ impl InstanceStrip {
         });
         let fresh = cx.listener(|this, _ev: &ClickEvent, _window, cx| this.open_share(cx));
         let back = cx.listener(|this, _ev: &ClickEvent, _window, cx| this.open_pair(cx));
+        // The code and what to do with it sit beside the QR, not under it: the
+        // card is wide enough for both, and the actions stay on screen without
+        // a scroll. Every text child takes `min_w_0` so it wraps inside the
+        // column instead of running past the card's edge.
+        let facts = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(rems(0.6875))
+                            .text_color(rgb(p.text_faint))
+                            .child(SharedString::from("endereço deste crab")),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(rems(0.8125))
+                            .text_color(rgb(p.text))
+                            .child(SharedString::from(share.url.clone())),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_baseline()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(rems(1.25))
+                            .text_color(rgb(p.accent))
+                            .child(SharedString::from(share.code.clone())),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(rems(0.6875))
+                            .text_color(rgb(p.text_faint))
+                            .child(SharedString::from(format!(
+                                "uso único, {} min",
+                                CODE_TTL_SECS / 60
+                            ))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Self::card_button("instance-share-copy-all", "copiar tudo", true)
+                            .on_click(copy_all),
+                    )
+                    .child(
+                        Self::card_button("instance-share-fresh", "novo código", false)
+                            .on_click(fresh),
+                    )
+                    .child(
+                        Self::card_button("instance-share-pair", "emparelhar um crab", false)
+                            .on_click(back),
+                    ),
+            );
         body.push(
             div()
                 .flex()
                 .flex_row()
-                .items_center()
-                .gap_2()
-                .child(
-                    Self::card_button("instance-share-copy-all", "copiar tudo", true)
-                        .on_click(copy_all),
-                )
-                .child(
-                    Self::card_button("instance-share-fresh", "novo código", false).on_click(fresh),
-                )
-                .child(
-                    Self::card_button("instance-share-pair", "emparelhar um crab", false)
-                        .on_click(back),
-                )
+                .items_start()
+                .gap_4()
+                .child(div().flex_none().child(qr_element(share)))
+                .child(facts)
                 .into_any_element(),
         );
         body.push(self.tunnel_block(&share.tunnel, cx));
-        if let Some(warning) = share.warning.clone() {
+        // The setup tail: a machine nobody else can reach yet. With the
+        // `[a2a]` block on the card the warning's own prose would only repeat
+        // the block's keys, so one line says what to do with it instead.
+        let setup_line = match (share.warning.clone(), share.snippet.as_ref()) {
+            (Some(_), Some(_)) => Some(
+                "outro crab ainda não chega a esta máquina: cola este bloco no config.toml e reabre a janela"
+                    .to_string(),
+            ),
+            (warning, _) => warning,
+        };
+        if let Some(line) = setup_line {
             body.push(
                 div()
+                    .min_w_0()
                     .text_size(rems(0.75))
                     .text_color(rgb(p.warn))
-                    .child(SharedString::from(warning))
+                    .child(SharedString::from(line))
                     .into_any_element(),
             );
         }
@@ -1352,29 +1392,34 @@ impl InstanceStrip {
             body.push(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap_1()
+                    .flex_row()
+                    .items_start()
+                    .gap_2()
                     .px_2()
                     .py_1()
                     .rounded_md()
                     .bg(rgb(p.panel))
                     .border_1()
                     .border_color(rgb(p.track))
-                    .children(snippet.lines().map(|line| {
-                        div()
-                            .text_size(rems(0.6875))
-                            .text_color(rgb(p.text_muted))
-                            .child(SharedString::from(line.to_string()))
-                            .into_any_element()
-                    }))
+                    .child(div().flex().flex_col().flex_1().min_w_0().children(
+                        snippet.lines().map(|line| {
+                            div()
+                                .min_w_0()
+                                .text_size(rems(0.6875))
+                                .text_color(rgb(p.text_muted))
+                                .child(SharedString::from(line.to_string()))
+                                .into_any_element()
+                        }),
+                    ))
                     .child(
                         div()
                             .id("instance-share-copy-snippet")
+                            .flex_none()
                             .text_size(rems(0.6875))
                             .text_color(rgb(p.accent))
                             .cursor_pointer()
                             .on_click(copy_snippet)
-                            .child(SharedString::from("copiar o bloco")),
+                            .child(SharedString::from("copiar")),
                     )
                     .into_any_element(),
             );
@@ -1391,26 +1436,42 @@ impl InstanceStrip {
     /// The public tunnel, and the only way to get one from this window. It is
     /// its own click because it publishes this crab on the internet; a
     /// failure keeps the direct address on the card and says why.
+    ///
+    /// A gateway with no key can never get one (the tunnel refuses it), so
+    /// the card says what is missing instead of offering a button that can
+    /// only fail with the gate's English error.
     fn tunnel_block(&self, state: &ShareTunnel, cx: &mut Context<Self>) -> AnyElement {
         let p = palette::current();
         let open = cx.listener(|this, _ev: &ClickEvent, _window, cx| this.open_tunnel(cx));
         let line = |text: String, color: u32| {
             div()
+                .min_w_0()
                 .text_size(rems(0.6875))
                 .text_color(rgb(color))
                 .child(SharedString::from(text))
         };
+        let blocked = self.share_gateway.as_ref().and_then(tunnel_blocked);
         let block = div().flex().flex_col().gap_1();
         let block = match state {
-            ShareTunnel::Idle => block
-                .child(line(
-                    "noutra rede (ou fora de casa) o endereço acima não chega lá".to_string(),
-                    p.text_faint,
-                ))
-                .child(
-                    Self::card_button("instance-share-tunnel", "abrir túnel público", false)
-                        .on_click(open),
-                ),
+            ShareTunnel::Idle | ShareTunnel::Failed(_) if blocked.is_some() => {
+                block.child(line(blocked.unwrap_or_default().to_string(), p.text_faint))
+            }
+            ShareTunnel::Idle => block.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Self::card_button("instance-share-tunnel", "abrir túnel público", false)
+                            .flex_none()
+                            .on_click(open),
+                    )
+                    .child(line(
+                        "para quando o outro crab está noutra rede".to_string(),
+                        p.text_faint,
+                    )),
+            ),
             ShareTunnel::Starting => block.child(line(
                 "a abrir o túnel público… (o primeiro arranque descarrega o cloudflared)"
                     .to_string(),
@@ -1456,7 +1517,7 @@ impl InstanceStrip {
                 div()
                     .text_size(rems(0.6875))
                     .text_color(rgb(p.text_faint))
-                    .child(SharedString::from("como ligar o outro crab")),
+                    .child(SharedString::from("no outro crab")),
             )
             .children(share_steps().iter().enumerate().map(|(i, step)| {
                 div()
@@ -1466,12 +1527,17 @@ impl InstanceStrip {
                     .gap_2()
                     .child(
                         div()
+                            .flex_none()
                             .text_size(rems(0.75))
                             .text_color(rgb(p.accent))
                             .child(SharedString::from(format!("{}.", i + 1))),
                     )
+                    // `flex_1` + `min_w_0`: a step longer than the card wraps
+                    // onto the next line instead of being cut at the edge.
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_size(rems(0.75))
                             .text_color(rgb(p.text))
                             .child(SharedString::from(*step)),
@@ -1480,6 +1546,8 @@ impl InstanceStrip {
             }))
             .child(
                 div()
+                    .min_w_0()
+                    .pt_1()
                     .text_size(rems(0.6875))
                     .text_color(rgb(p.text_faint))
                     .child(SharedString::from(SHARE_FOOTNOTE)),
@@ -1730,6 +1798,24 @@ fn open_public_tunnel(a2a: &A2aConfig) -> Result<PublicTunnel, String> {
     }
 }
 
+/// Why the share card cannot open a public tunnel for this gateway, in the
+/// card's words, or `None` when the button can work.
+///
+/// Mirrors the gate in [`tunnel::open`]: a keyless gateway behind a public
+/// URL hands its whole tool surface to anyone who learns the URL, so the
+/// tunnel refuses it. The card says so before the click instead of after it.
+pub(crate) fn tunnel_blocked(a2a: &A2aConfig) -> Option<&'static str> {
+    let no_key = a2a
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty();
+    no_key.then_some(
+        "túnel público indisponível: esta máquina não tem api_key em [a2a], e sem ela qualquer pessoa com o link teria acesso total. põe a chave (o bloco abaixo já a traz) e reabre a janela.",
+    )
+}
+
 /// The public tunnel on the share card.
 ///
 /// The bind address is the right answer for a machine on the same network
@@ -1791,9 +1877,9 @@ pub(crate) fn apply_tunnel(share: &mut ShareView, url: String, label: Option<&st
 /// "emparelhar um crab" row, the pairing card's "emparelhar" button.
 pub(crate) fn share_steps() -> [&'static str; 3] {
     [
-        "no outro crab (com [gui] instance_rail ligado): clica no logótipo no topo da barra lateral e escolhe «emparelhar um crab»",
-        "cola o link copiado: preenche o endereço, o código e o nome de uma vez",
-        "carrega em «emparelhar»: o crab novo aparece na lista e as sessões dele abrem",
+        "com [gui] instance_rail ligado, clica no logótipo da barra lateral e escolhe «emparelhar um crab»",
+        "cola o link: preenche o endereço, o código e o nome de uma vez",
+        "carrega em «emparelhar» e o crab aparece na lista",
     ]
 }
 
@@ -1805,7 +1891,7 @@ pub(crate) fn share_steps() -> [&'static str; 3] {
 /// the paired crab at it (the badge's card, checked by `host_id` in
 /// `instance_repoint`) costs no new code. The QR needs a client that
 /// reads codes; two desktops paste the link.
-pub(crate) const SHARE_FOOTNOTE: &str = "na mesma rede (LAN ou Tailscale) usa o endereço direto; o túnel público é para quando as máquinas estão em redes diferentes. o endereço de um túnel rápido muda sempre que ele reinicia: cola o novo no cartão do crab (botão direito na lista) e o host_id confirma que é o mesmo, sem novo código. entre dois PCs o caminho é o link colado; o QR serve um cliente que saiba ler códigos.";
+pub(crate) const SHARE_FOOTNOTE: &str = "na mesma rede (LAN ou Tailscale) usa o endereço direto; o túnel é para redes diferentes. o endereço do túnel muda quando ele reinicia: cola o novo no cartão do crab e o host_id confirma que é o mesmo, sem novo código. entre dois PCs basta o link colado.";
 
 /// The address to hand out, why it may not work, and the config block that
 /// would make it work.

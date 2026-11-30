@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use crate::instance_strip::{
     SHARE_FOOTNOTE, ShareTunnel, ShareView, apply_tunnel, parse_pair_link, qr_modules, share_steps,
+    tunnel_blocked,
 };
 
 const STRIP: &str = include_str!("../instance_strip.rs");
@@ -398,4 +399,58 @@ fn share_actions_come_before_the_loopback_warning() {
     assert!(at("\"instance-share-copy-all\"") < at("share.warning.clone()"));
     assert!(at("self.tunnel_block(") < at("share.warning.clone()"));
     assert!(at("share.warning.clone()") < at("Self::share_guide()"));
+}
+
+/// A keyless gateway cannot get a public tunnel (`tunnel::open` refuses it),
+/// so the card says why in its own words before the click. The button used
+/// to fail afterwards with the gate's raw English error, which the owner read
+/// as the feature being broken.
+#[test]
+fn a_keyless_gateway_is_told_why_before_the_tunnel_button() {
+    use opencrabs::config::A2aConfig;
+    let keyless = A2aConfig {
+        api_key: None,
+        ..Default::default()
+    };
+    let blank = A2aConfig {
+        api_key: Some("   ".to_string()),
+        ..Default::default()
+    };
+    let keyed = A2aConfig {
+        api_key: Some("k".to_string()),
+        ..Default::default()
+    };
+    for a2a in [&keyless, &blank] {
+        let why = tunnel_blocked(a2a).expect("no key, no tunnel");
+        assert!(why.contains("api_key"), "{why}");
+        assert!(!why.contains("KEYLESS"), "{why}");
+    }
+    assert_eq!(tunnel_blocked(&keyed), None);
+    // The gate the card mirrors is the tunnel's own.
+    assert!(TUNNEL.contains("KEYLESS"));
+    let block = fn_body(STRIP, "tunnel_block");
+    assert!(block.contains("tunnel_blocked"), "{block}");
+    assert!(block.contains("if blocked.is_some()"), "{block}");
+}
+
+/// Text inside a flex row wraps only when it may shrink: a step or a line
+/// without `min_w_0` ran past the card's edge and was cut ("clica no
+/// logótipo no to"). Every text column in the share card takes it.
+#[test]
+fn share_card_text_wraps_inside_the_card() {
+    let guide = fn_body(STRIP, "share_guide");
+    let step = guide
+        .split_once(".child(SharedString::from(*step))")
+        .map(|(before, _)| before)
+        .expect("the step text");
+    let tail = &step[step.rfind("div()").unwrap_or(0)..];
+    assert!(tail.contains(".flex_1()"), "{tail}");
+    assert!(tail.contains(".min_w_0()"), "{tail}");
+    let body = fn_body(STRIP, "share_body");
+    assert!(body.contains(".flex_wrap()"), "the buttons wrap");
+    assert!(body.contains(".min_w_0()"));
+    // The share card is wider than the 26rem form cards, bounded by the window.
+    let overlay = fn_body(STRIP, "card_overlay");
+    assert!(overlay.contains("40.0 * rem"), "{overlay}");
+    assert!(overlay.contains("viewport.width"), "{overlay}");
 }
