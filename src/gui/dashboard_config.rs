@@ -107,8 +107,11 @@ impl Dashboard {
         }
         self.kokoro_download_progress = Some(0.0);
         cx.notify();
-        tracing::info!("kokoro download: starting (venv_exists={}, model_exists={})",
-            kokoro_venv_exists(), opencrabs::channels::voice::kokoro_tts::kokoro_model_exists());
+        tracing::info!(
+            "kokoro download: starting (venv_exists={}, model_exists={})",
+            kokoro_venv_exists(),
+            opencrabs::channels::voice::kokoro_tts::kokoro_model_exists()
+        );
         cx.spawn(async move |this, cx| {
             tracing::info!("kokoro download: gpui task entered, tokio reactor ok={}",
                 tokio::runtime::Handle::try_current().is_ok());
@@ -215,8 +218,10 @@ impl Dashboard {
         tracing::info!("kokoro preview: starting voice={voice_id}");
         let voice_id = voice_id.to_string();
         cx.spawn(async move |this, cx| {
-            tracing::info!("kokoro preview: gpui task entered, tokio reactor ok={}",
-                tokio::runtime::Handle::try_current().is_ok());
+            tracing::info!(
+                "kokoro preview: gpui task entered, tokio reactor ok={}",
+                tokio::runtime::Handle::try_current().is_ok()
+            );
             // The preview shells out twice: the Python synthesis
             // (std::process, blocking) and the player (tokio::process, which
             // needs a reactor). Awaiting it inline in this gpui task ran the

@@ -333,9 +333,7 @@ impl App {
                                             "OpenAI-compatible"
                                         }
                                         super::onboarding::TtsProvider::Voicebox => "Voicebox",
-                                        super::onboarding::TtsProvider::Kokoro => {
-                                            "Local Kokoro"
-                                        }
+                                        super::onboarding::TtsProvider::Kokoro => "Local Kokoro",
                                     };
                                     let mut parts = vec![
                                         format!("STT: {}", stt_name),
@@ -953,7 +951,8 @@ impl App {
                         let tui_sender = self.event_sender();
                         if let Some(ref mut wizard) = self.onboarding {
                             let idx = wizard.selected_tts_voice;
-                            if idx >= PIPER_VOICES.len() && idx < PIPER_VOICES.len() + KOKORO_VOICES.len()
+                            if idx >= PIPER_VOICES.len()
+                                && idx < PIPER_VOICES.len() + KOKORO_VOICES.len()
                             {
                                 // Kokoro: one venv + one shared model covers all voices.
                                 if kokoro_model_exists() {
@@ -1000,7 +999,9 @@ impl App {
                                         })
                                         .await;
                                         let _ = tui_sender.send(TuiEvent::PiperDownloadComplete(
-                                            result.map(|_| "kokoro".to_string()).map_err(|e| e.to_string()),
+                                            result
+                                                .map(|_| "kokoro".to_string())
+                                                .map_err(|e| e.to_string()),
                                         ));
                                     });
                                 }

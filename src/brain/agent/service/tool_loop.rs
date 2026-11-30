@@ -4401,11 +4401,7 @@ impl AgentService {
                         match compacted {
                             Ok((_summary, applied_marker)) => {
                                 let _ = message_service
-                                    .create_message(
-                                        session_id,
-                                        "user".to_string(),
-                                        applied_marker,
-                                    )
+                                    .create_message(session_id, "user".to_string(), applied_marker)
                                     .await;
                             }
                             Err(compact_err) => {

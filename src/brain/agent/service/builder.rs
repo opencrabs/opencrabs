@@ -1313,7 +1313,10 @@ impl AgentService {
         // two conversations in one group legitimately work different trees.
         let sessions = crate::services::SessionService::new(self.context.clone());
         if let Err(e) = sessions
-            .update_session_working_directory(session_id, Some(canonical.to_string_lossy().to_string()))
+            .update_session_working_directory(
+                session_id,
+                Some(canonical.to_string_lossy().to_string()),
+            )
             .await
         {
             tracing::warn!("failed to persist working directory for session {session_id}: {e}");

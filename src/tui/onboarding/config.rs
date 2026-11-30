@@ -906,12 +906,17 @@ impl OnboardingWizard {
             }
 
             // TTS: Local Piper / Kokoro
-            let engine = if self.tts_provider == TtsProvider::Kokoro { "kokoro" } else { "piper" };
+            let engine = if self.tts_provider == TtsProvider::Kokoro {
+                "kokoro"
+            } else {
+                "piper"
+            };
             try_write!(
                 write_errors,
                 "providers.tts.local",
                 "enabled",
-                &(matches!(self.tts_provider, TtsProvider::Local | TtsProvider::Kokoro)).to_string()
+                &(matches!(self.tts_provider, TtsProvider::Local | TtsProvider::Kokoro))
+                    .to_string()
             );
             try_write!(write_errors, "providers.tts.local", "engine", engine);
             if matches!(self.tts_provider, TtsProvider::Local | TtsProvider::Kokoro) {

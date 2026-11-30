@@ -1870,9 +1870,8 @@ impl Render for Dashboard {
                             {
                                 let mut voices = div().flex().flex_col().gap_1();
                                 for (voice, here) in ob.kokoro_voice_options() {
-                                    let voice_id = ob
-                                        .kokoro_voice_id(voice)
-                                        .unwrap_or(voice.to_string());
+                                    let voice_id =
+                                        ob.kokoro_voice_id(voice).unwrap_or(voice.to_string());
                                     voices = voices.child(
                                         div()
                                             .id(SharedString::from(format!(
@@ -1900,28 +1899,25 @@ impl Render for Dashboard {
                                                 Size::Sm,
                                                 if here { shown.text_strong } else { shown.text },
                                             ))
-                                            .when_some(
-                                                here.then_some(()),
-                                                |row, _| {
-                                                    row.children(
-                                                        self.kokoro_download_progress.map(|frac| {
-                                                            div()
-                                                                .flex_1()
-                                                                .h(px(3.0))
-                                                                .ml_2()
-                                                                .rounded(px(2.0))
-                                                                .bg(rgb(shown.panel_hi))
-                                                                .child(
-                                                                    div()
-                                                                        .h_full()
-                                                                        .w(relative(frac as f32))
-                                                                        .rounded(px(2.0))
-                                                                        .bg(rgb(shown.amber)),
-                                                                )
-                                                        }),
-                                                    )
-                                                },
-                                            )
+                                            .when_some(here.then_some(()), |row, _| {
+                                                row.children(self.kokoro_download_progress.map(
+                                                    |frac| {
+                                                        div()
+                                                            .flex_1()
+                                                            .h(px(3.0))
+                                                            .ml_2()
+                                                            .rounded(px(2.0))
+                                                            .bg(rgb(shown.panel_hi))
+                                                            .child(
+                                                                div()
+                                                                    .h_full()
+                                                                    .w(relative(frac as f32))
+                                                                    .rounded(px(2.0))
+                                                                    .bg(rgb(shown.amber)),
+                                                            )
+                                                    },
+                                                ))
+                                            })
                                             .on_click(cx.listener(
                                                 move |this, _ev, _window, cx| {
                                                     // Set first, then read: set_kokoro_voice
@@ -1983,8 +1979,20 @@ impl Render for Dashboard {
                                         .py_1()
                                         .rounded(px(6.0))
                                         .bg(rgb(shown.panel))
-                                        .child(text(mark, Size::Sm, if downloaded { shown.green } else { shown.amber }))
-                                        .child(text(word, Size::Sm, if downloaded { shown.text_strong } else { shown.text }))
+                                        .child(text(
+                                            mark,
+                                            Size::Sm,
+                                            if downloaded { shown.green } else { shown.amber },
+                                        ))
+                                        .child(text(
+                                            word,
+                                            Size::Sm,
+                                            if downloaded {
+                                                shown.text_strong
+                                            } else {
+                                                shown.text
+                                            },
+                                        ))
                                         .on_click(cx.listener(move |this, _ev, _window, cx| {
                                             // Arms the confirm dialog; the
                                             // dialog's own button starts the

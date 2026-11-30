@@ -1074,12 +1074,15 @@ impl OnboardingWizard {
         // Resolve selected Piper voice index from config
         #[cfg(feature = "local-tts")]
         {
-            use crate::channels::voice::local_tts::{PIPER_VOICES, piper_voice_exists};
             use crate::channels::voice::kokoro_tts::{KOKORO_VOICES, kokoro_model_exists};
+            use crate::channels::voice::local_tts::{PIPER_VOICES, piper_voice_exists};
             if let Some(idx) = PIPER_VOICES.iter().position(|v| v.id == vc.local_tts_voice) {
                 wizard.selected_tts_voice = idx;
                 wizard.tts_voice_downloaded = piper_voice_exists(PIPER_VOICES[idx].id);
-            } else if let Some(idx) = KOKORO_VOICES.iter().position(|v| v.id == vc.local_tts_voice) {
+            } else if let Some(idx) = KOKORO_VOICES
+                .iter()
+                .position(|v| v.id == vc.local_tts_voice)
+            {
                 wizard.selected_tts_voice = PIPER_VOICES.len() + idx;
                 wizard.tts_voice_downloaded = kokoro_model_exists();
             }

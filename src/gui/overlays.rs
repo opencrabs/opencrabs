@@ -828,9 +828,7 @@ pub(crate) fn confirm_kokoro_download_overlay(
                     div()
                         .text_sm()
                         .text_color(rgb(palette::current().text))
-                        .child(SharedString::from(
-                            "Download the Kokoro-82M voice model?",
-                        )),
+                        .child(SharedString::from("Download the Kokoro-82M voice model?")),
                 )
                 .child(
                     div()

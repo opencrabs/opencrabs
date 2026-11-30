@@ -11,8 +11,10 @@
 use anyhow::{Context, Result};
 use std::path::PathBuf;
 
+use crate::channels::voice::local_tts::{
+    DownloadProgress, SetupProgress, pcm_to_wav, resample_i16,
+};
 use crate::channels::voice::opus::encode_ogg_opus;
-use crate::channels::voice::local_tts::{pcm_to_wav, resample_i16, DownloadProgress, SetupProgress};
 
 // ─── Model download constants ────────────────────────────────────────────────
 
@@ -45,68 +47,338 @@ pub struct KokoroVoice {
 /// Available Kokoro voice presets (v1.0 voice bin).
 pub const KOKORO_VOICES: &[KokoroVoice] = &[
     // ── US English (20) ──
-    KokoroVoice { id: "af_alloy",   label: "Alloy (US Female)",   language: "en-US", gender: "female" },
-    KokoroVoice { id: "af_aoede",   label: "Aoede (US Female)",   language: "en-US", gender: "female" },
-    KokoroVoice { id: "af_bella",   label: "Bella (US Female)",   language: "en-US", gender: "female" },
-    KokoroVoice { id: "af_heart",   label: "Heart (US Female)",   language: "en-US", gender: "female" },
-    KokoroVoice { id: "af_jessica", label: "Jessica (US Female)", language: "en-US", gender: "female" },
-    KokoroVoice { id: "af_kore",    label: "Kore (US Female)",    language: "en-US", gender: "female" },
-    KokoroVoice { id: "af_nicole",  label: "Nicole (US Female)",  language: "en-US", gender: "female" },
-    KokoroVoice { id: "af_nova",    label: "Nova (US Female)",    language: "en-US", gender: "female" },
-    KokoroVoice { id: "af_river",   label: "River (US Female)",   language: "en-US", gender: "female" },
-    KokoroVoice { id: "af_sarah",   label: "Sarah (US Female)",   language: "en-US", gender: "female" },
-    KokoroVoice { id: "af_sky",     label: "Sky (US Female)",     language: "en-US", gender: "female" },
-    KokoroVoice { id: "am_adam",    label: "Adam (US Male)",      language: "en-US", gender: "male" },
-    KokoroVoice { id: "am_echo",    label: "Echo (US Male)",      language: "en-US", gender: "male" },
-    KokoroVoice { id: "am_eric",    label: "Eric (US Male)",      language: "en-US", gender: "male" },
-    KokoroVoice { id: "am_fenrir",  label: "Fenrir (US Male)",    language: "en-US", gender: "male" },
-    KokoroVoice { id: "am_liam",    label: "Liam (US Male)",      language: "en-US", gender: "male" },
-    KokoroVoice { id: "am_michael", label: "Michael (US Male)",   language: "en-US", gender: "male" },
-    KokoroVoice { id: "am_onyx",    label: "Onyx (US Male)",      language: "en-US", gender: "male" },
-    KokoroVoice { id: "am_puck",    label: "Puck (US Male)",      language: "en-US", gender: "male" },
-    KokoroVoice { id: "am_santa",   label: "Santa (US Male)",     language: "en-US", gender: "male" },
+    KokoroVoice {
+        id: "af_alloy",
+        label: "Alloy (US Female)",
+        language: "en-US",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "af_aoede",
+        label: "Aoede (US Female)",
+        language: "en-US",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "af_bella",
+        label: "Bella (US Female)",
+        language: "en-US",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "af_heart",
+        label: "Heart (US Female)",
+        language: "en-US",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "af_jessica",
+        label: "Jessica (US Female)",
+        language: "en-US",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "af_kore",
+        label: "Kore (US Female)",
+        language: "en-US",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "af_nicole",
+        label: "Nicole (US Female)",
+        language: "en-US",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "af_nova",
+        label: "Nova (US Female)",
+        language: "en-US",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "af_river",
+        label: "River (US Female)",
+        language: "en-US",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "af_sarah",
+        label: "Sarah (US Female)",
+        language: "en-US",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "af_sky",
+        label: "Sky (US Female)",
+        language: "en-US",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "am_adam",
+        label: "Adam (US Male)",
+        language: "en-US",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "am_echo",
+        label: "Echo (US Male)",
+        language: "en-US",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "am_eric",
+        label: "Eric (US Male)",
+        language: "en-US",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "am_fenrir",
+        label: "Fenrir (US Male)",
+        language: "en-US",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "am_liam",
+        label: "Liam (US Male)",
+        language: "en-US",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "am_michael",
+        label: "Michael (US Male)",
+        language: "en-US",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "am_onyx",
+        label: "Onyx (US Male)",
+        language: "en-US",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "am_puck",
+        label: "Puck (US Male)",
+        language: "en-US",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "am_santa",
+        label: "Santa (US Male)",
+        language: "en-US",
+        gender: "male",
+    },
     // ── UK English (8) ──
-    KokoroVoice { id: "bf_alice",   label: "Alice (UK Female)",   language: "en-GB", gender: "female" },
-    KokoroVoice { id: "bf_emma",    label: "Emma (UK Female)",    language: "en-GB", gender: "female" },
-    KokoroVoice { id: "bf_isabella",label: "Isabella (UK Female)",language: "en-GB", gender: "female" },
-    KokoroVoice { id: "bf_lily",    label: "Lily (UK Female)",    language: "en-GB", gender: "female" },
-    KokoroVoice { id: "bm_daniel",  label: "Daniel (UK Male)",    language: "en-GB", gender: "male" },
-    KokoroVoice { id: "bm_fable",   label: "Fable (UK Male)",     language: "en-GB", gender: "male" },
-    KokoroVoice { id: "bm_george",  label: "George (UK Male)",    language: "en-GB", gender: "male" },
-    KokoroVoice { id: "bm_lewis",   label: "Lewis (UK Male)",     language: "en-GB", gender: "male" },
+    KokoroVoice {
+        id: "bf_alice",
+        label: "Alice (UK Female)",
+        language: "en-GB",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "bf_emma",
+        label: "Emma (UK Female)",
+        language: "en-GB",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "bf_isabella",
+        label: "Isabella (UK Female)",
+        language: "en-GB",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "bf_lily",
+        label: "Lily (UK Female)",
+        language: "en-GB",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "bm_daniel",
+        label: "Daniel (UK Male)",
+        language: "en-GB",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "bm_fable",
+        label: "Fable (UK Male)",
+        language: "en-GB",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "bm_george",
+        label: "George (UK Male)",
+        language: "en-GB",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "bm_lewis",
+        label: "Lewis (UK Male)",
+        language: "en-GB",
+        gender: "male",
+    },
     // ── Japanese (5) ──
-    KokoroVoice { id: "jf_alpha",   label: "Alpha (JP Female)",   language: "ja",    gender: "female" },
-    KokoroVoice { id: "jf_gongitsune", label: "Gongitsune (JP Female)", language: "ja", gender: "female" },
-    KokoroVoice { id: "jf_nezumi",  label: "Nezumi (JP Female)",  language: "ja",    gender: "female" },
-    KokoroVoice { id: "jf_tebukuro",label: "Tebukuro (JP Female)",language: "ja",    gender: "female" },
-    KokoroVoice { id: "jm_kumo",    label: "Kumo (JP Male)",      language: "ja",    gender: "male" },
+    KokoroVoice {
+        id: "jf_alpha",
+        label: "Alpha (JP Female)",
+        language: "ja",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "jf_gongitsune",
+        label: "Gongitsune (JP Female)",
+        language: "ja",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "jf_nezumi",
+        label: "Nezumi (JP Female)",
+        language: "ja",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "jf_tebukuro",
+        label: "Tebukuro (JP Female)",
+        language: "ja",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "jm_kumo",
+        label: "Kumo (JP Male)",
+        language: "ja",
+        gender: "male",
+    },
     // ── Mandarin (8) ──
-    KokoroVoice { id: "zf_xiaobei", label: "Xiaobei (CN Female)", language: "zh",    gender: "female" },
-    KokoroVoice { id: "zf_xiaoni",  label: "Xiaoni (CN Female)",  language: "zh",    gender: "female" },
-    KokoroVoice { id: "zf_xiaoxiao",label: "Xiaoxiao (CN Female)",language: "zh",    gender: "female" },
-    KokoroVoice { id: "zf_xiaoyi",  label: "Xiaoyi (CN Female)",  language: "zh",    gender: "female" },
-    KokoroVoice { id: "zm_yunjian", label: "Yunjian (CN Male)",   language: "zh",    gender: "male" },
-    KokoroVoice { id: "zm_yunxi",   label: "Yunxi (CN Male)",     language: "zh",    gender: "male" },
-    KokoroVoice { id: "zm_yunxia",  label: "Yunxia (CN Male)",    language: "zh",    gender: "male" },
-    KokoroVoice { id: "zm_yunyang", label: "Yunyang (CN Male)",   language: "zh",    gender: "male" },
+    KokoroVoice {
+        id: "zf_xiaobei",
+        label: "Xiaobei (CN Female)",
+        language: "zh",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "zf_xiaoni",
+        label: "Xiaoni (CN Female)",
+        language: "zh",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "zf_xiaoxiao",
+        label: "Xiaoxiao (CN Female)",
+        language: "zh",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "zf_xiaoyi",
+        label: "Xiaoyi (CN Female)",
+        language: "zh",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "zm_yunjian",
+        label: "Yunjian (CN Male)",
+        language: "zh",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "zm_yunxi",
+        label: "Yunxi (CN Male)",
+        language: "zh",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "zm_yunxia",
+        label: "Yunxia (CN Male)",
+        language: "zh",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "zm_yunyang",
+        label: "Yunyang (CN Male)",
+        language: "zh",
+        gender: "male",
+    },
     // ── Spanish (3) ──
-    KokoroVoice { id: "ef_dora",    label: "Dora (ES Female)",    language: "es",    gender: "female" },
-    KokoroVoice { id: "em_alex",    label: "Alex (ES Male)",      language: "es",    gender: "male" },
-    KokoroVoice { id: "em_santa",   label: "Santa (ES Male)",     language: "es",    gender: "male" },
+    KokoroVoice {
+        id: "ef_dora",
+        label: "Dora (ES Female)",
+        language: "es",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "em_alex",
+        label: "Alex (ES Male)",
+        language: "es",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "em_santa",
+        label: "Santa (ES Male)",
+        language: "es",
+        gender: "male",
+    },
     // ── French (1) ──
-    KokoroVoice { id: "ff_siwis",   label: "Siwis (FR Female)",   language: "fr-fr", gender: "female" },
+    KokoroVoice {
+        id: "ff_siwis",
+        label: "Siwis (FR Female)",
+        language: "fr-fr",
+        gender: "female",
+    },
     // ── Hindi (4) ──
-    KokoroVoice { id: "hf_alpha",   label: "Alpha (HI Female)",   language: "hi",    gender: "female" },
-    KokoroVoice { id: "hf_beta",    label: "Beta (HI Female)",    language: "hi",    gender: "female" },
-    KokoroVoice { id: "hm_omega",   label: "Omega (HI Male)",     language: "hi",    gender: "male" },
-    KokoroVoice { id: "hm_psi",     label: "Psi (HI Male)",       language: "hi",    gender: "male" },
+    KokoroVoice {
+        id: "hf_alpha",
+        label: "Alpha (HI Female)",
+        language: "hi",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "hf_beta",
+        label: "Beta (HI Female)",
+        language: "hi",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "hm_omega",
+        label: "Omega (HI Male)",
+        language: "hi",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "hm_psi",
+        label: "Psi (HI Male)",
+        language: "hi",
+        gender: "male",
+    },
     // ── Italian (2) ──
-    KokoroVoice { id: "if_sara",    label: "Sara (IT Female)",    language: "it",    gender: "female" },
-    KokoroVoice { id: "im_nicola",  label: "Nicola (IT Male)",    language: "it",    gender: "male" },
+    KokoroVoice {
+        id: "if_sara",
+        label: "Sara (IT Female)",
+        language: "it",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "im_nicola",
+        label: "Nicola (IT Male)",
+        language: "it",
+        gender: "male",
+    },
     // ── Brazilian Portuguese (3) ──
-    KokoroVoice { id: "pf_dora",    label: "Dora (PT-BR Female)", language: "pt-br", gender: "female" },
-    KokoroVoice { id: "pm_alex",    label: "Alex (PT-BR Male)",   language: "pt-br", gender: "male" },
-    KokoroVoice { id: "pm_santa",   label: "Santa (PT-BR Male)",  language: "pt-br", gender: "male" },
+    KokoroVoice {
+        id: "pf_dora",
+        label: "Dora (PT-BR Female)",
+        language: "pt-br",
+        gender: "female",
+    },
+    KokoroVoice {
+        id: "pm_alex",
+        label: "Alex (PT-BR Male)",
+        language: "pt-br",
+        gender: "male",
+    },
+    KokoroVoice {
+        id: "pm_santa",
+        label: "Santa (PT-BR Male)",
+        language: "pt-br",
+        gender: "male",
+    },
 ];
 
 /// Look up a Kokoro voice preset by ID.
@@ -340,9 +612,7 @@ impl KokoroTts {
             anyhow::bail!("Kokoro not installed. Run /voice to set up local TTS.");
         }
         if !model_path.exists() || !voices_path.exists() {
-            anyhow::bail!(
-                "Kokoro model not downloaded. Run /voice to download (~142 MB)."
-            );
+            anyhow::bail!("Kokoro model not downloaded. Run /voice to download (~142 MB).");
         }
 
         tracing::info!("Kokoro TTS ready: voice={}", voice_id);
@@ -359,7 +629,8 @@ impl KokoroTts {
         // Base64 the text so quotes, newlines and unicode never break the heredoc.
         use std::fmt::Write;
         let encoded = {
-            const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            const TABLE: &[u8; 64] =
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
             let bytes = text.as_bytes();
             let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
             for chunk in bytes.chunks(3) {
@@ -389,9 +660,23 @@ impl KokoroTts {
         let _ = writeln!(s, "import base64, sys");
         let _ = writeln!(s, "from kokoro_onnx import Kokoro");
         let _ = writeln!(s, "import soundfile as sf");
-        let _ = writeln!(s, "text = base64.b64decode(\"{}\").decode('utf-8')", encoded);
-        let _ = writeln!(s, "model = Kokoro(r\"{}\", r\"{}\")", self.model_path.display(), self.voices_path.display());
-        let _ = writeln!(s, "samples, rate = model.create(text, voice=\"{}\", speed=1.0, lang={})", voice_id, self.lang_code(voice_id));
+        let _ = writeln!(
+            s,
+            "text = base64.b64decode(\"{}\").decode('utf-8')",
+            encoded
+        );
+        let _ = writeln!(
+            s,
+            "model = Kokoro(r\"{}\", r\"{}\")",
+            self.model_path.display(),
+            self.voices_path.display()
+        );
+        let _ = writeln!(
+            s,
+            "samples, rate = model.create(text, voice=\"{}\", speed=1.0, lang={})",
+            voice_id,
+            self.lang_code(voice_id)
+        );
         let _ = writeln!(s, "sf.write(r\"{}\", samples, rate)", out_wav.display());
         s
     }
@@ -513,7 +798,8 @@ fn read_wav_i16(path: &std::path::Path) -> Result<Vec<i16>> {
                         .0
                         .iter()
                         .map(|c| {
-                            (((c[0] as i32) + (c[1] as i32)) / 2).clamp(i16::MIN as i32, i16::MAX as i32)
+                            (((c[0] as i32) + (c[1] as i32)) / 2)
+                                .clamp(i16::MIN as i32, i16::MAX as i32)
                                 as i16
                         })
                         .collect());
