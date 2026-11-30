@@ -85,13 +85,18 @@ pub(crate) fn tts_chain(selected: TtsProvider, ready: TtsReady) -> Vec<String> {
     // Kokoro shares the "local" dispatcher label with Local, so the priority
     // walk can offer the same engine twice. A fallback that names one engine
     // twice is a lie about resilience; skip a label already in the chain.
-    chain.extend(
-        TTS_PRIORITY
-            .iter()
-            .filter(|(p, _)| *p != selected && usable(*p))
-            .filter(|(_, l)| !chain.iter().any(|c| c == l))
-            .map(|(_, l)| l.to_string()),
-    );
+    // The walk grows the chain in place: each candidate has to be compared
+    // against the labels accepted so far, so the candidates cannot be
+    // collected into a separate buffer first.
+    for &(p, l) in TTS_PRIORITY.iter() {
+        if p == selected || !usable(p) {
+            continue;
+        }
+        if chain.iter().any(|c| c == l) {
+            continue;
+        }
+        chain.push(l.to_string());
+    }
     chain
 }
 
