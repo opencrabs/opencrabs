@@ -175,8 +175,11 @@ pub(crate) fn parse_estimated_tokens_from_message(message: &str) -> Option<u64> 
     let mut search_from = 0usize;
     while let Some(rel) = lower[search_from..].find("token") {
         let marker_idx = search_from + rel;
-        // Digits (with , and _ separators) immediately before the marker.
-        let prefix = &lower[..marker_idx];
+        // Digits (with , and _ separators) before the marker. Whitespace
+        // between the figure and the word is the normal English shape
+        // ("200000 tokens"), so skip it before scanning back; only the
+        // digit run itself is walked.
+        let prefix = lower[..marker_idx].trim_end();
         let mut digits_start = prefix.len();
         while digits_start > 0 {
             let c = prefix.as_bytes()[digits_start - 1];
