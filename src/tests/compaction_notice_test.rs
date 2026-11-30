@@ -291,7 +291,7 @@ fn call_sites_pick_the_right_notifier() {
     assert_eq!(
         TOOL_LOOP.matches("CompactionNotifier::auto_from(").count(),
         4,
-        "four automatic sites: the hard trigger, the 413 emergency path, the          fallback walk, and the CLI too-long path — each fires without a          manual /compact, so each gets the quiet notifier"
+        "four automatic sites (hard trigger, 413 emergency path, fallback walk, CLI too-long path): each fires without a manual /compact, so each gets the quiet notifier"
     );
     assert_eq!(
         COMPACTION.matches("CompactionNotifier::auto_from(").count(),
