@@ -401,6 +401,16 @@ pub fn kokoro_venv_exists() -> bool {
     kokoro_python().exists()
 }
 
+/// Check if the kokoro_onnx package is importable inside the venv.
+/// A venv can exist without the package when a previous setup run crashed
+/// between `python -m venv` and the pip install.
+fn kokoro_package_installed() -> bool {
+    let output = std::process::Command::new(kokoro_python())
+        .args(["-c", "import kokoro_onnx"])
+        .output();
+    matches!(output, Ok(o) if o.status.success())
+}
+
 /// Path to the python binary inside the venv.
 fn kokoro_python() -> PathBuf {
     let dir = kokoro_dir();
@@ -426,9 +436,20 @@ pub async fn setup_kokoro_venv(
     let dir = kokoro_dir();
     let venv_dir = dir.join("venv");
 
-    if kokoro_venv_exists() {
+    // A venv binary existing is not the same as the package being installed.
+    // The 2026-11-29 crash run created the venv but died before pip install,
+    // and every later run then skipped setup while kokoro_onnx was missing.
+    let package_ok = kokoro_package_installed();
+    if kokoro_venv_exists() && package_ok {
         tracing::info!("Kokoro venv already exists, skipping setup");
         return Ok(());
+    }
+    if kokoro_venv_exists() && !package_ok {
+        tracing::warn!(
+            "Kokoro venv exists at {} but kokoro_onnx is not importable; \
+             finishing the pip install",
+            venv_dir.display()
+        );
     }
 
     let _ = progress_tx.send(SetupProgress {
