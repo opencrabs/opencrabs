@@ -248,8 +248,12 @@ impl SessionService {
         source: TitleSource,
     ) -> Result<()> {
         let mut session = self.get_session_required(id).await?;
+        let updated_at = session.updated_at;
         session.title = title;
         session.title_source = source;
+        // A title change is not activity (#3232): the rail sorts on
+        // `updated_at`, so renaming must not jump the session to the top.
+        session.updated_at = updated_at;
 
         let repo = SessionRepository::new(self.context.pool());
         repo.update(&session)
