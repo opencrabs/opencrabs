@@ -114,7 +114,7 @@ pub(crate) fn fold_live(
                     .map(|d| format!(" (~{}s)", d.as_secs().max(1)))
                     .unwrap_or_default();
                 live.thinking = false;
-                live.push_narration(format!("Compacting context at {usage_pct:.0}%{eta}"));
+                live.push_narration(&format!("Compacting context at {usage_pct:.0}%{eta}"));
             }
         }
         ProgressEvent::CompactionSummary {
@@ -125,7 +125,7 @@ pub(crate) fn fold_live(
         } => {
             if opencrabs::config::Config::current().agent.compaction_notice {
                 live.thinking = false;
-                live.push_narration(format!(
+                live.push_narration(&format!(
                     "Context compacted: {:.0}% → {:.0}% in {}s. {}",
                     before_pct,
                     after_pct,
