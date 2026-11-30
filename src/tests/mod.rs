@@ -549,6 +549,7 @@ pub mod remote_route_client_test;
 pub mod remote_route_store_test;
 pub mod remote_routes_test;
 pub mod remote_scopes_test;
+pub mod remote_session_read_parity_test;
 pub mod remote_state_lock_test;
 #[cfg(unix)]
 pub mod remote_tunnel_test;
