@@ -4370,6 +4370,53 @@ impl AgentService {
                         return Err(AgentError::Provider(e));
                     }
 
+                    // #3231: a payload the primary refused as too large must
+                    // not ship whole to the fallback chain. Run the same
+                    // emergency sequence the dedicated arm above runs (85%
+                    // pre-truncate, then compact) BEFORE the first fallback
+                    // attempt, so the chain never sees the fat payload.
+                    if is_context_too_large_error(&e) || context_too_large_attempts > 0 {
+                        let too_long_pre_truncate =
+                            (context.max_tokens as f64 * 0.85).max(16_000.0) as usize;
+                        if context.token_count > too_long_pre_truncate {
+                            tracing::warn!(
+                                "Pre-truncating payload to {} of {} tokens before the fallback walk (#3231)",
+                                too_long_pre_truncate,
+                                context.token_count
+                            );
+                            context.hard_truncate_to(too_long_pre_truncate);
+                        }
+                        let compacted = self
+                            .compact_context(
+                                session_id,
+                                &mut context,
+                                &model_name,
+                                cancel_token.as_ref(),
+                                CompactionNotifier::auto_from(
+                                    session_id,
+                                    progress_callback.as_ref(),
+                                ),
+                            )
+                            .await;
+                        match compacted {
+                            Ok((_summary, applied_marker)) => {
+                                let _ = message_service
+                                    .create_message(
+                                        session_id,
+                                        "user".to_string(),
+                                        applied_marker,
+                                    )
+                                    .await;
+                            }
+                            Err(compact_err) => {
+                                tracing::error!(
+                                    "Emergency compaction before fallback walk failed: {}; shipping the pre-truncated payload",
+                                    compact_err
+                                );
+                            }
+                        }
+                    }
+
                     // #952: capture the PRIMARY's reason before the walk
                     // overwrites last_err, and ledger every tried fallback.
                     let primary_reason = crate::brain::provider::error::short_error_reason(&e);
