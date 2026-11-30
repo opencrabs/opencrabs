@@ -218,6 +218,10 @@ async fn poll_once_inner(st: &mut RawPollState) -> usize {
         "allowed_updates": [
             "message",
             "edited_message",
+            // Broadcast-channel posts. Missing from this filter, they are
+            // never delivered at all, so posts in channels the bot admins
+            // were dropped unseen. Gated downstream on channel_post_chats.
+            "channel_post",
             "callback_query",
             "message_reaction",
             "my_chat_member",
@@ -322,7 +326,7 @@ async fn poll_once_inner(st: &mut RawPollState) -> usize {
         // dispatch branch matches — both ended as silence (#354). Rewriting
         // the unknown content as a plain text message makes it flow through
         // the ENTIRE normal pipeline (handler, agent, context, display).
-        for key in ["message", "edited_message"] {
+        for key in ["message", "edited_message", "channel_post"] {
             if let Some(m) = u.get_mut(key) {
                 let chat_id = m
                     .get("chat")
@@ -531,6 +535,7 @@ fn update_kind_name(u: &Update) -> &'static str {
     match &u.kind {
         UpdateKind::Message(_) => "message",
         UpdateKind::EditedMessage(_) => "edited_message",
+        UpdateKind::ChannelPost(_) => "channel_post",
         UpdateKind::CallbackQuery(_) => "callback_query",
         UpdateKind::MessageReaction(_) => "message_reaction",
         UpdateKind::PollAnswer(_) => "poll_answer",

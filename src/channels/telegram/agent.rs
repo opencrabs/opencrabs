@@ -3,7 +3,7 @@
 //! Agent struct and startup logic.
 
 use super::TelegramState;
-use super::handler::{handle_message, handle_reaction};
+use super::handler::{channel_post_authorized, handle_message, handle_reaction};
 use crate::brain::agent::AgentService;
 use crate::config::Config;
 use crate::db::ChannelMessageRepository;
@@ -2276,13 +2276,57 @@ impl TelegramAgent {
                 }
             });
 
+            // ── Channel-post handler ─────────────────────────────────────────
+            // Broadcast-channel posts (chat kind = Channel) arrive as
+            // `channel_post` updates with `from: None` — they are posted AS
+            // the channel, and only channel admins can post. The user ACL is
+            // meaningless for them; the owner's `channel_post_chats` list is
+            // the gate (empty = silence, so a stranger adding the bot as
+            // admin to their own channel never gets a free agent). On
+            // opt-in, the post is re-identified as the channel itself (raw
+            // chat id as UserId, channel title as the name) and flows through
+            // the ENTIRE normal message pipeline.
+            let channel_post_handler = Update::filter_channel_post().endpoint({
+                let deps = deps.clone();
+                move |bot: Bot, msg: Message| {
+                    let deps = deps.clone();
+                    async move {
+                        let cfg = deps.config_rx.borrow().clone();
+                        let tg_cfg = &cfg.channels.telegram;
+                        let chat_id_str = msg.chat.id.0.to_string();
+                        if !channel_post_authorized(tg_cfg, &chat_id_str) {
+                            tracing::debug!(
+                                "Telegram: dropping channel post in unlisted chat {chat_id_str} \
+                                 (not in channels.telegram.channel_post_chats)"
+                            );
+                            return ResponseResult::Ok(());
+                        }
+                        let title = msg.chat.title().unwrap_or("Channel").to_string();
+                        let mut msg = msg;
+                        msg.from = Some(teloxide::types::User {
+                            id: teloxide::types::UserId(msg.chat.id.0 as u64),
+                            is_bot: false,
+                            first_name: title,
+                            last_name: None,
+                            username: None,
+                            language_code: None,
+                            is_premium: false,
+                            added_to_attachment_menu: false,
+                        });
+                        spawn_handle_message(bot, msg, deps);
+                        ResponseResult::Ok(())
+                    }
+                }
+            });
+
             let tree = dptree::entry()
                 .branch(msg_handler)
                 .branch(edited_handler)
                 .branch(cb_handler)
                 .branch(reaction_handler)
                 .branch(my_chat_member_handler)
-                .branch(poll_handler);
+                .branch(poll_handler)
+                .branch(channel_post_handler);
 
             // Guest queries (#2087) never reach the typed dispatcher: the
             // pinned teloxide-core 0.13.0 has no `guest_message` kind, so a

@@ -489,6 +489,14 @@ pub struct TelegramConfig {
     /// Restrict bot to specific channel IDs. Empty = all channels. DMs always pass.
     #[serde(default)]
     pub allowed_channels: Vec<String>,
+    /// Channel chats (numeric ids) where the bot responds to channel posts.
+    /// Channel posts carry no `from` — they are posted AS the channel and only
+    /// admins can post — so the user ACL cannot gate them; this list is the
+    /// explicit owner opt-in. Empty = never respond in channels. Without it,
+    /// anyone who adds the bot as admin to their own channel would get a free
+    /// agent, so auto-respond is never the default.
+    #[serde(default)]
+    pub channel_post_chats: Vec<String>,
     /// When the bot should respond: "all", "dm_only", or "mention" (default)
     #[serde(default)]
     pub respond_to: RespondTo,
@@ -578,6 +586,7 @@ impl Default for TelegramConfig {
             token: None,
             allowed_users: Vec::new(),
             allowed_channels: Vec::new(),
+            channel_post_chats: Vec::new(),
             respond_to: RespondTo::default(),
             session_idle_hours: None,
             guest_queries: false,

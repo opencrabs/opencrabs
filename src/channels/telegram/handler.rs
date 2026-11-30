@@ -7,7 +7,7 @@ use super::TelegramState;
 use super::session_resolve;
 use crate::brain::agent::{AgentService, ProgressCallback};
 use crate::channels::group_history;
-use crate::config::{Config, RespondTo};
+use crate::config::{Config, RespondTo, TelegramConfig};
 use crate::db::ChannelMessageRepository;
 use crate::db::SessionBindingRepository;
 use crate::db::models::ChannelMessage as DbChannelMessage;
@@ -395,6 +395,15 @@ pub(crate) fn is_split_candidate(text: &str) -> bool {
     text.encode_utf16().count() >= TELEGRAM_TEXT_LIMIT - SPLIT_MARGIN
 }
 
+/// Channel posts are posted AS the channel (`from: None`), and only channel
+/// admins can post — so the user ACL cannot gate them. `channel_post_chats`
+/// is the owner's explicit per-channel opt-in; an empty list means the bot
+/// NEVER responds in channels, which keeps strangers who add the bot as
+/// admin of their own channels from getting a free agent.
+pub(crate) fn channel_post_authorized(tg_cfg: &TelegramConfig, chat_id: &str) -> bool {
+    tg_cfg.channel_post_chats.iter().any(|c| c == chat_id)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn handle_message(
     bot: Bot,
@@ -721,6 +730,19 @@ pub(crate) async fn handle_message(
     // replied-to; otherwise silently drop. In DMs, always reply so the user
     // knows to ask the owner for access.
     let mut acl_passed = tg_cfg.user_allowed(&user_id.to_string(), &chat_id_str, is_dm);
+
+    // Channel posts: `from` was synthesized to the channel itself by the
+    // channel_post dispatch branch, which already gated on the owner's
+    // channel_post_chats opt-in. Only admins can post in a channel, so that
+    // list — not the user ACL — is the authorization. Re-derived here so a
+    // config reload between branch and handler can never smuggle a post past
+    // the gate (it would fail the ACL below, not bypass it).
+    if matches!(
+        &msg.chat.kind,
+        ChatKind::Public(public) if matches!(public.kind, teloxide::types::PublicChatKind::Channel { .. })
+    ) {
+        acl_passed = channel_post_authorized(tg_cfg, &chat_id_str);
+    }
 
     // Keep the group's config section labelled with its title (#984). Config is
     // keyed by chat id, so without this the only place a name exists is the
@@ -3628,4 +3650,22 @@ pub(crate) fn strip_command_mention_suffix(text: &str, bot_username: &str) -> St
 /// Shorthand — delegates to the shared utility in `crate::utils`.
 pub(crate) fn tool_context(name: &str, input: &serde_json::Value) -> String {
     crate::utils::tool_context_hint(name, input)
+}
+
+#[cfg(test)]
+mod channel_post_gate_tests {
+    use super::*;
+
+    #[test]
+    fn channel_posts_are_opt_in_only() {
+        let mut cfg = TelegramConfig::default();
+        // Default: silence in every channel — a stranger adding the bot as
+        // admin of their own channel gets nothing.
+        assert!(!channel_post_authorized(&cfg, "-1001745641152"));
+        // Explicit opt-in authorizes exactly that channel.
+        cfg.channel_post_chats = vec!["-1001745641152".to_string()];
+        assert!(channel_post_authorized(&cfg, "-1001745641152"));
+        // ...and nothing else.
+        assert!(!channel_post_authorized(&cfg, "-1001999999999"));
+    }
 }
