@@ -333,7 +333,6 @@ impl Dashboard {
         }
     }
 
-    /// The list's "emparelhar um crab" row: the pairing card.
     /// "Este crab" was right-clicked: its card is the share card, the one
     /// thing to do with this machine's crab from the list. The row used to
     /// answer nothing while every paired crab's row opened a card.
@@ -345,6 +344,7 @@ impl Dashboard {
             .update(cx, |strip, cx| strip.open_share(cx));
     }
 
+    /// The list's "emparelhar um crab" row: the pairing card.
     pub(crate) fn instance_pair(&mut self, cx: &mut Context<Self>) {
         self.instance_strip
             .update(cx, |strip, cx| strip.open_pair(cx));

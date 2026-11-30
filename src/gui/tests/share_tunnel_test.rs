@@ -305,9 +305,18 @@ fn nothing_renders_with_the_instance_rail_off() {
     ));
     let set = fn_body(WIRING, "set_instance_rail");
     assert!(set.contains("strip.close_card(cx)"), "{set}");
-    // The share card, and so its tunnel button, is reached only from the
-    // strip's own cards, which exist only behind that mount.
-    assert!(!WIRING.contains("open_share"));
+    // The share card, and so its tunnel button, is reached from the strip's
+    // own cards, which exist only behind that mount, and from the window
+    // only through a handler that refuses while the flag is off.
+    for (i, _) in WIRING.match_indices("strip.open_share(cx)") {
+        let head = WIRING.get(..i).unwrap_or_default();
+        let opener = head.rfind("pub(crate) fn ").expect("the enclosing handler");
+        let body = head.get(opener..).unwrap_or_default();
+        assert!(
+            body.contains("if !self.instance_rail {\n            return;\n        }"),
+            "{body}"
+        );
+    }
     assert_eq!(
         STRIP
             .matches("cx.listener(|this, _ev: &ClickEvent, _window, cx| this.open_share(cx))")
@@ -443,7 +452,7 @@ fn share_card_text_wraps_inside_the_card() {
         .split_once(".child(SharedString::from(*step))")
         .map(|(before, _)| before)
         .expect("the step text");
-    let tail = &step[step.rfind("div()").unwrap_or(0)..];
+    let tail = step.rsplit_once("div()").map_or(step, |(_, tail)| tail);
     assert!(tail.contains(".flex_1()"), "{tail}");
     assert!(tail.contains(".min_w_0()"), "{tail}");
     let body = fn_body(STRIP, "share_body");
