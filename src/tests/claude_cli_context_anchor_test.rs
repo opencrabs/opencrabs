@@ -47,8 +47,12 @@ fn the_displayed_context_figure_skips_claude_cli() {
 
 #[test]
 fn the_budget_anchor_skips_claude_cli() {
+    // The #1677 budget anchor, not the 413 emergency site: the loop added a
+    // second `record_provider_reported_tokens` call (#3231) whose guard is
+    // the error-body parse, not a reported_usage gate, so the anchor this
+    // test contracts on is the last one in the file.
     let anchor = TOOL_LOOP
-        .find("context.record_provider_reported_tokens(")
+        .rfind("context.record_provider_reported_tokens(")
         .expect("anchor call site");
     let guard = TOOL_LOOP[..anchor]
         .rfind("if reported_usage")
