@@ -816,9 +816,42 @@ async fn cmd_chat_inner(
                     progress_sender.send(TuiEvent::ResponseChunk { session_id, text })
                 }
                 ProgressEvent::Thinking => return, // spinner handles this already
-                // Compaction is now fully silent — summary goes to memory log only
-                ProgressEvent::Compacting { .. } => return,
-                ProgressEvent::CompactionSummary { .. } => return,
+                // #3240: compaction surfaces when compaction_notice is on.
+                ProgressEvent::Compacting {
+                    usage_pct,
+                    predicted,
+                } => {
+                    if crate::config::Config::current().agent.compaction_notice {
+                        let eta = predicted
+                            .map(|d| format!(" (~{}s)", d.as_secs().max(1)))
+                            .unwrap_or_default();
+                        progress_sender.send(TuiEvent::IntermediateText {
+                            session_id,
+                            text: format!("Compacting context at {usage_pct:.0}%{eta}"),
+                            reasoning: None,
+                        });
+                    }
+                }
+                ProgressEvent::CompactionSummary {
+                    summary,
+                    before_pct,
+                    after_pct,
+                    elapsed,
+                } => {
+                    if crate::config::Config::current().agent.compaction_notice {
+                        progress_sender.send(TuiEvent::IntermediateText {
+                            session_id,
+                            text: format!(
+                                "Context compacted: {:.0}% → {:.0}% in {}s. {}",
+                                before_pct,
+                                after_pct,
+                                elapsed.as_secs().max(1),
+                                summary
+                            ),
+                            reasoning: None,
+                        });
+                    }
+                }
                 ProgressEvent::BuildLine(line) => progress_sender.send(TuiEvent::BuildLine(line)),
                 ProgressEvent::RestartReady {
                     status,
