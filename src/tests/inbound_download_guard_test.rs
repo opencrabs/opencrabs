@@ -42,8 +42,7 @@ fn no_channel_downloads_with_a_bare_reqwest_get() {
             // `voice/kokoro_tts.rs`, the latter because it streams the body
             // for download progress, which `fetch_bytes` (whole-body
             // buffering) cannot give it.
-            !path.ends_with("voice/local_tts.rs")
-                && !path.ends_with("voice/kokoro_tts.rs")
+            !path.ends_with("voice/local_tts.rs") && !path.ends_with("voice/kokoro_tts.rs")
         })
         .filter_map(|path| {
             let source = std::fs::read_to_string(&path).ok()?;
