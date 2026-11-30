@@ -38,7 +38,7 @@ fn no_channel_downloads_with_a_bare_reqwest_get() {
             // Outbound speech synthesis fetches a generated file and already
             // checks the status before a byte is read: it is the shape the
             // inbound paths were fixed to copy, not a defect. Both TTS
-            // providers do this — `voice/local_tts.rs` and
+            // providers do this: `voice/local_tts.rs` and
             // `voice/kokoro_tts.rs`, the latter because it streams the body
             // for download progress, which `fetch_bytes` (whole-body
             // buffering) cannot give it.
