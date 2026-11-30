@@ -122,6 +122,16 @@ fn is_tailnet_iface(name: &str) -> bool {
     name.starts_with("utun") || name.starts_with("tailscale")
 }
 
+/// This host's tailnet address, if it has one. The first tailnet interface
+/// holding a tailnet IP wins, the same pair [`select_advertised_routes`]
+/// accepts as a `tailnet` route.
+pub fn tailnet_ipv4(ifaces: &[Iface]) -> Option<Ipv4Addr> {
+    ifaces
+        .iter()
+        .find(|i| is_tailnet_iface(&i.name) && is_tailnet_ip(&i.ipv4))
+        .map(|i| i.ipv4)
+}
+
 /// Pure selection: which interfaces become announced routes. Dedup by URL;
 /// `lan` before `tailnet` before `tunnel` (fastest/most-local first).
 pub fn select_advertised_routes(

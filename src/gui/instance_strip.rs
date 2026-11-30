@@ -1835,7 +1835,17 @@ pub(crate) fn share_address(
 /// address, what is already right is left alone, and a machine that needs
 /// nothing gets `None`.
 pub(crate) fn share_config_snippet(a2a: &A2aConfig) -> Option<String> {
-    let host = lan_ip().unwrap_or_else(|| "o-ip-desta-maquina".to_string());
+    share_config_snippet_on(a2a, &HostAddrs::detect())
+}
+
+/// [`share_config_snippet`] over a known set of addresses. With a tailnet the
+/// block binds to it rather than to every interface: the owner's machines
+/// reach it and the café wifi does not.
+pub(crate) fn share_config_snippet_on(a2a: &A2aConfig, addrs: &HostAddrs) -> Option<String> {
+    let host = addrs
+        .preferred()
+        .unwrap_or("o-ip-desta-maquina")
+        .to_string();
     let loopback = matches!(a2a.bind.as_str(), "127.0.0.1" | "localhost" | "::1");
     let no_key = a2a
         .api_key
@@ -1851,7 +1861,10 @@ pub(crate) fn share_config_snippet(a2a: &A2aConfig) -> Option<String> {
         lines.push("enabled = true".to_string());
     }
     if loopback {
-        lines.push("bind = \"0.0.0.0\"".to_string());
+        lines.push(match addrs.tailnet.as_deref() {
+            Some(ip) => format!("bind = \"{ip}\""),
+            None => "bind = \"0.0.0.0\"".to_string(),
+        });
     }
     if a2a
         .advertise_url
@@ -1895,6 +1908,38 @@ fn pair_and_store(url: &str, code: &str, label: &str) -> anyhow::Result<(String,
 /// reached from anywhere else, and handing out a code while the listener is on
 /// 127.0.0.1 is a pairing that could never have worked.
 pub(crate) fn share_target(a2a: &A2aConfig) -> (String, Option<String>) {
+    share_target_on(a2a, &HostAddrs::detect())
+}
+
+/// The addresses this machine can be reached at from another one. The
+/// tailnet address comes first wherever both exist: it does not change when
+/// the machine moves network, and a gateway bound to it is seen only by the
+/// owner's own machines.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct HostAddrs {
+    pub(crate) tailnet: Option<String>,
+    pub(crate) lan: Option<String>,
+}
+
+impl HostAddrs {
+    fn detect() -> Self {
+        Self {
+            tailnet: crate::remote::routes::tailnet_ipv4(
+                &crate::remote::routes::collect_interfaces(),
+            )
+            .map(|ip| ip.to_string()),
+            lan: lan_ip(),
+        }
+    }
+
+    /// The address to suggest to the owner, tailnet first.
+    fn preferred(&self) -> Option<&str> {
+        self.tailnet.as_deref().or(self.lan.as_deref())
+    }
+}
+
+/// [`share_target`] over a known set of addresses.
+pub(crate) fn share_target_on(a2a: &A2aConfig, addrs: &HostAddrs) -> (String, Option<String>) {
     if !a2a.enabled {
         return (
             format!("http://127.0.0.1:{}", a2a.port),
@@ -1915,14 +1960,25 @@ pub(crate) fn share_target(a2a: &A2aConfig) -> (String, Option<String>) {
     if matches!(a2a.bind.as_str(), "127.0.0.1" | "localhost" | "::1") {
         return (
             format!("http://127.0.0.1:{}", a2a.port),
-            Some(format!(
-                "esta máquina só aceita ligações locais, por isso outro crab não chega aqui. Para abrir à rede: [a2a] bind = \"0.0.0.0\" e advertise_url = \"http://{}:{}\", depois fecha e reabre a janela.",
-                lan_ip().unwrap_or_else(|| "o-ip-desta-máquina".to_string()),
-                a2a.port
-            )),
+            Some(match addrs.tailnet.as_deref() {
+                Some(ip) => format!(
+                    "esta máquina só aceita ligações locais, por isso outro crab não chega aqui. Para a abrir só às tuas máquinas na tailnet: [a2a] bind = \"{ip}\" e advertise_url = \"http://{ip}:{}\" (com api_key), depois fecha e reabre a janela.",
+                    a2a.port
+                ),
+                None => format!(
+                    "esta máquina só aceita ligações locais, por isso outro crab não chega aqui. Para abrir à rede: [a2a] bind = \"0.0.0.0\" e advertise_url = \"http://{}:{}\", depois fecha e reabre a janela.",
+                    addrs.lan.as_deref().unwrap_or("o-ip-desta-máquina"),
+                    a2a.port
+                ),
+            }),
         );
     }
-    let host = lan_ip().unwrap_or_else(|| "0.0.0.0".to_string());
+    // A gateway bound to one concrete address is reachable only there; an
+    // unspecified bind listens everywhere, so the steadier address wins.
+    let host = match a2a.bind.trim().parse::<std::net::IpAddr>() {
+        Ok(ip) if !ip.is_unspecified() => ip.to_string(),
+        _ => addrs.preferred().unwrap_or("0.0.0.0").to_string(),
+    };
     let no_key = a2a
         .api_key
         .as_deref()

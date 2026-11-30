@@ -773,7 +773,7 @@ fn a_loopback_crab_gets_the_block_that_opens_it() {
     // The common case on this machine: enabled, bound to loopback, no key. The
     // snippet has to carry all three fixes, because fixing one and not the
     // others leaves the card warning about the next one and the owner looping.
-    use crate::instance_strip::share_config_snippet;
+    use crate::instance_strip::{HostAddrs, share_config_snippet_on};
     let a2a = A2aConfig {
         enabled: false,
         bind: "127.0.0.1".to_string(),
@@ -782,7 +782,14 @@ fn a_loopback_crab_gets_the_block_that_opens_it() {
         api_key: None,
         ..Default::default()
     };
-    let snippet = share_config_snippet(&a2a).expect("a loopback crab needs the block");
+    // No tailnet here, so the block opens every interface. The tailnet case
+    // has its own test; the machine running this one must not decide it.
+    let lan_only = HostAddrs {
+        tailnet: None,
+        lan: Some("192.168.1.20".to_string()),
+    };
+    let snippet =
+        share_config_snippet_on(&a2a, &lan_only).expect("a loopback crab needs the block");
     assert!(
         snippet.starts_with("[a2a]"),
         "section header first: {snippet}"
@@ -939,4 +946,68 @@ fn every_crab_row_answers_a_right_click() {
         "the home card stays behind [gui] instance_rail"
     );
     assert!(share.contains("open_share"));
+}
+
+#[test]
+fn a_machine_on_a_tailnet_is_shared_at_its_tailnet_address() {
+    // A quick tunnel's URL dies with the tunnel and a LAN address moves with
+    // the wifi; a tailnet address does neither. Wherever this machine has one
+    // the card, its warning and its block all name it, and the block binds to
+    // it alone instead of opening every interface.
+    use crate::instance_strip::{HostAddrs, share_config_snippet_on, share_target_on};
+    let both = HostAddrs {
+        tailnet: Some("100.98.134.73".to_string()),
+        lan: Some("192.168.1.20".to_string()),
+    };
+    let loopback = A2aConfig {
+        enabled: true,
+        bind: "127.0.0.1".to_string(),
+        port: 18790,
+        advertise_url: None,
+        api_key: None,
+        ..Default::default()
+    };
+    let (_, warning) = share_target_on(&loopback, &both);
+    let warning = warning.expect("a loopback gateway is still unreachable");
+    assert!(warning.contains("bind = \"100.98.134.73\""), "{warning}");
+    assert!(warning.contains("http://100.98.134.73:18790"), "{warning}");
+    assert!(!warning.contains("0.0.0.0"), "{warning}");
+
+    let snippet = share_config_snippet_on(&loopback, &both).expect("the block");
+    assert!(snippet.contains("bind = \"100.98.134.73\""), "{snippet}");
+    assert!(
+        snippet.contains("advertise_url = \"http://100.98.134.73:18790\""),
+        "{snippet}"
+    );
+
+    // Listening everywhere: the steadier address is the one handed out.
+    let open = A2aConfig {
+        bind: "0.0.0.0".to_string(),
+        api_key: Some("k".to_string()),
+        ..loopback.clone()
+    };
+    assert_eq!(
+        share_target_on(&open, &both).0,
+        "http://100.98.134.73:18790"
+    );
+
+    // Bound to one address: only that one answers, whatever else exists.
+    let lan_bound = A2aConfig {
+        bind: "192.168.1.20".to_string(),
+        ..open.clone()
+    };
+    assert_eq!(
+        share_target_on(&lan_bound, &both).0,
+        "http://192.168.1.20:18790"
+    );
+
+    // No tailnet: the LAN address, as before.
+    let lan_only = HostAddrs {
+        tailnet: None,
+        ..both
+    };
+    assert_eq!(
+        share_target_on(&open, &lan_only).0,
+        "http://192.168.1.20:18790"
+    );
 }

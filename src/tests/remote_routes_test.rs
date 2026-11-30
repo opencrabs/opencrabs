@@ -134,3 +134,24 @@ fn announced_routes_follow_the_bind_address() {
     // A hostname cannot be resolved here: unfiltered, as before the filter.
     assert_eq!(urls("buildbox").len(), 2);
 }
+
+#[test]
+fn the_tailnet_address_is_the_one_a_tailnet_route_would_announce() {
+    // The share card suggests this address; it has to be the same pair the
+    // route announcement accepts, or the card names a door nobody announces.
+    let table = vec![
+        iface("docker0", "100.70.0.1"),
+        iface("eth0", "192.168.1.20"),
+        iface("tailscale0", "100.98.134.73"),
+    ];
+    assert_eq!(tailnet_ipv4(&table), Some("100.98.134.73".parse().unwrap()));
+    let tailnet: Vec<_> = select_advertised_routes(&table, 1, None)
+        .into_iter()
+        .filter(|r| r.kind == RouteKind::Tailnet)
+        .map(|r| r.url)
+        .collect();
+    assert_eq!(tailnet, vec!["http://100.98.134.73:1".to_string()]);
+
+    // A CGNAT address on a non-tailnet interface is not a tailnet.
+    assert_eq!(tailnet_ipv4(&table[..2]), None);
+}
