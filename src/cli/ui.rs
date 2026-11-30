@@ -851,7 +851,6 @@ async fn cmd_chat_inner(
                             reasoning: None,
                         });
                     }
-                    return Ok(());
                 }
                 ProgressEvent::BuildLine(line) => progress_sender.send(TuiEvent::BuildLine(line)),
                 ProgressEvent::RestartReady {
