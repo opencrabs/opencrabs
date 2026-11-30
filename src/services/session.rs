@@ -241,6 +241,9 @@ impl SessionService {
     /// The source decides what may happen to the title later: only `Auto` is
     /// eligible for the drift retitle, `Template` is a placeholder the first
     /// turn may replace, and `Manual` is final.
+    ///
+    /// The row is written back with the `updated_at` that was loaded, so a
+    /// title change does not move the session on the rail (#3232).
     pub async fn update_session_title_with_source(
         &self,
         id: Uuid,
@@ -248,12 +251,8 @@ impl SessionService {
         source: TitleSource,
     ) -> Result<()> {
         let mut session = self.get_session_required(id).await?;
-        let updated_at = session.updated_at;
         session.title = title;
         session.title_source = source;
-        // A title change is not activity (#3232): the rail sorts on
-        // `updated_at`, so renaming must not jump the session to the top.
-        session.updated_at = updated_at;
 
         let repo = SessionRepository::new(self.context.pool());
         repo.update(&session)
