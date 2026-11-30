@@ -825,12 +825,13 @@ async fn cmd_chat_inner(
                         let eta = predicted
                             .map(|d| format!(" (~{}s)", d.as_secs().max(1)))
                             .unwrap_or_default();
-                        progress_sender.send(TuiEvent::IntermediateText {
+                        return progress_sender.send(TuiEvent::IntermediateText {
                             session_id,
                             text: format!("Compacting context at {usage_pct:.0}%{eta}"),
                             reasoning: None,
                         });
                     }
+                    return Ok(());
                 }
                 ProgressEvent::CompactionSummary {
                     summary,
@@ -839,7 +840,7 @@ async fn cmd_chat_inner(
                     elapsed,
                 } => {
                     if crate::config::Config::current().agent.compaction_notice {
-                        progress_sender.send(TuiEvent::IntermediateText {
+                        return progress_sender.send(TuiEvent::IntermediateText {
                             session_id,
                             text: format!(
                                 "Context compacted: {:.0}% → {:.0}% in {}s. {}",
@@ -851,6 +852,7 @@ async fn cmd_chat_inner(
                             reasoning: None,
                         });
                     }
+                    return Ok(());
                 }
                 ProgressEvent::BuildLine(line) => progress_sender.send(TuiEvent::BuildLine(line)),
                 ProgressEvent::RestartReady {
