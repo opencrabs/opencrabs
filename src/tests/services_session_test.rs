@@ -146,53 +146,6 @@ async fn working_directory_write_leaves_updated_at_alone() {
     assert_eq!(after.updated_at, before, "/cd moved the rail stamp");
 }
 
-/// A rename is not activity (#3232): the rail sorts by `updated_at`, so the
-/// title write must leave the stamp exactly where the ledger left it.
-#[tokio::test]
-async fn rename_leaves_updated_at_alone() {
-    let service = create_test_service().await;
-    let session = service
-        .create_session(Some("Original".to_string()))
-        .await
-        .unwrap();
-    let before = service.get_session_required(session.id).await.unwrap().updated_at;
-
-    service
-        .update_session_title(session.id, Some("Renamed".to_string()))
-        .await
-        .unwrap();
-
-    let after = service.get_session_required(session.id).await.unwrap();
-    assert_eq!(after.title, Some("Renamed".to_string()));
-    assert_eq!(after.title_source, crate::db::models::TitleSource::Manual);
-    assert_eq!(after.updated_at, before, "rename moved the rail stamp");
-}
-
-/// A `/cd` is not activity either (#3232): stamping the directory change
-/// jumped the whole project family to the top of the rail.
-#[tokio::test]
-async fn working_directory_write_leaves_updated_at_alone() {
-    let service = create_test_service().await;
-    let session = service
-        .create_session(Some("Test".to_string()))
-        .await
-        .unwrap();
-    let before = service.get_session_required(session.id).await.unwrap().updated_at;
-
-    service
-        .update_session_working_directory(session.id, Some("/tmp/somewhere".to_string()))
-        .await
-        .unwrap();
-
-    let after = service.get_session_required(session.id).await.unwrap();
-    assert_eq!(
-        after.working_directory.as_deref(),
-        Some("/tmp/somewhere"),
-        "the directory itself must still be written"
-    );
-    assert_eq!(after.updated_at, before, "/cd moved the rail stamp");
-}
-
 #[tokio::test]
 async fn test_update_session_usage() {
     let service = create_test_service().await;
