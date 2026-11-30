@@ -172,18 +172,15 @@ impl Tool for KeenableSearchTool {
     async fn execute(&self, input: Value, _context: &ToolExecutionContext) -> Result<ToolResult> {
         let input: KeenableSearchInput = serde_json::from_value(input)?;
 
-        let client = reqwest::Client::builder()
-            .timeout(self.timeout)
-            .build()
-            .map_err(|e| ToolError::Execution(format!("Failed to create HTTP client: {e}")))?;
-
         let body = KeenableRequest {
             query: &input.query,
             max_results: input.max_results,
         };
 
-        let mut request = client
+        // Borrow the process-wide client (#2843); the deadline rides on the request.
+        let mut request = crate::utils::http::shared()
             .post(self.search_url())
+            .timeout(self.timeout)
             .header("Content-Type", "application/json")
             .header("X-Keenable-Title", PUBLIC_TITLE)
             .json(&body);
