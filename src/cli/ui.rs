@@ -831,7 +831,6 @@ async fn cmd_chat_inner(
                             reasoning: None,
                         });
                     }
-                    return Ok(());
                 }
                 ProgressEvent::CompactionSummary {
                     summary,
