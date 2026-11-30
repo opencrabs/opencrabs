@@ -915,6 +915,19 @@ impl InstanceStrip {
             }
         };
         let rem = f32::from(window.rem_size());
+        let viewport = window.viewport_size();
+        // The card never grows past the window, and its body scrolls inside
+        // it: a body taller than the card used to spill below the box, where
+        // a click lands on the scrim and closes the card (the tunnel button
+        // closed the share card and stopped the tunnel it had just asked for).
+        let max_height = (36.0 * rem).min((f32::from(viewport.height) - 48.0).max(12.0 * rem));
+        let body = div()
+            .id(SharedString::from(format!("{id}-body")))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(body)
+            .into_any_element();
         let dismiss = cx.listener(|this, _ev: &ClickEvent, _window, cx| this.close_card(cx));
         let modal = modal_shell::render(
             modal_shell::ModalView {
@@ -926,11 +939,10 @@ impl InstanceStrip {
                 body,
                 footer: Some(modal_shell::footer(footer.to_string()).into_any_element()),
                 width: 26.0 * rem,
-                max_height: 36.0 * rem,
+                max_height,
             },
             dismiss,
         );
-        let viewport = window.viewport_size();
         Some(
             deferred(
                 anchored().position(point(px(0.0), px(0.0))).child(
@@ -1186,7 +1198,7 @@ impl InstanceStrip {
                     .child(div().flex_none().w(px(1.5)).h(rems(1.0)).bg(rgb(p.accent)))
                     .child(SharedString::from(after.to_string()))
                     .when(field.is_empty(), |d| {
-                        d.child(SharedString::from("https://….trycloudflare.com"))
+                        d.child(SharedString::from("http://máquina:18799 ou https://…"))
                     }),
             )
             .child(
@@ -1288,6 +1300,35 @@ impl InstanceStrip {
                 )
                 .into_any_element(),
         );
+        // One click, one paste, whole pairing: the link carries address, code
+        // and name together, and the far side's form fills all three from it.
+        let copy_all = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+            if let Some(StripCard::Share(share)) = this.card.as_ref() {
+                cx.write_to_clipboard(ClipboardItem::new_string(share.link.clone()));
+            }
+        });
+        let fresh = cx.listener(|this, _ev: &ClickEvent, _window, cx| this.open_share(cx));
+        let back = cx.listener(|this, _ev: &ClickEvent, _window, cx| this.open_pair(cx));
+        body.push(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    Self::card_button("instance-share-copy-all", "copiar tudo", true)
+                        .on_click(copy_all),
+                )
+                .child(
+                    Self::card_button("instance-share-fresh", "novo código", false).on_click(fresh),
+                )
+                .child(
+                    Self::card_button("instance-share-pair", "emparelhar um crab", false)
+                        .on_click(back),
+                )
+                .into_any_element(),
+        );
+        body.push(self.tunnel_block(&share.tunnel, cx));
         if let Some(warning) = share.warning.clone() {
             body.push(
                 div()
@@ -1338,35 +1379,6 @@ impl InstanceStrip {
                     .into_any_element(),
             );
         }
-        body.push(self.tunnel_block(&share.tunnel, cx));
-        // One click, one paste, whole pairing: the link carries address, code
-        // and name together, and the far side's form fills all three from it.
-        let copy_all = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
-            if let Some(StripCard::Share(share)) = this.card.as_ref() {
-                cx.write_to_clipboard(ClipboardItem::new_string(share.link.clone()));
-            }
-        });
-        let fresh = cx.listener(|this, _ev: &ClickEvent, _window, cx| this.open_share(cx));
-        let back = cx.listener(|this, _ev: &ClickEvent, _window, cx| this.open_pair(cx));
-        body.push(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(
-                    Self::card_button("instance-share-copy-all", "copiar tudo", true)
-                        .on_click(copy_all),
-                )
-                .child(
-                    Self::card_button("instance-share-fresh", "novo código", false).on_click(fresh),
-                )
-                .child(
-                    Self::card_button("instance-share-pair", "emparelhar um crab", false)
-                        .on_click(back),
-                )
-                .into_any_element(),
-        );
         body.push(Self::share_guide());
         div()
             .flex()

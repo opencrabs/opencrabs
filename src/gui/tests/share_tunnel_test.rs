@@ -350,3 +350,52 @@ fn the_footnote_puts_the_direct_address_first_and_explains_the_tunnel() {
     let tunnel = SHARE_FOOTNOTE.find("túnel").unwrap_or(0);
     assert!(direct < tunnel, "direct first, tunnel second");
 }
+
+/// Every strip card's body scrolls inside the card. A body taller than the
+/// card spilled below the box onto the scrim, and a click there closed the
+/// card: "abrir túnel público" sat in that spill, so the click closed the
+/// share card and the close stopped the tunnel it had just asked for.
+#[test]
+fn every_strip_card_body_scrolls_inside_the_card() {
+    let overlay = fn_body(STRIP, "card_overlay");
+    let wrap = overlay
+        .split_once("let body = div()")
+        .map(|(_, rest)| rest)
+        .expect("card_overlay wraps the body before handing it to the shell");
+    let (wrap, after) = wrap
+        .split_once("let dismiss")
+        .expect("the wrap comes before the shell is built");
+    for piece in [
+        ".flex_1()",
+        ".min_h_0()",
+        ".overflow_y_scroll()",
+        ".child(body)",
+    ] {
+        assert!(wrap.contains(piece), "the body wrap misses {piece}");
+    }
+    assert!(after.contains("body,"), "the shell gets the wrapped body");
+}
+
+/// The card's ceiling follows the window, so a short window never pushes the
+/// card's own edge (and the buttons with it) past the bottom of the screen.
+#[test]
+fn the_strip_card_ceiling_follows_the_window() {
+    let overlay = fn_body(STRIP, "card_overlay");
+    assert!(overlay.contains("viewport.height"));
+    assert!(overlay.contains("max_height,"));
+    assert!(!overlay.contains("max_height: 36.0 * rem"));
+}
+
+/// The share card's actions and the tunnel come right after the code; the
+/// loopback warning and the `[a2a]` block are the long tail, below them.
+#[test]
+fn share_actions_come_before_the_loopback_warning() {
+    let body = fn_body(STRIP, "share_body");
+    let at = |needle: &str| {
+        body.find(needle)
+            .unwrap_or_else(|| panic!("share_body has no {needle}"))
+    };
+    assert!(at("\"instance-share-copy-all\"") < at("share.warning.clone()"));
+    assert!(at("self.tunnel_block(") < at("share.warning.clone()"));
+    assert!(at("share.warning.clone()") < at("Self::share_guide()"));
+}
