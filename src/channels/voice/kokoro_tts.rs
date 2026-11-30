@@ -17,8 +17,14 @@ use crate::channels::voice::local_tts::{pcm_to_wav, resample_i16, DownloadProgre
 // ─── Model download constants ────────────────────────────────────────────────
 
 /// Base URL for the Kokoro ONNX release assets.
+///
+/// The tag is `model-files-v1.0`: that release publishes both assets this
+/// engine loads, the int8 weights and the v1.0 voices bin. The upstream repo
+/// also ships `model-files-v1.1` and `model-files`, but neither pairs the v1.0
+/// voices bin with the v1.0 int8 model. A tag that was never published (the
+/// first cut used `model-v1.0`) 404s on every download.
 const KOKORO_RELEASE_BASE: &str =
-    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-v1.0";
+    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0";
 
 /// Quantised model weights (~114 MB). int8 keeps the download small and runs
 /// fine on CPU for the short utterances TTS produces.
@@ -223,6 +229,11 @@ pub async fn setup_kokoro_venv(
 
 // ─── Model download ──────────────────────────────────────────────────────────
 
+/// Full download URL for one release asset.
+fn release_asset_url(file: &str) -> String {
+    format!("{KOKORO_RELEASE_BASE}/{file}")
+}
+
 /// Download the Kokoro model weights and shared voices file with progress.
 pub async fn download_model(
     progress_tx: tokio::sync::mpsc::UnboundedSender<DownloadProgress>,
@@ -230,14 +241,14 @@ pub async fn download_model(
     let dir = kokoro_dir();
 
     download_file(
-        &format!("{KOKORO_RELEASE_BASE}/{KOKORO_MODEL_FILE}"),
+        &release_asset_url(KOKORO_MODEL_FILE),
         &dir.join(KOKORO_MODEL_FILE),
         &progress_tx,
     )
     .await?;
 
     download_file(
-        &format!("{KOKORO_RELEASE_BASE}/{KOKORO_VOICES_FILE}"),
+        &release_asset_url(KOKORO_VOICES_FILE),
         &dir.join(KOKORO_VOICES_FILE),
         &progress_tx,
     )
@@ -272,7 +283,7 @@ async fn download_file(
         .context("Failed to start download")?;
 
     if !response.status().is_success() {
-        anyhow::bail!("Download failed: HTTP {}", response.status());
+        anyhow::bail!("Download failed: HTTP {} ({url})", response.status());
     }
 
     let total = response.content_length();
@@ -571,5 +582,36 @@ pub async fn preview_voice(voice_id: &str) -> Result<()> {
             tracing::warn!("Could not play voice preview: {}", e);
             Ok(()) // non-fatal
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The download must point at a release the upstream repo actually
+    /// published. The first cut used the tag `model-v1.0`, which was never
+    /// published, so every fetch died with HTTP 404.
+    #[test]
+    fn the_release_base_is_a_published_tag() {
+        assert_eq!(
+            KOKORO_RELEASE_BASE,
+            "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
+        );
+    }
+
+    /// Both assets live in the same release: the int8 weights and the v1.0
+    /// voices bin. A base that serves one and not the other fails halfway
+    /// through the download.
+    #[test]
+    fn both_assets_resolve_under_the_release_base() {
+        assert_eq!(
+            release_asset_url(KOKORO_MODEL_FILE),
+            "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx"
+        );
+        assert_eq!(
+            release_asset_url(KOKORO_VOICES_FILE),
+            "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"
+        );
     }
 }
