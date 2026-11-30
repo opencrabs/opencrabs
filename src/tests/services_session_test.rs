@@ -78,6 +78,9 @@ async fn test_update_session_title() {
 /// title write must leave the stamp exactly where the ledger left it. The
 /// stamp is backdated first because the writes are second-resolution: a
 /// same-second pass would prove nothing.
+///
+/// The column stores whole seconds, so the helper hands back the stamp it
+/// actually wrote and not the nanosecond instant it was derived from.
 async fn backdate_updated_at(service: &SessionService, id: Uuid) -> chrono::DateTime<chrono::Utc> {
     use rusqlite::params;
 
@@ -98,7 +101,7 @@ async fn backdate_updated_at(service: &SessionService, id: Uuid) -> chrono::Date
         .await
         .expect("interact")
         .expect("backdate");
-    backdated
+    chrono::DateTime::from_timestamp(ts, 0).expect("whole-second stamp")
 }
 
 #[tokio::test]
