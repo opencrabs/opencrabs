@@ -12,7 +12,6 @@
 //! Part of the dashboard split (#2822).
 
 use super::*;
-use super::agent_bridge::SURFACE_RUNTIME;
 
 impl Dashboard {
     /// Drain every reload the watcher thread has queued.
@@ -113,55 +112,70 @@ impl Dashboard {
         cx.spawn(async move |this, cx| {
             tracing::info!("kokoro download: gpui task entered, tokio reactor ok={}",
                 tokio::runtime::Handle::try_current().is_ok());
-            let result = async {
-                if !kokoro_venv_exists() {
-                    let (setup_tx, mut setup_rx) =
-                        tokio::sync::mpsc::unbounded_channel::<
-                            opencrabs::channels::voice::local_tts::SetupProgress,
-                        >();
-                    tracing::info!("kokoro download: spawning setup forwarder");
-                    let rt = SURFACE_RUNTIME.get_or_init(|| {
-                        tokio::runtime::Runtime::new().expect("kokoro surface runtime")
-                    });
-                    let fwd = rt.spawn(async move {
-                        while let Some(p) = setup_rx.recv().await {
-                            tracing::info!("Kokoro setup: {}", p.stage);
-                        }
-                    });
-                    setup_kokoro_venv(setup_tx).await?;
-                    let _ = fwd.await;
-                }
-                let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel::<
-                    opencrabs::channels::voice::local_tts::DownloadProgress,
-                >();
-                // The download runs on a tokio worker (its future is Send);
-                // the progress pump cannot be one: `this`/`cx` are gpui's
-                // non-Send AppCell, so the updates land on the UI thread from
-                // this gpui task instead (E0308 follow-up to 0c34f7f50).
-                tracing::info!("kokoro download: spawning model download");
-                let rt = SURFACE_RUNTIME.get_or_init(|| {
-                    tokio::runtime::Runtime::new().expect("kokoro surface runtime")
+            // Everything that touches tokio::process or tokio timers runs on a
+            // worker lane, which owns a current-thread runtime with the I/O
+            // driver enabled. Awaiting `setup_kokoro_venv` inline in this gpui
+            // task ran it on gpui's executor, which has no reactor, and
+            // tokio::process panicked the moment it opened the child's stdout
+            // pipe (macOS abort, 2026-11-29).
+            //
+            // Not the surface runtime: get_or_init on that one races the
+            // bootstrap thread, and losing that race would drop the runtime
+            // the agent service boots on. The lane owns its own runtime, so
+            // there is nothing to collide with.
+            let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel::<
+                opencrabs::channels::voice::local_tts::DownloadProgress,
+            >();
+            let (result_tx, mut result_rx) =
+                tokio::sync::mpsc::unbounded_channel::<Result<(), String>>();
+            let worker_tx = result_tx.clone();
+            let spawned = agent_bridge::spawn_worker("gui-kokoro-download", move |runtime| {
+                let outcome = runtime.block_on(async move {
+                    if !kokoro_venv_exists() {
+                        let (setup_tx, mut setup_rx) =
+                            tokio::sync::mpsc::unbounded_channel::<
+                                opencrabs::channels::voice::local_tts::SetupProgress,
+                            >();
+                        // The setup stages are worth a line each: the venv
+                        // build is the slow part of the first click.
+                        tokio::spawn(async move {
+                            while let Some(p) = setup_rx.recv().await {
+                                tracing::info!("Kokoro setup: {}", p.stage);
+                            }
+                        });
+                        setup_kokoro_venv(setup_tx).await.map_err(|e| e.to_string())?;
+                    }
+                    kokoro_download(progress_tx).await.map_err(|e| e.to_string())
                 });
-                let download = rt.spawn(kokoro_download(progress_tx));
-                tracing::info!("kokoro download: draining progress channel");
-                while let Some(p) = progress_rx.recv().await {
-                    tracing::debug!(downloaded = p.downloaded, total = ?p.total, "kokoro download: tick");
-                    let frac = match p.total {
-                        Some(t) if t > 0 => p.downloaded as f32 / t as f32,
-                        _ => 0.0,
-                    };
-                    let _ = this.update(cx, |this, cx| {
-                        if p.done {
-                            this.kokoro_download_progress = None;
-                        } else if this.kokoro_download_progress.is_some() {
-                            this.kokoro_download_progress = Some(frac.clamp(0.0, 1.0) as f64);
-                        }
-                        cx.notify();
-                    });
-                }
-                download.await.map_err(anyhow::Error::from).and_then(|r| r)
+                let _ = worker_tx.send(outcome);
+            });
+            if let Err(e) = spawned {
+                let _ = result_tx.send(Err(e));
             }
-            .await;
+            // The lane holds the only other sender. Dropping it here means a
+            // worker that dies mid-download closes the channel instead of
+            // leaving this task waiting on a result that never comes.
+            drop(result_tx);
+            tracing::info!("kokoro download: draining progress channel");
+            while let Some(p) = progress_rx.recv().await {
+                tracing::debug!(downloaded = p.downloaded, total = ?p.total, "kokoro download: tick");
+                let frac = match p.total {
+                    Some(t) if t > 0 => p.downloaded as f32 / t as f32,
+                    _ => 0.0,
+                };
+                let _ = this.update(cx, |this, cx| {
+                    if p.done {
+                        this.kokoro_download_progress = None;
+                    } else if this.kokoro_download_progress.is_some() {
+                        this.kokoro_download_progress = Some(frac.clamp(0.0, 1.0) as f64);
+                    }
+                    cx.notify();
+                });
+            }
+            let result = match result_rx.recv().await {
+                Some(outcome) => outcome,
+                None => Err("the download worker dropped its result".to_string()),
+            };
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => {
@@ -180,7 +194,7 @@ impl Dashboard {
                         this.turn.live.notices.push(format!("kokoro download: {e}"));
                         if let Some(ob) = this.onboard.as_mut() {
                             ob.wizard.tts_voice_download_progress = None;
-                            ob.wizard.tts_voice_download_error = Some(e.to_string());
+                            ob.wizard.tts_voice_download_error = Some(e);
                         }
                     }
                 }
@@ -203,7 +217,34 @@ impl Dashboard {
         cx.spawn(async move |this, cx| {
             tracing::info!("kokoro preview: gpui task entered, tokio reactor ok={}",
                 tokio::runtime::Handle::try_current().is_ok());
-            let result = opencrabs::channels::voice::kokoro_tts::preview_voice(&voice_id).await;
+            // The preview shells out twice: the Python synthesis
+            // (std::process, blocking) and the player (tokio::process, which
+            // needs a reactor). Awaiting it inline in this gpui task ran the
+            // player on gpui's executor, where tokio::process panics with
+            // "there is no reactor running" and takes the window down with it
+            // (macOS abort, 2026-11-29).
+            //
+            // It runs on a worker lane, not on the surface runtime: the
+            // synthesis BLOCKS while Python speaks, and the surface runtime's
+            // workers carry the channels and the cron scheduler. Blocking one
+            // of them for the length of a preview would stall the bot.
+            let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+            let voice_for_worker = voice_id.to_string();
+            let spawned = agent_bridge::spawn_worker("gui-kokoro-preview", move |runtime| {
+                let outcome = runtime.block_on(async move {
+                    opencrabs::channels::voice::kokoro_tts::preview_voice(&voice_for_worker)
+                        .await
+                        .map_err(|e| e.to_string())
+                });
+                let _ = tx.send(outcome);
+            });
+            let result = match spawned {
+                Ok(()) => match rx.await {
+                    Ok(outcome) => outcome,
+                    Err(_) => Err("the preview worker dropped its result".to_string()),
+                },
+                Err(e) => Err(e),
+            };
             let _ = this.update(cx, |this, cx| {
                 this.kokoro_preview_pending = None;
                 if let Err(e) = result {
