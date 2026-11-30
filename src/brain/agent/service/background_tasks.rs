@@ -139,7 +139,7 @@ impl TaskSource {
 }
 
 /// What a task's output file holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum OutputKind {
     /// A log: whatever the command printed, shown as it is.
     Log,
@@ -153,7 +153,7 @@ pub enum OutputKind {
 /// is text a surface shows as it came. A sub-agent transcript is JSONL that
 /// has to be rendered first: raw, a task card reads as braces and keys, which
 /// is what "no output available" was really hiding.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TaskOutput {
     pub path: PathBuf,
     pub kind: OutputKind,
