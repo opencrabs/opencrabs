@@ -74,7 +74,7 @@ pub(crate) fn from_event(event: &Event, now: Instant) -> Option<(Uuid, PendingAp
     // What the crab says is left of its wait; a crab that predates the field
     // waits the whole of it from here.
     let left = expires_in_ms.map_or(APPROVAL_TIMEOUT, |ms| {
-        std::time::Duration::from_millis(*ms).min(APPROVAL_TIMEOUT)
+        std::time::Duration::from_millis(ms).min(APPROVAL_TIMEOUT)
     });
     Some((
         *session_id,
