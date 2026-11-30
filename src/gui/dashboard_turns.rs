@@ -1731,6 +1731,50 @@ impl Dashboard {
                     ));
                     cx.notify();
                 }
+                // #3241: compaction surfaces when compaction_notice is on,
+                // same shape as the TUI bridge and the live fold: a notice
+                // while it runs, the summary with before/after fill and
+                // duration when it lands.
+                agent_bridge::TurnEvent::ProgressFor(
+                    _,
+                    ProgressEvent::Compacting {
+                        usage_pct,
+                        predicted,
+                    },
+                    _,
+                ) => {
+                    if opencrabs::config::Config::current().agent.compaction_notice {
+                        let eta = predicted
+                            .map(|d| format!(" (~{}s)", d.as_secs().max(1)))
+                            .unwrap_or_default();
+                        self.turn
+                            .live
+                            .notices
+                            .push(format!("⏳ Compacting context at {usage_pct:.0}%{eta}"));
+                        cx.notify();
+                    }
+                }
+                agent_bridge::TurnEvent::ProgressFor(
+                    _,
+                    ProgressEvent::CompactionSummary {
+                        summary,
+                        before_pct,
+                        after_pct,
+                        elapsed,
+                    },
+                    _,
+                ) => {
+                    if opencrabs::config::Config::current().agent.compaction_notice {
+                        self.turn.live.notices.push(format!(
+                            "📦 Context compacted: {:.0}% → {:.0}% in {}s. {}",
+                            before_pct,
+                            after_pct,
+                            elapsed.as_secs().max(1),
+                            opencrabs::utils::sanitize::normalize_dashes(&summary)
+                        ));
+                        cx.notify();
+                    }
+                }
                 // Compaction notices and queue echoes: the phase-2 transcript
                 // mirror. They persist to the DB and show on the reload;
                 // nothing to draw live yet. The follow-up offer is already
