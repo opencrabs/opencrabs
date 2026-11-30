@@ -1924,8 +1924,8 @@ pub(crate) struct HostAddrs {
 impl HostAddrs {
     fn detect() -> Self {
         Self {
-            tailnet: crate::remote::routes::tailnet_ipv4(
-                &crate::remote::routes::collect_interfaces(),
+            tailnet: opencrabs::remote::routes::tailnet_ipv4(
+                &opencrabs::remote::routes::collect_interfaces(),
             )
             .map(|ip| ip.to_string()),
             lan: lan_ip(),
