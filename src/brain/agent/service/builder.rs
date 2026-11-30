@@ -1291,12 +1291,14 @@ impl AgentService {
 
     /// Apply an explicit operator `/cd` for one session (#2007, #2469).
     ///
-    /// The ONE place allowed to move the process-global cwd, because an
-    /// operator typed `/cd` and a brand-new foreground session should seed
-    /// from the directory they chose. It sets the session's own handle, moves
-    /// the global, then persists the row so the next process restores it. Both
-    /// surfaces call this: the terminal's `/cd` handler and the window's text
-    /// command. A second copy of that sequence is how the two drifted before.
+    /// Isolated cwd (owner ruling 2026-11-30, reversal of the #3036
+    /// global-move): each session is its own project. A `/cd` moves ONLY the
+    /// conversation it was typed in: its handle for this turn and its row for
+    /// the next process. Topics and siblings keep whatever tree they had,
+    /// because two conversations in one group legitimately work different
+    /// trees. Both surfaces call this: the terminal's `/cd` handler and the
+    /// window's text command. A second copy of that sequence is how the two
+    /// drifted before.
     ///
     /// Returns the canonical directory that was applied.
     pub async fn apply_operator_cd(
@@ -1305,12 +1307,7 @@ impl AgentService {
         dir: &std::path::Path,
     ) -> std::path::PathBuf {
         let canonical = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-        self.set_working_directory_for_session(session_id, canonical.clone());
-        // Isolated cwd (owner ruling 2026-11-30, reversal of #3036): each
-        // session is its own project. A `/cd` moves ONLY the conversation it
-        // was typed in: its handle for this turn and its row for the next
-        // process. Topics and siblings keep whatever tree they had, because
-        // two conversations in one group legitimately work different trees.
+        self.set_session_only_working_directory(session_id, canonical.clone());
         let sessions = crate::services::SessionService::new(self.context.clone());
         if let Err(e) = sessions
             .update_session_working_directory(

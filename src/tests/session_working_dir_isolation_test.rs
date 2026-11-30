@@ -128,30 +128,31 @@ async fn restoring_a_sessions_own_directory_does_not_move_the_global() {
     );
     assert_eq!(svc.get_working_directory(), global_before);
 
-    // The documented exception: an operator `/cd` moves the seed for brand-new
-    // sessions, and sessions that already hold a handle keep it.
-    svc.set_working_directory_for_session(resumed, PathBuf::from("/tmp/operator-cd"));
+    // Isolated cwd (owner ruling 2026-11-30): an operator `/cd` moves ONLY
+    // the conversation it was typed in. The global seed and every other
+    // session keep whatever they had.
+    svc.set_session_only_working_directory(resumed, PathBuf::from("/tmp/operator-cd"));
     assert_eq!(
         svc.get_working_directory(),
-        PathBuf::from("/tmp/operator-cd")
+        global_before,
+        "an operator /cd must not move the global seed any more"
     );
     assert_eq!(
         svc.get_working_directory_for_session(other),
         PathBuf::from("/tmp/second-repo"),
-        "a session with its own handle keeps it across an operator /cd"
+        "a sibling session keeps its own directory across an operator /cd"
     );
 }
 
-/// The call-site guard. The bug was not the setter, it was who called it: a pane
-/// switch, a resume and the boot fan-out all passed through the setter that
-/// moves the global. If any of them goes back, the behaviour test above can only
-/// catch the one it simulates. So the tree is scanned outside `src/tests/`, and
-/// the ONLY raw call site allowed is the shared `/cd` applier
-/// (`apply_operator_cd`), which both surfaces call: the terminal handler and the
-/// window's text command (#2469). A second copy of the sequence is exactly how
-/// the two drifted, so a second call site fails here.
+/// The call-site guard, retired shape. The bug was a pane switch, a resume and
+/// the boot fan-out all passing through the setter that moves the global.
+/// The owner ruling of 2026-11-30 then went further: a `/cd` moves ONLY the
+/// conversation it was typed in, so `set_working_directory_for_session` lost
+/// its last call site and no production code may call it at all. The tree is
+/// scanned outside `src/tests/`; any call site in `src/` (tests excluded)
+/// fails here, including a resurrection inside `apply_operator_cd`.
 #[test]
-fn only_the_cd_path_calls_the_global_moving_setter() {
+fn no_production_code_calls_the_global_moving_setter() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut callers: Vec<(String, usize)> = Vec::new();
     let mut stack = vec![root];
@@ -188,11 +189,10 @@ fn only_the_cd_path_calls_the_global_moving_setter() {
         }
     }
     callers.sort();
-    assert_eq!(
-        callers,
-        vec![("builder.rs".to_string(), 1)],
-        "`set_working_directory_for_session` moves the process-global cwd. Its one call \
-         site must stay inside `apply_operator_cd` in brain/agent/service/builder.rs, \
-         which both `/cd` surfaces call (#2007, #2469)"
+    assert!(
+        callers.is_empty(),
+        "`set_working_directory_for_session` moves the process-global cwd. A `/cd` \
+         moves only the conversation it was typed in (owner ruling 2026-11-30), so \
+         no production code may call it: {callers:?}"
     );
 }
