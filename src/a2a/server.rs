@@ -5,6 +5,8 @@
 //! - `POST /a2a/v1`                 — JSON-RPC 2.0 endpoint (scoped)
 //! - `POST /a2a/pair`               — One-time code → scoped session token
 //! - `GET  /a2a/health`             — Health check
+//! - `GET  /gui/events?session=<id>` — one session's live events, SSE (scoped)
+//! - `GET  /gui/events/ws?session=<id>` — the same events over a WebSocket
 
 use crate::a2a::{agent_card, handler, pairing_http, routes_http, types::*};
 use crate::brain::agent::service::AgentService;
@@ -94,7 +96,7 @@ async fn require_bearer(
 }
 
 /// Extract the token from an `Authorization: Bearer <token>` header.
-fn bearer_from_headers(headers: &axum::http::HeaderMap) -> Option<&str> {
+pub(crate) fn bearer_from_headers(headers: &axum::http::HeaderMap) -> Option<&str> {
     headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -147,6 +149,8 @@ pub fn build_router(state: A2aState, allowed_origins: &[String]) -> Router {
     let protected = Router::new()
         .route("/a2a/v1", post(handle_jsonrpc))
         .route("/a2a/routes", get(routes_http::handle_routes))
+        .route("/gui/events", get(handler::gui_stream::handle_events))
+        .route("/gui/events/ws", get(handler::gui_stream::handle_events_ws))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_bearer,

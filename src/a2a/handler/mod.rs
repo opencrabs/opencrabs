@@ -9,11 +9,15 @@
 //! - `session/transcript` → one session's messages, read-only
 //! - `tasks/list`     → list A2A tasks, newest first
 //!
+//! [`gui_stream`] serves one session's live events on `GET /gui/events`
+//! (SSE) and `GET /gui/events/ws` (WebSocket).
+//!
 //! [`dispatch`] routes, [`stores`] holds the shared task maps, and each
 //! method has its own module. This file is declarations only — no function
 //! definitions live here (CONTRIBUTING.md).
 
 mod dispatch;
+pub mod gui_stream;
 pub(crate) mod notify;
 mod send;
 mod sessions;
