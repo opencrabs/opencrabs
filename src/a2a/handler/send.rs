@@ -1,10 +1,11 @@
 //! Handler for `message/send` — creates a task and processes it via AgentService.
 
-use super::{CancelStore, TaskStore};
+use super::{CancelStore, TaskStore, gui_stream};
 use crate::a2a::{persistence, types::*};
 use crate::brain::agent::service::AgentService;
 use crate::services::ServiceContext;
 use crate::services::SessionService;
+use crate::services::remote_turn;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -220,19 +221,16 @@ async fn process_task(
         })
     });
 
-    let result = agent_service
-        .send_message_with_tools_and_callback(
-            session_id,
-            user_text,
-            None,
-            Some(cancel_token),
-            Some(approval_cb),
-            None,
-            "a2a",
-            None,
-            None,
-        )
-        .await;
+    // Every surface watching the session sees the turn run and end (#3247).
+    let result = remote_turn::run(
+        &agent_service,
+        Arc::clone(gui_stream::hub()),
+        session_id,
+        user_text,
+        cancel_token.clone(),
+        Some(approval_cb),
+    )
+    .await;
 
     // Clean up cancel token
     {
