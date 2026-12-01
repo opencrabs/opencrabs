@@ -581,13 +581,47 @@ impl Dashboard {
                 }
                 "up" => ob.walk(-1),
                 "down" => ob.walk(1),
+                "backspace" if m.control || m.alt => {
+                    // alt/ctrl+backspace deletes the word before the caret,
+                    // the composer's chord, through the mirror field.
+                    ob.mirror_edit(text_field::TextFieldEdit::Backspace { word: true });
+                }
                 "backspace" => {
                     if !ob.backspace() {
                         ob.focus_prev();
                     }
                 }
                 _ => {
-                    if let Some(ch) = typed {
+                    // A chord the composer answers (arrows with alt or ctrl for
+                    // words, home/end, shift selection, cmd-a/c/x/v, ctrl-u/w)
+                    // goes through the mirror field, the same engine the
+                    // Seeker and the name prompts use (#2892). What comes back
+                    // is a clipboard request the window satisfies itself.
+                    if let Some(edit) = text_field::editing_chord(
+                        &key,
+                        m.control,
+                        m.platform,
+                        m.alt,
+                        m.shift,
+                    ) {
+                        let (changed, request) = ob.mirror_edit(edit);
+                        match request {
+                            Some(text_field::ClipboardRequest::Write(text)) => {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                            }
+                            Some(text_field::ClipboardRequest::Read) => {
+                                if let Some(text) =
+                                    cx.read_from_clipboard().and_then(|item| item.text())
+                                {
+                                    ob.paste_text(&text);
+                                }
+                            }
+                            None => {}
+                        }
+                        if changed {
+                            refresh_models = ob.step() == onboard::OnboardingStep::ProviderAuth;
+                        }
+                    } else if let Some(ch) = typed {
                         ob.type_char(ch);
                     }
                 }

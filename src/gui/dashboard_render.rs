@@ -1109,6 +1109,11 @@ impl Render for Dashboard {
                 Some(ob) => {
                     let shown = palette::current();
                     let mut model_footer = None;
+                    // The mirror seeds for whatever field the keyboard moved
+                    // to since the last frame, so a click or a Tab always
+                    // paints the caret on the field's own text, never a stale
+                    // mirror from the field before it.
+                    ob.sync_mirror_public();
                     let (number, total) = ob.progress();
                     // The rail is the flow the current mode walks, with the
                     // step the user stands on marked. Channel sub-steps are
@@ -1268,6 +1273,66 @@ impl Render for Dashboard {
                             } else {
                                 ob.wizard.ps.api_key_input.clone()
                             };
+                            // The focused row paints the mirror field: a real
+                            // caret and a selection wash (#2892), not a block
+                            // welded to the end of the string.
+                            let mut row = div()
+                                .id("onboard-key")
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .px_3()
+                                .py_2()
+                                .rounded(px(6.0))
+                                .bg(rgb(if focused {
+                                    shown.panel_hi
+                                } else {
+                                    shown.panel
+                                }))
+                                .border_1()
+                                .border_color(rgb(if focused {
+                                    shown.focus
+                                } else {
+                                    shown.track
+                                }));
+                            if focused && !saved {
+                                let (before, selected, after) = ob.mirror.render_spans();
+                                row = row
+                                    .child(SharedString::from(before.to_string()))
+                                    .when(!selected.is_empty(), |d| {
+                                        d.child(
+                                            div()
+                                                .bg(rgb(shown.selection))
+                                                .child(SharedString::from(
+                                                    selected.to_string(),
+                                                )),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .w(px(1.5))
+                                            .h(rems(1.1))
+                                            .bg(rgb(shown.accent)),
+                                    )
+                                    .child(SharedString::from(after.to_string()));
+                            } else {
+                                row = row
+                                    .child(text(
+                                        value,
+                                        Size::Sm,
+                                        if ob.wizard.ps.api_key_input.is_empty() || saved {
+                                            shown.text_faint
+                                        } else {
+                                            shown.text
+                                        },
+                                    ))
+                                    .child(text(
+                                        if focused { "\u{258f}" } else { "" },
+                                        Size::Sm,
+                                        shown.amber,
+                                    ));
+                            }
                             column = column.child(
                                 div()
                                     .flex()
@@ -1278,49 +1343,14 @@ impl Render for Dashboard {
                                         Size::Xs,
                                         shown.text_faint,
                                     ))
-                                    .child(
-                                        div()
-                                            .id("onboard-key")
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .px_3()
-                                            .py_2()
-                                            .rounded(px(6.0))
-                                            .bg(rgb(if focused {
-                                                shown.panel_hi
-                                            } else {
-                                                shown.panel
-                                            }))
-                                            .border_1()
-                                            .border_color(rgb(if focused {
-                                                shown.focus
-                                            } else {
-                                                shown.track
-                                            }))
-                                            .child(text(
-                                                value,
-                                                Size::Sm,
-                                                if ob.wizard.ps.api_key_input.is_empty() || saved {
-                                                    shown.text_faint
-                                                } else {
-                                                    shown.text
-                                                },
-                                            ))
-                                            .child(text(
-                                                if focused { "\u{258f}" } else { "" },
-                                                Size::Sm,
-                                                shown.amber,
-                                            ))
-                                            .on_click(cx.listener(
-                                                move |this, _ev, _window, cx| {
-                                                    if let Some(ob) = this.onboard.as_mut() {
-                                                        ob.field = key_field;
-                                                    }
-                                                    cx.notify();
-                                                },
-                                            )),
-                                    ),
+                                    .child(row.on_click(cx.listener(
+                                        move |this, _ev, _window, cx| {
+                                            if let Some(ob) = this.onboard.as_mut() {
+                                                ob.field = key_field;
+                                            }
+                                            cx.notify();
+                                        },
+                                    ))),
                             );
                         }
 
@@ -1333,61 +1363,81 @@ impl Render for Dashboard {
                             ];
                             for (label, value, field) in fields {
                                 let focused = ob.field == field;
+                                // The focused custom row paints the mirror
+                                // field, caret and selection included (#2892).
+                                let mut row = div()
+                                    .id(SharedString::from(format!(
+                                        "onboard-custom-{field}"
+                                    )))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(px(6.0))
+                                    .bg(rgb(if focused {
+                                        shown.panel_hi
+                                    } else {
+                                        shown.panel
+                                    }))
+                                    .border_1()
+                                    .border_color(rgb(if focused {
+                                        shown.focus
+                                    } else {
+                                        shown.track
+                                    }));
+                                if focused {
+                                    let (before, selected, after) = ob.mirror.render_spans();
+                                    row = row
+                                        .child(SharedString::from(before.to_string()))
+                                        .when(!selected.is_empty(), |d| {
+                                            d.child(
+                                                div()
+                                                    .bg(rgb(shown.selection))
+                                                    .child(SharedString::from(
+                                                        selected.to_string(),
+                                                    )),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .w(px(1.5))
+                                                .h(rems(1.1))
+                                                .bg(rgb(shown.accent)),
+                                        )
+                                        .child(SharedString::from(after.to_string()));
+                                } else {
+                                    row = row
+                                        .child(text(
+                                            if value.is_empty() {
+                                                "\u{2014}".to_string()
+                                            } else {
+                                                value
+                                            },
+                                            Size::Sm,
+                                            shown.text_normal,
+                                        ))
+                                        .child(text(
+                                            if focused { "\u{258f}" } else { "" },
+                                            Size::Sm,
+                                            shown.amber,
+                                        ));
+                                }
                                 column = column.child(
                                     div()
                                         .flex()
                                         .flex_col()
                                         .gap_1()
                                         .child(text(label, Size::Xs, shown.text_faint))
-                                        .child(
-                                            div()
-                                                .id(SharedString::from(format!(
-                                                    "onboard-custom-{field}"
-                                                )))
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .px_3()
-                                                .py_2()
-                                                .rounded(px(6.0))
-                                                .bg(rgb(if focused {
-                                                    shown.panel_hi
-                                                } else {
-                                                    shown.panel
-                                                }))
-                                                .border_1()
-                                                .border_color(rgb(if focused {
-                                                    shown.focus
-                                                } else {
-                                                    shown.track
-                                                }))
-                                                .child(text(
-                                                    if value.is_empty() {
-                                                        "\u{2014}".to_string()
-                                                    } else {
-                                                        value
-                                                    },
-                                                    Size::Sm,
-                                                    if focused {
-                                                        shown.text
-                                                    } else {
-                                                        shown.text_normal
-                                                    },
-                                                ))
-                                                .child(text(
-                                                    if focused { "\u{258f}" } else { "" },
-                                                    Size::Sm,
-                                                    shown.amber,
-                                                ))
-                                                .on_click(cx.listener(
-                                                    move |this, _ev, _window, cx| {
-                                                        if let Some(ob) = this.onboard.as_mut() {
-                                                            ob.field = field;
-                                                        }
-                                                        cx.notify();
-                                                    },
-                                                )),
-                                        ),
+                                        .child(row.on_click(cx.listener(
+                                            move |this, _ev, _window, cx| {
+                                                if let Some(ob) = this.onboard.as_mut() {
+                                                    ob.field = field;
+                                                }
+                                                cx.notify();
+                                            },
+                                        ))),
                                 );
                             }
                         }
@@ -1410,6 +1460,10 @@ impl Render for Dashboard {
                                 active_provider: &active_provider,
                                 onboarding: true,
                                 search_focused: ob.field == ob.search_field(),
+                                // The search row's live field is the picker's
+                                // own `models_query`, already a `TextField`.
+                                field: (ob.field == ob.search_field())
+                                    .then_some(&self.models_query),
                                 max_models: 14,
                                 row_layout: picker_layout.model_row,
                                 provider_label_width: picker_layout.provider_label_width,
@@ -2169,53 +2223,78 @@ impl Render for Dashboard {
                             } else {
                                 (value, false)
                             };
-                            fields = fields.child(
-                                div()
+                            // The focused row paints from the mirror field, so
+                            // the caret sits where it is and a selection shows
+                            // as a wash (#2892); every other row paints the
+                            // stored string as before.
+                            let mut row = div()
+                                .id(SharedString::from(format!("onboard-field-{label}")))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .px_3()
+                                .py_2()
+                                .rounded(px(6.0))
+                                .bg(rgb(if focused {
+                                    shown.panel_hi
+                                } else {
+                                    shown.panel
+                                }))
+                                .border_1()
+                                .border_color(rgb(if focused {
+                                    shown.focus
+                                } else {
+                                    shown.track
+                                }));
+                            if focused && !saved {
+                                let (before, selected, after) = ob.mirror.render_spans();
+                                let field = div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .child(text(label, Size::Xs, shown.text_faint))
+                                    .flex_row()
+                                    .items_center()
+                                    .child(SharedString::from(before.to_string()))
+                                    .when(!selected.is_empty(), |d| {
+                                        d.child(
+                                            div()
+                                                .bg(rgb(shown.selection))
+                                                .child(SharedString::from(
+                                                    selected.to_string(),
+                                                )),
+                                        )
+                                    })
                                     .child(
                                         div()
-                                            .id(SharedString::from(format!(
-                                                "onboard-field-{label}"
-                                            )))
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .px_3()
-                                            .py_2()
-                                            .rounded(px(6.0))
-                                            .bg(rgb(if focused {
-                                                shown.panel_hi
-                                            } else {
-                                                shown.panel
-                                            }))
-                                            .border_1()
-                                            .border_color(rgb(if focused {
-                                                shown.focus
-                                            } else {
-                                                shown.track
-                                            }))
-                                            .child(text(
-                                                painted,
-                                                Size::Sm,
-                                                if faint { shown.text_faint } else { shown.text },
-                                            ))
-                                            .child(text(
-                                                if focused { "\u{258f}" } else { "" },
-                                                Size::Sm,
-                                                shown.amber,
-                                            ))
-                                            .on_click(cx.listener(
-                                                move |this, _ev, _window, cx| {
-                                                    if let Some(ob) = this.onboard.as_mut() {
-                                                        ob.focus_text(target);
-                                                    }
-                                                    cx.notify();
-                                                },
-                                            )),
-                                    ),
+                                            .flex_none()
+                                            .w(px(1.5))
+                                            .h(rems(1.1))
+                                            .bg(rgb(shown.accent)),
+                                    )
+                                    .child(SharedString::from(after.to_string()));
+                                row = row.child(field);
+                            } else {
+                                row = row
+                                    .child(text(
+                                        painted,
+                                        Size::Sm,
+                                        if faint { shown.text_faint } else { shown.text },
+                                    ))
+                                    .child(text(
+                                        if focused { "\u{258f}" } else { "" },
+                                        Size::Sm,
+                                        shown.amber,
+                                    ));
+                            }
+                            fields = fields.child(
+                                row.on_click(cx.listener(
+                                    move |this, _ev, _window, cx| {
+                                        if let Some(ob) = this.onboard.as_mut() {
+                                            ob.focus_text(target);
+                                        }
+                                        cx.notify();
+                                    },
+                                )),
                             );
                         }
                         column = column.child(fields);
