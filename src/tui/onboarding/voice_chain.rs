@@ -39,11 +39,12 @@ const STT_PRIORITY: [(SttProvider, &str); 4] = [
     (SttProvider::Local, "local"),
 ];
 
-const TTS_PRIORITY: [(TtsProvider, &str); 4] = [
+const TTS_PRIORITY: [(TtsProvider, &str); 5] = [
     (TtsProvider::Voicebox, "voicebox"),
     (TtsProvider::OpenAiCompatible, "openai_compatible"),
     (TtsProvider::OpenAi, "openai"),
     (TtsProvider::Local, "local"),
+    (TtsProvider::Kokoro, "local"),
 ];
 
 pub(crate) fn stt_chain(selected: SttProvider, ready: SttReady) -> Vec<String> {
@@ -75,18 +76,27 @@ pub(crate) fn tts_chain(selected: TtsProvider, ready: TtsReady) -> Vec<String> {
     let usable = |p: TtsProvider| match p {
         TtsProvider::Off => false,
         TtsProvider::OpenAi => ready.openai_key,
-        TtsProvider::Local => ready.local,
+        TtsProvider::Local | TtsProvider::Kokoro => ready.local,
         TtsProvider::OpenAiCompatible => ready.openai_compatible,
         TtsProvider::Voicebox => ready.voicebox,
     };
     let label = |p: TtsProvider| TTS_PRIORITY.iter().find(|(k, _)| *k == p).map(|(_, l)| *l);
     let mut chain: Vec<String> = label(selected).map(str::to_string).into_iter().collect();
-    chain.extend(
-        TTS_PRIORITY
-            .iter()
-            .filter(|(p, _)| *p != selected && usable(*p))
-            .map(|(_, l)| l.to_string()),
-    );
+    // Kokoro shares the "local" dispatcher label with Local, so the priority
+    // walk can offer the same engine twice. A fallback that names one engine
+    // twice is a lie about resilience; skip a label already in the chain.
+    // The walk grows the chain in place: each candidate has to be compared
+    // against the labels accepted so far, so the candidates cannot be
+    // collected into a separate buffer first.
+    for &(p, l) in TTS_PRIORITY.iter() {
+        if p == selected || !usable(p) {
+            continue;
+        }
+        if chain.iter().any(|c| c == l) {
+            continue;
+        }
+        chain.push(l.to_string());
+    }
     chain
 }
 

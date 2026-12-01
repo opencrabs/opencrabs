@@ -148,8 +148,8 @@ use crate::mission_control_view::{
 };
 use crate::overlays::{
     DEFAULT_TOPIC_ICON, TopicPick, cd_entries_for, confirm_delete_overlay,
-    confirm_disable_topics_overlay, split_pick_overlay, topic_info_overlay, topic_pick,
-    topic_prompt_overlay, update_prompt_overlay, warning_overlay,
+    confirm_disable_topics_overlay, confirm_kokoro_download_overlay, split_pick_overlay,
+    topic_info_overlay, topic_pick, topic_prompt_overlay, update_prompt_overlay, warning_overlay,
 };
 use crate::pane_chrome::{
     central, chat_measure, pane_composer_dim, rotation_chord, split_chord, split_pane_width,
@@ -222,7 +222,8 @@ use gpui::{
     Entity, ExternalPaths, FocusHandle, Image, KeyDownEvent, KeystrokeEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point, ScrollDelta,
     ScrollHandle, ScrollWheelEvent, SharedString, Stateful, TitlebarOptions, Window,
-    WindowBackgroundAppearance, WindowOptions, div, point, prelude::*, px, rems, rgb, rgba,
+    WindowBackgroundAppearance, WindowOptions, div, point, prelude::*, px, relative, rems, rgb,
+    rgba,
 };
 // The decoration request is Linux-only (#2813): every other platform keeps the
 // server-side decorations its window manager already draws.

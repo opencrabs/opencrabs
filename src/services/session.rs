@@ -241,6 +241,9 @@ impl SessionService {
     /// The source decides what may happen to the title later: only `Auto` is
     /// eligible for the drift retitle, `Template` is a placeholder the first
     /// turn may replace, and `Manual` is final.
+    ///
+    /// The row is written back with the `updated_at` that was loaded, so a
+    /// title change does not move the session on the rail (#3232).
     pub async fn update_session_title_with_source(
         &self,
         id: Uuid,
@@ -250,7 +253,6 @@ impl SessionService {
         let mut session = self.get_session_required(id).await?;
         session.title = title;
         session.title_source = source;
-        session.updated_at = Utc::now();
 
         let repo = SessionRepository::new(self.context.pool());
         repo.update(&session)
@@ -325,7 +327,11 @@ impl SessionService {
         Ok(())
     }
 
-    /// Update session working directory
+    /// Update session working directory.
+    ///
+    /// `updated_at` is left alone on purpose (#3232): a directory change is
+    /// not activity, and the rail sorts on that stamp, so stamping it here
+    /// jumped the whole project family to the top of the rail on every `/cd`.
     pub async fn update_session_working_directory(
         &self,
         id: Uuid,
@@ -335,7 +341,6 @@ impl SessionService {
         use rusqlite::params;
 
         let id_str = id.to_string();
-        let now = Utc::now().timestamp();
         self.context
             .pool()
             .get()
@@ -343,8 +348,8 @@ impl SessionService {
             .context("Failed to get connection")?
             .interact(move |conn| {
                 conn.execute(
-                    "UPDATE sessions SET working_directory = ?1, updated_at = ?2 WHERE id = ?3",
-                    params![dir, now, id_str],
+                    "UPDATE sessions SET working_directory = ?1 WHERE id = ?2",
+                    params![dir, id_str],
                 )
             })
             .await

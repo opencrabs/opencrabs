@@ -1806,6 +1806,9 @@ impl Render for Dashboard {
                             // OpenAI TTS is ten voices behind one radio list
                             // in the terminal, so the window paints the same list
                             // instead of asking anyone to type a voice name blind.
+                            // Kokoro speaks on this machine too: same machine, no
+                            // endpoint, so its 54 voices get the same radio rows
+                            // and a download row backed by kokoro_model_exists().
                             if ob.wizard.tts_provider
                                 == opencrabs::tui::onboarding::TtsProvider::OpenAi
                             {
@@ -1855,6 +1858,148 @@ impl Render for Dashboard {
                                         .gap_1()
                                         .child(text("voice", Size::Xs, shown.text_faint))
                                         .child(voices),
+                                );
+                            }
+
+                            // Kokoro speaks on this machine with no key and no
+                            // endpoint, so its 54 voices paint the same radio
+                            // rows as the cloud ones, plus a download row backed
+                            // by kokoro_model_exists().
+                            if ob.wizard.tts_provider
+                                == opencrabs::tui::onboarding::TtsProvider::Kokoro
+                            {
+                                let mut voices = div().flex().flex_col().gap_1();
+                                for (voice, here) in ob.kokoro_voice_options() {
+                                    let voice_id =
+                                        ob.kokoro_voice_id(voice).unwrap_or(voice.to_string());
+                                    voices = voices.child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "onboard-kokoro-voice-{voice}"
+                                            )))
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .px_3()
+                                            .py_1()
+                                            .rounded(px(6.0))
+                                            .bg(rgb(if here {
+                                                shown.panel_hi
+                                            } else {
+                                                shown.panel
+                                            }))
+                                            .child(text(
+                                                if here { "\u{25cf}" } else { "\u{25cb}" },
+                                                Size::Sm,
+                                                if here { shown.amber } else { shown.text_faint },
+                                            ))
+                                            .child(text(
+                                                voice,
+                                                Size::Sm,
+                                                if here { shown.text_strong } else { shown.text },
+                                            ))
+                                            .when_some(here.then_some(()), |row, _| {
+                                                row.children(self.kokoro_download_progress.map(
+                                                    |frac| {
+                                                        div()
+                                                            .flex_1()
+                                                            .h(px(3.0))
+                                                            .ml_2()
+                                                            .rounded(px(2.0))
+                                                            .bg(rgb(shown.panel_hi))
+                                                            .child(
+                                                                div()
+                                                                    .h_full()
+                                                                    .w(relative(frac as f32))
+                                                                    .rounded(px(2.0))
+                                                                    .bg(rgb(shown.amber)),
+                                                            )
+                                                    },
+                                                ))
+                                            })
+                                            .on_click(cx.listener(
+                                                move |this, _ev, _window, cx| {
+                                                    // Set first, then read: set_kokoro_voice
+                                                    // refreshes tts_voice_downloaded from
+                                                    // kokoro_model_exists(). Reading it
+                                                    // before the set saw the flag as it was
+                                                    // when the wizard opened, so a stale
+                                                    // "downloaded" fired a dead preview
+                                                    // instead of the download dialog.
+                                                    if let Some(ob) = this.onboard.as_mut() {
+                                                        ob.set_kokoro_voice(&voice_id);
+                                                    }
+                                                    let downloaded = this
+                                                        .onboard
+                                                        .as_ref()
+                                                        .map(|ob| ob.wizard.tts_voice_downloaded)
+                                                        .unwrap_or(false);
+                                                    if !downloaded {
+                                                        // Nothing to hear yet: offer the
+                                                        // fetch instead of a failed preview.
+                                                        this.kokoro_download_confirm = true;
+                                                    } else {
+                                                        // Model present: hear the voice
+                                                        // before committing to it.
+                                                        let vid = voice_id.clone();
+                                                        this.preview_kokoro_voice(&vid, cx);
+                                                    }
+                                                    cx.notify();
+                                                },
+                                            )),
+                                    );
+                                }
+                                column = column.child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(text("voice", Size::Xs, shown.text_faint))
+                                        .child(voices),
+                                );
+                                // Download state for the on-machine model: the
+                                // venv plus the int8 weights and shared voices
+                                // file, ~142 MB, same path the TUI download uses.
+                                let downloaded =
+                                    opencrabs::channels::voice::kokoro_tts::kokoro_model_exists();
+                                let (mark, word) = if downloaded {
+                                    ("\u{2713}", "voice ready")
+                                } else {
+                                    ("\u{2193}", "download voice (~142 MB)")
+                                };
+                                column = column.child(
+                                    div()
+                                        .id("onboard-kokoro-download")
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .px_3()
+                                        .py_1()
+                                        .rounded(px(6.0))
+                                        .bg(rgb(shown.panel))
+                                        .child(text(
+                                            mark,
+                                            Size::Sm,
+                                            if downloaded { shown.green } else { shown.amber },
+                                        ))
+                                        .child(text(
+                                            word,
+                                            Size::Sm,
+                                            if downloaded {
+                                                shown.text_strong
+                                            } else {
+                                                shown.text
+                                            },
+                                        ))
+                                        .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                            // Arms the confirm dialog; the
+                                            // dialog's own button starts the
+                                            // ~142 MB fetch.
+                                            this.kokoro_download_confirm = true;
+                                            cx.notify();
+                                        })),
                                 );
                             }
 
@@ -2975,6 +3120,22 @@ impl Render for Dashboard {
                 root = root.child(row);
             }
             None => root = root.child(right),
+        }
+        // The Kokoro fetch dialog: names the size and what lands on disk,
+        // and only its own button starts the download. Same shape as the
+        // delete dialog so nothing new is learned.
+        if self.kokoro_download_confirm {
+            let confirm = cx.listener(move |this, _ev, _window, cx| {
+                this.kokoro_download_confirm = false;
+                this.refocus_screen();
+                this.start_kokoro_download(cx);
+            });
+            let cancel = cx.listener(|this, _ev, _window, cx| {
+                this.kokoro_download_confirm = false;
+                this.refocus_screen();
+                cx.notify();
+            });
+            root = root.child(confirm_kokoro_download_overlay(confirm, cancel));
         }
         // One dialog for every delete path, painted above both panes. The
         // conversation is only named so the user knows what they are about

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `feat(voice): add Kokoro-82M as a local TTS engine beside Piper (#3057)` — 54 voices across nine languages on-device, CPU only via ONNX Runtime. `[providers.tts.local]` gains `engine` (`"kokoro"`, empty/Piper default); venv + model (~142 MB int8) download under `models/kokoro/`; no system `espeak-ng` needed. TUI/GUI voice pickers list both engines.
+
 
 ## [0.6.1] - 2026-11-27
 

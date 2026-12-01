@@ -272,6 +272,11 @@ fn tts_mode_cycles_with_down() {
     if local_tts {
         assert_eq!(wizard.tts_provider, TtsProvider::Local);
 
+        // Down -> Kokoro (Local and Kokoro share the local engine; Kokoro sits
+        // between Local and OpenAiCompatible in TtsProvider::ALL)
+        crate::tui::onboarding::voice::handle_key(&mut wizard, key(KeyCode::Down));
+        assert_eq!(wizard.tts_provider, TtsProvider::Kokoro);
+
         // Down -> OpenAiCompatible
         crate::tui::onboarding::voice::handle_key(&mut wizard, key(KeyCode::Down));
         assert_eq!(wizard.tts_provider, TtsProvider::OpenAiCompatible);
@@ -301,6 +306,10 @@ fn tts_mode_cycles_with_up() {
         // Up -> OpenAiCompatible
         crate::tui::onboarding::voice::handle_key(&mut wizard, key(KeyCode::Up));
         assert_eq!(wizard.tts_provider, TtsProvider::OpenAiCompatible);
+
+        // Up -> Kokoro (sits between Local and OpenAiCompatible in TtsProvider::ALL)
+        crate::tui::onboarding::voice::handle_key(&mut wizard, key(KeyCode::Up));
+        assert_eq!(wizard.tts_provider, TtsProvider::Kokoro);
 
         // Up -> Local
         crate::tui::onboarding::voice::handle_key(&mut wizard, key(KeyCode::Up));
@@ -759,6 +768,10 @@ fn tts_mode_cycles_to_local_when_available() {
     // Down → Local — available because local-tts + python3
     crate::tui::onboarding::voice::handle_key(&mut wizard, key(KeyCode::Down));
     assert_eq!(wizard.tts_provider, TtsProvider::Local);
+
+    // Down → Kokoro (between Local and OpenAiCompatible in TtsProvider::ALL)
+    crate::tui::onboarding::voice::handle_key(&mut wizard, key(KeyCode::Down));
+    assert_eq!(wizard.tts_provider, TtsProvider::Kokoro);
 
     // Down → OpenAiCompatible
     crate::tui::onboarding::voice::handle_key(&mut wizard, key(KeyCode::Down));

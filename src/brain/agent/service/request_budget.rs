@@ -41,17 +41,6 @@ pub(crate) fn bounded_output_tokens(configured_max: u32, context_window: u32) ->
 /// See opencrabs/opencrabs#1930.
 pub(crate) const COMPACTION_SUMMARY_MAX_TOKENS: u32 = 3_000;
 
-/// Reasoning tokens the summariser may burn INSIDE its output allowance.
-///
-/// On providers that bill hidden reasoning inside `max_output_tokens`, the
-/// allowance bounds reasoning + visible text TOGETHER. Measured 2026-10-04
-/// (#1933): a 3 000-token allowance returned `usage_output=3000,
-/// usage_reasoning=1842`, so the visible document was cut to ~1 158 tokens and
-/// lost its §10 fence before it was ever persisted. Sized above that
-/// measurement with margin, so a full document still fits once the reasoning is
-/// paid for.
-pub(crate) const COMPACTION_SUMMARY_REASONING_HEADROOM_TOKENS: u32 = 2_500;
-
 /// Headroom the summariser *prompt* needs on top of its output allowance (~1k tokens).
 const COMPACTION_PROMPT_HEADROOM_TOKENS: usize = 1_000;
 
@@ -66,17 +55,17 @@ pub(crate) fn compaction_summary_output_tokens() -> u32 {
 
 /// The summariser REQUEST's output allowance, in tokens.
 ///
-/// The document budget PLUS a reasoning allowance: this is what is passed to
-/// `LLMRequest::with_max_tokens`, and it is deliberately LARGER than the
-/// document budget because reasoning is billed inside the allowance (#1933).
-/// A generous request allowance is safe precisely BECAUSE
-/// `enforce_summary_budget` trims the result to the DOCUMENT budget — #1930's
-/// protection is intact.
+/// Pinned at 15 000 by the owner (2026-11-30): documents measured
+/// 3 007-5 481 tokens across 2026-11-20..30, so the previous
+/// 5 500 ceiling cut every large summary at source (#3238). This is what is
+/// passed to `LLMRequest::with_max_tokens`. A generous allowance is safe
+/// precisely BECAUSE `enforce_summary_budget` trims the result to the DOCUMENT
+/// budget - #1930's protection is intact.
 ///
 /// Single source for BOTH call sites (background `compaction.rs`, manual
 /// `/compact` in `context.rs`) so they cannot drift apart again.
 pub(crate) fn compaction_summary_request_allowance() -> u32 {
-    COMPACTION_SUMMARY_MAX_TOKENS + COMPACTION_SUMMARY_REASONING_HEADROOM_TOKENS
+    15_000
 }
 
 /// Room the input budget must reserve for the summariser call: its output

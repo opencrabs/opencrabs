@@ -74,6 +74,81 @@ async fn test_update_session_title() {
     assert_eq!(updated.title, Some("Updated".to_string()));
 }
 
+/// A rename is not activity (#3232): the rail sorts by `updated_at`, so the
+/// title write must leave the stamp exactly where the ledger left it. The
+/// stamp is backdated first because the writes are second-resolution: a
+/// same-second pass would prove nothing.
+///
+/// The column stores whole seconds, so the helper hands back the stamp it
+/// actually wrote and not the nanosecond instant it was derived from.
+async fn backdate_updated_at(service: &SessionService, id: Uuid) -> chrono::DateTime<chrono::Utc> {
+    use rusqlite::params;
+
+    let backdated = chrono::Utc::now() - chrono::Duration::hours(2);
+    let id_str = id.to_string();
+    let ts = backdated.timestamp();
+    service
+        .pool()
+        .get()
+        .await
+        .expect("conn")
+        .interact(move |c| {
+            c.execute(
+                "UPDATE sessions SET updated_at = ?1 WHERE id = ?2",
+                params![ts, id_str],
+            )
+        })
+        .await
+        .expect("interact")
+        .expect("backdate");
+    chrono::DateTime::from_timestamp(ts, 0).expect("whole-second stamp")
+}
+
+#[tokio::test]
+async fn rename_leaves_updated_at_alone() {
+    let service = create_test_service().await;
+    let session = service
+        .create_session(Some("Original".to_string()))
+        .await
+        .unwrap();
+    let before = backdate_updated_at(&service, session.id).await;
+
+    service
+        .update_session_title(session.id, Some("Renamed".to_string()))
+        .await
+        .unwrap();
+
+    let after = service.get_session_required(session.id).await.unwrap();
+    assert_eq!(after.title, Some("Renamed".to_string()));
+    assert_eq!(after.title_source, crate::db::models::TitleSource::Manual);
+    assert_eq!(after.updated_at, before, "rename moved the rail stamp");
+}
+
+/// A `/cd` is not activity either (#3232): stamping the directory change
+/// jumped the whole project family to the top of the rail.
+#[tokio::test]
+async fn working_directory_write_leaves_updated_at_alone() {
+    let service = create_test_service().await;
+    let session = service
+        .create_session(Some("Test".to_string()))
+        .await
+        .unwrap();
+    let before = backdate_updated_at(&service, session.id).await;
+
+    service
+        .update_session_working_directory(session.id, Some("/tmp/somewhere".to_string()))
+        .await
+        .unwrap();
+
+    let after = service.get_session_required(session.id).await.unwrap();
+    assert_eq!(
+        after.working_directory.as_deref(),
+        Some("/tmp/somewhere"),
+        "the directory itself must still be written"
+    );
+    assert_eq!(after.updated_at, before, "/cd moved the rail stamp");
+}
+
 #[tokio::test]
 async fn test_update_session_usage() {
     let service = create_test_service().await;

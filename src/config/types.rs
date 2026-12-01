@@ -1450,6 +1450,8 @@ pub struct VoiceConfig {
     pub tts_base_url: Option<String>,
     pub tts_api_key: Option<String>,
     pub local_tts_voice: String,
+    /// Local TTS engine: empty/"piper" -> Piper, "kokoro" -> Kokoro
+    pub local_tts_engine: String,
     pub stt_provider: Option<ProviderConfig>,
     pub tts_provider: Option<ProviderConfig>,
     pub voicebox_stt_enabled: bool,
@@ -1503,6 +1505,7 @@ impl Default for VoiceConfig {
             tts_base_url: None,
             tts_api_key: None,
             local_tts_voice: default_local_tts_voice(),
+            local_tts_engine: String::new(),
             stt_provider: None,
             tts_provider: None,
             voicebox_stt_enabled: false,
@@ -3254,9 +3257,12 @@ pub struct LocalTtsConfig {
     #[serde(default)]
     pub enabled: bool,
 
-    /// Piper voice name (default: "ryan")
     #[serde(default = "default_local_tts_voice")]
     pub voice: String,
+
+    /// TTS engine: empty/"piper" -> Piper, "kokoro" -> Kokoro
+    #[serde(default)]
+    pub engine: String,
 }
 
 impl Default for LocalTtsConfig {
@@ -3264,6 +3270,7 @@ impl Default for LocalTtsConfig {
         Self {
             enabled: false,
             voice: default_local_tts_voice(),
+            engine: String::new(),
         }
     }
 }

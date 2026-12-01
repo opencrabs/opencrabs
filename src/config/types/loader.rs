@@ -178,6 +178,10 @@ impl Config {
             .and_then(|t| t.local.as_ref())
             .map(|l| l.voice.clone())
             .unwrap_or_else(default_local_tts_voice);
+        let local_tts_engine = tts
+            .and_then(|t| t.local.as_ref())
+            .map(|l| l.engine.clone())
+            .unwrap_or_default();
 
         // Voicebox config
         let voicebox_stt_base_url = stt
@@ -229,6 +233,7 @@ impl Config {
             tts_base_url,
             tts_api_key,
             local_tts_voice,
+            local_tts_engine,
             stt_provider,
             tts_provider,
             voicebox_stt_enabled,

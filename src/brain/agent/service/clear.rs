@@ -240,6 +240,10 @@ impl AgentService {
     /// Cut the context and persist the marker, without starting a reply turn.
     /// For surfaces that do not stream a turn of their own (channels).
     pub async fn clear_context(&self, session_id: Uuid) -> Result<ClearReceipt> {
+        // #3231: the rewrite below empties the history the anchor described.
+        // A surviving ledger entry would inflate the cleared session's budget
+        // on the next rebuild and could compact an empty conversation.
+        self.clear_provider_anchor(session_id);
         let prepared = self.prepare_clear(session_id).await?;
         MessageService::new(self.context.clone())
             .create_message(session_id, "user".to_string(), prepared.marker)

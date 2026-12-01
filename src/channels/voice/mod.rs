@@ -5,7 +5,7 @@
 //! - API-based STT (Groq Whisper, OpenAI-compatible, Voicebox)
 //! - Local STT (whisper.cpp / rwhisper)
 //! - API-based TTS (OpenAI, OpenAI-compatible, Voicebox)
-//! - Local TTS (Piper)
+//! - Local TTS (Piper, Kokoro)
 //!
 //! This file is declarations only — no function definitions live here
 //! (CONTRIBUTING.md); [`availability`] holds the local-backend probes.
@@ -19,6 +19,8 @@ pub mod voicebox_tts;
 #[cfg(feature = "local-stt")]
 pub mod local_whisper;
 
+#[cfg(feature = "local-tts")]
+pub mod kokoro_tts;
 #[cfg(feature = "local-tts")]
 pub mod local_tts;
 

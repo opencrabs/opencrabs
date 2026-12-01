@@ -474,6 +474,16 @@ impl AgentService {
             context.system_brain = Some(brain);
         }
 
+        // #3231: restore the provider-reported token anchor the last
+        // successful response recorded. This rebuild site (the non-tool-loop
+        // path) starts estimate-only exactly like run_tool_loop's, so the
+        // compaction gate here measured with the local tokenizer alone while
+        // the upstream counted its own tokenizer — the anchor closes that
+        // gap. Cleared by every compaction apply (#211 rule).
+        if let Some((reported, estimated_at_anchor)) = self.peek_provider_anchor(session_id) {
+            context.provider_anchor = Some((reported, estimated_at_anchor));
+        }
+
         // Add user message. If a plan is actively executing, append a compact
         // reminder of its incomplete tasks so it rides at the END of the prompt
         // (best recall) every turn — without it the plan scrolls out of the
@@ -706,6 +716,10 @@ impl AgentService {
                 .await;
 
         let applied_marker = Self::apply_compaction_summary(context, &summary);
+        // #3231: the apply rewrote the history the ledger anchor described —
+        // the next rebuild must start estimate-only, not restore a
+        // pre-compaction gap.
+        self.clear_provider_anchor(session_id);
         Ok((summary, applied_marker))
     }
 

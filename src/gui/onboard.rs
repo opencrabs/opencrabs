@@ -616,7 +616,7 @@ impl Onboard {
             SttProvider::Voicebox => rows.push(("base url", SttVoiceboxUrl)),
         }
         match w.tts_provider {
-            TtsProvider::Off | TtsProvider::Local => {}
+            TtsProvider::Off | TtsProvider::Local | TtsProvider::Kokoro => {}
             TtsProvider::OpenAi => rows.push(("api key (optional)", TtsApiKey)),
             TtsProvider::OpenAiCompatible => {
                 rows.push(("tts base url", TtsBaseUrl));
@@ -668,6 +668,9 @@ impl Onboard {
         if w.tts_provider == TtsProvider::Local {
             notes.push("piper speaks on this machine, free and offline");
         }
+        if w.tts_provider == TtsProvider::Kokoro {
+            notes.push("kokoro speaks on this machine: 54 voices, 9 languages, free and offline");
+        }
         if w.tts_provider == TtsProvider::OpenAi {
             notes.push("openai voices: the key falls back to your openai chat key");
         }
@@ -685,6 +688,38 @@ impl Onboard {
 
     pub fn set_tts_voice(&mut self, voice: &str) {
         self.wizard.tts_api_voice = voice.to_string();
+    }
+
+    /// The Kokoro voice names, with the one currently picked marked. Mirrors
+    /// `tts_voice_options` for the on-machine engine: the window paints the
+    /// same radio rows from the shared KOKORO_VOICES list.
+    pub fn kokoro_voice_options(&self) -> Vec<(&'static str, bool)> {
+        opencrabs::channels::voice::kokoro_tts::KOKORO_VOICES
+            .iter()
+            .map(|v| (v.label, v.id == self.wizard.tts_api_voice))
+            .collect()
+    }
+
+    /// Pick a Kokoro voice from the window. The apply path at
+    /// config.rs:920 reads `selected_tts_voice` (the index, offset by the
+    /// Piper list), so a click must land there, not only in `tts_api_voice`;
+    /// otherwise the dot moves and nothing persists.
+    pub fn set_kokoro_voice(&mut self, voice_id: &str) {
+        use opencrabs::channels::voice::kokoro_tts::{KOKORO_VOICES, kokoro_model_exists};
+        use opencrabs::channels::voice::local_tts::PIPER_VOICES;
+        if let Some(idx) = KOKORO_VOICES.iter().position(|v| v.id == voice_id) {
+            self.wizard.selected_tts_voice = PIPER_VOICES.len() + idx;
+            self.wizard.tts_api_voice = voice_id.to_string();
+            self.wizard.tts_voice_downloaded = kokoro_model_exists();
+        }
+    }
+
+    /// The id behind a Kokoro voice label, for the click handler.
+    pub fn kokoro_voice_id(&self, label: &str) -> Option<String> {
+        opencrabs::channels::voice::kokoro_tts::KOKORO_VOICES
+            .iter()
+            .find(|v| v.label == label)
+            .map(|v| v.id.to_string())
     }
 
     /// The string behind a text row. One place, so the paint and the keyboard

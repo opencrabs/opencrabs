@@ -82,16 +82,18 @@ pub enum TtsProvider {
     Off,
     OpenAi,
     Local,
+    Kokoro,
     OpenAiCompatible,
     Voicebox,
 }
 
 impl TtsProvider {
     /// All variants in radio-button order
-    pub const ALL: [TtsProvider; 5] = [
+    pub const ALL: [TtsProvider; 6] = [
         TtsProvider::Off,
         TtsProvider::OpenAi,
         TtsProvider::Local,
+        TtsProvider::Kokoro,
         TtsProvider::OpenAiCompatible,
         TtsProvider::Voicebox,
     ];
@@ -104,6 +106,7 @@ impl TtsProvider {
             &[
                 Self::Off,
                 TtsProvider::OpenAi,
+                TtsProvider::Kokoro,
                 TtsProvider::OpenAiCompatible,
                 TtsProvider::Voicebox,
             ]
@@ -116,6 +119,7 @@ impl TtsProvider {
             Self::Off => "Off",
             Self::OpenAi => "API (OpenAI TTS — uses OpenAI key)",
             Self::Local => "Local (Piper — runs on device, free)",
+            Self::Kokoro => "Local (Kokoro-82M — 54 voices, 9 languages)",
             Self::OpenAiCompatible => "OpenAI-compatible (custom endpoint)",
             Self::Voicebox => "Voicebox",
         }

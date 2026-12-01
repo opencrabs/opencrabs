@@ -483,7 +483,8 @@ static SERVICE_VEHICLE: OnceBridge = OnceBridge::new();
 /// whole process. The bridge's own calls still open a short-lived runtime each,
 /// which is cheap and cannot collide with this one; the channel agents and the
 /// cron scheduler need a runtime that outlives the boot thread.
-static SURFACE_RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+pub(crate) static SURFACE_RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> =
+    std::sync::OnceLock::new();
 
 /// Channels, cron and hot reload, held for the process so their locks stay
 /// claimed (#2452, #2607).

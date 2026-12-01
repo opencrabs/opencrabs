@@ -23,9 +23,12 @@
 
 use crate::brain::agent::service::tool_loop::{
     DEFAULT_TIME_MARKER_INTERVAL_SECS, RepeatLoopAction, build_tool_result_content,
-    check_intra_turn_time_marker, extract_path_for_recent_buffer, is_duplicate_iteration_text,
-    is_implausible_token_report, is_user_correction, repeat_loop_action, strip_ansi_output,
+    check_intra_turn_time_marker, extract_path_for_recent_buffer, is_context_too_large_error,
+    is_duplicate_iteration_text, is_implausible_token_report, is_user_correction,
+    parse_estimated_tokens_from_error, parse_estimated_tokens_from_message, repeat_loop_action,
+    strip_ansi_output,
 };
+use crate::brain::provider::ProviderError;
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -637,4 +640,144 @@ fn intra_turn_time_marker_resolves_user_timezone_from_brain() {
     assert!(notice.contains("UTC"));
     assert!(notice.contains("MSK"));
     assert!(notice.ends_with(']'));
+}
+
+// ── 413 / input_too_large detection + estimate parsing (#3231) ────────
+//
+// Session 988ac28a, 2026-11-29: the proxy refused a 222,519-token request
+// with `HTTP 413: input_too_large: estimated total input tokens 222519
+// exceeds 200000`, and the generic Err arm walked the fallback chain with
+// the identical 158-message payload. The detector and the parser below
+// pin the shapes that must route to emergency compaction instead.
+
+#[test]
+fn proxy_413_body_is_detected_and_parsed() {
+    // The exact observed shape: raw body embedded in the message, status 413.
+    let err = ProviderError::ApiError {
+        status: 413,
+        message: "HTTP 413: input_too_large: estimated total input tokens 222519 exceeds 200000"
+            .to_string(),
+        error_type: None,
+    };
+    assert!(
+        is_context_too_large_error(&err),
+        "the observed 413 must route to emergency compaction"
+    );
+    assert_eq!(
+        parse_estimated_tokens_from_error(&err),
+        Some(222519),
+        "the payload figure (not the 200000 limit) is the anchor"
+    );
+}
+
+#[test]
+fn input_too_large_error_type_is_detected() {
+    // Some proxies put the signal in the structured error_type, not the body.
+    let err = ProviderError::ApiError {
+        status: 400,
+        message: "payload too large for model".to_string(),
+        error_type: Some("input_too_large".to_string()),
+    };
+    assert!(is_context_too_large_error(&err));
+    // No usable figure in that body, so parse must not invent one.
+    assert_eq!(parse_estimated_tokens_from_error(&err), None);
+}
+
+#[test]
+fn openai_context_length_shape_is_detected_and_parsed() {
+    let err = ProviderError::ApiError {
+        status: 400,
+        message:
+            "This model's maximum context length is 128000 tokens. However, you requested 200000 tokens"
+                .to_string(),
+        error_type: None,
+    };
+    assert!(is_context_too_large_error(&err));
+    assert_eq!(
+        parse_estimated_tokens_from_error(&err),
+        Some(200000),
+        "payload (200000) is never smaller than the limit (128000); the max is the payload"
+    );
+}
+
+#[test]
+fn anthropic_prompt_too_long_shape_is_detected_and_parsed() {
+    let err = ProviderError::ApiError {
+        status: 400,
+        message: "prompt is too long: 250000 tokens > 200000 maximum".to_string(),
+        error_type: None,
+    };
+    assert!(is_context_too_large_error(&err));
+    assert_eq!(parse_estimated_tokens_from_error(&err), Some(250000));
+}
+
+#[test]
+fn context_length_exceeded_variant_is_detected_and_parsed() {
+    let err = ProviderError::ContextLengthExceeded(150000);
+    assert!(is_context_too_large_error(&err));
+    assert_eq!(parse_estimated_tokens_from_error(&err), Some(150000));
+}
+
+#[test]
+fn stream_error_carrying_a_413_body_is_detected() {
+    // SSE opened, the server sent the refusal as an event: transport-shaped
+    // error whose content names a size refusal.
+    let err = ProviderError::StreamError(
+        "HTTP 413: input_too_large: estimated total input tokens 999999 exceeds 200000".to_string(),
+    );
+    assert!(is_context_too_large_error(&err));
+    assert_eq!(parse_estimated_tokens_from_error(&err), Some(999999));
+    // Ordinary transport failure: it must NOT hijack the compaction path.
+    assert!(!is_context_too_large_error(&ProviderError::StreamError(
+        "connection reset by peer".to_string()
+    )));
+}
+
+#[test]
+fn ordinary_provider_failures_are_not_context_too_large() {
+    // The 429/auth/quota family walks the fallback chain by design, so the
+    // detector must leave it alone or rate-limit recovery would compact
+    // instead of switching providers.
+    assert!(!is_context_too_large_error(
+        &ProviderError::RateLimitExceeded(
+            "Rate limit exceeded (retry after 5 seconds)".to_string()
+        )
+    ));
+    assert!(!is_context_too_large_error(&ProviderError::ApiError {
+        status: 429,
+        message: "too many requests".to_string(),
+        error_type: None,
+    }));
+    assert!(!is_context_too_large_error(&ProviderError::ApiError {
+        status: 401,
+        message: "invalid api key".to_string(),
+        error_type: None,
+    }));
+    assert!(!is_context_too_large_error(&ProviderError::ApiError {
+        status: 400,
+        message: "invalid_request_error: unknown parameter 'foo'".to_string(),
+        error_type: None,
+    }));
+}
+
+#[test]
+fn estimated_figure_wins_over_the_token_scan() {
+    // "estimated" names the payload directly; the scan would take the limit.
+    assert_eq!(
+        parse_estimated_tokens_from_message("estimated total input tokens 222519 exceeds 200000"),
+        Some(222519)
+    );
+    // "estimated" with no payload figure still anchors on whatever number
+    // follows the word; here the limit, better than nothing.
+    assert_eq!(
+        parse_estimated_tokens_from_message("estimated payload exceeds the 200000 token limit"),
+        Some(200000)
+    );
+    // No digits at all, no anchor.
+    assert_eq!(parse_estimated_tokens_from_message("input too large"), None);
+    // Comma-grouped figures survive the scan.
+    assert_eq!(
+        parse_estimated_tokens_from_message("you sent 1,234,567 tokens"),
+        Some(1234567)
+    );
 }

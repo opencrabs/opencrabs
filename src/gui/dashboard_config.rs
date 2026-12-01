@@ -86,4 +86,179 @@ impl Dashboard {
         }
         cx.notify();
     }
+
+    /// Start the Kokoro download for real: the same venv setup plus model
+    /// fetch the terminal drives at dialogs.rs:944, with progress landing in
+    /// `kokoro_download_progress` so the picked voice card paints a bar.
+    pub(crate) fn start_kokoro_download(&mut self, cx: &mut Context<Self>) {
+        use opencrabs::channels::voice::kokoro_tts::{
+            download_model as kokoro_download, kokoro_venv_exists, setup_kokoro_venv,
+        };
+        if self.kokoro_download_progress.is_some() {
+            return; // already running
+        }
+        self.kokoro_download_confirm = false;
+        if opencrabs::channels::voice::kokoro_tts::kokoro_model_exists() {
+            if let Some(ob) = self.onboard.as_mut() {
+                ob.wizard.tts_voice_downloaded = true;
+            }
+            cx.notify();
+            return;
+        }
+        self.kokoro_download_progress = Some(0.0);
+        cx.notify();
+        tracing::info!(
+            "kokoro download: starting (venv_exists={}, model_exists={})",
+            kokoro_venv_exists(),
+            opencrabs::channels::voice::kokoro_tts::kokoro_model_exists()
+        );
+        cx.spawn(async move |this, cx| {
+            tracing::info!("kokoro download: gpui task entered, tokio reactor ok={}",
+                tokio::runtime::Handle::try_current().is_ok());
+            // Everything that touches tokio::process or tokio timers runs on a
+            // worker lane, which owns a current-thread runtime with the I/O
+            // driver enabled. Awaiting `setup_kokoro_venv` inline in this gpui
+            // task ran it on gpui's executor, which has no reactor, and
+            // tokio::process panicked the moment it opened the child's stdout
+            // pipe (macOS abort, 2026-11-29).
+            //
+            // Not the surface runtime: get_or_init on that one races the
+            // bootstrap thread, and losing that race would drop the runtime
+            // the agent service boots on. The lane owns its own runtime, so
+            // there is nothing to collide with.
+            let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel::<
+                opencrabs::channels::voice::local_tts::DownloadProgress,
+            >();
+            let (result_tx, mut result_rx) =
+                tokio::sync::mpsc::unbounded_channel::<Result<(), String>>();
+            let worker_tx = result_tx.clone();
+            let spawned = agent_bridge::spawn_worker("gui-kokoro-download", move |runtime| {
+                let outcome = runtime.block_on(async move {
+                    if !kokoro_venv_exists() {
+                        let (setup_tx, mut setup_rx) =
+                            tokio::sync::mpsc::unbounded_channel::<
+                                opencrabs::channels::voice::local_tts::SetupProgress,
+                            >();
+                        // The setup stages are worth a line each: the venv
+                        // build is the slow part of the first click.
+                        tokio::spawn(async move {
+                            while let Some(p) = setup_rx.recv().await {
+                                tracing::info!("Kokoro setup: {}", p.stage);
+                            }
+                        });
+                        setup_kokoro_venv(setup_tx).await.map_err(|e| e.to_string())?;
+                    }
+                    kokoro_download(progress_tx).await.map_err(|e| e.to_string())
+                });
+                let _ = worker_tx.send(outcome);
+            });
+            if let Err(e) = spawned {
+                let _ = result_tx.send(Err(e));
+            }
+            // The lane holds the only other sender. Dropping it here means a
+            // worker that dies mid-download closes the channel instead of
+            // leaving this task waiting on a result that never comes.
+            drop(result_tx);
+            tracing::info!("kokoro download: draining progress channel");
+            while let Some(p) = progress_rx.recv().await {
+                tracing::debug!(downloaded = p.downloaded, total = ?p.total, "kokoro download: tick");
+                let frac = match p.total {
+                    Some(t) if t > 0 => p.downloaded as f32 / t as f32,
+                    _ => 0.0,
+                };
+                let _ = this.update(cx, |this, cx| {
+                    if p.done {
+                        this.kokoro_download_progress = None;
+                    } else if this.kokoro_download_progress.is_some() {
+                        this.kokoro_download_progress = Some(frac.clamp(0.0, 1.0) as f64);
+                    }
+                    cx.notify();
+                });
+            }
+            let result = match result_rx.recv().await {
+                Some(outcome) => outcome,
+                None => Err("the download worker dropped its result".to_string()),
+            };
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        tracing::info!("kokoro download: finished ok");
+                        this.kokoro_download_progress = None;
+                        if let Some(ob) = this.onboard.as_mut() {
+                            ob.wizard.tts_voice_downloaded =
+                                opencrabs::channels::voice::kokoro_tts::kokoro_model_exists();
+                            ob.wizard.tts_voice_download_progress = None;
+                        }
+                    }
+                    Err(e) => {
+                        tracing::error!("kokoro download: failed: {e}");
+                        this.kokoro_download_progress = None;
+                        logging::error(&format!("kokoro download: {e}"));
+                        this.turn.live.notices.push(format!("kokoro download: {e}"));
+                        if let Some(ob) = this.onboard.as_mut() {
+                            ob.wizard.tts_voice_download_progress = None;
+                            ob.wizard.tts_voice_download_error = Some(e);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// An audible preview of the picked Kokoro voice, after the model exists.
+    /// Renders on a background task; the click never stalls the frame.
+    pub(crate) fn preview_kokoro_voice(&mut self, voice_id: &str, cx: &mut Context<Self>) {
+        if !opencrabs::channels::voice::kokoro_tts::kokoro_model_exists() {
+            return;
+        }
+        self.kokoro_preview_pending = Some(voice_id.to_string());
+        cx.notify();
+        tracing::info!("kokoro preview: starting voice={voice_id}");
+        let voice_id = voice_id.to_string();
+        cx.spawn(async move |this, cx| {
+            tracing::info!(
+                "kokoro preview: gpui task entered, tokio reactor ok={}",
+                tokio::runtime::Handle::try_current().is_ok()
+            );
+            // The preview shells out twice: the Python synthesis
+            // (std::process, blocking) and the player (tokio::process, which
+            // needs a reactor). Awaiting it inline in this gpui task ran the
+            // player on gpui's executor, where tokio::process panics with
+            // "there is no reactor running" and takes the window down with it
+            // (macOS abort, 2026-11-29).
+            //
+            // It runs on a worker lane, not on the surface runtime: the
+            // synthesis BLOCKS while Python speaks, and the surface runtime's
+            // workers carry the channels and the cron scheduler. Blocking one
+            // of them for the length of a preview would stall the bot.
+            let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+            let voice_for_worker = voice_id.to_string();
+            let spawned = agent_bridge::spawn_worker("gui-kokoro-preview", move |runtime| {
+                let outcome = runtime.block_on(async move {
+                    opencrabs::channels::voice::kokoro_tts::preview_voice(&voice_for_worker)
+                        .await
+                        .map_err(|e| e.to_string())
+                });
+                let _ = tx.send(outcome);
+            });
+            let result = match spawned {
+                Ok(()) => match rx.await {
+                    Ok(outcome) => outcome,
+                    Err(_) => Err("the preview worker dropped its result".to_string()),
+                },
+                Err(e) => Err(e),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.kokoro_preview_pending = None;
+                if let Err(e) = result {
+                    logging::error(&format!("kokoro preview: {e}"));
+                    this.turn.live.notices.push(format!("kokoro preview: {e}"));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }

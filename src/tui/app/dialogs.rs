@@ -333,6 +333,7 @@ impl App {
                                             "OpenAI-compatible"
                                         }
                                         super::onboarding::TtsProvider::Voicebox => "Voicebox",
+                                        super::onboarding::TtsProvider::Kokoro => "Local Kokoro",
                                     };
                                     let mut parts = vec![
                                         format!("STT: {}", stt_name),
@@ -941,13 +942,70 @@ impl App {
                 WizardAction::DownloadPiperVoice => {
                     #[cfg(feature = "local-tts")]
                     {
+                        use crate::channels::voice::kokoro_tts::{
+                            KOKORO_VOICES, download_model as kokoro_download, kokoro_model_exists,
+                        };
                         use crate::channels::voice::local_tts::{
                             DownloadProgress, PIPER_VOICES, delete_other_voices,
                         };
                         let tui_sender = self.event_sender();
                         if let Some(ref mut wizard) = self.onboarding {
                             let idx = wizard.selected_tts_voice;
-                            if idx < PIPER_VOICES.len() {
+                            if idx >= PIPER_VOICES.len()
+                                && idx < PIPER_VOICES.len() + KOKORO_VOICES.len()
+                            {
+                                // Kokoro: one venv + one shared model covers all voices.
+                                if kokoro_model_exists() {
+                                    wizard.tts_voice_downloaded = true;
+                                } else {
+                                    wizard.tts_voice_download_progress = Some(0.0);
+                                    let (progress_tx, mut progress_rx) =
+                                        tokio::sync::mpsc::unbounded_channel::<DownloadProgress>();
+                                    let fwd_sender = tui_sender.clone();
+                                    tokio::spawn(async move {
+                                        while let Some(p) = progress_rx.recv().await {
+                                            let frac = match p.total {
+                                                Some(t) if t > 0 => p.downloaded as f64 / t as f64,
+                                                _ => 0.0,
+                                            };
+                                            let _ = fwd_sender
+                                                .send(TuiEvent::PiperDownloadProgress(frac));
+                                        }
+                                    });
+                                    tokio::spawn(async move {
+                                        let result = (async {
+                                            if !crate::channels::voice::kokoro_tts::kokoro_venv_exists()
+                                            {
+                                                let (setup_tx, mut setup_rx) =
+                                                    tokio::sync::mpsc::unbounded_channel::<
+                                                        crate::channels::voice::local_tts::SetupProgress,
+                                                    >();
+                                                let setup_fwd = tui_sender.clone();
+                                                let fwd = tokio::spawn(async move {
+                                                    while let Some(p) = setup_rx.recv().await {
+                                                        tracing::info!("Kokoro setup: {}", p.stage);
+                                                        let _ = setup_fwd.send(
+                                                            TuiEvent::PiperDownloadProgress(0.0),
+                                                        );
+                                                    }
+                                                });
+                                                crate::channels::voice::kokoro_tts::setup_kokoro_venv(
+                                                    setup_tx,
+                                                )
+                                                .await?;
+                                                let _ = fwd.await;
+                                            }
+                                            kokoro_download(progress_tx).await
+                                        })
+                                        .await;
+                                        let _ = tui_sender.send(TuiEvent::PiperDownloadComplete(
+                                            result
+                                                .map(|_| "kokoro".to_string())
+                                                .map_err(|e| e.to_string()),
+                                        ));
+                                    });
+                                }
+                            } else if idx < PIPER_VOICES.len() {
                                 let voice_id = PIPER_VOICES[idx].id.to_string();
                                 delete_other_voices(&voice_id);
                                 wizard.tts_voice_download_progress = Some(0.0);

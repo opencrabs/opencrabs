@@ -290,8 +290,8 @@ fn call_sites_pick_the_right_notifier() {
     assert!(TOOL_LOOP[manual..manual + 700].contains("CompactionNotifier::manual_from("));
     assert_eq!(
         TOOL_LOOP.matches("CompactionNotifier::auto_from(").count(),
-        2,
-        "emergency and hard-trigger compactions are automatic"
+        4,
+        "four automatic sites (hard trigger, 413 emergency path, fallback walk, CLI too-long path): each fires without a manual /compact, so each gets the quiet notifier"
     );
     assert_eq!(
         COMPACTION.matches("CompactionNotifier::auto_from(").count(),
