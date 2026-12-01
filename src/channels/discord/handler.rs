@@ -13,7 +13,6 @@ use crate::config::{Config, RespondTo};
 use crate::db::ChannelMessageRepository;
 use crate::db::models::ChannelMessage as DbChannelMessage;
 use crate::services::SessionService;
-use crate::utils::sanitize::redact_secrets;
 use crate::utils::truncate_str;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -1714,7 +1713,7 @@ pub(crate) async fn handle_message(
                     // Strip LLM artifacts, secrets, and media markers
                     // the same way the final-response path does.
                     let clean = crate::utils::sanitize::strip_llm_artifacts(&text);
-                    let clean = redact_secrets(&clean);
+                    let clean = crate::utils::redact_secrets_scoped(&clean, is_dm);
                     let (clean, _) = crate::utils::extract_img_markers(&clean);
                     let (clean, _) = crate::utils::extract_vid_markers(&clean);
                     // Same table conversion as the final path — keys must
@@ -1985,7 +1984,7 @@ pub(crate) async fn handle_message(
             }
             let (text_only, img_paths) = crate::utils::extract_img_markers(&response_content);
             let text_only = crate::utils::sanitize::strip_llm_artifacts(&text_only);
-            let text_only = redact_secrets(&text_only);
+            let text_only = crate::utils::redact_secrets_scoped(&text_only, is_dm);
             // Discord has no table markup — convert before dedup so both
             // copies of a text (intermediate + final) normalize identically.
             let text_only = super::table_convert::tables_to_discord(&text_only);

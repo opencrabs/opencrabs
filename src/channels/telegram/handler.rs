@@ -13,7 +13,6 @@ use crate::db::SessionBindingRepository;
 use crate::db::models::ChannelMessage as DbChannelMessage;
 use crate::db::models::TitleSource;
 use crate::services::SessionService;
-use crate::utils::sanitize::redact_secrets;
 use crate::utils::truncate_str;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -2869,6 +2868,7 @@ pub(crate) async fn handle_message(
         &streaming,
         remaining_display,
         Some(msg.id),
+        is_dm,
     )
     .await;
 
@@ -3245,7 +3245,7 @@ pub(crate) async fn handle_reaction(
     // surrounding leaked text: it is the model's reasoning, not a real reply.
     let (text_only, _img_paths) = crate::utils::extract_img_markers(&response.content);
     let text_only = crate::utils::sanitize::strip_llm_artifacts(&text_only);
-    let text_only = redact_secrets(&text_only);
+    let text_only = crate::utils::redact_secrets_scoped(&text_only, is_dm);
     let (text_only, react_emoji) = crate::utils::extract_react_marker_lenient(&text_only);
     // #1670: a malformed marker (empty `<<react:>>`, word payload) survives
     // extraction as visible text. On a reaction turn any marker shape is a

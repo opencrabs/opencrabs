@@ -442,7 +442,7 @@ pub(crate) async fn route_followup_turn(
                     // keys below normalize identically for intermediate and
                     // final copies.
                     let clean = crate::utils::sanitize::strip_llm_artifacts(&text);
-                    let clean = crate::utils::sanitize::redact_secrets(&clean);
+                    let clean = crate::utils::redact_secrets_scoped(&clean, is_dm);
                     let (clean, _) = crate::utils::extract_img_markers(&clean);
                     let (clean, _) = crate::utils::extract_vid_markers(&clean);
                     let clean = super::table_convert::tables_to_discord(&clean);
@@ -685,7 +685,7 @@ pub(crate) async fn route_followup_turn(
             let (response_content, _react) = crate::utils::extract_react_marker(&response.content);
             let (text_only, _imgs) = crate::utils::extract_img_markers(&response_content);
             let text_only = crate::utils::sanitize::strip_llm_artifacts(&text_only);
-            let text_only = crate::utils::sanitize::redact_secrets(&text_only);
+            let text_only = crate::utils::redact_secrets_scoped(&text_only, is_dm);
             let text_only = super::table_convert::tables_to_discord(&text_only);
 
             // Settled status chrome (#1841's twin): freeze the clock and

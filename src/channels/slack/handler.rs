@@ -16,7 +16,6 @@ use crate::config::{Config, RespondTo};
 use crate::db::ChannelMessageRepository;
 use crate::db::models::ChannelMessage as DbChannelMessage;
 use crate::services::SessionService;
-use crate::utils::sanitize::redact_secrets;
 use crate::utils::truncate_str;
 use slack_morphism::prelude::*;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -2219,7 +2218,7 @@ async fn handle_message(
                 )
                 .await;
             }
-            let text_only = redact_secrets(&text_only);
+            let text_only = crate::utils::redact_secrets_scoped(&text_only, is_dm);
 
             // Drop narration the step group already shows (#1010). The final
             // body carries every folded note as well, and the completion path
@@ -2630,6 +2629,9 @@ async fn run_followup_turn(
     use super::tool_group::TurnOutcome;
 
     let channel = SlackChannelId::new(channel_id.clone());
+    // Slack's own DM rule (handle_message parity): a DM channel id starts
+    // with 'D' (#3228).
+    let is_dm = channel_id.starts_with('D');
 
     // Follow-up interrupt (handle_message parity): cancel any turn still
     // running for this session before starting new work.
@@ -2716,7 +2718,7 @@ async fn run_followup_turn(
             let (text_only, img_paths) = crate::utils::extract_img_markers(&response.content);
             let (text_only, _vid_paths) = crate::utils::extract_vid_markers(&text_only);
             let text_only = crate::utils::sanitize::strip_llm_artifacts(&text_only);
-            let text_only = redact_secrets(&text_only);
+            let text_only = crate::utils::redact_secrets_scoped(&text_only, is_dm);
             // The answer a halted turn posted before its suggestions is not
             // repeated from the sign-off (#2029).
             let text_only = super::final_body::strip_folded_notes(

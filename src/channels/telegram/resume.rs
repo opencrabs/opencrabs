@@ -1069,6 +1069,9 @@ pub(crate) async fn resume_session_inner(
         &streaming,
         remaining_display,
         None,
+        // Same rule the StreamingState above seeds (#3228): a positive chat id
+        // is a private chat.
+        chat_id.0 > 0,
     )
     .await;
 

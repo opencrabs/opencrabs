@@ -11,7 +11,6 @@ use crate::config::Config;
 use crate::db::ChannelMessageRepository;
 use crate::db::models::ChannelMessage as DbChannelMessage;
 use crate::services::SessionService;
-use crate::utils::sanitize::redact_secrets;
 use crate::utils::truncate_str;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -1812,10 +1811,12 @@ pub(crate) async fn handle_message(
         let interactive_cb = wa_cfg.interactive_buttons;
         // #1407 gating for streamed text now lives in `stream.rs`, alongside
         // the send-or-edit choice it has to pace.
+        // #3228: the redaction scope rides the same target the text goes to.
+        let is_group_cb = reply_target.is_group();
         Arc::new(move |session_id, event| match event {
             ProgressEvent::IntermediateText { text, .. } => {
                 let (clean, _) = crate::utils::extract_img_markers(&text);
-                let clean = redact_secrets(&clean);
+                let clean = crate::utils::redact_secrets_scoped(&clean, !is_group_cb);
                 let clean = crate::utils::sanitize::strip_llm_artifacts(&clean);
                 let clean = crate::utils::slack_fmt::markdown_to_mrkdwn(&clean);
                 if !clean.trim().is_empty() {
@@ -1942,6 +1943,7 @@ pub(crate) async fn handle_message(
             // so the block waits for its first row before it posts.
             wait_for_first_tool: true,
             posted: Arc::new(TokioMutex::new(Vec::new())),
+            is_dm: !reply_target.is_group(),
         })
     });
     // One callback, two consumers. The block sees only the events that draw a
@@ -2159,7 +2161,7 @@ pub(crate) async fn handle_message(
             // Extract <<IMG:path>> markers — send each as a real WhatsApp image message.
             let (text_content, img_paths) = crate::utils::extract_img_markers(&answer);
             let text_content = crate::utils::sanitize::strip_llm_artifacts(&text_content);
-            let text_content = redact_secrets(&text_content);
+            let text_content = crate::utils::redact_secrets_scoped(&text_content, !reply_target.is_group());
             let text_content = crate::utils::slack_fmt::markdown_to_mrkdwn(&text_content);
 
             // Context budget footer is appended INLINE to the last chunk of
@@ -2627,7 +2629,8 @@ pub(crate) async fn send_connection_greeting(
         Ok(response) => {
             let (text_content, _imgs) = crate::utils::extract_img_markers(&response.content);
             let text_content = crate::utils::sanitize::strip_llm_artifacts(&text_content);
-            let text_content = redact_secrets(&text_content);
+            // Owner self-chat: always a DM for redaction purposes (#3228).
+            let text_content = crate::utils::redact_secrets_scoped(&text_content, true);
             let text_content = crate::utils::slack_fmt::markdown_to_mrkdwn(&text_content);
             if text_content.trim().is_empty() {
                 wa_state.broadcast_error(

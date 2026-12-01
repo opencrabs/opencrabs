@@ -46,7 +46,7 @@ pub(crate) enum Phase {
 
 /// Apply one progress event to the step list. Returns true when the visible
 /// block changed, so the caller knows whether a re-render is worth an edit.
-pub(crate) fn fold(steps: &mut Vec<Step>, event: &ProgressEvent) -> bool {
+pub(crate) fn fold(steps: &mut Vec<Step>, event: &ProgressEvent, is_dm: bool) -> bool {
     match event {
         ProgressEvent::ToolStarted {
             tool_name,
@@ -57,9 +57,10 @@ pub(crate) fn fold(steps: &mut Vec<Step>, event: &ProgressEvent) -> bool {
                 name: tool_name.clone(),
                 // A bash command can carry a token in its arguments, so the
                 // hint is scrubbed like narration before it is shown.
-                context: crate::utils::sanitize::redact_secrets(&crate::utils::tool_context_hint(
-                    tool_name, tool_input,
-                )),
+                context: crate::utils::redact_secrets_scoped(
+                    &crate::utils::tool_context_hint(tool_name, tool_input),
+                    is_dm,
+                ),
                 status: None,
                 task_id: None,
             });
@@ -123,7 +124,7 @@ pub(crate) fn fold(steps: &mut Vec<Step>, event: &ProgressEvent) -> bool {
             }
         }
         ProgressEvent::IntermediateText { text, .. } => {
-            let clean = clean_text(text);
+            let clean = clean_text(text, is_dm);
             if clean.is_empty() {
                 return false;
             }
@@ -346,9 +347,9 @@ fn render_step(step: &Step) -> String {
 
 /// Same scrubbing the streamed answer gets, so a tool's arguments or the
 /// agent's narration cannot leak a secret into a group chat.
-fn clean_text(text: &str) -> String {
+fn clean_text(text: &str, is_dm: bool) -> String {
     let (clean, _) = crate::utils::extract_img_markers(text);
-    let clean = crate::utils::sanitize::redact_secrets(&clean);
+    let clean = crate::utils::redact_secrets_scoped(&clean, is_dm);
     crate::utils::sanitize::strip_llm_artifacts(&clean)
         .trim()
         .to_string()

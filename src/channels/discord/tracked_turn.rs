@@ -81,6 +81,21 @@ pub(crate) fn run_tracked_resume_turn(
     // a Sendness cycle rustc refuses to resolve ("future cannot be sent
     // between threads safely"). One declared `+ Send` breaks the cycle.
     Box::pin(async move {
+        // #3228: resolve the chat scope for redaction. A guild channel of any
+        // kind is a group; a private channel is a DM; a failed lookup keeps
+        // the group gate, which is the fail-safe side (`redact_for(false)`
+        // defaults to redact, `redact_for(true)` defaults to show).
+        let is_dm = match channel.to_channel(http.as_ref()).await {
+            Ok(serenity::model::channel::Channel::Private(_)) => true,
+            Ok(_) => false,
+            Err(e) => {
+                tracing::warn!(
+                    "Discord: could not resolve channel {channel} for redaction scope: {e}"
+                );
+                false
+            }
+        };
+
         // Claim before anything can cancel anything (#1990, module docs): losing
         // the claim must never touch the live turn's token.
         let Some(_turn_guard) = dstate.try_begin_turn(session_id) else {
@@ -319,7 +334,7 @@ pub(crate) fn run_tracked_resume_turn(
                         // below normalize identically for intermediate and final
                         // copies.
                         let clean = crate::utils::sanitize::strip_llm_artifacts(&text);
-                        let clean = crate::utils::sanitize::redact_secrets(&clean);
+                        let clean = crate::utils::redact_secrets_scoped(&clean, is_dm);
                         let (clean, _) = crate::utils::extract_img_markers(&clean);
                         let (clean, _) = crate::utils::extract_vid_markers(&clean);
                         let clean = super::table_convert::tables_to_discord(&clean);
@@ -588,7 +603,7 @@ pub(crate) fn run_tracked_resume_turn(
                     crate::utils::extract_react_marker(&response.content);
                 let (text_only, _imgs) = crate::utils::extract_img_markers(&response_content);
                 let text_only = crate::utils::sanitize::strip_llm_artifacts(&text_only);
-                let text_only = crate::utils::sanitize::redact_secrets(&text_only);
+                let text_only = crate::utils::redact_secrets_scoped(&text_only, is_dm);
                 let text_only = super::table_convert::tables_to_discord(&text_only);
 
                 let ctx_max = agent.context_limit_for_session(session_id);

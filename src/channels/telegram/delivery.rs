@@ -18,7 +18,6 @@ use super::send::{
 use crate::brain::agent::AgentService;
 use crate::db::ChannelMessageRepository;
 use crate::db::models::ChannelMessage as DbChannelMessage;
-use crate::utils::sanitize::redact_secrets;
 use std::sync::Arc;
 use teloxide::payloads::SendDocumentSetters;
 use teloxide::prelude::*;
@@ -240,7 +239,7 @@ pub(crate) async fn deliver_final_response(
             let (text_only, img_paths) = crate::utils::extract_img_markers(&answer);
             // Strip LLM-hallucinated artifacts (<!-- tools-v2 -->, XML tool blocks)
             let text_only = crate::utils::sanitize::strip_llm_artifacts(&text_only);
-            let text_only = redact_secrets(&text_only);
+            let text_only = crate::utils::redact_secrets_scoped(&text_only, is_dm);
             // #1916: after secret redaction, scan the reply for markdown
             // links to local files. The session working directory is the
             // base a relative target resolves against; scan-cleared text is
@@ -1707,6 +1706,10 @@ pub(crate) async fn drain_remaining_display(
     streaming: &Arc<std::sync::Mutex<StreamingState>>,
     remaining: Vec<DisplayItem>,
     react_target: Option<MessageId>,
+    // #3228: the drain delivers agent-visible text (intermediates, chrome), so
+    // it scrubs by the same scope rule the final reply uses. Both callers
+    // already know it: `is_dm` in handle_message, `chat_id.0 > 0` on resume.
+    is_dm: bool,
 ) {
     let mut tool_buffer: Vec<usize> = Vec::new();
     for item in remaining {
@@ -1721,7 +1724,7 @@ pub(crate) async fn drain_remaining_display(
                 append_tool_group(bot, chat, thread_id, streaming, &tool_buffer).await;
                 tool_buffer.clear();
                 let text = crate::utils::sanitize::strip_llm_artifacts(&text);
-                let text = redact_secrets(&text);
+                let text = crate::utils::redact_secrets_scoped(&text, is_dm);
                 let (text, _img_paths) = crate::utils::extract_img_markers(&text);
                 let (text, react_emoji) = crate::utils::extract_react_marker(&text);
                 if let (Some(target), Some(emoji)) = (react_target, react_emoji.as_deref()) {
@@ -1737,7 +1740,7 @@ pub(crate) async fn drain_remaining_display(
                 // raw upstream error string (#1253).
                 append_tool_group(bot, chat, thread_id, streaming, &tool_buffer).await;
                 tool_buffer.clear();
-                let text = redact_secrets(&text);
+                let text = crate::utils::redact_secrets_scoped(&text, is_dm);
                 append_system_to_flow(bot, chat, thread_id, streaming, &text).await;
             }
         }

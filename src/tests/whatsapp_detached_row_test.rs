@@ -97,7 +97,7 @@ fn an_update_inside_the_window_edits_the_row_it_posted() {
 #[test]
 fn a_detached_row_updates_in_place_while_the_window_is_open() {
     let mut steps = Vec::new();
-    fold(&mut steps, &task_started("t1", "cargo test"));
+    fold(&mut steps, &task_started("t1", "cargo test"), false);
 
     let mut counter = Counter::new();
     let running = render(&steps, Phase::Running, Duration::from_secs(5));
@@ -168,14 +168,14 @@ fn the_settled_row_posts_exactly_once_after_the_window_closed() {
 #[test]
 fn a_finish_after_the_window_renders_a_settled_row_not_a_running_one() {
     let mut steps = Vec::new();
-    fold(&mut steps, &task_started("t1", "cargo test"));
+    fold(&mut steps, &task_started("t1", "cargo test"), false);
     let running = render(&steps, Phase::Running, Duration::from_secs(5));
 
     let mut counter = Counter::new();
     assert_eq!(counter.flush(&running, false, true), FlushAction::Post);
 
     // 16 minutes later the build finishes.
-    fold(&mut steps, &task_finished("t1", true));
+    fold(&mut steps, &task_finished("t1", true), false);
     let settled = render(&steps, Phase::Finished, Duration::from_secs(16 * 60));
     assert_eq!(counter.flush(&settled, true, false), FlushAction::Post);
 

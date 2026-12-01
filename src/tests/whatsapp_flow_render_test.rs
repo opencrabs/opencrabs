@@ -36,8 +36,8 @@ fn narration(text: &str) -> ProgressEvent {
 #[test]
 fn completion_closes_the_running_step_it_belongs_to() {
     let mut steps = Vec::new();
-    fold(&mut steps, &started("bash"));
-    fold(&mut steps, &completed("bash", true));
+    fold(&mut steps, &started("bash"), false);
+    fold(&mut steps, &completed("bash", true), false);
 
     assert_eq!(steps.len(), 1, "a start and its completion are one step");
     assert!(matches!(
@@ -52,8 +52,8 @@ fn completion_closes_the_running_step_it_belongs_to() {
 #[test]
 fn failed_completion_marks_the_step_failed() {
     let mut steps = Vec::new();
-    fold(&mut steps, &started("bash"));
-    fold(&mut steps, &completed("bash", false));
+    fold(&mut steps, &started("bash"), false);
+    fold(&mut steps, &completed("bash", false), false);
 
     assert!(matches!(
         &steps[0],
@@ -67,9 +67,9 @@ fn failed_completion_marks_the_step_failed() {
 #[test]
 fn completion_closes_the_most_recent_open_call_of_that_name() {
     let mut steps = Vec::new();
-    fold(&mut steps, &started("bash"));
-    fold(&mut steps, &started("bash"));
-    fold(&mut steps, &completed("bash", true));
+    fold(&mut steps, &started("bash"), false);
+    fold(&mut steps, &started("bash"), false);
+    fold(&mut steps, &completed("bash", true), false);
 
     assert_eq!(steps.len(), 2);
     assert!(matches!(&steps[0], Step::Tool { status: None, .. }));
@@ -85,7 +85,7 @@ fn completion_closes_the_most_recent_open_call_of_that_name() {
 #[test]
 fn completion_without_a_start_is_still_recorded() {
     let mut steps = Vec::new();
-    let changed = fold(&mut steps, &completed("read_file", false));
+    let changed = fold(&mut steps, &completed("read_file", false), false);
 
     assert!(changed);
     assert_eq!(
@@ -105,7 +105,7 @@ fn completion_without_a_start_is_still_recorded() {
 #[test]
 fn blank_narration_changes_nothing() {
     let mut steps = Vec::new();
-    let changed = fold(&mut steps, &narration("   \n  "));
+    let changed = fold(&mut steps, &narration("   \n  "), false);
 
     assert!(!changed);
     assert!(steps.is_empty());
@@ -114,7 +114,7 @@ fn blank_narration_changes_nothing() {
 #[test]
 fn narration_is_shown_on_one_line() {
     let mut steps = Vec::new();
-    fold(&mut steps, &narration("first line\n\nsecond   line"));
+    fold(&mut steps, &narration("first line\n\nsecond   line"), false);
     let block = render(&steps, Phase::Running, Duration::from_secs(3));
 
     assert!(
@@ -129,6 +129,7 @@ fn narration_is_scrubbed_before_it_reaches_the_chat() {
     fold(
         &mut steps,
         &narration("calling with Authorization: Bearer sk-abc123 now"),
+        false,
     );
     let block = render(&steps, Phase::Running, Duration::from_secs(1));
 
@@ -138,8 +139,8 @@ fn narration_is_scrubbed_before_it_reaches_the_chat() {
 #[test]
 fn running_header_shows_the_call_count_and_clock() {
     let mut steps = Vec::new();
-    fold(&mut steps, &started("bash"));
-    fold(&mut steps, &started("read_file"));
+    fold(&mut steps, &started("bash"), false);
+    fold(&mut steps, &started("read_file"), false);
     let block = render(&steps, Phase::Running, Duration::from_secs(45));
 
     assert!(
@@ -151,7 +152,7 @@ fn running_header_shows_the_call_count_and_clock() {
 #[test]
 fn a_single_call_is_singular() {
     let mut steps = Vec::new();
-    fold(&mut steps, &started("bash"));
+    fold(&mut steps, &started("bash"), false);
     let block = render(&steps, Phase::Running, Duration::from_secs(1));
 
     assert!(block.starts_with("⚙️ *Working* · 1 tool call ·"), "{block}");
@@ -169,9 +170,9 @@ fn settled_headers_name_the_outcome() {
 #[test]
 fn steps_show_running_done_and_failed_icons() {
     let mut steps = Vec::new();
-    fold(&mut steps, &started("bash"));
-    fold(&mut steps, &started("read_file"));
-    fold(&mut steps, &completed("read_file", false));
+    fold(&mut steps, &started("bash"), false);
+    fold(&mut steps, &started("read_file"), false);
+    fold(&mut steps, &completed("read_file", false), false);
     let block = render(&steps, Phase::Running, Duration::from_secs(2));
 
     assert!(block.contains("⚙️ bash"), "running icon missing: {block}");
@@ -185,7 +186,7 @@ fn steps_show_running_done_and_failed_icons() {
 fn long_turns_fold_older_steps_into_one_line() {
     let mut steps = Vec::new();
     for _ in 0..(MAX_VISIBLE_STEPS + 3) {
-        fold(&mut steps, &started("bash"));
+        fold(&mut steps, &started("bash"), false);
     }
     let block = render(&steps, Phase::Running, Duration::from_secs(9));
     let lines: Vec<&str> = block.lines().collect();
@@ -202,7 +203,7 @@ fn long_turns_fold_older_steps_into_one_line() {
 fn long_labels_are_cut_by_characters_not_bytes() {
     let mut steps = Vec::new();
     let long: String = "é".repeat(300);
-    fold(&mut steps, &narration(&long));
+    fold(&mut steps, &narration(&long), false);
     let block = render(&steps, Phase::Running, Duration::from_secs(1));
     let step_line = block.lines().nth(1).expect("one step line");
 
@@ -235,6 +236,7 @@ fn tool_arguments_are_scrubbed_before_they_reach_the_chat() {
             }),
             tool_call_id: String::new(),
         },
+        false,
     );
     let block = render(&steps, Phase::Running, Duration::from_secs(1));
 
@@ -262,13 +264,13 @@ fn task_finished(task_id: &str, success: bool) -> ProgressEvent {
 #[test]
 fn a_detached_task_folds_into_one_row_that_settles() {
     let mut steps = Vec::new();
-    fold(&mut steps, &task_started("t1", "cargo test"));
+    fold(&mut steps, &task_started("t1", "cargo test"), false);
 
     assert_eq!(steps.len(), 1, "a detached task is one row");
     let running = render(&steps, Phase::Running, Duration::from_secs(1));
     assert!(running.contains("⚙️"), "{running}");
 
-    fold(&mut steps, &task_finished("t1", true));
+    fold(&mut steps, &task_finished("t1", true), false);
 
     assert_eq!(
         steps.len(),
@@ -282,8 +284,8 @@ fn a_detached_task_folds_into_one_row_that_settles() {
 #[test]
 fn a_failed_detached_task_shows_the_failed_icon() {
     let mut steps = Vec::new();
-    fold(&mut steps, &task_started("t1", "cargo test"));
-    fold(&mut steps, &task_finished("t1", false));
+    fold(&mut steps, &task_started("t1", "cargo test"), false);
+    fold(&mut steps, &task_finished("t1", false), false);
 
     let block = render(&steps, Phase::Running, Duration::from_secs(1));
     assert!(block.contains("❌"), "{block}");
@@ -292,12 +294,12 @@ fn a_failed_detached_task_shows_the_failed_icon() {
 #[test]
 fn a_finish_settles_its_own_row_when_two_tasks_share_a_label() {
     let mut steps = Vec::new();
-    fold(&mut steps, &task_started("t1", "cargo test"));
-    fold(&mut steps, &task_started("t2", "cargo test"));
+    fold(&mut steps, &task_started("t1", "cargo test"), false);
+    fold(&mut steps, &task_started("t2", "cargo test"), false);
 
     // The first task finishing must not settle the second one, which is still
     // running: matching on the label would hit whichever row came first.
-    fold(&mut steps, &task_finished("t1", true));
+    fold(&mut steps, &task_finished("t1", true), false);
 
     assert!(matches!(
         &steps[0],
@@ -320,9 +322,9 @@ fn a_finish_settles_its_own_row_when_two_tasks_share_a_label() {
 #[test]
 fn a_finish_for_a_row_this_block_never_saw_changes_nothing() {
     let mut steps = Vec::new();
-    fold(&mut steps, &task_started("t1", "cargo test"));
+    fold(&mut steps, &task_started("t1", "cargo test"), false);
 
-    let changed = fold(&mut steps, &task_finished("t9", true));
+    let changed = fold(&mut steps, &task_finished("t9", true), false);
 
     assert!(!changed, "an unknown task id must not settle another row");
     assert!(matches!(&steps[0], Step::Tool { status: None, .. }));
@@ -331,7 +333,7 @@ fn a_finish_for_a_row_this_block_never_saw_changes_nothing() {
 #[test]
 fn a_detached_row_names_itself_in_the_block() {
     let mut steps = Vec::new();
-    fold(&mut steps, &task_started("t1", "cargo test"));
+    fold(&mut steps, &task_started("t1", "cargo test"), false);
 
     let block = render(&steps, Phase::Running, Duration::from_secs(1));
 

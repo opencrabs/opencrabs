@@ -49,6 +49,9 @@ pub(crate) struct FlowConfig {
     /// Answers posted before the suggestions, so the caller can keep its
     /// final body from repeating them (#2030).
     pub posted: Arc<tokio::sync::Mutex<Vec<String>>>,
+    /// Redaction scope of the chat this block posts into (#3228). The block's
+    /// tool-hint and narration rows scrub with the same gate as the reply.
+    pub is_dm: bool,
 }
 
 enum FlowMsg {
@@ -200,7 +203,7 @@ impl Block {
     }
 
     fn apply(&mut self, event: &ProgressEvent) {
-        fold(&mut self.steps, event);
+        fold(&mut self.steps, event, self.config.is_dm);
     }
 
     /// The turn halted on `suggest_options`. The answer it halted on leaves

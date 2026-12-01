@@ -13,7 +13,7 @@ use super::handler::{
 };
 use super::tool_group::TurnOutcome;
 use crate::brain::agent::AgentService;
-use crate::utils::sanitize::{redact_secrets, strip_llm_artifacts};
+use crate::utils::sanitize::strip_llm_artifacts;
 use slack_morphism::prelude::*;
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -43,6 +43,9 @@ pub(crate) async fn run_resume_flow_turn(
     context_text: String,
 ) {
     let channel = SlackChannelId::new(channel_id.clone());
+    // Slack's own DM rule (handle_message parity): a DM channel id starts
+    // with 'D' (#3228).
+    let is_dm = channel_id.starts_with('D');
     let thread = state.session_thread(session_id).await.map(SlackTs::new);
     let token = SlackApiToken::new(SlackApiTokenValue::from(bot_token.clone()));
     let session = client.open_session(&token);
@@ -101,7 +104,7 @@ pub(crate) async fn run_resume_flow_turn(
             let answer = strip_llm_artifacts(&response.content);
             let (answer, _img) = crate::utils::extract_img_markers(&answer);
             let (answer, _vid) = crate::utils::extract_vid_markers(&answer);
-            let answer = redact_secrets(&answer);
+            let answer = crate::utils::redact_secrets_scoped(&answer, is_dm);
             // The answer a halted turn posted before its buttons is not
             // posted again from the sign-off (#2029).
             let answer = {

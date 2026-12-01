@@ -16,6 +16,7 @@ use crate::brain::agent::service::MessageEnqueueCallback;
 use crate::channels::bg_resume::{self, AgentHolder};
 use std::sync::Arc;
 use uuid::Uuid;
+use wacore_binary::jid::JidExt;
 
 pub(crate) fn build_enqueue_callback(
     state: Arc<WhatsAppState>,
@@ -87,6 +88,7 @@ pub(crate) fn build_enqueue_callback(
                     // other sign of life, so the clock covers the thinking.
                     wait_for_first_tool: false,
                     posted: posted.clone(),
+                    is_dm: !jid.is_group(),
                 });
                 let outcome = run_flow_turn(
                     agent,
