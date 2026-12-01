@@ -148,11 +148,11 @@ fn first_number_in(text: &str) -> Option<u64> {
                 start = Some(i);
             }
         } else if let Some(s) = start {
-            return text[s..i].parse::<u64>().ok();
+            return text.get(s..i).and_then(|t| t.parse::<u64>().ok());
         }
     }
     let s = start?;
-    text[s..].parse::<u64>().ok()
+    text.get(s..).and_then(|t| t.parse::<u64>().ok())
 }
 
 /// Pull the payload token figure out of a too-large error body.
@@ -167,19 +167,20 @@ fn first_number_in(text: &str) -> Option<u64> {
 pub(crate) fn parse_estimated_tokens_from_message(message: &str) -> Option<u64> {
     let lower = message.to_ascii_lowercase();
     if let Some(idx) = lower.find("estimated")
-        && let Some(n) = first_number_in(&lower[idx + "estimated".len()..])
+        && let Some(tail) = lower.get(idx + "estimated".len()..)
+        && let Some(n) = first_number_in(tail)
     {
         return Some(n);
     }
     let mut best: Option<u64> = None;
     let mut search_from = 0usize;
-    while let Some(rel) = lower[search_from..].find("token") {
+    while let Some(rel) = lower.get(search_from..).and_then(|t| t.find("token")) {
         let marker_idx = search_from + rel;
         // Digits (with , and _ separators) before the marker. Whitespace
         // between the figure and the word is the normal English shape
         // ("200000 tokens"), so skip it before scanning back; only the
         // digit run itself is walked.
-        let prefix = lower[..marker_idx].trim_end();
+        let prefix = lower.get(..marker_idx).unwrap_or_default().trim_end();
         let mut digits_start = prefix.len();
         while digits_start > 0 {
             let c = prefix.as_bytes()[digits_start - 1];
@@ -190,7 +191,9 @@ pub(crate) fn parse_estimated_tokens_from_message(message: &str) -> Option<u64> 
             }
         }
         if digits_start < prefix.len() {
-            let cleaned: String = prefix[digits_start..]
+            let cleaned: String = prefix
+                .get(digits_start..)
+                .unwrap_or_default()
                 .chars()
                 .filter(|c| c.is_ascii_digit())
                 .collect();

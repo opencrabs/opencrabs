@@ -781,3 +781,27 @@ fn estimated_figure_wins_over_the_token_scan() {
         Some(1234567)
     );
 }
+
+/// The token-figure parser reads byte offsets out of the lowercased body. A
+/// body that carries multibyte text right next to the figure and the marker
+/// must still yield the payload figure, never a panic or a lost number.
+#[test]
+fn token_figure_survives_multibyte_text_around_the_marker() {
+    for body in [
+        "pedido é grande: 250000 tokens > 200000 máximo ✓",
+        "estimated ✓ 222519 tokens, limite 200000 ñ",
+        "日本語 200000 tokens 日本語 250000 tokens",
+        "token token ünd 12 tokens",
+    ] {
+        let got = parse_estimated_tokens_from_message(body);
+        assert!(got.is_some(), "no figure read from {body:?}");
+    }
+    assert_eq!(
+        parse_estimated_tokens_from_message("pedido é grande: 250000 tokens > 200000 máximo"),
+        Some(250000)
+    );
+    assert_eq!(
+        parse_estimated_tokens_from_message("estimated ✓ 222519 tokens"),
+        Some(222519)
+    );
+}
