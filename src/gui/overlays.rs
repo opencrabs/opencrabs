@@ -879,3 +879,179 @@ pub(crate) fn confirm_kokoro_download_overlay(
                 ),
         )
 }
+
+/// The Whisper STT download confirm: same shape as the Kokoro dialog, with
+/// the picked preset's size named so the fetch is never a surprise.
+pub(crate) fn confirm_stt_download_overlay(
+    size_label: &str,
+    confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cancel: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id("stt-download-scrim")
+        .occlude()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .bg(rgba(0x0a0a0acc))
+        .child(
+            div()
+                .id("stt-download")
+                .flex()
+                .flex_col()
+                .gap_3()
+                .w(rems(26.0))
+                .p_4()
+                .rounded(px(CARD_RADIUS))
+                .border_1()
+                .border_color(rgb(palette::current().panel_hi))
+                .bg(glass_fill(palette::current().panel))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(palette::current().text))
+                        .child(SharedString::from(format!(
+                            "Fetch the {size_label} Whisper model now?"
+                        ))),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette::current().text_muted))
+                        .child(SharedString::from(
+                            "Whisper runs on this machine with no key and no endpoint. \
+                             The weights are fetched on first use either way; doing it \
+                             now makes the first transcription instant. Stored under \
+                             the local models directory.",
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("stt-download-cancel")
+                                .px_3()
+                                .py_1()
+                                .rounded(px(4.0))
+                                .text_xs()
+                                .text_color(rgb(palette::current().text_normal))
+                                .cursor_pointer()
+                                .hover(|d| d.bg(rgb(palette::current().panel_hi)))
+                                .child(SharedString::from("cancel"))
+                                .on_click(cancel),
+                        )
+                        .child(
+                            div()
+                                .id("stt-download-yes")
+                                .px_3()
+                                .py_1()
+                                .rounded(px(4.0))
+                                .text_xs()
+                                .text_color(rgb(palette::current().accent))
+                                .cursor_pointer()
+                                .border_1()
+                                .border_color(rgb(palette::current().accent))
+                                .hover(|d| d.bg(rgb(palette::current().selection)))
+                                .child(SharedString::from("download"))
+                                .on_click(confirm),
+                        ),
+                ),
+        )
+}
+
+/// The Piper voice download confirm: same shape, and it names the venv the
+/// first click builds.
+pub(crate) fn confirm_piper_download_overlay(
+    voice_label: &str,
+    confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cancel: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id("piper-download-scrim")
+        .occlude()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .bg(rgba(0x0a0a0acc))
+        .child(
+            div()
+                .id("piper-download")
+                .flex()
+                .flex_col()
+                .gap_3()
+                .w(rems(26.0))
+                .p_4()
+                .rounded(px(CARD_RADIUS))
+                .border_1()
+                .border_color(rgb(palette::current().panel_hi))
+                .bg(glass_fill(palette::current().panel))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(palette::current().text))
+                        .child(SharedString::from(format!(
+                            "Download the {voice_label} voice?"
+                        ))),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette::current().text_muted))
+                        .child(SharedString::from(
+                            "Runs a private Python venv (piper-tts) if it is not on \
+                             disk yet, then fetches the ONNX voice model. Stored \
+                             under the local models directory. No API key, fully \
+                             local. Picking another voice later deletes this one.",
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("piper-download-cancel")
+                                .px_3()
+                                .py_1()
+                                .rounded(px(4.0))
+                                .text_xs()
+                                .text_color(rgb(palette::current().text_normal))
+                                .cursor_pointer()
+                                .hover(|d| d.bg(rgb(palette::current().panel_hi)))
+                                .child(SharedString::from("cancel"))
+                                .on_click(cancel),
+                        )
+                        .child(
+                            div()
+                                .id("piper-download-yes")
+                                .px_3()
+                                .py_1()
+                                .rounded(px(4.0))
+                                .text_xs()
+                                .text_color(rgb(palette::current().accent))
+                                .cursor_pointer()
+                                .border_1()
+                                .border_color(rgb(palette::current().accent))
+                                .hover(|d| d.bg(rgb(palette::current().selection)))
+                                .child(SharedString::from("download"))
+                                .on_click(confirm),
+                        ),
+                ),
+        )
+}

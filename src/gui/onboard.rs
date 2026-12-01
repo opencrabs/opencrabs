@@ -701,6 +701,9 @@ impl Onboard {
         if w.tts_provider == TtsProvider::OpenAi {
             notes.push("openai voices: the key falls back to your openai chat key");
         }
+        if w.tts_provider == TtsProvider::Kokoro && w.tts_voice_downloaded {
+            notes.push("voice ready: enter saves and leaves this step");
+        }
         notes
     }
 
@@ -747,6 +750,45 @@ impl Onboard {
             .iter()
             .find(|v| v.label == label)
             .map(|v| v.id.to_string())
+    }
+
+    /// The Whisper model sizes, with the one currently picked marked. Same
+    /// shape as `kokoro_voice_options`: the window paints the rows the
+    /// terminal walks with the arrows, from the same `LOCAL_MODEL_PRESETS`.
+    /// Pick a Whisper model size from the window. The apply path at
+    /// config.rs:940 reads `selected_local_stt_model` (the index), so a click
+    /// must land there, or the dot moves and nothing persists.
+    pub fn set_stt_model(&mut self, index: usize) {
+        use opencrabs::channels::voice::local_whisper::{LOCAL_MODEL_PRESETS, is_model_downloaded};
+        if index < LOCAL_MODEL_PRESETS.len() {
+            self.wizard.selected_local_stt_model = index;
+            self.wizard.stt_model_downloaded = is_model_downloaded(&LOCAL_MODEL_PRESETS[index]);
+            self.wizard.stt_model_download_error = None;
+        }
+    }
+
+    /// The Piper voice names, with the one currently picked marked. Mirrors
+    /// `kokoro_voice_options` for the other on-machine engine.
+    pub fn piper_voice_options(&self) -> Vec<(&'static str, bool)> {
+        use opencrabs::channels::voice::local_tts::{PIPER_VOICES, piper_voice_exists};
+        PIPER_VOICES
+            .iter()
+            .map(|v| (v.label, piper_voice_exists(v.id)))
+            .collect()
+    }
+
+    /// Pick a Piper voice from the window. The apply path at config.rs:940
+    /// reads `selected_tts_voice` (the index), so a click must land there,
+    /// not only in `tts_api_voice`; otherwise the dot moves and nothing
+    /// persists. Same reasoning as `set_kokoro_voice`.
+    pub fn set_piper_voice(&mut self, voice_id: &str) {
+        use opencrabs::channels::voice::local_tts::{PIPER_VOICES, piper_voice_exists};
+        if let Some(idx) = PIPER_VOICES.iter().position(|v| v.id == voice_id) {
+            self.wizard.selected_tts_voice = idx;
+            self.wizard.tts_api_voice = voice_id.to_string();
+            self.wizard.tts_voice_downloaded = piper_voice_exists(voice_id);
+            self.wizard.tts_voice_download_error = None;
+        }
     }
 
     /// The string behind a text row. One place, so the paint and the keyboard
@@ -1316,6 +1358,9 @@ impl Onboard {
             TextTarget::ImageModel => w.image_generation_model_input == EXISTING_KEY_SENTINEL,
             TextTarget::BrainMe => w.about_me == EXISTING_KEY_SENTINEL,
             TextTarget::BrainAgent => w.about_opencrabs == EXISTING_KEY_SENTINEL,
+            // The workspace path is never seeded as a saved-key sentinel: it
+            // starts as a real default path, so it has no sentinel state.
+            TextTarget::WorkspacePath => false,
         }
     }
 
@@ -1355,7 +1400,9 @@ impl Onboard {
         };
         match text {
             Some(text) if !self.active_text_is_sentinel() => self.mirror.set_text(&text),
-            _ => self.mirror.clear(),
+            _ => {
+                self.mirror.clear();
+            }
         }
     }
 
