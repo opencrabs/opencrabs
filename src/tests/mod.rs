@@ -556,6 +556,7 @@ pub mod remote_session_read_parity_test;
 pub mod remote_state_lock_test;
 #[cfg(unix)]
 pub mod remote_tunnel_test;
+pub mod remote_turn_test;
 pub mod repetition_fenced_code_test;
 pub mod repetition_test;
 pub mod rsi_disposition_test;
