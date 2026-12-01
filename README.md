@@ -513,6 +513,19 @@ What the guest turn sees and sends:
 
 Guest queries land on the raw `getUpdates` layer (`allowed_updates` includes `guest_message`), the same path `message_reaction` used before teloxide grew a typed variant for it. The pinned `teloxide-core` has no guest variant, so a guest update is never dispatched as a normal message.
 
+#### Telegram channel posts
+
+A bot only receives posts in a broadcast channel if it is an **administrator** there. A channel post arrives with no sender: it is posted *as* the channel, and only channel admins can post, so the user allow-list cannot gate it — there is no user to check. Channel responses are a separate per-chat opt-in list, empty by default:
+
+```toml
+[channels.telegram]
+channel_post_chats = ["-1001745641152"]   # default empty: the bot never answers in channels
+```
+
+Empty means silence in every channel, and that default is the point. Anyone can create a channel and add the bot as an administrator, so "respond in channels" can never be on by default or a stranger's channel becomes a free agent on your machine. Add a channel's numeric id (the `-100…` form) to let the bot answer there; posts in unlisted channels are dropped at the dispatch gate, logged at debug level.
+
+An opted-in post is re-identified as the channel itself and flows through the entire normal pipeline — same session handling, same context, same reply path — as any group message, rather than through a parallel channel-only code path that would drift.
+
 #### Bot owner and owner-only commands
 
 Every channel has a `bot_owner` field (`[channels.telegram]`, `[channels.discord]`, `[channels.slack]`, `[channels.whatsapp]`, `[channels.trello]`). It names the user ID(s) (phone for WhatsApp) treated as the bot owner. On first-run setup the owner is seeded automatically from the first entry in your allow list (`allowed_users`, or `allowed_phones` for WhatsApp), and existing configs are migrated on load. Set `bot_owner` explicitly to pin the owner instead of relying on list order.

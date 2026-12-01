@@ -704,6 +704,10 @@ enabled = false
                                         # Auto-seeded from the first allowed_users entry on first run; set it
                                         # explicitly to pin the owner instead of relying on list order.
 # allowed_channels = ["-100123456789"]  # Chat/group IDs to restrict to (empty = all chats)
+# channel_post_chats = ["-100123456789"] # Broadcast channels (numeric id) where the bot answers channel
+                                        # posts. Channel posts carry no sender, so the user allow-list cannot
+                                        # gate them; this list is the explicit opt-in. Empty (default) = never
+                                        # answer in channels, because anyone can add the bot to their own channel.
 # respond_to = "all"                    # "all" | "dm_only" | "mention" | "auto"
 # silence_group_start = true            # Silently ignore /start from non-allowed users in groups (default: true)
 # session_idle_hours = 24.0             # Archive inactive non-owner sessions after N hours (default: never)
