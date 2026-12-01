@@ -203,6 +203,17 @@ async fn process_task(
         let mut tokens = cancel_store.write().await;
         tokens.insert(task_id.clone(), cancel_token.clone());
     }
+    // A stop that arrived while the session was being resolved found no
+    // token to fire, but it did mark the task `Canceled`: honour it, so the
+    // turn ends at once and its watchers see it stopped.
+    let stopped_early = store
+        .read()
+        .await
+        .get(&task_id)
+        .is_some_and(|task| matches!(task.status.state, TaskState::Canceled));
+    if stopped_early {
+        cancel_token.cancel();
+    }
 
     // Build approval callback that respects config-level approval policy.
     // A2A has no interactive UI, so if policy is not auto-always/auto-session,
@@ -236,6 +247,15 @@ async fn process_task(
     {
         let mut tokens = cancel_store.write().await;
         tokens.remove(&task_id);
+    }
+
+    // Only a stop fires this token, and a stop leaves the task `Canceled`
+    // (`tasks/cancel` writes it right after firing). The loop unwinds into
+    // `Ok` with partial text or into `Err(Cancelled)`, and neither may
+    // overwrite that with `Completed` or `Failed`.
+    if cancel_token.is_cancelled() {
+        tracing::info!("A2A: Task {} stopped", task_id);
+        return;
     }
 
     match result {
