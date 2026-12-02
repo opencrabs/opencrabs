@@ -733,17 +733,20 @@ impl Dashboard {
             // consumes the step, so the chat says what the window now answers
             // with. The terminal prints the same line (#3262).
             let pair = format!("{} | {}", ob.provider_id(), ob.model());
-            (ob.finish(), ob.workspace(), pair)
+            // The flow the user actually finished decides which prompt greets
+            // them, and it has to be read here for the same reason (#3270).
+            let mode = ob.mode();
+            (ob.finish(), ob.workspace(), pair, mode)
         });
         match finished {
-            Some((onboard::Finish::Failed(e), _, _)) => {
+            Some((onboard::Finish::Failed(e), _, _, _)) => {
                 logging::error(&format!("onboarding save: {e}"));
                 self.turn
                     .live
                     .notices
                     .push(format!("setup did not save: {e}"));
             }
-            Some((onboard::Finish::Saved { brain_prompt }, workspace, pair)) => {
+            Some((onboard::Finish::Saved { brain_prompt }, workspace, pair, mode)) => {
                 self.onboard = None;
                 self.screen = Screen::Chat;
                 self.refocus_screen();
@@ -752,6 +755,13 @@ impl Dashboard {
                     .live
                     .notices
                     .push(format!("Setup complete! Provider: {pair}"));
+                // A finished setup is a first run: the agent introduces
+                // itself instead of leaving an empty chat (#3270). The reload
+                // above has already dropped `agent_ready`, so this waits for
+                // the bridge to come back on the settings just written, and
+                // names the pair it landed on rather than the old one.
+                self.welcome_pending = Some(mode);
+                self.send_gui_welcome(cx);
                 if let Some(prompt) = brain_prompt {
                     self.turn
                         .live

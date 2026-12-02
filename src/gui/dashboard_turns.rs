@@ -19,7 +19,10 @@ impl Dashboard {
     /// conversation for the row to belong to. `Ready` and `SessionCreated`
     /// both retry this, because either one can be the last to arrive.
     pub(crate) fn send_gui_welcome(&mut self, cx: &mut Context<Self>) {
-        if !self.welcome_pending || !self.agent_ready {
+        let Some(mode) = self.welcome_pending else {
+            return;
+        };
+        if !self.agent_ready {
             return;
         }
         let Some(session) = self.chat_state.session() else {
@@ -31,19 +34,15 @@ impl Dashboard {
         let provider = bridge.service.provider_name();
         let model = bridge.service.provider_model();
         let gaps = opencrabs::tui::onboarding::setup_gaps::read_setup_gaps();
-        let prompt = opencrabs::tui::onboarding::welcome_message_for(
-            opencrabs::tui::onboarding::WizardMode::QuickStart,
-            &provider,
-            &model,
-            &gaps,
-        );
+        let prompt =
+            opencrabs::tui::onboarding::welcome_message_for(mode, &provider, &model, &gaps);
         // Recorded at dispatch, which is what the marker means: the greeting
         // went out. A boot that died before this line leaves it unrecorded, so
         // the next launch still greets.
-        self.welcome_pending = false;
+        self.welcome_pending = None;
         opencrabs::tui::onboarding::state::OnboardingState::mark_gui_welcomed();
         logging::info(&format!(
-            "first run: sending the desktop welcome into {session}"
+            "first run: sending the {mode:?} desktop welcome into {session}"
         ));
         // The window asked for this turn, not a field (#2672): the same door
         // a command's reply takes, so the overlay gate never eats it.
