@@ -7,7 +7,7 @@
 //! |--------------|---------------------------------------------------------|
 //! | `a2a:read`   | `tasks/get`, `tasks/list`, `session/list`, `session/transcript`, `session/notify-status` |
 //! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify` |
-//! | `a2a:manage` | `session/create`, `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge` |
+//! | `a2a:manage` | `session/create`, `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/approval-answer` |
 //!
 //! Rules:
 //! - Scopes only ever narrow: a pairing exchange picks a subset of
@@ -26,7 +26,8 @@
 pub const SCOPE_READ: &str = "a2a:read";
 /// Operate scope: send/stream messages, cancel tasks, push notifications.
 pub const SCOPE_SEND: &str = "a2a:send";
-/// Ledger-write scope: create, rename and delete sessions, and shape topics.
+/// Ledger-write scope: create, rename and delete sessions, shape topics, and
+/// answer a remote turn's tool approval request.
 /// Elevated: held only when the operator asked for it by name.
 pub const SCOPE_MANAGE: &str = "a2a:manage";
 
@@ -62,7 +63,8 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         | "session/topic-create"
         | "session/topic-attach"
         | "session/topics-set"
-        | "session/topics-merge" => Some(SCOPE_MANAGE),
+        | "session/topics-merge"
+        | "session/approval-answer" => Some(SCOPE_MANAGE),
         _ => None,
     }
 }

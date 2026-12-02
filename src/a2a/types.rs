@@ -353,4 +353,8 @@ pub mod error_codes {
     /// Session token lacks the scope this method requires (paired remote
     /// access; see `crate::remote::scopes`). Distinct from -32001/-32003.
     pub const INSUFFICIENT_SCOPE: i64 = -32004;
+    /// `session/approval-answer` named a tool approval request that is not
+    /// waiting on that session: unknown, already answered, expired, or
+    /// another session's. Nothing changed.
+    pub const APPROVAL_NOT_PENDING: i64 = -32005;
 }
