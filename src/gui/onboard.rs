@@ -1158,6 +1158,11 @@ impl Onboard {
     /// Esc: clear an active model search, otherwise step back. False means
     /// there was nowhere to go and the caller closes the screen. The terminal's
     /// order exactly: a search is cleared before the step is abandoned.
+    ///
+    /// A quick jump is a single settings dialog, not a walk: Esc closes it in
+    /// one press. Stepping back through a flow the user never entered is how
+    /// `/voice` used to eat several Esc presses before it went away, and none
+    /// of them saved anything.
     pub fn escape(&mut self) -> bool {
         if self.wizard.step == OnboardingStep::ProviderAuth
             && !self.wizard.ps.model_filter.is_empty()
@@ -1165,6 +1170,9 @@ impl Onboard {
             self.wizard.ps.model_filter.clear();
             self.wizard.ps.selected_model = 0;
             return true;
+        }
+        if self.wizard.quick_jump {
+            return false;
         }
         self.back()
     }
@@ -2213,6 +2221,49 @@ mod tests {
             // The terminal contract: prev_step() returning true means cancel,
             // so Esc hands the caller the close signal instead of staying.
             assert!(!onboard.escape(), "Esc on ModeSelect says close me");
+        });
+    }
+
+    #[test]
+    fn esc_on_a_quick_jump_closes_in_one_press() {
+        let dir = home();
+        with_home_override(dir.path().to_path_buf(), || {
+            // A quick jump is a single dialog, not a walk: one Esc closes it
+            // no matter which step it opened on (#3258). Walking back through
+            // steps the user never entered is what made /voice eat several
+            // Esc presses and save nothing.
+            let mut onboard = Onboard::open_at(OnboardingStep::VoiceSetup);
+            assert!(onboard.wizard.quick_jump);
+            assert!(!onboard.escape(), "Esc closes the quick jump at once");
+            // The full run keeps its walk-back.
+            let mut onboard = Onboard::open_at(OnboardingStep::VoiceSetup);
+            onboard.wizard.quick_jump = false;
+            assert!(onboard.escape(), "without quick jump Esc walks back");
+            assert_eq!(onboard.step(), OnboardingStep::Channels);
+        });
+    }
+
+    #[test]
+    fn enter_on_a_quick_jump_saves_the_steps_section() {
+        let dir = home();
+        with_home_override(dir.path().to_path_buf(), || {
+            let mut onboard = Onboard::open_at(OnboardingStep::VoiceSetup);
+            onboard.wizard.stt_provider = SttProvider::Local;
+            assert_eq!(onboard.advance(), Advance::Done, "one Enter finishes it");
+            assert!(
+                matches!(
+                    onboard.finish(),
+                    Finish::Saved { brain_prompt: None }
+                ),
+                "the save writes the voice section"
+            );
+            // A quick jump must not mark the whole run complete (#919).
+            assert!(
+                !opencrabs::tui::onboarding::state::OnboardingState::load()
+                    .map(|s| s.completed)
+                    .unwrap_or(false),
+                "the quick jump never records the wizard as done"
+            );
         });
     }
 

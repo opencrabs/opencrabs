@@ -525,7 +525,10 @@ impl Render for Dashboard {
             pane_width,
             self.rem,
             BASE_REM,
-            self.screen == Screen::Onboard,
+            // A quick jump is a single dialog: no rail beside it, the step
+            // gets the full width (#3258).
+            self.screen == Screen::Onboard
+                && !self.onboard.as_ref().is_some_and(|ob| ob.wizard.quick_jump),
         );
 
         // The chat's share of the pane area comes from the tree: a leaf under
@@ -1117,7 +1120,10 @@ impl Render for Dashboard {
                     let (number, total) = ob.progress();
                     // The rail is the flow the current mode walks, with the
                     // step the user stands on marked. Channel sub-steps are
-                    // reached from Channels and are not stops.
+                    // reached from Channels and are not stops. A quick jump is
+                    // a single dialog the user opened on purpose: it paints
+                    // only its own step, no flow to walk (#3258).
+                    let quick = ob.wizard.quick_jump;
                     let mut rail = div()
                         .flex()
                         .flex_col()
@@ -1130,34 +1136,36 @@ impl Render for Dashboard {
                     } else {
                         rail = rail.hidden();
                     }
-                    for (n, title, here) in ob.rail() {
-                        rail = rail.child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .min_w_0()
-                                .child(text(
-                                    format!("{n:>2}"),
-                                    Size::Xs,
-                                    if here { shown.amber } else { shown.text_faint },
-                                ))
-                                .child(
-                                    text(
-                                        title,
-                                        Size::Sm,
-                                        if here {
-                                            shown.text_strong
-                                        } else {
-                                            shown.text_muted
-                                        },
-                                    )
-                                    .flex_1()
+                    if !quick {
+                        for (n, title, here) in ob.rail() {
+                            rail = rail.child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
                                     .min_w_0()
-                                    .truncate(),
-                                ),
-                        );
+                                    .child(text(
+                                        format!("{n:>2}"),
+                                        Size::Xs,
+                                        if here { shown.amber } else { shown.text_faint },
+                                    ))
+                                    .child(
+                                        text(
+                                            title,
+                                            Size::Sm,
+                                            if here {
+                                                shown.text_strong
+                                            } else {
+                                                shown.text_muted
+                                            },
+                                        )
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate(),
+                                    ),
+                            );
+                        }
                     }
                     let mut column = div().flex().flex_col().gap_3().flex_1().min_w_0().min_h_0();
                     column = column.child(
@@ -1165,11 +1173,13 @@ impl Render for Dashboard {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(text(
-                                format!("step {number} of {total}"),
-                                Size::Xs,
-                                shown.text_faint,
-                            ))
+                            .when(!quick, |d| {
+                                d.child(text(
+                                    format!("step {number} of {total}"),
+                                    Size::Xs,
+                                    shown.text_faint,
+                                ))
+                            })
                             .child(text(ob.title(), Size::Xl, shown.text_title)),
                     );
 
