@@ -1,0 +1,401 @@
+//! Write-side JSON-RPC methods on a crab's sessions: `session/create`,
+//! `session/rename`, `session/delete`, `session/topic-create`,
+//! `session/topic-attach`, `session/topics-set` and `session/topics-merge`.
+//!
+//! All of them are `a2a:manage`, an elevated scope: a paired client holds it
+//! only when the operator typed `--scopes ...,manage`, and the scope gate in
+//! `a2a::server` refuses them before dispatch otherwise. Reading stays behind
+//! `a2a:read` ([`super::sessions`]) and sending behind `a2a:send`.
+//!
+//! Every method here is a thin door onto [`SessionService`], the same calls
+//! the terminal and the window make for the same action, so a write over A2A
+//! leaves the ledger exactly as the local action would. No method writes a
+//! repository by hand.
+//!
+//! A session that does not exist answers `TASK_NOT_FOUND`, the code
+//! `session/transcript` already uses for it, so a client tells "no such
+//! session" apart from a failed write.
+
+use crate::a2a::types::*;
+use crate::brain::agent::service::AgentService;
+use crate::db::repository::AttachTopicError;
+use crate::services::{ServiceContext, SessionService};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use uuid::Uuid;
+
+/// The title a session created without one gets, the TUI's and the window's.
+const NEW_SESSION_TITLE: &str = "New Chat";
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct CreateParams {
+    /// Defaults to [`NEW_SESSION_TITLE`] when absent or blank.
+    title: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenameParams {
+    session_id: String,
+    title: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionParams {
+    session_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TopicCreateParams {
+    parent_id: String,
+    title: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TopicAttachParams {
+    session_id: String,
+    parent_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TopicsSetParams {
+    session_id: String,
+    enabled: bool,
+}
+
+/// Decode `params`, or the `INVALID_PARAMS` answer that says why not.
+// The error is the finished answer, as in `stream.rs`: boxing it would only
+// move the allocation to the one path that is already failing.
+#[allow(clippy::result_large_err)]
+fn parse<T: DeserializeOwned>(
+    id: &serde_json::Value,
+    params: serde_json::Value,
+) -> Result<T, JsonRpcResponse> {
+    serde_json::from_value(params).map_err(|e| {
+        JsonRpcResponse::error(
+            id.clone(),
+            error_codes::INVALID_PARAMS,
+            format!("Invalid params: {e}"),
+        )
+    })
+}
+
+/// A UUID field, or the `INVALID_PARAMS` answer naming the field.
+#[allow(clippy::result_large_err)]
+fn uuid_field(id: &serde_json::Value, field: &str, raw: &str) -> Result<Uuid, JsonRpcResponse> {
+    Uuid::parse_str(raw).map_err(|_| {
+        JsonRpcResponse::error(
+            id.clone(),
+            error_codes::INVALID_PARAMS,
+            format!("{field} must be a UUID"),
+        )
+    })
+}
+
+/// A title as the human typed it, trimmed. Blank is refused: a session with
+/// an empty name is a row nobody can find on the rail.
+#[allow(clippy::result_large_err)]
+fn title_field(id: &serde_json::Value, raw: &str) -> Result<String, JsonRpcResponse> {
+    let title = raw.trim();
+    if title.is_empty() {
+        return Err(JsonRpcResponse::error(
+            id.clone(),
+            error_codes::INVALID_PARAMS,
+            "title must not be blank".to_string(),
+        ));
+    }
+    Ok(title.to_string())
+}
+
+/// Check the session exists before writing to it. A write on a missing id
+/// would otherwise succeed against zero rows and tell the client nothing.
+#[allow(clippy::result_large_err)]
+async fn require_session(
+    id: &serde_json::Value,
+    sessions: &SessionService,
+    session_id: Uuid,
+) -> Result<(), JsonRpcResponse> {
+    match sessions.get_session(session_id).await {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(JsonRpcResponse::error(
+            id.clone(),
+            error_codes::TASK_NOT_FOUND,
+            format!("Session not found: {session_id}"),
+        )),
+        Err(e) => Err(JsonRpcResponse::error(
+            id.clone(),
+            error_codes::INTERNAL_ERROR,
+            format!("Could not read session: {e:#}"),
+        )),
+    }
+}
+
+fn failed(id: serde_json::Value, what: &str, e: impl std::fmt::Display) -> JsonRpcResponse {
+    JsonRpcResponse::error(
+        id,
+        error_codes::INTERNAL_ERROR,
+        format!("Could not {what}: {e:#}"),
+    )
+}
+
+/// `session/create`: open a new conversation on this crab.
+///
+/// The same row the TUI's new-session key writes: titled "New Chat" unless
+/// the caller names it, on the provider and model the crab is running now
+/// (a blank session that later answers with another model than the one the
+/// rail showed is the drift this avoids), in the directory the crab was
+/// launched from. The caller cannot pick the model or the directory: those
+/// change what the crab runs and where, which is more than managing its
+/// ledger.
+pub async fn handle_create(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    agent_service: &AgentService,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    // `params` may be absent on the wire; serde reads that as `null`.
+    let params = if params.is_null() {
+        serde_json::json!({})
+    } else {
+        params
+    };
+    let p: CreateParams = match parse(&id, params) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let title = p
+        .title
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| NEW_SESSION_TITLE.to_string());
+    let working_directory = crate::utils::cwd::launch_cwd()
+        .to_string_lossy()
+        .to_string();
+
+    let created = SessionService::new(service_context)
+        .create_session_with_provider(
+            Some(title),
+            Some(agent_service.provider_name()),
+            Some(agent_service.provider_model()),
+            Some(working_directory),
+        )
+        .await;
+    match created {
+        Ok(session) => JsonRpcResponse::success(
+            id,
+            serde_json::json!({
+                "sessionId": session.id.to_string(),
+                "title": session.title.unwrap_or_default(),
+            }),
+        ),
+        Err(e) => failed(id, "create session", e),
+    }
+}
+
+/// `session/rename`: name a session, as `/rename` does. The name is the
+/// human's, so no automatic retitle may overwrite it afterwards, and the row
+/// keeps its place on the rail.
+pub async fn handle_rename(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: RenameParams = match parse(&id, params) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let session_id = match uuid_field(&id, "sessionId", &p.session_id) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let title = match title_field(&id, &p.title) {
+        Ok(t) => t,
+        Err(resp) => return resp,
+    };
+    let sessions = SessionService::new(service_context);
+    if let Err(resp) = require_session(&id, &sessions, session_id).await {
+        return resp;
+    }
+    match sessions
+        .update_session_title(session_id, Some(title.clone()))
+        .await
+    {
+        Ok(()) => JsonRpcResponse::success(
+            id,
+            serde_json::json!({ "sessionId": session_id.to_string(), "title": title }),
+        ),
+        Err(e) => failed(id, "rename session", e),
+    }
+}
+
+/// `session/delete`: delete a conversation, as the TUI's `d` key does. The
+/// messages and files go; the row is archived, not dropped, so the usage
+/// ledger keeps its history.
+pub async fn handle_delete(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: SessionParams = match parse(&id, params) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let session_id = match uuid_field(&id, "sessionId", &p.session_id) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let sessions = SessionService::new(service_context);
+    if let Err(resp) = require_session(&id, &sessions, session_id).await {
+        return resp;
+    }
+    match sessions.delete_session(session_id).await {
+        Ok(()) => JsonRpcResponse::success(
+            id,
+            serde_json::json!({ "sessionId": session_id.to_string(), "deleted": true }),
+        ),
+        Err(e) => failed(id, "delete session", e),
+    }
+}
+
+/// `session/topic-create`: open a topic under a session and answer its id.
+/// A parent that is itself a topic is refused by the ledger (topics nest one
+/// level), and the refusal comes back as the error.
+pub async fn handle_topic_create(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: TopicCreateParams = match parse(&id, params) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let parent = match uuid_field(&id, "parentId", &p.parent_id) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let title = match title_field(&id, &p.title) {
+        Ok(t) => t,
+        Err(resp) => return resp,
+    };
+    let sessions = SessionService::new(service_context);
+    // Checked first: the repository inserts the topic row before it links
+    // it, so a missing parent would leave an orphan behind.
+    if let Err(resp) = require_session(&id, &sessions, parent).await {
+        return resp;
+    }
+    match sessions.create_topic(parent, &title).await {
+        Ok(topic) => JsonRpcResponse::success(
+            id,
+            serde_json::json!({
+                "sessionId": topic.to_string(),
+                "parentId": parent.to_string(),
+                "title": title,
+            }),
+        ),
+        Err(e) => failed(id, "create topic", e),
+    }
+}
+
+/// `session/topic-attach`: make an existing session a topic of another,
+/// transcript untouched. A guard refusal answers `INVALID_PARAMS` with its
+/// plain sentence, so the client can say why.
+pub async fn handle_topic_attach(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: TopicAttachParams = match parse(&id, params) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let child = match uuid_field(&id, "sessionId", &p.session_id) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let parent = match uuid_field(&id, "parentId", &p.parent_id) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    match SessionService::new(service_context)
+        .attach_topic(child, parent)
+        .await
+    {
+        Ok(()) => JsonRpcResponse::success(
+            id,
+            serde_json::json!({
+                "sessionId": child.to_string(),
+                "parentId": parent.to_string(),
+            }),
+        ),
+        Err(AttachTopicError::NotFound) => JsonRpcResponse::error(
+            id,
+            error_codes::TASK_NOT_FOUND,
+            format!("Session not found: {child} or {parent}"),
+        ),
+        Err(AttachTopicError::Db(e)) => failed(id, "attach topic", e),
+        Err(refused) => {
+            JsonRpcResponse::error(id, error_codes::INVALID_PARAMS, refused.to_string())
+        }
+    }
+}
+
+/// `session/topics-set`: turn topics on or off for one session. Only the
+/// flag moves; folding existing topics home is `session/topics-merge`.
+pub async fn handle_topics_set(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: TopicsSetParams = match parse(&id, params) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let session_id = match uuid_field(&id, "sessionId", &p.session_id) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let sessions = SessionService::new(service_context);
+    if let Err(resp) = require_session(&id, &sessions, session_id).await {
+        return resp;
+    }
+    match sessions.set_topics_enabled(session_id, p.enabled).await {
+        Ok(()) => JsonRpcResponse::success(
+            id,
+            serde_json::json!({ "sessionId": session_id.to_string(), "enabled": p.enabled }),
+        ),
+        Err(e) => failed(id, "set topics", e),
+    }
+}
+
+/// `session/topics-merge`: fold every topic of a session back into it and
+/// switch topics off, in one transaction. Answers how many came home.
+pub async fn handle_topics_merge(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: SessionParams = match parse(&id, params) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let session_id = match uuid_field(&id, "sessionId", &p.session_id) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let sessions = SessionService::new(service_context);
+    if let Err(resp) = require_session(&id, &sessions, session_id).await {
+        return resp;
+    }
+    match sessions.merge_topics(session_id).await {
+        Ok(merged) => JsonRpcResponse::success(
+            id,
+            serde_json::json!({ "sessionId": session_id.to_string(), "merged": merged }),
+        ),
+        Err(e) => failed(id, "merge topics", e),
+    }
+}

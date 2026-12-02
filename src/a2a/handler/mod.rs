@@ -8,6 +8,9 @@
 //! - `session/list`   → list this host's sessions (instance rail)
 //! - `session/transcript` → one session's messages, read-only
 //! - `tasks/list`     → list A2A tasks, newest first
+//! - `session/create`, `session/rename`, `session/delete`,
+//!   `session/topic-create`, `session/topic-attach`, `session/topics-set`,
+//!   `session/topics-merge` → session writes behind `a2a:manage`
 //!
 //! [`gui_stream`] serves one session's live events on `GET /gui/events`
 //! (SSE) and `GET /gui/events/ws` (WebSocket).
@@ -20,6 +23,7 @@ mod dispatch;
 pub mod gui_stream;
 pub(crate) mod notify;
 mod send;
+mod session_writes;
 mod sessions;
 mod stores;
 pub mod stream;
