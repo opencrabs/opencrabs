@@ -15,6 +15,10 @@ const FOOTER_ROW_MIN_REM: f32 = 44.0;
 /// Below this picker width the provider name moves under the model id.
 const MODEL_COLUMNS_MIN_REM: f32 = 36.0;
 const PROVIDER_LABEL_REM: f32 = 12.0;
+/// The measure the wizard's body is allowed to run to. A wizard step painted
+/// at the window's full width puts its labels against the left edge with an
+/// empty half window beside them, which reads as an unfinished pane (#3262).
+const ONBOARDING_BODY_MAX_REM: f32 = 46.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FooterLayout {
@@ -38,6 +42,10 @@ pub struct ModelLayout {
     pub model_row: ModelRowLayout,
     /// Zero in stacked mode; bounded to one third of the picker in columns.
     pub provider_label_width: f32,
+    /// The readable measure for a wizard step's body, never wider than the
+    /// picker has room for. The body is centred inside the pane with it, so
+    /// a wide window keeps the rows together instead of stretching them.
+    pub onboarding_body_width: f32,
 }
 
 /// Plan one picker frame. `pane_width` is the live middle-pane width, `rem`
@@ -82,11 +90,13 @@ pub fn model_layout(
     } else {
         0.0
     };
+    let onboarding_body_width = (ONBOARDING_BODY_MAX_REM * rem).min(picker_width);
     ModelLayout {
         pane_width,
         onboarding_rail_width,
         footer,
         model_row,
         provider_label_width,
+        onboarding_body_width,
     }
 }

@@ -56,3 +56,33 @@ fn model_layout_handles_narrow_and_invalid_geometry_without_negative_space() {
         assert_eq!(layout.footer, FooterLayout::Column);
     }
 }
+
+/// The wizard's body keeps a readable measure on a wide window and never
+/// outruns the room it has on a narrow one (#3262). Painted at the pane's
+/// full width, every step put its labels against the left edge with an
+/// empty half window beside them.
+#[test]
+fn model_layout_gives_the_wizard_body_a_readable_measure() {
+    let wide = model_layout(1_400.0, BASE_REM, BASE_REM, false);
+    assert_eq!(
+        wide.onboarding_body_width,
+        46.0 * BASE_REM,
+        "a wide window caps the body instead of stretching the step across it"
+    );
+    assert!(
+        wide.onboarding_body_width < wide.pane_width,
+        "the measure is the point: the pane has room to spare"
+    );
+
+    for width in [0.0, 300.0, 604.0, 708.0, f32::NAN] {
+        let layout = model_layout(width, BASE_REM, BASE_REM, true);
+        assert!(
+            layout.onboarding_body_width >= 0.0,
+            "a body never claims negative width: {width}"
+        );
+        assert!(
+            layout.onboarding_body_width <= layout.pane_width,
+            "the body never outruns the pane it is drawn in: {width}"
+        );
+    }
+}

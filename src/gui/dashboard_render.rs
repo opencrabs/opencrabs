@@ -1918,28 +1918,327 @@ impl Render for Dashboard {
                             // the row the user was meant to act on was always
                             // somewhere below the fold (#3262).
                             let focused_card = ob.voice_section();
-                            // One column per question, side by side: the section the
-                            // keyboard stands in is outlined, and left and right cross
-                            // between the cards (#3262).
+                            // The rows each section paints, held apart until
+                            // the section the keyboard stands in is known: only
+                            // that one goes on the right (#3262).
                             let mut body0 = div().flex().flex_col().gap_1().min_w_0();
                             let mut body1 = div().flex().flex_col().gap_1().min_w_0();
                             let mut body2 = div().flex().flex_col().gap_1().min_w_0();
-                                let mut rows = div().flex().flex_col().gap_1();
-                                for (provider, label, here) in ob.stt_options() {
-                                    // The row the arrows and Space act on, so it
-                                    // has to be visible: caret when focused,
-                                    // filled dot when picked (#2432).
-                                    let focused = ob.focused_choice()
-                                        == Some(onboard::ChoiceRow::Stt(provider));
-                                    rows = rows.child(
-                                        div()
-                                            .id(SharedString::from(format!("onboard-stt-{label}")))
+                            let mut rows = div().flex().flex_col().gap_1();
+                            for (provider, label, here) in ob.stt_options() {
+                                // The row the arrows and Space act on, so it
+                                // has to be visible: caret when focused,
+                                // filled dot when picked (#2432).
+                                let focused = ob.focused_choice()
+                                    == Some(onboard::ChoiceRow::Stt(provider));
+                                rows = rows.child(
+                                    div()
+                                        .id(SharedString::from(format!("onboard-stt-{label}")))
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .px_3()
+                                        .py_2()
+                                        .rounded(px(6.0))
+                                        .border_1()
+                                        .border_color(rgb(if focused {
+                                            shown.amber
+                                        } else {
+                                            shown.track
+                                        }))
+                                        .bg(rgb(if here {
+                                            shown.panel_hi
+                                        } else {
+                                            shown.panel
+                                        }))
+                                        .child(text(
+                                            if focused { "\u{25b8}" } else { " " },
+                                            Size::Xs,
+                                            if focused {
+                                                shown.amber
+                                            } else {
+                                                shown.text_faint
+                                            },
+                                        ))
+                                        .child(text(
+                                            if here { "\u{25cf}" } else { "\u{25cb}" },
+                                            Size::Sm,
+                                            if here { shown.amber } else { shown.text_faint },
+                                        ))
+                                        .child(text(
+                                            label,
+                                            Size::Sm,
+                                            if here { shown.text_strong } else { shown.text },
+                                        ))
+                                        .on_click(cx.listener(
+                                            move |this, _ev, _window, cx| {
+                                                if let Some(ob) = this.onboard.as_mut() {
+                                                    ob.set_stt_provider(provider);
+                                                cx.notify();
+                                            },
+                                        )),
+                                );
+                            body0 = body0.child(rows);
+
+                            // Whisper runs on this machine, so its model
+                            // sizes paint as radio rows the way the terminal
+                            // lists them, plus a download row. rwhisper also
+                            // fetches the weights on first use, so the row
+                            // doubles as a warm-up.
+                            if ob.wizard.stt_provider
+                                == opencrabs::tui::onboarding::SttProvider::Local
+                            {
+                                #[cfg(feature = "local-stt")]
+                                {
+                                    use opencrabs::channels::voice::local_whisper::LOCAL_MODEL_PRESETS;
+                                    let mut models = div().flex().flex_col().gap_1();
+                                    for (index, preset) in
+                                        LOCAL_MODEL_PRESETS.iter().enumerate()
+                                    {
+                                        let picked =
+                                            ob.wizard.selected_local_stt_model == index;
+                                        let downloaded = opencrabs::channels::voice::local_whisper::is_model_downloaded(preset);
+                                        let label = format!(
+                                            "{} ({})",
+                                            preset.label, preset.size_label
+                                        );
+                                        let focused = ob.focused_choice()
+                                            == Some(onboard::ChoiceRow::Model(index));
+                                        let running = picked
+                                            && ob.wizard.stt_model_download_progress.is_some();
+                                        let mut row = div()
+                                            .id(SharedString::from(format!(
+                                                "onboard-stt-model-{}",
+                                                preset.id
+                                            )))
                                             .flex()
                                             .flex_row()
                                             .items_center()
                                             .gap_2()
                                             .px_3()
-                                            .py_2()
+                                            .py_1()
+                                            .rounded(px(6.0))
+                                            .border_1()
+                                            .border_color(rgb(if focused {
+                                                shown.amber
+                                            } else {
+                                                shown.track
+                                            }))
+                                            .bg(rgb(if picked {
+                                                shown.panel_hi
+                                            } else {
+                                                shown.panel
+                                            }))
+                                            .child(text(
+                                                if focused { "\u{25b8}" } else { " " },
+                                                Size::Xs,
+                                                if focused {
+                                                    shown.amber
+                                                } else {
+                                                    shown.text_faint
+                                                },
+                                            ))
+                                            .child(text(
+                                                if picked { "\u{25cf}" } else { "\u{25cb}" },
+                                                Size::Sm,
+                                                if picked {
+                                                    shown.amber
+                                                } else {
+                                                    shown.text_faint
+                                                },
+                                            ))
+                                            .child(text(
+                                                label,
+                                                Size::Sm,
+                                                if picked {
+                                                    shown.text_strong
+                                                } else {
+                                                    shown.text
+                                                },
+                                            ))
+                                            .when_some(downloaded.then_some(()), |row, _| {
+                                                row.child(text(
+                                                    "\u{2713}",
+                                                    Size::Sm,
+                                                    shown.green,
+                                                ))
+                                            })
+                                            .when_some(
+                                                running
+                                                    .then_some(
+                                                        ob.wizard.stt_model_download_progress,
+                                                    )
+                                                    .flatten(),
+                                                |row, frac| {
+                                                    row.child(
+                                                        div()
+                                                            .flex_1()
+                                                            .h(px(3.0))
+                                                            .ml_2()
+                                                            .rounded(px(2.0))
+                                                            .bg(rgb(shown.panel_hi))
+                                                            .child(
+                                                                div()
+                                                                    .h_full()
+                                                                    .w(relative(frac as f32))
+                                                                    .rounded(px(2.0))
+                                                                    .bg(rgb(shown.amber)),
+                                                            ),
+                                                    )
+                                                },
+                                            )
+                                            .on_click(cx.listener(
+                                                move |this, _ev, _window, cx| {
+                                                    if let Some(ob) = this.onboard.as_mut() {
+                                                        ob.request_stt_model(index);
+                                                    cx.notify();
+                                                },
+                                            ));
+                                        let _ = &mut row;
+                                        models = models.child(row);
+                                    body0 = body0.child(models);
+                                    // The download row for the picked
+                                    // model: same shape as the Kokoro one,
+                                    // with the error the last attempt left.
+                                    let picked = ob.wizard.selected_local_stt_model;
+                                    let size_label = LOCAL_MODEL_PRESETS
+                                        .get(picked)
+                                        .map(|p| p.size_label)
+                                        .unwrap_or("");
+                                    let running =
+                                        ob.wizard.stt_model_download_progress.is_some();
+                                    let err = ob.wizard.stt_model_download_error.clone();
+                                    let (mark, word, colour) = if let Some(why) = err {
+                                        ("\u{2717}", why, shown.red)
+                                    } else if running {
+                                        (
+                                            "\u{25cb}",
+                                            "fetching\u{2026}".to_string(),
+                                            shown.amber,
+                                        )
+                                    } else {
+                                        (
+                                            "\u{2193}",
+                                            format!("fetch model now ({size_label})"),
+                                            shown.amber,
+                                        )
+                                    };
+                                    body0 = body0.child(
+                                        div()
+                                            .id("onboard-stt-download")
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .px_3()
+                                            .py_1()
+                                            .rounded(px(6.0))
+                                            .bg(rgb(shown.panel))
+                                            .child(text(mark, Size::Sm, colour))
+                                            .child(text(word, Size::Sm, shown.text))
+                                            .on_click(cx.listener(
+                                                move |this, _ev, _window, cx| {
+                                                    this.stt_download_confirm = true;
+                                                    cx.notify();
+                                                },
+                                            )),
+                                    );
+                                    if let Some(progress) =
+                                        ob.wizard.stt_model_download_progress
+                                    {
+                                        body0 = body0.child(
+                                            div()
+                                                .flex_1()
+                                                .h(px(3.0))
+                                                .rounded(px(2.0))
+                                                .bg(rgb(shown.panel_hi))
+                                                .child(
+                                                    div()
+                                                        .h_full()
+                                                        .w(relative(progress as f32))
+                                                        .rounded(px(2.0))
+                                                        .bg(rgb(shown.amber)),
+                                                ),
+                                        );
+
+                            let mut rows = div().flex().flex_col().gap_1();
+                            for (provider, label, here) in ob.tts_options() {
+                                let focused = ob.focused_choice()
+                                    == Some(onboard::ChoiceRow::Tts(provider));
+                                rows = rows.child(
+                                    div()
+                                        .id(SharedString::from(format!("onboard-tts-{label}")))
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .px_3()
+                                        .py_2()
+                                        .rounded(px(6.0))
+                                        .border_1()
+                                        .border_color(rgb(if focused {
+                                            shown.amber
+                                        } else {
+                                            shown.track
+                                        }))
+                                        .bg(rgb(if here {
+                                            shown.panel_hi
+                                        } else {
+                                            shown.panel
+                                        }))
+                                        .child(text(
+                                            if focused { "\u{25b8}" } else { " " },
+                                            Size::Xs,
+                                            if focused {
+                                                shown.amber
+                                            } else {
+                                                shown.text_faint
+                                            },
+                                        ))
+                                        .child(text(
+                                            if here { "\u{25cf}" } else { "\u{25cb}" },
+                                            Size::Sm,
+                                            if here { shown.amber } else { shown.text_faint },
+                                        ))
+                                        .child(text(
+                                            label,
+                                            Size::Sm,
+                                            if here { shown.text_strong } else { shown.text },
+                                        ))
+                                        .on_click(cx.listener(
+                                            move |this, _ev, _window, cx| {
+                                                if let Some(ob) = this.onboard.as_mut() {
+                                                    ob.set_tts_provider(provider);
+                                                cx.notify();
+                                            },
+                                        )),
+                                );
+                            body1 = body1.child(rows);
+
+                            // A voice pick never saves on the spot: the
+                            // row opens the confirm that names it, and the
+                            // dialog is what writes (#3262).
+                            if ob.wizard.tts_provider
+                                == opencrabs::tui::onboarding::TtsProvider::OpenAi
+                            {
+                                let mut voices = div().flex().flex_col().gap_1();
+                                for (index, (voice, here)) in
+                                    ob.tts_voice_options().into_iter().enumerate()
+                                {
+                                    let focused = ob.focused_choice()
+                                        == Some(onboard::ChoiceRow::Voice(index));
+                                    voices = voices.child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "onboard-tts-voice-{voice}"
+                                            )))
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .px_3()
+                                            .py_1()
                                             .rounded(px(6.0))
                                             .border_1()
                                             .border_color(rgb(if focused {
@@ -1964,114 +2263,98 @@ impl Render for Dashboard {
                                             .child(text(
                                                 if here { "\u{25cf}" } else { "\u{25cb}" },
                                                 Size::Sm,
-                                                if here { shown.amber } else { shown.text_faint },
+                                                if here {
+                                                    shown.amber
+                                                } else {
+                                                    shown.text_faint
+                                                },
                                             ))
                                             .child(text(
-                                                label,
+                                                voice,
                                                 Size::Sm,
-                                                if here { shown.text_strong } else { shown.text },
+                                                if here {
+                                                    shown.text_strong
+                                                } else {
+                                                    shown.text
+                                                },
                                             ))
                                             .on_click(cx.listener(
                                                 move |this, _ev, _window, cx| {
                                                     if let Some(ob) = this.onboard.as_mut() {
-                                                        ob.set_stt_provider(provider);
+                                                        ob.request_voice(index);
                                                     cx.notify();
                                                 },
                                             )),
                                     );
-                                body0 = body0.child(rows);
+                                body2 = body2.child(voices);
 
-                                // Whisper runs on this machine, so its model
-                                // sizes paint as radio rows the way the terminal
-                                // lists them, plus a download row. rwhisper also
-                                // fetches the weights on first use, so the row
-                                // doubles as a warm-up.
-                                if ob.wizard.stt_provider
-                                    == opencrabs::tui::onboarding::SttProvider::Local
+                            // Kokoro speaks on this machine with no key and
+                            // no endpoint, so its 54 voices paint the same
+                            // radio rows as the cloud ones, plus a download
+                            // row backed by kokoro_model_exists().
+                            if ob.wizard.tts_provider
+                                == opencrabs::tui::onboarding::TtsProvider::Kokoro
+                            {
+                                let mut voices = div().flex().flex_col().gap_1();
+                                for (index, (voice, here)) in
+                                    ob.kokoro_voice_options().into_iter().enumerate()
                                 {
-                                    #[cfg(feature = "local-stt")]
-                                    {
-                                        use opencrabs::channels::voice::local_whisper::LOCAL_MODEL_PRESETS;
-                                        let mut models = div().flex().flex_col().gap_1();
-                                        for (index, preset) in
-                                            LOCAL_MODEL_PRESETS.iter().enumerate()
-                                        {
-                                            let picked =
-                                                ob.wizard.selected_local_stt_model == index;
-                                            let downloaded = opencrabs::channels::voice::local_whisper::is_model_downloaded(preset);
-                                            let label = format!(
-                                                "{} ({})",
-                                                preset.label, preset.size_label
-                                            );
-                                            let focused = ob.focused_choice()
-                                                == Some(onboard::ChoiceRow::Model(index));
-                                            let running = picked
-                                                && ob.wizard.stt_model_download_progress.is_some();
-                                            let mut row = div()
-                                                .id(SharedString::from(format!(
-                                                    "onboard-stt-model-{}",
-                                                    preset.id
-                                                )))
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap_2()
-                                                .px_3()
-                                                .py_1()
-                                                .rounded(px(6.0))
-                                                .border_1()
-                                                .border_color(rgb(if focused {
+                                    let focused = ob.focused_choice()
+                                        == Some(onboard::ChoiceRow::Voice(index));
+                                    voices = voices.child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "onboard-kokoro-voice-{voice}"
+                                            )))
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .px_3()
+                                            .py_1()
+                                            .rounded(px(6.0))
+                                            .border_1()
+                                            .border_color(rgb(if focused {
+                                                shown.amber
+                                            } else {
+                                                shown.track
+                                            }))
+                                            .bg(rgb(if here {
+                                                shown.panel_hi
+                                            } else {
+                                                shown.panel
+                                            }))
+                                            .child(text(
+                                                if focused { "\u{25b8}" } else { " " },
+                                                Size::Xs,
+                                                if focused {
                                                     shown.amber
                                                 } else {
-                                                    shown.track
-                                                }))
-                                                .bg(rgb(if picked {
-                                                    shown.panel_hi
+                                                    shown.text_faint
+                                                },
+                                            ))
+                                            .child(text(
+                                                if here { "\u{25cf}" } else { "\u{25cb}" },
+                                                Size::Sm,
+                                                if here {
+                                                    shown.amber
                                                 } else {
-                                                    shown.panel
-                                                }))
-                                                .child(text(
-                                                    if focused { "\u{25b8}" } else { " " },
-                                                    Size::Xs,
-                                                    if focused {
-                                                        shown.amber
-                                                    } else {
-                                                        shown.text_faint
-                                                    },
-                                                ))
-                                                .child(text(
-                                                    if picked { "\u{25cf}" } else { "\u{25cb}" },
-                                                    Size::Sm,
-                                                    if picked {
-                                                        shown.amber
-                                                    } else {
-                                                        shown.text_faint
-                                                    },
-                                                ))
-                                                .child(text(
-                                                    label,
-                                                    Size::Sm,
-                                                    if picked {
-                                                        shown.text_strong
-                                                    } else {
-                                                        shown.text
-                                                    },
-                                                ))
-                                                .when_some(downloaded.then_some(()), |row, _| {
-                                                    row.child(text(
-                                                        "\u{2713}",
-                                                        Size::Sm,
-                                                        shown.green,
-                                                    ))
-                                                })
-                                                .when_some(
-                                                    running
-                                                        .then_some(
-                                                            ob.wizard.stt_model_download_progress,
-                                                        )
-                                                        .flatten(),
-                                                    |row, frac| {
-                                                        row.child(
+                                                    shown.text_faint
+                                                },
+                                            ))
+                                            .child(text(
+                                                voice,
+                                                Size::Sm,
+                                                if here {
+                                                    shown.text_strong
+                                                } else {
+                                                    shown.text
+                                                },
+                                            ))
+                                            .when_some(here.then_some(()), |row, _| {
+                                                row.children(
+                                                    self.kokoro_download_progress.map(
+                                                        |frac| {
                                                             div()
                                                                 .flex_1()
                                                                 .h(px(3.0))
@@ -2081,230 +2364,94 @@ impl Render for Dashboard {
                                                                 .child(
                                                                     div()
                                                                         .h_full()
-                                                                        .w(relative(frac as f32))
+                                                                        .w(relative(
+                                                                            frac as f32,
+                                                                        ))
                                                                         .rounded(px(2.0))
                                                                         .bg(rgb(shown.amber)),
-                                                                ),
-                                                        )
-                                                    },
-                                                )
-                                                .on_click(cx.listener(
-                                                    move |this, _ev, _window, cx| {
-                                                        if let Some(ob) = this.onboard.as_mut() {
-                                                            ob.request_stt_model(index);
-                                                        cx.notify();
-                                                    },
-                                                ));
-                                            let _ = &mut row;
-                                            models = models.child(row);
-                                        body0 = body0.child(models);
-                                        // The download row for the picked
-                                        // model: same shape as the Kokoro one,
-                                        // with the error the last attempt left.
-                                        let picked = ob.wizard.selected_local_stt_model;
-                                        let size_label = LOCAL_MODEL_PRESETS
-                                            .get(picked)
-                                            .map(|p| p.size_label)
-                                            .unwrap_or("");
-                                        let running =
-                                            ob.wizard.stt_model_download_progress.is_some();
-                                        let err = ob.wizard.stt_model_download_error.clone();
-                                        let (mark, word, colour) = if let Some(why) = err {
-                                            ("\u{2717}", why, shown.red)
-                                        } else if running {
-                                            (
-                                                "\u{25cb}",
-                                                "fetching\u{2026}".to_string(),
-                                                shown.amber,
-                                            )
-                                        } else {
-                                            (
-                                                "\u{2193}",
-                                                format!("fetch model now ({size_label})"),
-                                                shown.amber,
-                                            )
-                                        };
-                                        body0 = body0.child(
-                                            div()
-                                                .id("onboard-stt-download")
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap_2()
-                                                .px_3()
-                                                .py_1()
-                                                .rounded(px(6.0))
-                                                .bg(rgb(shown.panel))
-                                                .child(text(mark, Size::Sm, colour))
-                                                .child(text(word, Size::Sm, shown.text))
-                                                .on_click(cx.listener(
-                                                    move |this, _ev, _window, cx| {
-                                                        this.stt_download_confirm = true;
-                                                        cx.notify();
-                                                    },
-                                                )),
-                                        );
-                                        if let Some(progress) =
-                                            ob.wizard.stt_model_download_progress
-                                        {
-                                            body0 = body0.child(
-                                                div()
-                                                    .flex_1()
-                                                    .h(px(3.0))
-                                                    .rounded(px(2.0))
-                                                    .bg(rgb(shown.panel_hi))
-                                                    .child(
-                                                        div()
-                                                            .h_full()
-                                                            .w(relative(progress as f32))
-                                                            .rounded(px(2.0))
-                                                            .bg(rgb(shown.amber)),
+                                                                )
+                                                        },
                                                     ),
-                                            );
-
-                                let mut rows = div().flex().flex_col().gap_1();
-                                for (provider, label, here) in ob.tts_options() {
-                                    let focused = ob.focused_choice()
-                                        == Some(onboard::ChoiceRow::Tts(provider));
-                                    rows = rows.child(
-                                        div()
-                                            .id(SharedString::from(format!("onboard-tts-{label}")))
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_2()
-                                            .px_3()
-                                            .py_2()
-                                            .rounded(px(6.0))
-                                            .border_1()
-                                            .border_color(rgb(if focused {
-                                                shown.amber
-                                            } else {
-                                                shown.track
-                                            }))
-                                            .bg(rgb(if here {
-                                                shown.panel_hi
-                                            } else {
-                                                shown.panel
-                                            }))
-                                            .child(text(
-                                                if focused { "\u{25b8}" } else { " " },
-                                                Size::Xs,
-                                                if focused {
-                                                    shown.amber
-                                                } else {
-                                                    shown.text_faint
-                                                },
-                                            ))
-                                            .child(text(
-                                                if here { "\u{25cf}" } else { "\u{25cb}" },
-                                                Size::Sm,
-                                                if here { shown.amber } else { shown.text_faint },
-                                            ))
-                                            .child(text(
-                                                label,
-                                                Size::Sm,
-                                                if here { shown.text_strong } else { shown.text },
-                                            ))
+                                                )
+                                            })
                                             .on_click(cx.listener(
                                                 move |this, _ev, _window, cx| {
                                                     if let Some(ob) = this.onboard.as_mut() {
-                                                        ob.set_tts_provider(provider);
+                                                        ob.request_voice(index);
                                                     cx.notify();
                                                 },
                                             )),
                                     );
-                                body1 = body1.child(rows);
+                                body2 = body2.child(voices);
+                                // Download state for the on-machine model:
+                                // the venv plus the int8 weights and shared
+                                // voices file, ~142 MB, the same path the
+                                // TUI download uses.
+                                let downloaded =
+                                    opencrabs::channels::voice::kokoro_tts::kokoro_model_exists();
+                                let (mark, word) = if downloaded {
+                                    ("\u{2713}", "voice ready")
+                                } else {
+                                    ("\u{2193}", "download voice (~142 MB)")
+                                };
+                                body2 = body2.child(
+                                    div()
+                                        .id("onboard-kokoro-download")
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .px_3()
+                                        .py_1()
+                                        .rounded(px(6.0))
+                                        .bg(rgb(shown.panel))
+                                        .child(text(
+                                            mark,
+                                            Size::Sm,
+                                            if downloaded { shown.green } else { shown.amber },
+                                        ))
+                                        .child(text(
+                                            word,
+                                            Size::Sm,
+                                            if downloaded {
+                                                shown.text_strong
+                                            } else {
+                                                shown.text
+                                            },
+                                        ))
+                                        .on_click(cx.listener(
+                                            move |this, _ev, _window, cx| {
+                                                // Arms the confirm dialog;
+                                                // the dialog's own button
+                                                // starts the ~142 MB fetch.
+                                                this.kokoro_download_confirm = true;
+                                                cx.notify();
+                                            },
+                                        )),
+                                );
 
-                                // A voice pick never saves on the spot: the
-                                // row opens the confirm that names it, and the
-                                // dialog is what writes (#3262).
-                                if ob.wizard.tts_provider
-                                    == opencrabs::tui::onboarding::TtsProvider::OpenAi
+                            // Piper speaks on this machine too, so its
+                            // voices paint the same radio rows as the
+                            // Kokoro ones, plus a download row backed by
+                            // piper_voice_exists().
+                            if ob.wizard.tts_provider
+                                == opencrabs::tui::onboarding::TtsProvider::Local
+                            {
+                                #[cfg(feature = "local-tts")]
                                 {
+                                    use opencrabs::channels::voice::local_tts::PIPER_VOICES;
                                     let mut voices = div().flex().flex_col().gap_1();
                                     for (index, (voice, here)) in
-                                        ob.tts_voice_options().into_iter().enumerate()
+                                        ob.piper_voice_options().into_iter().enumerate()
                                     {
                                         let focused = ob.focused_choice()
                                             == Some(onboard::ChoiceRow::Voice(index));
+                                        let running = here
+                                            && ob.wizard.tts_voice_download_progress.is_some();
                                         voices = voices.child(
                                             div()
                                                 .id(SharedString::from(format!(
-                                                    "onboard-tts-voice-{voice}"
-                                                )))
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap_2()
-                                                .px_3()
-                                                .py_1()
-                                                .rounded(px(6.0))
-                                                .border_1()
-                                                .border_color(rgb(if focused {
-                                                    shown.amber
-                                                } else {
-                                                    shown.track
-                                                }))
-                                                .bg(rgb(if here {
-                                                    shown.panel_hi
-                                                } else {
-                                                    shown.panel
-                                                }))
-                                                .child(text(
-                                                    if focused { "\u{25b8}" } else { " " },
-                                                    Size::Xs,
-                                                    if focused {
-                                                        shown.amber
-                                                    } else {
-                                                        shown.text_faint
-                                                    },
-                                                ))
-                                                .child(text(
-                                                    if here { "\u{25cf}" } else { "\u{25cb}" },
-                                                    Size::Sm,
-                                                    if here {
-                                                        shown.amber
-                                                    } else {
-                                                        shown.text_faint
-                                                    },
-                                                ))
-                                                .child(text(
-                                                    voice,
-                                                    Size::Sm,
-                                                    if here {
-                                                        shown.text_strong
-                                                    } else {
-                                                        shown.text
-                                                    },
-                                                ))
-                                                .on_click(cx.listener(
-                                                    move |this, _ev, _window, cx| {
-                                                        if let Some(ob) = this.onboard.as_mut() {
-                                                            ob.request_voice(index);
-                                                        cx.notify();
-                                                    },
-                                                )),
-                                        );
-                                    body2 = body2.child(voices);
-
-                                // Kokoro speaks on this machine with no key and
-                                // no endpoint, so its 54 voices paint the same
-                                // radio rows as the cloud ones, plus a download
-                                // row backed by kokoro_model_exists().
-                                if ob.wizard.tts_provider
-                                    == opencrabs::tui::onboarding::TtsProvider::Kokoro
-                                {
-                                    let mut voices = div().flex().flex_col().gap_1();
-                                    for (index, (voice, here)) in
-                                        ob.kokoro_voice_options().into_iter().enumerate()
-                                    {
-                                        let focused = ob.focused_choice()
-                                            == Some(onboard::ChoiceRow::Voice(index));
-                                        voices = voices.child(
-                                            div()
-                                                .id(SharedString::from(format!(
-                                                    "onboard-kokoro-voice-{voice}"
+                                                    "onboard-piper-voice-{voice}"
                                                 )))
                                                 .flex()
                                                 .flex_row()
@@ -2352,51 +2499,80 @@ impl Render for Dashboard {
                                                     },
                                                 ))
                                                 .when_some(here.then_some(()), |row, _| {
-                                                    row.children(
-                                                        self.kokoro_download_progress.map(
-                                                            |frac| {
-                                                                div()
-                                                                    .flex_1()
-                                                                    .h(px(3.0))
-                                                                    .ml_2()
-                                                                    .rounded(px(2.0))
-                                                                    .bg(rgb(shown.panel_hi))
-                                                                    .child(
-                                                                        div()
-                                                                            .h_full()
-                                                                            .w(relative(
-                                                                                frac as f32,
-                                                                            ))
-                                                                            .rounded(px(2.0))
-                                                                            .bg(rgb(shown.amber)),
-                                                                    )
-                                                            },
-                                                        ),
-                                                    )
+                                                    row.child(text(
+                                                        "\u{2713}",
+                                                        Size::Sm,
+                                                        shown.green,
+                                                    ))
                                                 })
+                                                .when_some(
+                                                    running
+                                                        .then_some(
+                                                            ob.wizard
+                                                                .tts_voice_download_progress,
+                                                        )
+                                                        .flatten(),
+                                                    |row, frac| {
+                                                        row.child(
+                                                            div()
+                                                                .flex_1()
+                                                                .h(px(3.0))
+                                                                .ml_2()
+                                                                .rounded(px(2.0))
+                                                                .bg(rgb(shown.panel_hi))
+                                                                .child(
+                                                                    div()
+                                                                        .h_full()
+                                                                        .w(relative(
+                                                                            frac as f32,
+                                                                        ))
+                                                                        .rounded(px(2.0))
+                                                                        .bg(rgb(shown.amber)),
+                                                                ),
+                                                        )
+                                                    },
+                                                )
                                                 .on_click(cx.listener(
                                                     move |this, _ev, _window, cx| {
-                                                        if let Some(ob) = this.onboard.as_mut() {
+                                                        if let Some(ob) =
+                                                            this.onboard.as_mut()
+                                                        {
                                                             ob.request_voice(index);
                                                         cx.notify();
                                                     },
                                                 )),
                                         );
                                     body2 = body2.child(voices);
-                                    // Download state for the on-machine model:
-                                    // the venv plus the int8 weights and shared
-                                    // voices file, ~142 MB, the same path the
-                                    // TUI download uses.
-                                    let downloaded =
-                                        opencrabs::channels::voice::kokoro_tts::kokoro_model_exists();
-                                    let (mark, word) = if downloaded {
-                                        ("\u{2713}", "voice ready")
+                                    // The download row for the picked
+                                    // voice, same shape as the Kokoro one:
+                                    // the error the last attempt left, or
+                                    // the size and the mark.
+                                    let picked = ob.wizard.selected_tts_voice;
+                                    let label = PIPER_VOICES
+                                        .get(picked)
+                                        .map(|v| v.label.to_string())
+                                        .unwrap_or_default();
+                                    let running =
+                                        ob.wizard.tts_voice_download_progress.is_some();
+                                    let err = ob.wizard.tts_voice_download_error.clone();
+                                    let (mark, word, colour) = if let Some(why) = err {
+                                        ("\u{2717}", why, shown.red)
+                                    } else if running {
+                                        (
+                                            "\u{25cb}",
+                                            "fetching\u{2026}".to_string(),
+                                            shown.amber,
+                                        )
                                     } else {
-                                        ("\u{2193}", "download voice (~142 MB)")
+                                        (
+                                            "\u{2193}",
+                                            format!("download voice for {label}"),
+                                            shown.amber,
+                                        )
                                     };
                                     body2 = body2.child(
                                         div()
-                                            .id("onboard-kokoro-download")
+                                            .id("onboard-piper-download")
                                             .flex()
                                             .flex_row()
                                             .items_center()
@@ -2405,242 +2581,66 @@ impl Render for Dashboard {
                                             .py_1()
                                             .rounded(px(6.0))
                                             .bg(rgb(shown.panel))
-                                            .child(text(
-                                                mark,
-                                                Size::Sm,
-                                                if downloaded { shown.green } else { shown.amber },
-                                            ))
-                                            .child(text(
-                                                word,
-                                                Size::Sm,
-                                                if downloaded {
-                                                    shown.text_strong
-                                                } else {
-                                                    shown.text
-                                                },
-                                            ))
+                                            .child(text(mark, Size::Sm, colour))
+                                            .child(text(word, Size::Sm, shown.text))
                                             .on_click(cx.listener(
                                                 move |this, _ev, _window, cx| {
-                                                    // Arms the confirm dialog;
-                                                    // the dialog's own button
-                                                    // starts the ~142 MB fetch.
-                                                    this.kokoro_download_confirm = true;
+                                                    // Arms the confirm
+                                                    // dialog; the dialog's
+                                                    // own button starts the
+                                                    // fetch and the venv
+                                                    // build.
+                                                    this.piper_download_confirm = true;
                                                     cx.notify();
                                                 },
                                             )),
                                     );
-
-                                // Piper speaks on this machine too, so its
-                                // voices paint the same radio rows as the
-                                // Kokoro ones, plus a download row backed by
-                                // piper_voice_exists().
-                                if ob.wizard.tts_provider
-                                    == opencrabs::tui::onboarding::TtsProvider::Local
-                                {
-                                    #[cfg(feature = "local-tts")]
+                                    if let Some(progress) =
+                                        ob.wizard.tts_voice_download_progress
                                     {
-                                        use opencrabs::channels::voice::local_tts::PIPER_VOICES;
-                                        let mut voices = div().flex().flex_col().gap_1();
-                                        for (index, (voice, here)) in
-                                            ob.piper_voice_options().into_iter().enumerate()
-                                        {
-                                            let focused = ob.focused_choice()
-                                                == Some(onboard::ChoiceRow::Voice(index));
-                                            let running = here
-                                                && ob.wizard.tts_voice_download_progress.is_some();
-                                            voices = voices.child(
-                                                div()
-                                                    .id(SharedString::from(format!(
-                                                        "onboard-piper-voice-{voice}"
-                                                    )))
-                                                    .flex()
-                                                    .flex_row()
-                                                    .items_center()
-                                                    .gap_2()
-                                                    .px_3()
-                                                    .py_1()
-                                                    .rounded(px(6.0))
-                                                    .border_1()
-                                                    .border_color(rgb(if focused {
-                                                        shown.amber
-                                                    } else {
-                                                        shown.track
-                                                    }))
-                                                    .bg(rgb(if here {
-                                                        shown.panel_hi
-                                                    } else {
-                                                        shown.panel
-                                                    }))
-                                                    .child(text(
-                                                        if focused { "\u{25b8}" } else { " " },
-                                                        Size::Xs,
-                                                        if focused {
-                                                            shown.amber
-                                                        } else {
-                                                            shown.text_faint
-                                                        },
-                                                    ))
-                                                    .child(text(
-                                                        if here { "\u{25cf}" } else { "\u{25cb}" },
-                                                        Size::Sm,
-                                                        if here {
-                                                            shown.amber
-                                                        } else {
-                                                            shown.text_faint
-                                                        },
-                                                    ))
-                                                    .child(text(
-                                                        voice,
-                                                        Size::Sm,
-                                                        if here {
-                                                            shown.text_strong
-                                                        } else {
-                                                            shown.text
-                                                        },
-                                                    ))
-                                                    .when_some(here.then_some(()), |row, _| {
-                                                        row.child(text(
-                                                            "\u{2713}",
-                                                            Size::Sm,
-                                                            shown.green,
-                                                        ))
-                                                    })
-                                                    .when_some(
-                                                        running
-                                                            .then_some(
-                                                                ob.wizard
-                                                                    .tts_voice_download_progress,
-                                                            )
-                                                            .flatten(),
-                                                        |row, frac| {
-                                                            row.child(
-                                                                div()
-                                                                    .flex_1()
-                                                                    .h(px(3.0))
-                                                                    .ml_2()
-                                                                    .rounded(px(2.0))
-                                                                    .bg(rgb(shown.panel_hi))
-                                                                    .child(
-                                                                        div()
-                                                                            .h_full()
-                                                                            .w(relative(
-                                                                                frac as f32,
-                                                                            ))
-                                                                            .rounded(px(2.0))
-                                                                            .bg(rgb(shown.amber)),
-                                                                    ),
-                                                            )
-                                                        },
-                                                    )
-                                                    .on_click(cx.listener(
-                                                        move |this, _ev, _window, cx| {
-                                                            if let Some(ob) =
-                                                                this.onboard.as_mut()
-                                                            {
-                                                                ob.request_voice(index);
-                                                            cx.notify();
-                                                        },
-                                                    )),
-                                            );
-                                        body2 = body2.child(voices);
-                                        // The download row for the picked
-                                        // voice, same shape as the Kokoro one:
-                                        // the error the last attempt left, or
-                                        // the size and the mark.
-                                        let picked = ob.wizard.selected_tts_voice;
-                                        let label = PIPER_VOICES
-                                            .get(picked)
-                                            .map(|v| v.label.to_string())
-                                            .unwrap_or_default();
-                                        let running =
-                                            ob.wizard.tts_voice_download_progress.is_some();
-                                        let err = ob.wizard.tts_voice_download_error.clone();
-                                        let (mark, word, colour) = if let Some(why) = err {
-                                            ("\u{2717}", why, shown.red)
-                                        } else if running {
-                                            (
-                                                "\u{25cb}",
-                                                "fetching\u{2026}".to_string(),
-                                                shown.amber,
-                                            )
-                                        } else {
-                                            (
-                                                "\u{2193}",
-                                                format!("download voice for {label}"),
-                                                shown.amber,
-                                            )
-                                        };
                                         body2 = body2.child(
                                             div()
-                                                .id("onboard-piper-download")
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap_2()
-                                                .px_3()
-                                                .py_1()
-                                                .rounded(px(6.0))
-                                                .bg(rgb(shown.panel))
-                                                .child(text(mark, Size::Sm, colour))
-                                                .child(text(word, Size::Sm, shown.text))
-                                                .on_click(cx.listener(
-                                                    move |this, _ev, _window, cx| {
-                                                        // Arms the confirm
-                                                        // dialog; the dialog's
-                                                        // own button starts the
-                                                        // fetch and the venv
-                                                        // build.
-                                                        this.piper_download_confirm = true;
-                                                        cx.notify();
-                                                    },
-                                                )),
+                                                .flex_1()
+                                                .h(px(3.0))
+                                                .rounded(px(2.0))
+                                                .bg(rgb(shown.panel_hi))
+                                                .child(
+                                                    div()
+                                                        .h_full()
+                                                        .w(relative(progress as f32))
+                                                        .rounded(px(2.0))
+                                                        .bg(rgb(shown.amber)),
+                                                ),
                                         );
-                                        if let Some(progress) =
-                                            ob.wizard.tts_voice_download_progress
-                                        {
-                                            body2 = body2.child(
-                                                div()
-                                                    .flex_1()
-                                                    .h(px(3.0))
-                                                    .rounded(px(2.0))
-                                                    .bg(rgb(shown.panel_hi))
-                                                    .child(
-                                                        div()
-                                                            .h_full()
-                                                            .w(relative(progress as f32))
-                                                            .rounded(px(2.0))
-                                                            .bg(rgb(shown.amber)),
-                                                    ),
-                                            );
 
-                            // Three cards side by side, one per question the step
-                            // asks: which transcription, which engine speaks, which
-                            // voice. A single list put the row the user needed below a
-                            // wall of rows (#3262).
-                            let mut cards = div()
+                            // The three sections down the left, each naming what it
+                            // currently holds, so the step reads as three answers
+                            // instead of a wall of rows (#3262).
+                            let mut sections = div()
                                 .flex()
-                                .flex_row()
-                                .items_start()
-                                .gap_3()
+                                .flex_col()
+                                .gap_2()
+                                .w(px(200.0))
+                                .flex_none()
                                 .min_w_0();
-                            for (index, title, body) in [
-                                (0usize, "transcription", body0),
-                                (1usize, "speech", body1),
-                                (2usize, "voice", body2),
+                            for (index, title) in [
+                                (0usize, "transcription"),
+                                (1usize, "speech"),
+                                (2usize, "voice"),
                             ] {
                                 let here = index == focused_card;
-                                cards = cards.child(
+                                sections = sections.child(
                                     div()
                                         .id(SharedString::from(format!(
                                             "onboard-voice-card-{index}"
                                         )))
                                         .flex()
                                         .flex_col()
-                                        .gap_2()
-                                        .flex_1()
+                                        .gap_1()
                                         .min_w_0()
-                                        .p_3()
-                                        .rounded(px(8.0))
+                                        .px_3()
+                                        .py_2()
+                                        .rounded(px(6.0))
                                         .border_1()
                                         .border_color(rgb(if here {
                                             shown.amber
@@ -2652,57 +2652,56 @@ impl Render for Dashboard {
                                         } else {
                                             shown.panel
                                         }))
-                                        .child(
-                                            div()
-                                                .id(SharedString::from(format!(
-                                                    "onboard-voice-card-head-{index}"
-                                                )))
-                                                .flex()
-                                                .flex_col()
-                                                .gap_1()
-                                                .child(text(
-                                                    title,
-                                                    Size::Sm,
-                                                    if here {
-                                                        shown.text_strong
-                                                    } else {
-                                                        shown.text
-                                                    },
-                                                ))
-                                                .child(text(
-                                                    ob.voice_section_summary(index),
-                                                    Size::Xs,
-                                                    shown.text_muted,
-                                                ))
-                                                .on_click(cx.listener(
-                                                    move |this, _ev, _window, cx| {
-                                                        if let Some(ob) = this.onboard.as_mut() {
-                                                            ob.focus_voice_section(index);
-                                                        }
-                                                        cx.notify();
-                                                    },
-                                                )),
-                                        )
-                                        .child(body),
+                                        .child(text(
+                                            title,
+                                            Size::Sm,
+                                            if here {
+                                                shown.text_strong
+                                            } else {
+                                                shown.text
+                                            },
+                                        ))
+                                        .child(text(
+                                            ob.voice_section_summary(index),
+                                            Size::Xs,
+                                            shown.text_muted,
+                                        ))
+                                        .on_click(cx.listener(
+                                            move |this, _ev, _window, cx| {
+                                                if let Some(ob) = this.onboard.as_mut() {
+                                                    ob.focus_voice_section(index);
+                                                }
+                                                cx.notify();
+                                            },
+                                        )),
                                 );
                             }
-                            column = column.child(cards);
+                            // Only the section the keyboard stands in paints
+                            // its rows. The other two keep their pick in the
+                            // summary on the left, so fifty four voices never
+                            // stack under fourteen engines again (#3262).
+                            let active = match focused_card {
+                                0 => body0,
+                                1 => body1,
+                                _ => body2,
+                            };
                             column = column.child(
                                 div()
                                     .flex()
                                     .flex_row()
                                     .items_start()
-                                    .gap_4()
+                                    .gap_3()
+                                    .min_w_0()
+                                    .child(sections)
                                     .child(
                                         div()
                                             .flex()
                                             .flex_col()
-                                            .gap_1()
-                                            .w(px(190.0))
-                                            .flex_none()
-                                            .child(sections),
-                                    )
-                                    .child(right),
+                                            .gap_2()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(active),
+                                    ),
                             );
 
                             for note in ob.voice_notes() {
@@ -2964,7 +2963,24 @@ impl Render for Dashboard {
                                     .min_w_0()
                                     .min_h_0()
                                     .overflow_y_scroll()
-                                    .child(column),
+                                    .child(
+                                        // The wizard keeps a readable measure
+                                        // and sits in the middle of the pane.
+                                        // At the window's full width every row
+                                        // ran the whole way across, with the
+                                        // labels against the left edge and an
+                                        // empty half window beside them
+                                        // (#3262).
+                                        div()
+                                            .w_full()
+                                            .max_w(px(
+                                                picker_layout.onboarding_body_width,
+                                            ))
+                                            .mx_auto()
+                                            .px_4()
+                                            .py_3()
+                                            .child(column),
+                                    ),
                             )
                             .into_any_element(),
                         footer.into_any_element(),

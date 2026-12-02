@@ -958,21 +958,56 @@ impl Onboard {
         }
     }
 
-    /// Put the keyboard on the first row of one section. False when the
-    /// section has no rows, so the caller can finish the step instead of
-    /// leaving the focus somewhere that looks frozen.
+    /// Put the keyboard on the row a section already holds a pick in, and on
+    /// its first row when it holds none. False when the section has no rows at
+    /// all, so the caller can finish the step instead of leaving the focus
+    /// somewhere that looks frozen.
+    ///
+    /// Landing on the pick rather than the first row is what makes the walk
+    /// safe: every section starts at `Off`, so a caret that always went to the
+    /// first row would turn speech off on the second press of Enter (#3262).
     pub fn focus_voice_section(&mut self, section: usize) -> bool {
         let rows = self.choice_rows();
         let base = self.channel_row_count();
-        match rows
+        let picked = rows
             .iter()
-            .position(|choice| self.voice_section_of(*choice) == section)
-        {
+            .position(|choice| {
+                self.voice_section_of(*choice) == section && self.choice_is_picked(*choice)
+            })
+            .or_else(|| {
+                rows.iter()
+                    .position(|choice| self.voice_section_of(*choice) == section)
+            });
+        match picked {
             Some(index) => {
                 self.field = base + index;
                 true
             }
             None => false,
+        }
+    }
+
+    /// Whether a row is the pick its section currently holds. One function, so
+    /// the walk and the paint agree on what "already picked" means.
+    fn choice_is_picked(&self, choice: ChoiceRow) -> bool {
+        let w = &self.wizard;
+        match choice {
+            ChoiceRow::Stt(provider) => w.stt_provider == provider,
+            ChoiceRow::Model(index) => w.selected_local_stt_model == index,
+            ChoiceRow::Tts(provider) => w.tts_provider == provider,
+            ChoiceRow::Voice(index) => match w.tts_provider {
+                TtsProvider::OpenAi => self
+                    .tts_voice_options()
+                    .get(index)
+                    .is_some_and(|(_, here)| *here),
+                TtsProvider::Kokoro => self
+                    .kokoro_voice_options()
+                    .get(index)
+                    .is_some_and(|(_, here)| *here),
+                TtsProvider::Local => index == w.selected_tts_voice,
+                _ => false,
+            },
+            _ => false,
         }
     }
 
