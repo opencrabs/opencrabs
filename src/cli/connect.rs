@@ -10,21 +10,26 @@ use anyhow::{Context, Result};
 
 use crate::config::Config;
 use crate::remote::pairing::{GUEST_TTL_SECS, PairingStore, TOKEN_TTL_SECS, parse_ttl};
-use crate::remote::scopes::{SCOPE_READ, SCOPE_SEND};
+use crate::remote::scopes::{SCOPE_MANAGE, SCOPE_READ, SCOPE_SEND};
 use crate::remote::tunnel::{self, TunnelSpec};
 
-/// Parse the `--scopes` flag: "read", "send", "read,send" (order-free).
-fn parse_scopes(raw: &str) -> Result<Vec<String>> {
+/// Parse the `--scopes` flag: "read", "send", "manage" in any combination
+/// (order-free, short or full `a2a:` names). `manage` is elevated: it is not
+/// in the flag's default, so a code carries it only when the operator types
+/// it here. Without it a paired client cannot create, rename or delete a
+/// session on this crab.
+pub(crate) fn parse_scopes(raw: &str) -> Result<Vec<String>> {
     let mut scopes = Vec::new();
     for part in raw.split(',') {
         match part.trim().to_ascii_lowercase().as_str() {
             "read" | "a2a:read" => push_unique(&mut scopes, SCOPE_READ),
             "send" | "a2a:send" => push_unique(&mut scopes, SCOPE_SEND),
-            other => anyhow::bail!("unknown scope {other:?} (expected: read, send)"),
+            "manage" | "a2a:manage" => push_unique(&mut scopes, SCOPE_MANAGE),
+            other => anyhow::bail!("unknown scope {other:?} (expected: read, send, manage)"),
         }
     }
     if scopes.is_empty() {
-        anyhow::bail!("--scopes needs at least one of: read, send");
+        anyhow::bail!("--scopes needs at least one of: read, send, manage");
     }
     Ok(scopes)
 }
@@ -196,6 +201,14 @@ pub fn cmd_connect(
     println!();
     println!("Pairing code (single use, 5 min):  {code}");
     println!("Scopes granted: {}", scope_list.join(" "));
+    // An elevated scope is one the operator typed on purpose; say what it
+    // hands over, so a pasted command line does not grant it unread.
+    if scope_list
+        .iter()
+        .any(|s| crate::remote::scopes::is_elevated(s))
+    {
+        println!("  Elevated: the holder can create, rename and delete sessions on this crab.");
+    }
     match ttl {
         Some(_) => println!(
             "Token lifetime: {} (revocable with --revoke)",
