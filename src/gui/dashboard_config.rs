@@ -414,6 +414,39 @@ impl Dashboard {
         .detach();
     }
 
+    /// Apply the voice pick the dialog is naming, then follow it: a voice that
+    /// is not on this machine yet asks to be fetched, and a Kokoro voice that
+    /// is already there is previewed. One method, so the dialog's button and
+    /// the Enter key cannot do different things (#3262).
+    pub(crate) fn confirm_onboard_voice_pick(&mut self, cx: &mut Context<Self>) {
+        let applied = self
+            .onboard
+            .as_mut()
+            .and_then(|ob| ob.confirm_voice_pick());
+        let Some(pick) = applied else {
+            return;
+        };
+        let downloaded = self
+            .onboard
+            .as_ref()
+            .map(|ob| ob.wizard.tts_voice_downloaded)
+            .unwrap_or(false);
+        match pick {
+            onboard::VoicePick::KokoroVoice(id) if downloaded => {
+                self.preview_kokoro_voice(&id, cx);
+            }
+            onboard::VoicePick::KokoroVoice(_) => {
+                self.kokoro_download_confirm = true;
+            }
+            onboard::VoicePick::PiperVoice(_) if !downloaded => {
+                self.piper_download_confirm = true;
+            }
+            _ => {}
+        }
+        self.refocus_screen();
+        cx.notify();
+    }
+
     /// An audible preview of the picked Kokoro voice, after the model exists.
     /// Renders on a background task; the click never stalls the frame.
     pub(crate) fn preview_kokoro_voice(&mut self, voice_id: &str, cx: &mut Context<Self>) {

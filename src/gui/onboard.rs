@@ -65,8 +65,44 @@ pub enum ChoiceRow {
     Mode(WizardMode),
     Stt(SttProvider),
     Tts(TtsProvider),
+    /// A Whisper model size, by index into `LOCAL_MODEL_PRESETS`. Only painted
+    /// when the transcription engine is Whisper, which is why the row model
+    /// carries it: without it the arrows could not reach the sizes at all.
+    Model(usize),
+    /// A voice in the active speech engine's list, by index into that engine's
+    /// own options. The list changes with the engine, so the index is only
+    /// meaningful together with `tts_provider`.
+    Voice(usize),
     Image(ImageToggle),
     Daemon,
+}
+
+/// A pick the confirm dialog names before it is applied. Both input paths end
+/// here, so a click and an Enter cannot save different things (#3262).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VoicePick {
+    /// A Whisper model size, by index into `LOCAL_MODEL_PRESETS`.
+    SttModel(usize),
+    /// An [OI] voice name.
+    TtsVoice(String),
+    /// A Kokoro voice id.
+    KokoroVoice(String),
+    /// A Piper voice id.
+    PiperVoice(String),
+}
+
+/// The pick a confirm dialog is naming, and the line it prints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VoiceConfirm {
+    /// What the dialog says the user is picking, e.g. `kokoro · echo`.
+    pub label: String,
+    pub pick: VoicePick,
+}
+
+/// How many Whisper sizes the step offers. A free function so the row model
+/// and the paint read the same list, and so the count has one home.
+pub fn whisper_model_count() -> usize {
+    opencrabs::channels::voice::local_whisper::LOCAL_MODEL_PRESETS.len()
 }
 
 /// What happened at the end of the flow. `Failed` carries the reason the
@@ -133,6 +169,15 @@ pub struct Onboard {
     /// happens only when the keyboard actually moved and a caret does not
     /// jump to the end on every keystroke.
     mirror_seeded: (OnboardingStep, usize),
+    /// A voice or model pick waiting for the confirm dialog to name it. Both
+    /// the keyboard and a click set this instead of writing the pick, so
+    /// nothing saves silently (#3262).
+    pub voice_confirm: Option<VoiceConfirm>,
+    /// The channel whose fields the Channels step shows, by index in
+    /// `CHANNEL_NAMES`. The list is one column and the selected channel's
+    /// fields are the other, so a form with three channels never stacks three
+    /// "bot token" rows (#3263).
+    pub channel_cursor: usize,
 }
 
 impl Onboard {
@@ -188,6 +233,8 @@ impl Onboard {
             field,
             mirror: TextField::new(),
             mirror_seeded: (OnboardingStep::ModeSelect, usize::MAX),
+            voice_confirm: None,
+            channel_cursor: 0,
         };
         onboard.sync_mirror();
         onboard
@@ -388,12 +435,89 @@ impl Onboard {
     }
 
     /// The channel toggles sit in front of the text fields on a channel step,
-    /// so one Tab walk reaches both. Other steps have no rows of their own.
+    /// so one Tab walk reaches both. Only the menu carries the list: a
+    /// `/channels telegram` sub-step shows that one channel's fields, and
+    /// counting five rows nobody painted would leave the caret on thin air
+    /// (#3263).
     pub fn channel_row_count(&self) -> usize {
-        if self.is_channel_step() {
+        if self.wizard.step == OnboardingStep::Channels {
             CHANNEL_NAMES.len()
         } else {
             0
+        }
+    }
+
+    /// The channel a setup sub-step belongs to, by index in `CHANNEL_NAMES`.
+    fn channel_step_index(&self) -> Option<usize> {
+        match self.wizard.step {
+            OnboardingStep::TelegramSetup => Some(0),
+            OnboardingStep::DiscordSetup => Some(1),
+            OnboardingStep::WhatsAppSetup => Some(2),
+            OnboardingStep::SlackSetup => Some(3),
+            OnboardingStep::TrelloSetup => Some(4),
+            _ => None,
+        }
+    }
+
+    /// The channel whose fields the step shows. On the menu it follows the row
+    /// the keyboard stands on, so walking the list previews each channel's
+    /// form; a sub-step names its own channel.
+    pub fn channel_cursor(&self) -> usize {
+        let last = CHANNEL_NAMES.len().saturating_sub(1);
+        if let Some(index) = self.channel_step_index() {
+            return index;
+        }
+        if let Some(index) = self.focused_channel() {
+            return index;
+        }
+        self.channel_cursor.min(last)
+    }
+
+    /// Select a channel without flipping it, for a click on the row body.
+    pub fn set_channel_cursor(&mut self, index: usize) {
+        if index < CHANNEL_NAMES.len() {
+            self.channel_cursor = index;
+            self.field = index;
+        }
+    }
+
+    /// The name of the channel whose fields are on screen.
+    pub fn channel_cursor_name(&self) -> &'static str {
+        CHANNEL_NAMES
+            .get(self.channel_cursor())
+            .map(|(name, _)| *name)
+            .unwrap_or("")
+    }
+
+    /// The text rows one channel asks for, in the order it asks them. One
+    /// channel at a time, so the pane never shows three rows called
+    /// "bot token" with nothing saying which is which (#3263).
+    fn channel_slots(&self, index: usize) -> Vec<(&'static str, TextTarget)> {
+        use TextTarget::*;
+        let w = &self.wizard;
+        match index {
+            0 if w.is_telegram_enabled() => {
+                vec![("bot token", TelegramToken), ("owner user id", TelegramOwner)]
+            }
+            1 if w.is_discord_enabled() => vec![
+                ("bot token", DiscordToken),
+                ("channel id", DiscordChannel),
+                ("allowed user ids", DiscordAllowed),
+            ],
+            2 if w.is_whatsapp_enabled() => vec![("phone number", WhatsappPhone)],
+            3 if w.is_slack_enabled() => vec![
+                ("bot token", SlackBot),
+                ("app token", SlackApp),
+                ("channel id", SlackChannel),
+                ("allowed user ids", SlackAllowed),
+            ],
+            4 if w.is_trello_enabled() => vec![
+                ("api key", TrelloKey),
+                ("token", TrelloToken),
+                ("board id", TrelloBoard),
+                ("allowed users", TrelloUsers),
+            ],
+            _ => Vec::new(),
         }
     }
 
@@ -415,8 +539,18 @@ impl Onboard {
                 for (provider, _, _) in self.stt_options() {
                     rows.push(ChoiceRow::Stt(provider));
                 }
+                // The Whisper sizes sit between the engines they belong to and
+                // the speech list, so the arrows reach them on the way down.
+                if w.stt_provider == SttProvider::Local {
+                    for index in 0..whisper_model_count() {
+                        rows.push(ChoiceRow::Model(index));
+                    }
+                }
                 for (provider, _, _) in self.tts_options() {
                     rows.push(ChoiceRow::Tts(provider));
+                }
+                for index in 0..self.voice_option_count() {
+                    rows.push(ChoiceRow::Voice(index));
                 }
                 rows
             }
@@ -455,12 +589,15 @@ impl Onboard {
         self.activate_focused_choice() || self.toggle_focused_channel()
     }
 
-    /// Apply one choice. Single picks are set, switches are flipped.
+    /// Apply one choice. Single picks are set, switches are flipped, and a
+    /// voice or model pick opens the confirm dialog instead of saving (#3262).
     fn apply_choice(&mut self, choice: ChoiceRow) {
         match choice {
             ChoiceRow::Mode(mode) => self.set_mode(mode),
             ChoiceRow::Stt(provider) => self.set_stt_provider(provider),
             ChoiceRow::Tts(provider) => self.set_tts_provider(provider),
+            ChoiceRow::Model(index) => self.request_stt_model(index),
+            ChoiceRow::Voice(index) => self.request_voice(index),
             ChoiceRow::Image(which) => self.toggle_image(which),
             ChoiceRow::Daemon => self.toggle_daemon(),
         }
@@ -587,34 +724,7 @@ impl Onboard {
             | OnboardingStep::DiscordSetup
             | OnboardingStep::WhatsAppSetup
             | OnboardingStep::SlackSetup
-            | OnboardingStep::TrelloSetup => {
-                let mut rows = Vec::new();
-                if w.is_telegram_enabled() {
-                    rows.push(("bot token", TelegramToken));
-                    rows.push(("owner user id", TelegramOwner));
-                }
-                if w.is_discord_enabled() {
-                    rows.push(("bot token", DiscordToken));
-                    rows.push(("channel id", DiscordChannel));
-                    rows.push(("allowed user ids", DiscordAllowed));
-                }
-                if w.is_whatsapp_enabled() {
-                    rows.push(("phone number", WhatsappPhone));
-                }
-                if w.is_slack_enabled() {
-                    rows.push(("bot token", SlackBot));
-                    rows.push(("app token", SlackApp));
-                    rows.push(("channel id", SlackChannel));
-                    rows.push(("allowed user ids", SlackAllowed));
-                }
-                if w.is_trello_enabled() {
-                    rows.push(("api key", TrelloKey));
-                    rows.push(("token", TrelloToken));
-                    rows.push(("board id", TrelloBoard));
-                    rows.push(("allowed users", TrelloUsers));
-                }
-                rows
-            }
+            | OnboardingStep::TrelloSetup => self.channel_slots(self.channel_cursor()),
             OnboardingStep::VoiceSetup => self.voice_slots(),
             OnboardingStep::ImageSetup => self.image_slots(),
             OnboardingStep::BrainSetup => {
@@ -775,6 +885,214 @@ impl Onboard {
             .iter()
             .map(|v| (v.label, piper_voice_exists(v.id)))
             .collect()
+    }
+
+    /// How many voice rows the active speech engine offers. Zero when the
+    /// engine has no list of its own, which is why Enter on that engine
+    /// finishes the step instead of walking into an empty section.
+    pub fn voice_option_count(&self) -> usize {
+        match self.wizard.tts_provider {
+            TtsProvider::OpenAi => self.tts_voice_options().len(),
+            TtsProvider::Kokoro => self.kokoro_voice_options().len(),
+            TtsProvider::Local => self.piper_voice_options().len(),
+            _ => 0,
+        }
+    }
+
+    /// The voice step's three sections: 0 transcription, 1 speech, 2 voice.
+    /// One function decides, so the paint, the walk and the tests agree.
+    pub fn voice_section_of(&self, choice: ChoiceRow) -> usize {
+        match choice {
+            ChoiceRow::Stt(_) | ChoiceRow::Model(_) => 0,
+            ChoiceRow::Tts(_) => 1,
+            ChoiceRow::Voice(_) => 2,
+            _ => 0,
+        }
+    }
+
+    /// The section the keyboard stands in. A text row is not in a section, and
+    /// transcription is where the step starts, so that is the fallback.
+    pub fn voice_section(&self) -> usize {
+        self.focused_choice()
+            .map(|choice| self.voice_section_of(choice))
+            .unwrap_or(0)
+    }
+
+    /// One line naming what a section currently holds, for the section list on
+    /// the left of the voice step. Empty only when the wizard is not on that
+    /// step.
+    pub fn voice_section_summary(&self, section: usize) -> String {
+        match section {
+            0 => self
+                .stt_options()
+                .into_iter()
+                .find(|(_, _, here)| *here)
+                .map(|(_, label, _)| label.to_string())
+                .unwrap_or_else(|| "off".to_string()),
+            1 => self
+                .tts_options()
+                .into_iter()
+                .find(|(_, _, here)| *here)
+                .map(|(_, label, _)| label.to_string())
+                .unwrap_or_else(|| "off".to_string()),
+            _ => {
+                let picked = match self.wizard.tts_provider {
+                    TtsProvider::OpenAi => self
+                        .tts_voice_options()
+                        .into_iter()
+                        .find(|(_, here)| *here)
+                        .map(|(voice, _)| voice.to_string()),
+                    TtsProvider::Kokoro => self
+                        .kokoro_voice_options()
+                        .into_iter()
+                        .find(|(_, here)| *here)
+                        .map(|(voice, _)| voice.to_string()),
+                    TtsProvider::Local => self
+                        .piper_voice_options()
+                        .get(self.wizard.selected_tts_voice)
+                        .map(|(voice, _)| voice.to_string()),
+                    _ => None,
+                };
+                picked.unwrap_or_else(|| "none yet".to_string())
+            }
+        }
+    }
+
+    /// Put the keyboard on the first row of one section. False when the
+    /// section has no rows, so the caller can finish the step instead of
+    /// leaving the focus somewhere that looks frozen.
+    pub fn focus_voice_section(&mut self, section: usize) -> bool {
+        let rows = self.choice_rows();
+        let base = self.channel_row_count();
+        match rows
+            .iter()
+            .position(|choice| self.voice_section_of(*choice) == section)
+        {
+            Some(index) => {
+                self.field = base + index;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A Whisper size pick, held for the confirm dialog.
+    pub fn request_stt_model(&mut self, index: usize) {
+        let Some(preset) = opencrabs::channels::voice::local_whisper::LOCAL_MODEL_PRESETS.get(index)
+        else {
+            return;
+        };
+        self.voice_confirm = Some(VoiceConfirm {
+            label: format!("whisper \u{b7} {} ({})", preset.label, preset.size_label),
+            pick: VoicePick::SttModel(index),
+        });
+    }
+
+    /// A voice pick from the active engine's list, held for the confirm
+    /// dialog. The id is resolved here so the dialog and the save path name
+    /// the same thing.
+    pub fn request_voice(&mut self, index: usize) {
+        match self.wizard.tts_provider {
+            TtsProvider::OpenAi => {
+                if let Some((voice, _)) = self.tts_voice_options().get(index) {
+                    self.voice_confirm = Some(VoiceConfirm {
+                        label: format!("openai \u{b7} {voice}"),
+                        pick: VoicePick::TtsVoice((*voice).to_string()),
+                    });
+                }
+            }
+            TtsProvider::Kokoro => {
+                if let Some((voice, _)) = self.kokoro_voice_options().get(index) {
+                    let id = self.kokoro_voice_id(voice).unwrap_or_default();
+                    self.voice_confirm = Some(VoiceConfirm {
+                        label: format!("kokoro \u{b7} {voice}"),
+                        pick: VoicePick::KokoroVoice(id),
+                    });
+                }
+            }
+            TtsProvider::Local => {
+                let options = self.piper_voice_options();
+                if let Some((voice, _)) = options.get(index) {
+                    let id = opencrabs::channels::voice::local_tts::PIPER_VOICES
+                        .iter()
+                        .find(|v| v.label == *voice)
+                        .map(|v| v.id.to_string())
+                        .unwrap_or_default();
+                    self.voice_confirm = Some(VoiceConfirm {
+                        label: format!("piper \u{b7} {voice}"),
+                        pick: VoicePick::PiperVoice(id),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The line the confirm dialog prints, when one is open.
+    pub fn voice_confirm_label(&self) -> Option<&str> {
+        self.voice_confirm
+            .as_ref()
+            .map(|confirm| confirm.label.as_str())
+    }
+
+    /// Apply the pick the dialog names, through the same setters a click used
+    /// to call directly, and hand the pick back so the caller can follow it
+    /// with the download or the preview. `None` when no dialog was open.
+    pub fn confirm_voice_pick(&mut self) -> Option<VoicePick> {
+        let confirm = self.voice_confirm.take()?;
+        match &confirm.pick {
+            VoicePick::SttModel(index) => self.set_stt_model(*index),
+            VoicePick::TtsVoice(voice) => self.set_tts_voice(voice),
+            VoicePick::KokoroVoice(id) => self.set_kokoro_voice(id),
+            VoicePick::PiperVoice(id) => self.set_piper_voice(id),
+        }
+        Some(confirm.pick)
+    }
+
+    /// Close the dialog without applying anything. The focus stays where the
+    /// pick was made, so the row is still under the keyboard.
+    pub fn cancel_voice_confirm(&mut self) {
+        self.voice_confirm = None;
+    }
+
+    /// Enter on the voice step walks the three sections instead of confirming
+    /// the whole step. True means the step is done and should be saved; false
+    /// means the key was consumed by the walk (#3262).
+    pub fn voice_enter(&mut self) -> bool {
+        let Some(choice) = self.focused_choice() else {
+            // A text row: Enter finishes the step, as it always did.
+            return true;
+        };
+        match choice {
+            ChoiceRow::Stt(provider) => {
+                self.set_stt_provider(provider);
+                // Transcription is done: speech is next. The row model is
+                // rebuilt by the set above, so the index is looked up again.
+                if !self.focus_voice_section(1) {
+                    return true;
+                }
+                false
+            }
+            ChoiceRow::Model(index) => {
+                self.request_stt_model(index);
+                false
+            }
+            ChoiceRow::Tts(provider) => {
+                self.set_tts_provider(provider);
+                // An engine with no voices has nothing left to ask, so Enter
+                // finishes the step rather than parking on a row that cannot
+                // move.
+                if !self.focus_voice_section(2) {
+                    return true;
+                }
+                false
+            }
+            ChoiceRow::Voice(index) => {
+                self.request_voice(index);
+                false
+            }
+            _ => true,
+        }
     }
 
     /// Pick a Piper voice from the window. The apply path at config.rs:940
@@ -1164,6 +1482,12 @@ impl Onboard {
     /// `/voice` used to eat several Esc presses before it went away, and none
     /// of them saved anything.
     pub fn escape(&mut self) -> bool {
+        // A confirm dialog owns Esc while it is open: the pick is dropped and
+        // the step stays exactly where it was (#3262).
+        if self.voice_confirm.is_some() {
+            self.cancel_voice_confirm();
+            return true;
+        }
         if self.wizard.step == OnboardingStep::ProviderAuth
             && !self.wizard.ps.model_filter.is_empty()
         {
@@ -1201,7 +1525,12 @@ impl Onboard {
                 ChoiceRow::Tts(provider) => self.set_tts_provider(provider),
                 // A switch flips on Space or Enter, never by passing over it:
                 // an arrow that toggles on its way makes the list unusable.
-                ChoiceRow::Image(_) | ChoiceRow::Daemon => {}
+                // The same rule keeps a voice or a size from being saved by
+                // an arrow that only travelled past it (#3262).
+                ChoiceRow::Model(_)
+                | ChoiceRow::Voice(_)
+                | ChoiceRow::Image(_)
+                | ChoiceRow::Daemon => {}
             }
             return;
         }
@@ -2304,10 +2633,17 @@ mod tests {
             let mut onboard = Onboard::open_at(OnboardingStep::VoiceSetup);
             let engines = onboard.stt_options();
             assert!(engines.len() > 1, "the step offers more than one engine");
+            // Whisper's sizes only paint while the on-machine engine is on, so
+            // they are part of the walk in exactly that case.
+            let sizes = if onboard.wizard.stt_provider == SttProvider::Local {
+                whisper_model_count()
+            } else {
+                0
+            };
             assert_eq!(
                 onboard.choice_row_count(),
-                engines.len() + onboard.tts_options().len(),
-                "every engine is a row the caret can stand on"
+                engines.len() + sizes + onboard.tts_options().len() + onboard.voice_option_count(),
+                "every engine, every size and every voice is a row the caret can stand on"
             );
             // Row 0 is the first transcription engine; one step down picks the
             // second, which is what the terminal's Down does on this step.

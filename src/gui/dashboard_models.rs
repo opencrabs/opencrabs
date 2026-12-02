@@ -519,6 +519,27 @@ impl Dashboard {
         } else {
             None
         };
+        // The voice pick dialog is modal: it answers Enter and Esc, and every
+        // other key stops here so the wizard underneath cannot move while a
+        // pick is waiting to be confirmed (#3262).
+        if self
+            .onboard
+            .as_ref()
+            .is_some_and(|ob| ob.voice_confirm.is_some())
+        {
+            match key.as_str() {
+                "enter" => self.confirm_onboard_voice_pick(cx),
+                "escape" => {
+                    if let Some(ob) = self.onboard.as_mut() {
+                        ob.cancel_voice_confirm();
+                    }
+                    self.refocus_screen();
+                    cx.notify();
+                }
+                _ => {}
+            }
+            return;
+        }
         let (
             before_provider,
             before_field,
@@ -560,9 +581,17 @@ impl Dashboard {
             match key.as_str() {
                 "tab" => ob.focus_next(),
                 "enter" => {
-                    // On the channel list Enter flips the row it stands on, the
-                    // same as the terminal; anywhere else it confirms the step.
-                    if ob.focused_channel().is_some() {
+                    // On the voice step Enter walks section by section and a
+                    // voice pick opens the confirm, so the key never saves a
+                    // pick on the spot or jumps the user to chat (#3262).
+                    // On the channel list Enter flips the row it stands on,
+                    // the same as the terminal; anywhere else it confirms the
+                    // step.
+                    if ob.step() == onboard::OnboardingStep::VoiceSetup {
+                        if ob.voice_enter() {
+                            confirm = true;
+                        }
+                    } else if ob.focused_channel().is_some() {
                         ob.toggle_focused_channel();
                     } else {
                         confirm = true;
@@ -699,23 +728,30 @@ impl Dashboard {
     /// failure keeps the wizard on screen with the reason, because nothing was
     /// saved (#914).
     pub(crate) fn finish_onboard(&mut self, cx: &mut Context<Self>) {
-        let finished = self
-            .onboard
-            .as_mut()
-            .map(|ob| (ob.finish(), ob.workspace()));
+        let finished = self.onboard.as_mut().map(|ob| {
+            // The pair the wizard is about to write, read before `finish`
+            // consumes the step, so the chat says what the window now answers
+            // with. The terminal prints the same line (#3262).
+            let pair = format!("{} | {}", ob.provider_id(), ob.model());
+            (ob.finish(), ob.workspace(), pair)
+        });
         match finished {
-            Some((onboard::Finish::Failed(e), _)) => {
+            Some((onboard::Finish::Failed(e), _, _)) => {
                 logging::error(&format!("onboarding save: {e}"));
                 self.turn
                     .live
                     .notices
                     .push(format!("setup did not save: {e}"));
             }
-            Some((onboard::Finish::Saved { brain_prompt }, workspace)) => {
+            Some((onboard::Finish::Saved { brain_prompt }, workspace, pair)) => {
                 self.onboard = None;
                 self.screen = Screen::Chat;
                 self.refocus_screen();
                 self.reload_agent(cx, Some("setup saved"));
+                self.turn
+                    .live
+                    .notices
+                    .push(format!("Setup complete! Provider: {pair}"));
                 if let Some(prompt) = brain_prompt {
                     self.turn
                         .live
