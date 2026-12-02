@@ -1042,6 +1042,14 @@ impl Dashboard {
         if models_changed {
             cx.notify();
         }
+        // A mermaid render lands on a worker thread after its document is
+        // already on screen (#3266). The tick starts the fetches the open
+        // document still needs (idempotent through the module's in-flight
+        // guard) and repaints when one landed.
+        self.spawn_mermaid_fetches();
+        if self.poll_mermaid() {
+            cx.notify();
+        }
         // Pruned even on the busy path: a flash window that closed while a
         // turn was streaming must not keep the map alive.
         let flash_active = self.plan_flash_active(std::time::Instant::now());

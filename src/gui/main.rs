@@ -74,6 +74,7 @@ mod live_fold;
 mod logging;
 mod markdown;
 mod menu;
+mod mermaid_render;
 mod middle_scroll;
 mod mission_control;
 mod mission_control_view;

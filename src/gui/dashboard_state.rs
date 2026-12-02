@@ -643,6 +643,11 @@ pub(crate) struct Dashboard {
     pub(crate) models_fetch_lifecycle: opencrabs::ui_core::model_selector::FetchLifecycle,
     pub(crate) models_pending: Vec<FetchRequest>,
     pub(crate) models_fetching: bool,
+
+    /// The mermaid render stamp last observed (#3266). A diagram render lands
+    /// after its document is already on screen, so the poll tick compares this
+    /// against the module's stamp and repaints when it moved.
+    pub(crate) mermaid_stamp: u64,
     pub(crate) models_fetch_error: Option<String>,
     /// The skills screen's rows, read from the terminal's own loader when the
     /// screen opens so the list can never drift from `/skills` in the TUI,

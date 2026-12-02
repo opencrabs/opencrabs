@@ -684,6 +684,7 @@ pub(crate) fn run() {
                             opencrabs::ui_core::model_selector::FetchLifecycle::default(),
                         models_pending: Vec::new(),
                         models_fetching: false,
+                        mermaid_stamp: opencrabs::mermaid::render_stamp(),
                         models_fetch_error: None,
                         skills_all: Vec::new(),
                         skills_rows: Vec::new(),
