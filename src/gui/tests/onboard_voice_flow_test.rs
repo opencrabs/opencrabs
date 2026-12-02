@@ -87,7 +87,7 @@ fn the_confirm_applies_the_pick() {
     let dir = home();
     with_home_override(dir.path().to_path_buf(), || {
         let mut onboard = voice_setup();
-        let (_, label) = onboard.kokoro_voice_options()[1];
+        let (label, _) = onboard.kokoro_voice_options()[1];
         let id = onboard
             .kokoro_voice_id(label)
             .expect("the kokoro list knows its own ids");
