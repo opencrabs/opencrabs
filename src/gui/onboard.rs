@@ -2257,9 +2257,7 @@ mod tests {
             );
             // A quick jump must not mark the whole run complete (#919).
             assert!(
-                !opencrabs::tui::onboarding::state::OnboardingState::load()
-                    .map(|s| s.completed)
-                    .unwrap_or(false),
+                !opencrabs::tui::onboarding::state::OnboardingState::load().completed,
                 "the quick jump never records the wizard as done"
             );
         });
