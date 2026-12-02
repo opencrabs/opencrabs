@@ -1092,6 +1092,10 @@ impl Dashboard {
         if self.poll_mermaid() {
             cx.notify();
         }
+        // A remote conversation on screen follows its turn through the
+        // crab's event stream (#3250). Before the early return below, because
+        // a remote turn sends nothing through this window's own agent.
+        self.pump_remote_events(cx);
         // Pruned even on the busy path: a flash window that closed while a
         // turn was streaming must not keep the map alive.
         let flash_active = self.plan_flash_active(std::time::Instant::now());

@@ -92,6 +92,10 @@ pub(crate) struct RemotePanelFrame {
     /// this is the only sign of life between the send and the answer: without
     /// it the panel looked dead for however long the other crab took.
     pub(crate) running: bool,
+    /// The live card has something to draw: the far side's turn is reaching
+    /// this window through its event stream (#3250), or the question just
+    /// sent is echoed until its row lands.
+    pub(crate) live: bool,
     /// Whether this transcript is keeping its own bottom. The painter reads it
     /// for two things: the offset correction that keeps the newest row from
     /// being cut by the box's edge, and nothing else. It was hardcoded to
@@ -168,7 +172,11 @@ fn read_only_hooks(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn view(
     frame: &RemotePanelFrame,
-    body: Option<(&transcript::TranscriptState, &ScrollHandle)>,
+    body: Option<(
+        &transcript::TranscriptState,
+        &ScrollHandle,
+        &transcript::LiveTurn,
+    )>,
     measure: f32,
     rem_size: f32,
     handlers: HashMap<String, transcript::ClickHandler>,
@@ -184,6 +192,9 @@ pub(crate) fn view(
     editor: gpui::Entity<crate::editor::Editor>,
     on_send: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_remove: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    // Stop the turn the far side is running (#3250): `tasks/cancel` on the
+    // task this panel follows.
+    on_stop: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let p = palette::current();
     let dot = match frame.health {
@@ -262,12 +273,16 @@ pub(crate) fn view(
 
     // The body is the window's own transcript painter. Read-only falls out of
     // the empty hooks, not out of a second renderer.
-    let body: AnyElement = match body.filter(|_| frame.has_rows) {
-        Some((state, scroll)) => transcript::view(
+    // The live card is the window's own too: the far side's turn reaches it
+    // through the event stream and is folded by the same `fold_live` a local
+    // turn goes through, so a remote turn reasons on screen the way a local
+    // one does instead of arriving in one burst at the end.
+    let body: AnyElement = match body.filter(|_| frame.has_rows || frame.live) {
+        Some((state, scroll, live)) => transcript::view(
             state,
             scroll,
-            &transcript::LiveTurn::default(),
-            false,
+            live,
+            frame.running,
             measure,
             rem_size,
             handlers,
@@ -329,6 +344,21 @@ pub(crate) fn view(
                 })),
         )
         .child(div().flex_1())
+        .when(frame.running, |d| {
+            d.child(
+                div()
+                    .id("remote-stop")
+                    .flex_none()
+                    .px_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_size(rems(0.625))
+                    .text_color(rgb(p.text_faint))
+                    .hover(|d| d.text_color(rgb(p.red)))
+                    .child(SharedString::from("parar"))
+                    .on_click(on_stop),
+            )
+        })
         .child(
             div()
                 .id("remote-send")

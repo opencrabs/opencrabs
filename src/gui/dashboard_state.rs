@@ -761,6 +761,11 @@ pub(crate) struct Dashboard {
     /// since left compares its epoch on arrival and is dropped, so a slow
     /// answer never paints the old crab's rows under the new one.
     pub(crate) crab_epoch: u64,
+    /// The one event stream open on the remote conversation on screen
+    /// (#3250). Dropping it closes the connection.
+    pub(crate) remote_watch: Option<opencrabs::remote::instance_client::EventWatch>,
+    /// When the last stream closed on its own, so the next one waits a pause.
+    pub(crate) remote_watch_closed_at: Option<std::time::Instant>,
     /// Whether the rail is on at all (#3178). Read once from the config when
     /// the window opens, because the mount and the probe loop are both decided
     /// there: the settings row therefore carries the restart chip.

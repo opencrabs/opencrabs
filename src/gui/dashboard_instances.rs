@@ -26,6 +26,7 @@ use crate::transcript;
 use gpui::ScrollHandle;
 use opencrabs::config::Config;
 use opencrabs::db::models::Session;
+use opencrabs::remote::events::Event as RemoteEvent;
 use opencrabs::remote::instance_client::{self, Target};
 use opencrabs::remote::instance_store::{InstanceStore, KnownInstance, now};
 use opencrabs::remote::pairing::{CODE_TTL_SECS, PairingStore};
@@ -44,6 +45,10 @@ const REMOTE_RAIL_ROWS: usize = 50;
 
 /// How many rows of a remote conversation one read brings: the newest page.
 const REMOTE_TAIL_ROWS: usize = 40;
+
+/// How long a closed event stream waits before it is opened again: a host that
+/// drops the socket at once must not be asked again twenty times a second.
+const REMOTE_WATCH_RETRY: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Run one remote call on the shared runtime.
 ///
@@ -139,6 +144,9 @@ impl Dashboard {
         self.crab = target;
         self.crab_epoch = self.crab_epoch.wrapping_add(1);
         self.remote_transcript = None;
+        // The stream belonged to a conversation on the crab being left.
+        self.remote_watch = None;
+        self.remote_watch_closed_at = None;
         self.clear_crab_stores();
         match to {
             None => {
@@ -581,6 +589,8 @@ impl Dashboard {
             following: None,
             scroll: ScrollHandle::new(),
             follow: Follow::new(),
+            live: transcript::LiveTurn::default(),
+            live_done: false,
         });
         cx.notify();
 
@@ -702,6 +712,12 @@ impl Dashboard {
                         let snap = transcript.follow.update(offset, max);
                         transcript.state = state;
                         transcript.has_rows = has_rows;
+                        // The rows of an ended turn are in: the live card
+                        // steps aside so the answer is not drawn twice.
+                        if transcript.live_done {
+                            transcript.live = transcript::LiveTurn::default();
+                            transcript.live_done = false;
+                        }
                         if snap {
                             transcript.scroll.scroll_to_bottom();
                         }
@@ -722,6 +738,108 @@ impl Dashboard {
                     }
                 }
             });
+        })
+        .detach();
+    }
+
+    /// Keep exactly one event stream open on the remote conversation on
+    /// screen, and fold what it brought (#3250). Called once per poll tick.
+    ///
+    /// The stream is what makes a remote turn reason on screen: a step of the
+    /// turn is folded into the panel's live card the way a local step is, and
+    /// the end of the turn, a stop or a change the card cannot patch reads the
+    /// tail again. A stream that closed is opened again after a pause, never in
+    /// a loop, and leaving the conversation or the crab closes it.
+    pub(crate) fn pump_remote_events(&mut self, cx: &mut Context<Self>) {
+        let want = self.remote_transcript.as_ref().map(|t| t.session_id);
+        let open_on = self.remote_watch.as_ref().map(|w| w.session_id());
+        if open_on != want {
+            self.remote_watch = None;
+            let retry_due = self
+                .remote_watch_closed_at
+                .is_none_or(|at| at.elapsed() >= REMOTE_WATCH_RETRY);
+            if let (Some(session), Some(remote), true) = (want, self.crab.as_remote(), retry_due) {
+                self.remote_watch = Some(remote.watch(session));
+                self.remote_watch_closed_at = None;
+            }
+        }
+        let Some(watch) = self.remote_watch.as_ref() else {
+            return;
+        };
+        let (events, open) = watch.drain();
+        if !open {
+            self.remote_watch = None;
+            self.remote_watch_closed_at = Some(std::time::Instant::now());
+        }
+        if events.is_empty() {
+            return;
+        }
+        let Some(transcript) = self.remote_transcript.as_mut() else {
+            return;
+        };
+        let session = transcript.session_id;
+        let at = std::time::Instant::now();
+        let mut reload = false;
+        for event in events {
+            if event.session_id() != session {
+                continue;
+            }
+            match event {
+                RemoteEvent::Turn { progress, .. } => {
+                    crate::live_fold::fold_live(&mut transcript.live, progress, at);
+                }
+                RemoteEvent::TurnDone { .. } | RemoteEvent::TurnCancelled { .. } => {
+                    transcript.live_done = true;
+                    reload = true;
+                }
+                RemoteEvent::TurnFailed { message, .. } => {
+                    transcript.live.notices.push(message);
+                    transcript.live_done = true;
+                    reload = true;
+                }
+                RemoteEvent::TranscriptChanged { .. } => reload = true,
+                // The approval card is the next slice's (#3249 serves it);
+                // until then the far side's own wait denies the tool.
+                RemoteEvent::ApprovalRequested { tool_name, .. } => {
+                    logging::info(&format!(
+                        "instances: {tool_name} waits for an approval this window cannot give yet"
+                    ));
+                }
+            }
+        }
+        if reload {
+            self.reload_remote_tail(session, cx);
+        }
+        cx.notify();
+    }
+
+    /// Stop the turn the remote panel follows: `tasks/cancel` on its task.
+    /// The stream (or the follow loop) brings the end of the turn back.
+    pub(crate) fn stop_remote_turn(&mut self, cx: &mut Context<Self>) {
+        let Some(task_id) = self
+            .remote_transcript
+            .as_ref()
+            .and_then(|t| t.following.clone())
+        else {
+            return;
+        };
+        let Some(crab) = self.remote_crab() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = crab
+                .run("remote-stop", move |crab| async move {
+                    crab.require_remote()?.stop_turn(&task_id).await
+                })
+                .await;
+            if let Err(e) = result {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(t) = this.remote_transcript.as_mut() {
+                        t.notice = Some(SharedString::from(format!("não parou: {e:#}")));
+                    }
+                    cx.notify();
+                });
+            }
         })
         .detach();
     }
@@ -1566,6 +1684,7 @@ impl Dashboard {
             notice,
             sending: transcript.is_some_and(|t| t.sending),
             running: transcript.is_some_and(|t| t.following.is_some()),
+            live: transcript.is_some_and(|t| !t.live.is_empty()),
             following: transcript.is_some_and(|t| t.follow.is_following()),
             copied: self.copied_row(),
         };
@@ -1620,10 +1739,13 @@ impl Dashboard {
         // 200 KB of rows per paint to satisfy a frame field would be a worse bug
         // than the divergence this panel is fixing. `None` when no session is
         // open, which is exactly when there is no body to paint.
+        let stop = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+            this.stop_remote_turn(cx);
+        });
         let body = self
             .remote_transcript
             .as_ref()
-            .map(|t| (&t.state, &t.scroll));
+            .map(|t| (&t.state, &t.scroll, &t.live));
         let panel = remote_panel::view(
             &frame,
             body,
@@ -1634,6 +1756,7 @@ impl Dashboard {
             self.remote_editor.clone(),
             move |ev, window, app| send(ev, window, app),
             move |ev, window, app| close(ev, window, app),
+            move |ev, window, app| stop(ev, window, app),
         );
         // The measure and the centre, the way the local conversation gets them
         // (#2586): the transcript caps itself, and the column it sits in is
@@ -1742,6 +1865,11 @@ impl Dashboard {
                             // what makes them visible.
                             transcript.following = Some(task.id.clone());
                             transcript.notice = None;
+                            // The question shows at once, the way a local
+                            // send echoes it, and the stream fills the rest.
+                            transcript.live = transcript::LiveTurn::default();
+                            transcript.live.begin(text.clone());
+                            transcript.live_done = false;
                         }
                         Err(e) => {
                             transcript.notice =
@@ -1836,6 +1964,7 @@ impl Dashboard {
                                 && t.following.as_deref() == Some(task_id.as_str())
                             {
                                 t.following = None;
+                                t.live_done = true;
                             }
                             this.reload_remote_tail(follow_session, cx);
                             cx.notify();
@@ -3045,6 +3174,12 @@ pub(crate) struct RemoteTranscript {
     /// state the local transcript uses, so a reader who scrolled back to read
     /// something is not yanked away by an answer landing (#2685).
     pub(crate) follow: Follow,
+    /// The far side's turn as its event stream tells it (#3250), folded by the
+    /// same `fold_live` a local turn goes through.
+    pub(crate) live: transcript::LiveTurn,
+    /// The turn the live card shows has ended; the next tail read that lands
+    /// holds its rows, so the card steps aside then and not before.
+    pub(crate) live_done: bool,
 }
 
 /// The pairing form's state, which is also "the form is open".
