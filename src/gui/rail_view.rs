@@ -79,6 +79,9 @@ pub(crate) struct RailFrame {
     /// The filter menu's state (#2719, #2787).
     pub(crate) filter: sessions::RailFilter,
     pub(crate) filter_open: bool,
+    /// The crabs under the logo (#3250). `None` is `[gui] instance_rail` off,
+    /// and then the brand row is main's: the bare logo, no arrow, no list.
+    pub(crate) crabs: Option<crate::instance_strip::StripFrame>,
 }
 
 /// One card in the rail.
@@ -380,14 +383,21 @@ impl Render for RailView {
             .as_ref()
             .map(|footer| self.footer_chip(footer, cx));
         let control = self.filter_control(cx);
-        let actions = self.header_buttons(cx);
+        let brand = sessions::RailBrand {
+            actions: Some(self.header_buttons(cx)),
+            crabs: self
+                .frame
+                .crabs
+                .as_ref()
+                .map(|crabs| self.crab_brand(crabs, cx)),
+        };
         rail_root().child(sessions::rail(
             &self.frame.head,
             rows,
             self.frame.width_rem,
             &self.scroll,
             footer,
-            Some(actions),
+            brand,
             control,
         ))
     }
@@ -736,6 +746,178 @@ impl RailView {
                 .child(chips)
                 .into_any_element(),
         )
+    }
+
+    /// The logo made the door to the crabs (#3250): a click on the logo or on
+    /// its arrow folds the list under the brand row, and the list is there
+    /// only while it is unfolded.
+    fn crab_brand(
+        &self,
+        crabs: &crate::instance_strip::StripFrame,
+        cx: &mut Context<Self>,
+    ) -> sessions::BrandCrabs {
+        let pal = palette::current();
+        let fold = |cx: &mut Context<Self>| {
+            let link = self.dashboard.clone();
+            cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
+                link.act(cx, move |dash, cx| dash.toggle_crab_list(cx));
+            })
+        };
+        // The logo sits on the window's drag handle (#3014), so the press is
+        // kept as a press on the button instead of starting a window move.
+        let logo = crate::window_controls::inside_drag_handle(div().id("rail-crab-logo"))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size_full()
+            .rounded_sm()
+            .cursor_pointer()
+            .hover(|d| d.bg(rgb(palette::current().panel_hi)))
+            .on_click(fold(cx))
+            .child(crate::icon::banner_logo())
+            .into_any_element();
+        let arrow = header_button(
+            "rail-crab-arrow",
+            div()
+                .text_xs()
+                .text_color(rgb(pal.text_muted))
+                .child(SharedString::from(if crabs.open { "▾" } else { "▸" })),
+        )
+        .on_click(fold(cx))
+        .into_any_element();
+        sessions::BrandCrabs {
+            logo,
+            arrow,
+            list: crabs.open.then(|| self.crab_list(crabs, cx)),
+        }
+    }
+
+    /// The unfolded list: this machine's crab, every paired one in the store's
+    /// order, and the row that pairs a new one.
+    fn crab_list(
+        &self,
+        crabs: &crate::instance_strip::StripFrame,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut list = div()
+            .id("rail-crab-list")
+            .flex()
+            .flex_col()
+            .w_full()
+            .py_1()
+            .border_b_1()
+            .border_color(rgb(palette::current().panel_hi))
+            .child(self.crab_home_row(crabs.selected.is_none(), cx));
+        for badge in &crabs.badges {
+            let held = crabs.selected.as_deref() == Some(badge.host_id.as_str());
+            list = list.child(self.crab_row(badge, held, cx));
+        }
+        list.child(self.crab_pair_row(crabs.pairing, cx))
+            .into_any_element()
+    }
+
+    /// The row shape every crab shares: its square, its name, and the accent
+    /// on the crab the window holds.
+    fn crab_row_shell(id: SharedString, held: bool) -> Stateful<Div> {
+        let pal = palette::current();
+        div()
+            .id(id)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .w_full()
+            .px_3()
+            .py_1()
+            .cursor_pointer()
+            .text_sm()
+            .text_color(rgb(if held { pal.accent } else { pal.text }))
+            .when(held, |d| d.bg(rgb(pal.panel_hi)))
+            .when(!held, |d| {
+                d.hover(|d| d.bg(rgb(palette::current().panel_hi)))
+            })
+    }
+
+    /// "este crab": the way home. A left click takes this machine's crab
+    /// again; the right click is this machine's own menu (a code for another
+    /// crab, the pairing form, this machine's settings).
+    fn crab_home_row(&self, held: bool, cx: &mut Context<Self>) -> AnyElement {
+        let link = self.dashboard.clone();
+        let home = cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
+            link.act(cx, move |dash, cx| dash.crab_list_pick(None, cx));
+        });
+        let link = self.dashboard.clone();
+        let ask = cx.listener(move |_rail, ev: &MouseDownEvent, _window, cx| {
+            let at = ev.position;
+            link.act(cx, move |dash, cx| dash.instance_mark_menu(at, cx));
+        });
+        Self::crab_row_shell(SharedString::from("rail-crab-home"), held)
+            .on_click(home)
+            .on_mouse_down(MouseButton::Right, ask)
+            .child(crate::instance_strip::home_square(held))
+            .child(div().flex_1().min_w_0().truncate().child("este crab"))
+            .into_any_element()
+    }
+
+    /// A paired crab. A left click takes it; the right click is its own card
+    /// (abrir, mudar ícone, nova morada, esquecer), opened on purpose so the
+    /// row that forgets it is never one slip away from a pick.
+    fn crab_row(
+        &self,
+        badge: &crate::instance_strip::StripBadge,
+        held: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let host_id = badge.host_id.clone();
+        let link = self.dashboard.clone();
+        let pick = cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
+            let host_id = host_id.clone();
+            link.act(cx, move |dash, cx| dash.crab_list_pick(Some(host_id), cx));
+        });
+        let menu_host = badge.host_id.clone();
+        let link = self.dashboard.clone();
+        let ask = cx.listener(move |_rail, ev: &MouseDownEvent, _window, cx| {
+            let at = ev.position;
+            let menu_host = menu_host.clone();
+            link.act(cx, move |dash, cx| {
+                dash.instance_badge_menu(&menu_host, at, cx)
+            });
+        });
+        Self::crab_row_shell(
+            SharedString::from(format!("rail-crab-{}", badge.host_id)),
+            held,
+        )
+        .on_click(pick)
+        .on_mouse_down(MouseButton::Right, ask)
+        .child(crate::instance_strip::badge_square(badge, held))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(badge.label.clone()),
+        )
+        .into_any_element()
+    }
+
+    /// "emparelhar um crab": the pairing form.
+    fn crab_pair_row(&self, pressed: bool, cx: &mut Context<Self>) -> AnyElement {
+        let link = self.dashboard.clone();
+        let pair = cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
+            link.act(cx, move |dash, cx| dash.instance_add_clicked(cx));
+        });
+        Self::crab_row_shell(SharedString::from("rail-crab-pair"), false)
+            .text_color(rgb(palette::current().text_muted))
+            .on_click(pair)
+            .child(crate::instance_strip::pair_square(pressed))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child("emparelhar um crab"),
+            )
+            .into_any_element()
     }
 }
 

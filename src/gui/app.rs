@@ -483,12 +483,6 @@ pub(crate) fn run() {
                         let rail_scroll = rail_scroll.clone();
                         move |_| rail_view::RailView::new(rail_owner, rail_scroll)
                     });
-                    // The instance strip is a cached view too, and it holds a
-                    // weak handle back so a strip that outlives the window
-                    // simply stops asking.
-                    let strip_owner = cx.entity().downgrade();
-                    let instance_strip =
-                        cx.new(move |cx| instance_strip::InstanceStrip::new(strip_owner, cx));
                     Dashboard {
                         screen: Screen::Chat,
                         last_screen: Screen::Chat,
@@ -729,7 +723,7 @@ pub(crate) fn run() {
                         crab: opencrabs::ui_core::crab_source::CrabSource::local(db_path.clone()),
                         crab_epoch: 0,
                         instance_rail,
-                        instance_strip,
+                        crab_list_open: false,
                         instance_pairing: None,
                         instance_menu_at: None,
                         instance_menu_for: None,

@@ -135,6 +135,12 @@ impl Dashboard {
         // modal, so that row prints here and nowhere else (#2713). The split
         // rows live in the shared catalog because both surfaces own panes.
         items.extend(actions::gui_items());
+        // The remote crabs, behind the same gate as the rail's list of them
+        // (#3250): with `[gui] instance_rail` off the frame is `None` and not
+        // one row is added.
+        items.extend(crate::instance_strip::seeker_items(
+            self.crab_list_frame().as_ref(),
+        ));
         for skill in opencrabs::brain::skills::load_all_skills() {
             items.push(
                 PaletteItem::new(
@@ -727,6 +733,10 @@ impl Dashboard {
                 // the card closes, with no confirmation to dismiss.
                 cx.write_to_clipboard(ClipboardItem::new_string(answer));
                 cx.notify();
+            }
+            PaletteAction::Crab(pick) => {
+                // The rail's own handlers, through one door (#3250).
+                self.run_crab_pick(pick, cx);
             }
         }
     }

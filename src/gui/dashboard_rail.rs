@@ -905,6 +905,8 @@ impl Dashboard {
             // closes.
             filter: self.sessions.rail_filter,
             filter_open: self.sessions.rail_filter_open,
+            // The crabs under the logo, behind the gate (#3178, #3250).
+            crabs: self.crab_list_frame(),
         }
     }
 }

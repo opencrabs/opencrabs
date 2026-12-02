@@ -765,10 +765,8 @@ pub(crate) struct Dashboard {
     /// the window opens, because the mount and the probe loop are both decided
     /// there: the settings row therefore carries the restart chip.
     pub(crate) instance_rail: bool,
-    /// The strip drawn as a cached view, the same way the rail is (#2933): a
-    /// keystroke in the composer replays its last prepaint instead of
-    /// rebuilding every badge.
-    pub(crate) instance_strip: Entity<instance_strip::InstanceStrip>,
+    /// Whether the crabs are unfolded under the rail's logo (#3250).
+    pub(crate) crab_list_open: bool,
     /// The pairing form, and with it whether the form is open at all.
     pub(crate) instance_pairing: Option<dashboard_instances::PairingForm>,
     /// What the selected remote answered, or why it did not.

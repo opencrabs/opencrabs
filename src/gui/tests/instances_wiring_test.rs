@@ -376,16 +376,18 @@ fn disconnecting_closes_the_view_and_keeps_the_pairing() {
     );
 }
 
-/// Forgetting a crab is a right-click on its badge, and the menu says its name.
+/// Forgetting a crab is a right-click on its row under the logo, and the menu
+/// says its name.
 #[test]
 fn a_badge_right_click_opens_a_menu_that_names_the_crab() {
-    let strip = include_str!("../instance_strip.rs");
+    let rail = include_str!("../rail_view.rs");
+    let row = fn_body(rail, "fn crab_row(").expect("a paired crab's row is built somewhere");
     assert!(
-        strip.contains("instance_badge_menu("),
-        "the badge must open its own menu"
+        row.contains("instance_badge_menu("),
+        "the crab's row must open its own menu"
     );
     assert!(
-        strip.contains(".on_mouse_down(MouseButton::Right, ask)"),
+        row.contains(".on_mouse_down(MouseButton::Right, ask)"),
         "a right press is what opens it"
     );
 
@@ -466,36 +468,33 @@ fn the_workspace_mark_is_the_way_home() {
     // The owner's report: clicking the mark did nothing, and the only way back
     // to his own crab was toggling a badge off. The mark carried a right-click
     // menu and no left click at all, so the one control that names "my crab"
-    // was the one that could not select it (#3133). A source test is the right
-    // shape here: the wiring is a gpui listener, and what can regress is the
-    // listener going away while the element still paints.
-    let source = include_str!("../instance_strip.rs");
-    let body =
-        fn_body(source, "fn workspace_mark").expect("workspace_mark is the mark the owner clicks");
+    // was the one that could not select it (#3133). The mark is now the
+    // "este crab" row under the logo (#3250), and the same rule holds there.
+    let source = include_str!("../rail_view.rs");
+    let body = fn_body(source, "fn crab_home_row").expect("the row the owner clicks to go home");
     assert!(
         body.contains(".on_click(home)"),
-        "the mark must answer a left click: it is the only way home from a \
+        "the row must answer a left click: it is the only way home from a \
          remote crab, and a right-click menu cannot be discovered"
     );
     assert!(
-        body.contains("this.clear(cx)"),
-        "the click handler must clear the remote, which is what selects this \
-         machine's own crab again"
+        body.contains("dash.crab_list_pick(None, cx)"),
+        "the click handler must take this machine's own crab again"
     );
 }
 
 #[test]
 fn clearing_the_remote_keeps_the_pairing() {
     // Two different acts share a neighbourhood here and must never share a
-    // control: `clear` closes the view and returns home, `instance_remove`
-    // forgets the crab (and costs a fresh code to get back). The mark is the
-    // first one only.
-    let source = include_str!("../instance_strip.rs");
-    let body = fn_body(source, "fn clear").expect("clear is the mark's handler");
+    // control: going home closes the remote and keeps it paired,
+    // `instance_remove` forgets the crab (and costs a fresh code to get
+    // back). The home row is the first one only.
+    let source = include_str!("../rail_view.rs");
+    let body = fn_body(source, "fn crab_home_row").expect("the home row's handlers");
     assert!(
-        body.contains("instance_clear"),
-        "closing the view must go through instance_clear, which keeps the \
-         pairing: forgetting lives in the badge's right-click menu"
+        body.contains("crab_list_pick(None"),
+        "going home goes through the switch, which keeps the pairing: \
+         forgetting lives in the crab's right-click menu"
     );
     assert!(
         !body.contains("instance_remove"),
@@ -504,26 +503,34 @@ fn clearing_the_remote_keeps_the_pairing() {
     );
 }
 
+/// The body of a top-level function in `source`, up to the closing brace at
+/// column zero. `fn_body` ends at the next indented item, which a module of
+/// free functions does not have.
+fn free_fn_body<'a>(source: &'a str, signature: &str) -> Option<&'a str> {
+    let (_, rest) = source.split_once(signature)?;
+    rest.split_once("\n}\n").map(|(body, _)| body)
+}
+
 #[test]
 fn the_mark_and_the_badges_are_rounded_squares() {
     // A circle in a column of squares read as a different widget from the rail
-    // it sits in. The badge's own box is the square; the health dot and the
-    // selection bar inside it stay round, because they are a dot and a bar.
+    // it sits in. The crab's own box is the square; the health dot inside it
+    // stays round, because it is a dot.
     let source = include_str!("../instance_strip.rs");
-    let mark = fn_body(source, "fn workspace_mark").expect("workspace_mark exists");
+    let home = free_fn_body(source, "pub(crate) fn home_square(").expect("home_square exists");
     assert!(
-        mark.contains(".rounded_md()") && !mark.contains("rounded_full"),
-        "the mark is a rounded square, the shape of the session marks and the \
-         topic tabs"
+        home.contains(".rounded_md()") && !home.contains("rounded_full"),
+        "this machine's square is a rounded square, the shape of the session \
+         marks and the topic tabs"
     );
-    let badge = fn_body(source, "fn badge").expect("badge exists");
+    let badge = free_fn_body(source, "pub(crate) fn badge_square(").expect("badge_square exists");
     let square_at = badge
         .find(".rounded_md()")
-        .expect("the badge's box is a rounded square");
+        .expect("the crab's box is a rounded square");
     let first_round = badge.find("rounded_full()").unwrap_or(usize::MAX);
     assert!(
         square_at < first_round,
-        "the badge's box must take its radius before the dot inside it does, \
+        "the crab's box must take its radius before the dot inside it does, \
          or the box itself is being drawn as a circle"
     );
 }

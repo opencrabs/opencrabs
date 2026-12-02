@@ -2316,6 +2316,24 @@ pub struct RailHead {
     pub items: usize,
 }
 
+/// The brand row's parts, built by the view with their handlers.
+#[derive(Default)]
+pub struct RailBrand {
+    /// The header's buttons (#2969), seated at the end of the brand row.
+    pub actions: Option<AnyElement>,
+    /// The crabs (#3250). `None` with `[gui] instance_rail` off, and then the
+    /// brand row is the bare logo, as it always was: no arrow, no list.
+    pub crabs: Option<BrandCrabs>,
+}
+
+/// The logo made the door to the crabs (#3250): the logo as a button, the
+/// arrow that says which way it folds, and the list it unfolded, if it did.
+pub struct BrandCrabs {
+    pub logo: AnyElement,
+    pub arrow: AnyElement,
+    pub list: Option<AnyElement>,
+}
+
 /// The rail column: header and error slot from the head, then the caller's
 /// prebuilt rows (each already carrying its click handler). Stateful, because
 /// the scroll container needs an element id.
@@ -2327,13 +2345,18 @@ pub fn rail(
     width_rem: f32,
     scroll: &ScrollHandle,
     footer: Option<AnyElement>,
-    // The header's buttons (#2969), built by the view with their handlers and
-    // seated at the end of the brand row. None until the view supplies them.
-    rail_actions: Option<AnyElement>,
+    // The brand row's buttons (#2969) and crabs (#3250), built by the view
+    // with their handlers.
+    brand: RailBrand,
     // The filter menu (#2719), built by the view with its click handlers and
     // pinned to the top-right of the rail. None until the view supplies it.
     filter_control: Option<AnyElement>,
 ) -> Stateful<Div> {
+    let RailBrand { actions, crabs } = brand;
+    let (logo, crab_list) = match crabs {
+        Some(crabs) => (Some((crabs.logo, crabs.arrow)), crabs.list),
+        None => (None, None),
+    };
     // No rail padding or inter-row gap: selection and hover paint edge to edge.
     let mut col = div()
         .id("session-rail")
@@ -2346,7 +2369,12 @@ pub fn rail(
         .h_full()
         .bg(rgb(palette::current().panel))
         .py_2()
-        .child(brand_header(rail_actions));
+        .child(brand_header(actions, logo));
+
+    // The crabs unfold right under the logo that folds them (#3250).
+    if let Some(list) = crab_list {
+        col = col.child(list);
+    }
 
     // The filter menu rides top-right, just under the brand (#2719). The
     // element carries its own gaps and clicks; the rail only seats it.
@@ -2423,7 +2451,14 @@ pub fn collapsed_rail(toggle: Stateful<Div>) -> Stateful<Div> {
 /// paid a band of nothing before the first one. `actions` is the view's own
 /// button row: the sidebar toggle and the menu, already carrying their
 /// handlers.
-fn brand_header(actions: Option<AnyElement>) -> Div {
+///
+/// `crabs` is the logo as a button and its arrow (#3250), with
+/// `[gui] instance_rail` on. Off, the slot holds the bare logo.
+fn brand_header(actions: Option<AnyElement>, crabs: Option<(AnyElement, AnyElement)>) -> Div {
+    let (logo, arrow) = match crabs {
+        Some((logo, arrow)) => (logo, Some(arrow)),
+        None => (icon::banner_logo().into_any_element(), None),
+    };
     let mut row = div()
         .w_full()
         .flex()
@@ -2447,16 +2482,19 @@ fn brand_header(actions: Option<AnyElement>) -> Div {
                 .items_center()
                 .justify_center()
                 .size(rems(RAIL_MARK_REMS))
-                .child(icon::banner_logo()),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_sm()
-                .text_color(rgb(palette::current().text_title))
-                .child("OpenCrabs"),
+                .child(logo),
         );
+    if let Some(arrow) = arrow {
+        row = row.child(arrow);
+    }
+    row = row.child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .text_sm()
+            .text_color(rgb(palette::current().text_title))
+            .child("OpenCrabs"),
+    );
     if let Some(actions) = actions {
         row = row.child(actions);
     }

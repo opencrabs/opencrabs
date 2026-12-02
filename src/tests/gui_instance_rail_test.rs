@@ -1,5 +1,6 @@
 //! The remote-instance rail is opt-in (#3178): a user who never asked for
-//! remote-instance management keeps the 56 px. The window has no headless
+//! remote-instance management keeps the rail as it was, with no crabs under
+//! its logo (#3250). The window has no headless
 //! harness, so the mount rule is checked where it is written, in source, and
 //! the config key gets the same default-off and round-trip pins the other
 //! `[gui]` keys have.
@@ -10,6 +11,12 @@ const GUI_MOUNT: &str = concat!(
     include_str!("../gui/app.rs"),
     include_str!("../gui/dashboard_render.rs"),
     include_str!("../gui/dashboard_state.rs"),
+);
+
+/// Where the crabs' frame is built and handed to the rail (#3250).
+const CRABS: &str = concat!(
+    include_str!("../gui/dashboard_instances.rs"),
+    include_str!("../gui/dashboard_rail.rs"),
 );
 
 #[test]
@@ -30,22 +37,35 @@ fn instance_rail_round_trips_through_toml() {
     assert!(config.instance_rail);
 }
 
-/// The strip must be mounted behind the gate, and the startup store read and
-/// probe loop must sit behind it too: a flag-off user pays nothing, not even
-/// a five-second network probe.
+/// The crabs have no column (#3250): nothing mounts a strip, the crabs ride
+/// the rail's frame, and that frame carries them only behind the gate. The
+/// startup store read and probe loop sit behind it too: a flag-off user pays
+/// nothing, not even a five-second network probe.
 #[test]
-fn the_strip_mount_and_its_start_up_work_are_behind_the_gate() {
-    let mount = GUI_MOUNT
-        .split("Opt-in though (#3178)")
-        .nth(1)
-        .expect("the mount site names the opt-in rule");
+fn the_crabs_and_their_start_up_work_are_behind_the_gate() {
     assert!(
-        mount.contains("if self.instance_rail {"),
-        "the strip mounts behind the gate"
+        !GUI_MOUNT.contains("instance_strip_element"),
+        "the crabs unfold under the logo; no column of their own is mounted"
+    );
+    let frame = CRABS
+        .split("pub(crate) fn crab_list_frame(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
+        .expect("the crabs' frame is built in one place");
+    let gate = frame
+        .find("if !self.instance_rail {")
+        .expect("the frame is gated");
+    let built = frame
+        .find("StripFrame::from_model(")
+        .expect("the frame is built from the model");
+    assert!(gate < built, "the gate answers before any crab is read");
+    assert!(
+        frame.contains("return None;"),
+        "with the gate off the rail gets no crabs at all"
     );
     assert!(
-        mount.contains("root = root.child(self.instance_strip_element(cx));"),
-        "the strip element is the gated child"
+        CRABS.contains("crabs: self.crab_list_frame(),"),
+        "the rail's frame takes its crabs through the gated builder"
     );
     let startup = GUI_MOUNT
         .split("The rail is opt-in\n                // (#3178)")

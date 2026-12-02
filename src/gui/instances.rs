@@ -2,8 +2,9 @@
 //! how fresh the last health check is.
 //!
 //! Pure data and pure functions, no `gpui` in here, so every rule below is
-//! testable without a window. The drawing lives in `instance_strip.rs` and
-//! reads this model; nothing in this file knows what a pixel is.
+//! testable without a window. The drawing lives in `instance_strip.rs` (the
+//! crabs under the rail's logo) and reads this model; nothing in this file
+//! knows what a pixel is.
 //!
 //! Two decisions worth stating, because they are the ones a later change will
 //! want to undo:

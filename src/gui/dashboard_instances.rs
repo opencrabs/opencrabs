@@ -17,7 +17,7 @@
 //!   [`instance_client::PROBE_TIMEOUT`].
 
 use super::*;
-use crate::instance_strip::{self, StripFrame};
+use crate::instance_strip::StripFrame;
 use crate::instances::{GLYPH_MAX_CHARS, Health, Instances, glyph_is_picture, normalise_glyph};
 use crate::menu;
 use crate::remote_panel::{self, RemotePanelFrame};
@@ -31,6 +31,7 @@ use opencrabs::remote::instance_store::{InstanceStore, KnownInstance, now};
 use opencrabs::remote::pairing::{CODE_TTL_SECS, PairingStore};
 use opencrabs::remote::tunnel;
 use opencrabs::ui_core::crab_source::CrabSource;
+use opencrabs::ui_core::palette::CrabPick;
 use opencrabs::ui_core::scroll::{Follow, scrolled_from_top};
 
 /// How often the probe loop wakes. Five seconds is the same cadence the
@@ -92,17 +93,6 @@ impl Dashboard {
             }
         }
         cx.notify();
-    }
-
-    /// A badge was clicked. Clicking the badge you are already on goes back to
-    /// this window's own crab: the strip is a picker, and a picker whose only
-    /// exit is the same picker is a trap.
-    pub(crate) fn instance_picked(&mut self, host_id: &str, cx: &mut Context<Self>) {
-        if self.instances.selected_host_id() == Some(host_id) {
-            self.instance_clear(cx);
-            return;
-        }
-        self.instance_open(host_id, cx);
     }
 
     /// Open a crab whether or not it is already the selection.
@@ -1602,14 +1592,48 @@ impl Dashboard {
         cx.notify();
     }
 
-    /// The strip as a cached view, handed one frame of plain data.
-    pub(crate) fn instance_strip_element(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let frame = StripFrame::from_model(&self.instances, now(), self.instance_pairing.is_some());
-        let view = self.instance_strip.clone();
-        view.update(cx, |strip, cx| strip.set_frame(frame, cx));
-        AnyView::from(view)
-            .cached(instance_strip::strip_root_style())
-            .into_any_element()
+    /// The crabs under the rail's logo, as the rail's frame carries them
+    /// (#3250). `None` with `[gui] instance_rail` off: then the brand row is
+    /// the bare logo and nothing about the crabs is drawn or read.
+    pub(crate) fn crab_list_frame(&self) -> Option<StripFrame> {
+        if !self.instance_rail {
+            return None;
+        }
+        Some(StripFrame::from_model(
+            &self.instances,
+            now(),
+            self.crab.host_id(),
+            self.instance_pairing.is_some(),
+            self.crab_list_open,
+        ))
+    }
+
+    /// The logo or its arrow was clicked: fold or unfold the crabs.
+    pub(crate) fn toggle_crab_list(&mut self, cx: &mut Context<Self>) {
+        self.crab_list_open = !self.crab_list_open;
+        cx.notify();
+    }
+
+    /// A Seeker row for the crabs (`instance_strip::seeker_items`): the same
+    /// handler the rail's list walks for that job (#3250). Nothing happens with
+    /// `[gui] instance_rail` off, the same gate the rows are listed behind.
+    pub(crate) fn run_crab_pick(&mut self, pick: CrabPick, cx: &mut Context<Self>) {
+        if !self.instance_rail {
+            return;
+        }
+        match pick {
+            CrabPick::Switch(to) => self.crab_list_pick(to, cx),
+            CrabPick::Pair => self.instance_add_clicked(cx),
+            CrabPick::Forget(host_id) => self.instance_remove(&host_id, cx),
+        }
+    }
+
+    /// A row of the list was picked: take that crab (`None` is this
+    /// machine's) and fold the list, the picker did its job.
+    pub(crate) fn crab_list_pick(&mut self, to: Option<String>, cx: &mut Context<Self>) {
+        self.crab_list_open = false;
+        self.crab_switch(to.as_deref(), cx);
+        cx.notify();
     }
 
     /// Start the probe loop. Called once from the window's constructor; the

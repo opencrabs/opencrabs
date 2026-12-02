@@ -3747,15 +3747,11 @@ impl Render for Dashboard {
             .capture_any_mouse_up(cx.listener(|this, _ev: &MouseUpEvent, _window, _cx| {
                 this.rail_swipe = None;
             }));
-        // The instance strip is the outermost of the three columns: it picks
-        // the crab, the rail lists that crab's sessions, the panel shows one of
-        // them. Added first so it sits on the far left, and drawn on every
-        // screen, because which crab you are talking to is not a chat-only
-        // fact. Opt-in though (#3178): the gate is read once at window open,
-        // so a user who never turned the rail on keeps the width.
-        if self.instance_rail {
-            root = root.child(self.instance_strip_element(cx));
-        }
+        // The crabs have no column of their own (#3250): they unfold under
+        // the rail's logo, through the rail's own frame (`rail_frame`), and
+        // only with `[gui] instance_rail` on. Opt-in though (#3178): the gate
+        // is read once at window open, and with it off the rail frame carries
+        // no crabs at all.
         if self.rail_open {
             let width = self.rail_width;
             let grab = cx.listener(move |this, _ev: &MouseDownEvent, window, _cx| {
