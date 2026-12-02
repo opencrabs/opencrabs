@@ -2204,7 +2204,11 @@ mod tests {
     fn esc_walks_back_one_step_until_the_first() {
         let dir = home();
         with_home_override(dir.path().to_path_buf(), || {
-            let mut onboard = Onboard::open_at(OnboardingStep::VoiceSetup);
+            // The full run (`/onboard`) is the wizard that walks back: a quick
+            // jump is one dialog, and Esc closes that in a single press (see
+            // `esc_on_a_quick_jump_closes_in_one_press`).
+            let mut onboard = Onboard::open();
+            onboard.wizard.step = OnboardingStep::VoiceSetup;
             // The terminal contract: prev_step() returning false means the
             // step moved, so Esc walks back and the wizard stays open.
             assert!(onboard.escape(), "Esc on VoiceSetup walks back");
@@ -2218,7 +2222,10 @@ mod tests {
     fn esc_on_the_first_step_cancels_the_wizard() {
         let dir = home();
         with_home_override(dir.path().to_path_buf(), || {
-            let mut onboard = Onboard::open_at(OnboardingStep::ModeSelect);
+            // The full run (`/onboard`) is the wizard whose first step is the
+            // last one Esc can walk back from.
+            let mut onboard = Onboard::open();
+            onboard.wizard.step = OnboardingStep::ModeSelect;
             // The terminal contract: prev_step() returning true means cancel,
             // so Esc hands the caller the close signal instead of staying.
             assert!(!onboard.escape(), "Esc on ModeSelect says close me");
