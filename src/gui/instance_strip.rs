@@ -99,7 +99,7 @@ impl StripFrame {
 /// `None` is `[gui] instance_rail` off, and then there is not one row: the
 /// Seeker must not offer a feature the window does not draw. With it on there
 /// is a "trocar para" row for this crab and one per paired crab, the pairing
-/// row, and per crab the "esquecer" row.
+/// row, and per crab the "esquecer" and "nova morada" rows.
 pub(crate) fn seeker_items(frame: Option<&StripFrame>) -> Vec<PaletteItem> {
     let Some(frame) = frame else {
         return Vec::new();
@@ -139,6 +139,12 @@ pub(crate) fn seeker_items(frame: Option<&StripFrame>) -> Vec<PaletteItem> {
             "apaga o emparelhamento; voltar a falar com ele pede um código novo".to_string(),
             "crab instance remote forget remove unpair esquecer apagar",
             CrabPick::Forget(badge.host_id.clone()),
+        ));
+        items.push(crab(
+            format!("nova morada de {}", badge.label),
+            "aceita só um endereço onde o mesmo crab responde".to_string(),
+            "crab instance remote address url repoint moved endereço morada",
+            CrabPick::Repoint(badge.host_id.clone()),
         ));
     }
     items

@@ -724,6 +724,9 @@ impl Dashboard {
         if self.instance_glyph.is_some() {
             open.push(OverlayId::InstanceGlyph);
         }
+        if self.instance_repoint.is_some() {
+            open.push(OverlayId::InstanceRepoint);
+        }
         if self.group_target.is_some() {
             open.push(OverlayId::GroupPick);
         }

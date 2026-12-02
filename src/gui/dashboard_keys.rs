@@ -82,6 +82,11 @@ impl Dashboard {
             self.glyph_key(&ev.keystroke, cx);
             return;
         }
+        // A crab's new address is one field too (#3250).
+        if self.instance_repoint.is_some() {
+            self.repoint_key(&ev.keystroke, cx);
+            return;
+        }
         // The settings modal owns every key while it is open, on every screen
         // (#2878): an armed credential edit must not leak a typed character
         // into the composer, and the rows' arrows belong to the modal alone.

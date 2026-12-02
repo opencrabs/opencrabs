@@ -147,6 +147,8 @@ pub enum OverlayId {
     InstancePair,
     /// The badge's mark editor: one field.
     InstanceGlyph,
+    /// A paired crab's new address (#3250): one field.
+    InstanceRepoint,
     /// Seeker.
     CommandPalette,
     /// The theme modal, which owns the window while it is open (#2619).
@@ -404,7 +406,11 @@ mod tests {
     /// looked dead and "guardar" wrote an empty mark.
     #[test]
     fn the_instance_forms_take_the_keyboard_too() {
-        for overlay in [OverlayId::InstancePair, OverlayId::InstanceGlyph] {
+        for overlay in [
+            OverlayId::InstancePair,
+            OverlayId::InstanceGlyph,
+            OverlayId::InstanceRepoint,
+        ] {
             assert_eq!(
                 keyboard_owner(&[overlay], Screen::Chat),
                 KeyboardOwner::Overlay(overlay),

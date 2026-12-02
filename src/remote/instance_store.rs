@@ -472,6 +472,82 @@ fn derived_host_id(base: &str) -> String {
     format!("url:{host}")
 }
 
+/// The host id a crab announces at `base_url`, asked with the bearer it took
+/// at pairing: `GET /a2a/routes`.
+///
+/// For a new address (#3250). The token is what proves this is a crab the
+/// window paired with, and the announced id is what proves it is the same one;
+/// a crab that answers neither is not the crab that moved.
+///
+/// What this proves, said plainly: the host id is what the address *claims*,
+/// and the bearer goes to the address the owner typed, the same trust a
+/// pairing gives the URL its code is sent to. It keeps a typo or another of
+/// the owner's crabs from taking this one's place; it is not a cryptographic
+/// proof of identity.
+pub async fn announced_host_id(base_url: &str, token: &str) -> Result<String> {
+    let base = base_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        anyhow::bail!("the address is empty");
+    }
+    let resp = pair_client()
+        .get(format!("{base}/a2a/routes"))
+        .timeout(PAIR_TIMEOUT)
+        .bearer_auth(token)
+        .send()
+        .await
+        .with_context(|| format!("GET {base}/a2a/routes"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        anyhow::bail!(
+            "the address did not take this crab's credential (HTTP {})",
+            status.as_u16()
+        );
+    }
+    let body: serde_json::Value = resp
+        .json()
+        .await
+        .context("the address answered something that is not a route announcement")?;
+    let announced = routes_from_announcement(&body)
+        .0
+        .ok_or_else(|| anyhow::anyhow!("the address does not announce which crab it is"))?;
+    // Remote-controlled input, held to the same rule a pairing holds it to.
+    validate_announced_host_id(&announced)?;
+    Ok(announced)
+}
+
+/// The stored crab, moved to `base_url`, when the crab there announced the
+/// same host id. Anything else is refused: a new address is a crab that moved,
+/// never a different crab taking over this one's name and credential.
+pub fn repointed(known: &KnownInstance, base_url: &str, announced: &str) -> Result<KnownInstance> {
+    // A crab paired without an announcement is keyed by its old URL, and no
+    // address can announce that id: it is moved by pairing again.
+    if known.host_id.starts_with("url:") {
+        anyhow::bail!(
+            "this crab never announced who it is, so a new address cannot be checked; pair it again"
+        );
+    }
+    if announced != known.host_id {
+        anyhow::bail!(
+            "that address answers as another crab ({announced}), not {}",
+            known.host_id
+        );
+    }
+    let base = base_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        anyhow::bail!("the address is empty");
+    }
+    let mut moved = known.clone();
+    moved.url = base.to_string();
+    Ok(moved)
+}
+
+/// Move a paired crab to a new address: ask the address who it is with the
+/// crab's own credential, and accept it only when it answers as the same crab.
+pub async fn repoint(known: &KnownInstance, base_url: &str) -> Result<KnownInstance> {
+    let announced = announced_host_id(base_url, &known.token).await?;
+    repointed(known, base_url, &announced)
+}
+
 /// What `/a2a/routes` said, for the caller that wants to seed the route store.
 pub fn routes_from_announcement(
     body: &serde_json::Value,

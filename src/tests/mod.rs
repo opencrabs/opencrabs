@@ -551,6 +551,8 @@ pub mod remote_approval_test;
 pub mod remote_connect_scopes_test;
 pub mod remote_events_wire_test;
 pub mod remote_pairing_test;
+// A paired crab moves only to an address where it answers as itself (#3250).
+pub mod remote_instance_repoint_test;
 pub mod remote_route_client_test;
 pub mod remote_route_store_test;
 pub mod remote_routes_test;

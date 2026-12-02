@@ -804,6 +804,9 @@ pub(crate) struct Dashboard {
     /// normal state. Kept beside the pairing form because it is the same kind
     /// of surface (a modal that owns the keyboard) for a one-character job.
     pub(crate) instance_glyph: Option<dashboard_instances::GlyphForm>,
+    /// A paired crab's new address (#3250): which crab, and the one field.
+    /// Accepted only when the address answers as the same crab.
+    pub(crate) instance_repoint: Option<dashboard_instances::RepointForm>,
     /// The composer and the queue: the field the user types in, the drafts kept
     /// per conversation, the messages waiting behind the turn, and the flags
     /// the hint and the spinner read. One value, so the chat leaf inherits one

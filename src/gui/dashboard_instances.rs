@@ -1007,6 +1007,274 @@ impl Dashboard {
         .into_any_element()
     }
 
+    /// Open a paired crab's card for its new address.
+    pub(crate) fn instance_repoint_begin(&mut self, host_id: &str, cx: &mut Context<Self>) {
+        let Some(entry) = self.instances.get(host_id) else {
+            return;
+        };
+        self.instance_error = None;
+        self.instance_repoint = Some(RepointForm {
+            host_id: host_id.to_string(),
+            label: entry.label().to_string(),
+            field: TextField::from_text(entry.url()),
+            busy: false,
+        });
+        cx.notify();
+    }
+
+    /// The new-address field's keys: Enter checks, Esc closes, the rest edits.
+    pub(crate) fn repoint_key(&mut self, ks: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(busy) = self.instance_repoint.as_ref().map(|form| form.busy) else {
+            return false;
+        };
+        if busy {
+            // The check is in flight; its answer comes back in the card.
+            return true;
+        }
+        match ks.key.as_str() {
+            "escape" => {
+                self.instance_repoint = None;
+                self.instance_error = None;
+                cx.notify();
+            }
+            "enter" => self.instance_repoint_submit(cx),
+            _ => {
+                if let Some(edit) = text_field::editing_chord(
+                    ks.key.as_str(),
+                    ks.modifiers.control,
+                    ks.modifiers.platform,
+                    ks.modifiers.alt,
+                    ks.modifiers.shift,
+                ) {
+                    let Some(form) = self.instance_repoint.as_mut() else {
+                        return true;
+                    };
+                    match text_field::apply(&mut form.field, edit) {
+                        Some(text_field::ClipboardRequest::Write(text)) => {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        }
+                        Some(text_field::ClipboardRequest::Read) => {
+                            if let Some(text) =
+                                cx.read_from_clipboard().and_then(|item| item.text())
+                            {
+                                form.field.insert_text(text.trim());
+                            }
+                        }
+                        None => {}
+                    }
+                    cx.notify();
+                    return true;
+                }
+                if ks.modifiers.control || ks.modifiers.platform || ks.modifiers.alt {
+                    return true;
+                }
+                // An address has no spaces, so the space key types nothing.
+                let typed = if ks.key == "space" {
+                    None
+                } else {
+                    ks.key_char.as_ref().and_then(|s| s.chars().next())
+                };
+                if let Some(ch) = typed.filter(|c| !c.is_control())
+                    && let Some(form) = self.instance_repoint.as_mut()
+                {
+                    form.field.insert_text(&ch.to_string());
+                    cx.notify();
+                }
+            }
+        }
+        true
+    }
+
+    /// Check the new address off the UI thread and keep it only when the crab
+    /// there answers this crab's credential with this crab's host id.
+    pub(crate) fn instance_repoint_submit(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.instance_repoint.as_mut() else {
+            return;
+        };
+        if form.busy {
+            return;
+        }
+        let url = form.field.trimmed().to_string();
+        let Some(known) = self
+            .instances
+            .get(&form.host_id)
+            .map(|entry| entry.known.clone())
+        else {
+            return;
+        };
+        form.busy = true;
+        self.instance_error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    on_remote_runtime(async {
+                        opencrabs::remote::instance_store::repoint(&known, &url).await
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(moved) => {
+                        let store = InstanceStore::new(InstanceStore::default_path());
+                        if let Err(e) = store.replace_confirmed(moved.clone()) {
+                            this.instance_error = Some(SharedString::from(format!(
+                                "nova morada: não consegui guardar: {e:#}"
+                            )));
+                            if let Some(form) = this.instance_repoint.as_mut() {
+                                form.busy = false;
+                            }
+                            cx.notify();
+                            return;
+                        }
+                        let host_id = moved.host_id.clone();
+                        this.instances.upsert(moved);
+                        this.instance_repoint = None;
+                        // The crab the window holds moved: its calls go to the
+                        // new address from here on, and the list is read there.
+                        if this.crab.host_id() == Some(host_id.as_str())
+                            && let Some(entry) = this.instances.get(&host_id)
+                        {
+                            this.crab = entry.crab();
+                            this.instance_fetch_remote(host_id, cx);
+                        }
+                    }
+                    Err(e) => {
+                        this.instance_error =
+                            Some(SharedString::from(format!("nova morada: {e:#}")));
+                        if let Some(form) = this.instance_repoint.as_mut() {
+                            form.busy = false;
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// A paired crab's card for its new address: one field, one check.
+    pub(crate) fn instance_repoint_modal(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(form) = self.instance_repoint.clone() else {
+            return div().into_any_element();
+        };
+        let shown = palette::current();
+        let (before, selected, after) = form.field.render_spans();
+        let submit = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+            this.instance_repoint_submit(cx);
+        });
+        let dismiss = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+            this.instance_repoint = None;
+            this.instance_error = None;
+            cx.notify();
+        });
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(rems(0.6875))
+                    .text_color(rgb(shown.text_faint))
+                    .child(SharedString::from(
+                        "o endereço novo tem de aceitar a credencial deste crab e responder como ele",
+                    )),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(rgb(shown.panel))
+                    .border_1()
+                    .border_color(rgb(shown.accent))
+                    .text_size(rems(0.8125))
+                    .text_color(rgb(shown.text))
+                    .when(form.field.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_color(rgb(shown.text_faint))
+                                .child(SharedString::from("https://…")),
+                        )
+                    })
+                    .child(SharedString::from(before.to_string()))
+                    .when(!selected.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .bg(rgb(shown.selection))
+                                .child(SharedString::from(selected.to_string())),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(1.5))
+                            .h(rems(1.0))
+                            .bg(rgb(shown.accent)),
+                    )
+                    .child(SharedString::from(after.to_string())),
+            )
+            .when_some(self.instance_error.clone(), |d, err| {
+                d.child(
+                    div()
+                        .text_size(rems(0.75))
+                        .text_color(rgb(shown.warn))
+                        .child(err),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .when(form.busy, |d| d.opacity(0.6))
+                    .child(
+                        div()
+                            .id("instance-repoint-submit")
+                            .px_3()
+                            .py_1()
+                            .rounded_md()
+                            .when(!form.busy, |d| d.cursor_pointer())
+                            .bg(rgb(shown.accent))
+                            .text_size(rems(0.75))
+                            .text_color(rgb(shown.bg))
+                            .child(SharedString::from(if form.busy {
+                                "a confirmar…"
+                            } else {
+                                "mudar"
+                            }))
+                            .on_click(submit),
+                    ),
+            )
+            .into_any_element();
+        modal_shell::render(
+            modal_shell::ModalView {
+                id: "instance-repoint-modal",
+                title: "Nova morada".to_string(),
+                subtitle: form.label.clone(),
+                actions: None,
+                header_close: true,
+                body,
+                footer: Some(
+                    modal_shell::footer("enter confirma · esc fecha".to_string())
+                        .into_any_element(),
+                ),
+                width: 26.0 * self.rem,
+                max_height: 16.0 * self.rem,
+            },
+            dismiss,
+        )
+        .into_any_element()
+    }
+
     /// The badge's mark editor: one field, one save.
     ///
     /// A modal and not a menu of preset letters: the whole point is that the
@@ -1625,6 +1893,7 @@ impl Dashboard {
             CrabPick::Switch(to) => self.crab_list_pick(to, cx),
             CrabPick::Pair => self.instance_add_clicked(cx),
             CrabPick::Forget(host_id) => self.instance_remove(&host_id, cx),
+            CrabPick::Repoint(host_id) => self.instance_repoint_begin(&host_id, cx),
         }
     }
 
@@ -1966,6 +2235,15 @@ impl Dashboard {
             this.instance_menu_for = None;
             this.instance_remove(&forget_host, cx);
         });
+        // A crab that moved (a tunnel that came back at a new URL, a laptop on
+        // another network) keeps its pairing: its card takes the new address
+        // (#3250).
+        let move_host = host_id.to_string();
+        let repoint = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+            this.instance_menu_at = None;
+            this.instance_menu_for = None;
+            this.instance_repoint_begin(&move_host, cx);
+        });
         // The mark, in the middle: the row that exists because two crabs can
         // share an initial, and the strip is where that has to be fixable.
         let mark_host = host_id.to_string();
@@ -1978,6 +2256,7 @@ impl Dashboard {
         vec![
             menu::menu_item("abrir").on_click(open),
             menu::menu_item("mudar ícone").on_click(mark),
+            menu::menu_item("nova morada").on_click(repoint),
             menu::menu_item_owned(SharedString::from(format!("esquecer {label}"))).on_click(forget),
         ]
     }
@@ -2798,6 +3077,17 @@ impl GlyphForm {
             field,
         }
     }
+}
+
+/// A paired crab's new address (#3250): which crab, the one field, and
+/// whether the check is in flight.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct RepointForm {
+    pub(crate) host_id: String,
+    /// Its label, so the card can say which crab without a second lookup.
+    pub(crate) label: String,
+    pub(crate) field: TextField,
+    pub(crate) busy: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

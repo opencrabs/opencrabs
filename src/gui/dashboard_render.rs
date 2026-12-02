@@ -4689,6 +4689,10 @@ impl Render for Dashboard {
         if self.instance_glyph.is_some() {
             root = root.child(self.instance_glyph_modal(cx));
         }
+        // A paired crab's new address (#3250), same tier.
+        if self.instance_repoint.is_some() {
+            root = root.child(self.instance_repoint_modal(cx));
+        }
         // The sharing card is the mirror of the pairing form: it hands a code
         // out instead of taking one in, and it must sit above the strip that
         // opened it.

@@ -512,6 +512,8 @@ pub enum CrabPick {
     /// Forget that crab: its pairing goes, and the window goes home first
     /// when it held it.
     Forget(String),
+    /// Open the card where that crab's new address is pasted.
+    Repoint(String),
 }
 
 /// Why the card is armed as a session picker. The purpose decides what a
