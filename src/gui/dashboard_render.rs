@@ -1874,10 +1874,7 @@ impl Render for Dashboard {
                                     .items_center()
                                     .gap_2()
                                     .child(text(
-                                        ob.channels()
-                                            .get(ob.channel_cursor())
-                                            .map(|(name, _, _)| *name)
-                                            .unwrap_or("channel"),
+                                        ob.channel_cursor_name(),
                                         Size::Sm,
                                         shown.text_strong,
                                     ))
