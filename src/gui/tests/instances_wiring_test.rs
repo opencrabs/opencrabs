@@ -351,8 +351,8 @@ fn disconnecting_closes_the_view_and_keeps_the_pairing() {
         "desligar must not touch the store: {close}"
     );
     assert!(
-        close.contains("instance_remote = None"),
-        "it must close the remote view: {close}"
+        close.contains("self.crab_switch(None, cx)"),
+        "it must close the remote view by going home: {close}"
     );
 
     // The button's listener is wired to it, and nothing else.

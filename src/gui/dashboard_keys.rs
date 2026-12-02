@@ -997,9 +997,7 @@ impl Dashboard {
         {
             let delta = if ev.keystroke.key == "up" { -1 } else { 1 };
             if let Some(host_id) = self.instances.select_step(delta).map(str::to_string) {
-                self.remote_transcript = None;
-                self.instance_fetch_remote(host_id, cx);
-                cx.notify();
+                self.crab_switch(Some(&host_id), cx);
             }
             return;
         }

@@ -669,6 +669,14 @@ impl Dashboard {
 
     /// Re-read which sessions are topics and what each topic's parent is.
     pub(crate) fn refresh_topic_state(&mut self, cx: &mut Context<Self>) {
+        // These are this machine's ledger. A paired crab does not serve its
+        // topic grouping over A2A yet, so while one is held the stores stay as
+        // the swap left them, empty, rather than group its rows under this
+        // machine's parents (#3250).
+        if self.crab.as_remote().is_some() {
+            return;
+        }
+        let epoch = self.crab_epoch;
         let db_path = self.db_path.clone();
         cx.spawn(async move |this, cx| {
             let parents = sessions::load_topic_parents(db_path.clone()).await;
@@ -676,6 +684,10 @@ impl Dashboard {
             let icons = sessions::load_topic_icons(db_path.clone()).await;
             let topics = sessions::load_topics(db_path).await;
             this.update(cx, |this, cx| {
+                // Read for a crab the window has since left: dropped.
+                if this.crab_epoch != epoch {
+                    return;
+                }
                 match closed {
                     Ok(ids) => this.sessions.closed = ids.into_iter().collect(),
                     Err(e) => logging::error(&format!("closed refresh: {e}")),

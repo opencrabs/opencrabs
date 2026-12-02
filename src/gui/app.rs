@@ -726,6 +726,8 @@ pub(crate) fn run() {
                         rail_scroll,
                         rail_view,
                         instances: instances::Instances::default(),
+                        crab: opencrabs::ui_core::crab_source::CrabSource::local(db_path.clone()),
+                        crab_epoch: 0,
                         instance_rail,
                         instance_strip,
                         instance_pairing: None,

@@ -313,6 +313,13 @@ impl Dashboard {
     /// from a sidecar the TUI also writes, so a list refresh that skipped it
     /// would draw a row in the wrong slot until the next pin click.
     pub(crate) fn refresh_rail(&mut self, cx: &mut Context<Self>) {
+        // A paired crab's rows are the instance view's, read on the way in
+        // (#3250). This read is this machine's ledger, its pins and its topic
+        // titles, so it must not fill the rail while another crab holds it.
+        if self.crab.as_remote().is_some() {
+            return;
+        }
+        let epoch = self.crab_epoch;
         let db_path = self.db_path.clone();
         let crab = self.crab();
         cx.spawn(async move |this, cx| {
@@ -325,6 +332,10 @@ impl Dashboard {
                 Err(_) => Ok(HashMap::new()),
             };
             this.update(cx, |this, cx| {
+                // Read for a crab the window has since left: dropped.
+                if this.crab_epoch != epoch {
+                    return;
+                }
                 match titles {
                     Ok(pairs) => this.sessions.topic_titles = pairs,
                     Err(e) => logging::error(&format!("topic titles refresh: {e}")),

@@ -111,34 +111,167 @@ impl Dashboard {
     /// already reading from a menu must not close it, which is the one thing a
     /// badge click does differently.
     pub(crate) fn instance_open(&mut self, host_id: &str, cx: &mut Context<Self>) {
-        if !self.instances.select(host_id) {
+        self.crab_switch(Some(host_id), cx);
+    }
+
+    /// Back to the local crab: the "este crab" row under the logo.
+    pub(crate) fn instance_clear(&mut self, cx: &mut Context<Self>) {
+        self.crab_switch(None, cx);
+    }
+
+    /// Take another crab, or this machine's own (`None`), and reread every
+    /// per-crab store the window holds (#3250).
+    ///
+    /// The order is the point. The conversation on screen is left while the
+    /// window still holds its crab, so a running turn is parked under its own
+    /// session and the draft is filed there. Then the crab moves and the epoch
+    /// with it, so a read still in flight for the old crab is dropped when it
+    /// lands. Then every store the window read at boot is dropped and read
+    /// again from the new crab: rows, pins, topics, parents, the closed set,
+    /// icons and the usage view. A store the swap skipped would draw the old
+    /// crab's grouping under the new crab's rows.
+    ///
+    /// A paired crab serves its sessions over A2A and nothing else yet, so on
+    /// a remote the topic stores stay empty rather than keep this machine's,
+    /// and the usage view says it is not on the wire.
+    pub(crate) fn crab_switch(&mut self, to: Option<&str>, cx: &mut Context<Self>) {
+        let target = match to {
+            None => CrabSource::local(self.db_path.clone()),
+            Some(host_id) => match self.instances.get(host_id) {
+                Some(entry) => entry.crab(),
+                None => return,
+            },
+        };
+        if self.crab.host_id() == target.host_id() {
             return;
         }
+        self.leave_conversation_for_swap(cx);
+        self.crab = target;
+        self.crab_epoch = self.crab_epoch.wrapping_add(1);
         self.remote_transcript = None;
-        self.instance_fetch_remote(host_id.to_string(), cx);
+        self.clear_crab_stores();
+        match to {
+            None => {
+                self.instances.clear_selection();
+                self.instance_remote = None;
+                // Half-typed words belong to the crab they were typed for.
+                // Keeping them would let Enter, pressed after coming back and
+                // opening another crab, send one crab's draft to a different
+                // machine.
+                self.reset_remote_field(cx);
+                // And the keyboard goes back to this window's own composer:
+                // the remote field is about to leave the tree. The focused
+                // pane's field, not necessarily the window's: a split draws
+                // one composer per leaf (#2610).
+                let back = self.composer_entity(cx);
+                back.update(cx, |editor, _| {
+                    editor.focus_pending = true;
+                });
+            }
+            Some(host_id) => {
+                self.instances.select(host_id);
+                self.instance_fetch_remote(host_id.to_string(), cx);
+            }
+        }
+        self.refresh_rail(cx);
+        self.refresh_topic_state(cx);
+        self.reload_usage(cx);
+        logging::info(&format!(
+            "instances: swapped to {}",
+            self.crab.host_id().unwrap_or("this crab")
+        ));
         cx.notify();
     }
 
-    /// Back to the local crab: the workspace mark at the top of the strip.
-    pub(crate) fn instance_clear(&mut self, cx: &mut Context<Self>) {
-        self.instances.clear_selection();
-        self.instance_remote = None;
-        self.remote_transcript = None;
-        // Half-typed words belong to the crab they were typed for. Keeping
-        // them would let Enter, pressed after coming back and opening another
-        // crab, send one crab's draft to a different machine.
-        self.reset_remote_field(cx);
-        // And the keyboard goes back to this window's own composer: the remote
-        // field is about to leave the tree, and focus on a field nobody can see
-        // is focus nothing answers.
-        // The focused pane's field, not necessarily the window's: a split
-        // draws one composer per leaf (#2610), and the caret has to go back to
-        // the one that is actually on screen.
-        let back = self.composer_entity(cx);
-        back.update(cx, |editor, _| {
-            editor.focus_pending = true;
-        });
-        cx.notify();
+    /// Drop every per-crab store, so nothing the old crab said survives into
+    /// the new crab's paint while its reads are in flight.
+    fn clear_crab_stores(&mut self) {
+        self.sessions.items.clear();
+        self.sessions.favorites.clear();
+        self.sessions.topics.clear();
+        self.sessions.parents.clear();
+        self.sessions.closed.clear();
+        self.sessions.topic_icons.clear();
+        self.sessions.topic_titles.clear();
+        self.sessions.previews.clear();
+        self.sessions.content_matches.clear();
+        self.sessions.plan_progress.clear();
+        self.sessions.selected = None;
+        self.sessions.cursor = None;
+        self.sessions.rail_menu = None;
+        self.sessions.error = None;
+        self.refresh_icon_images();
+    }
+
+    /// Close the conversation on screen before the window takes another crab.
+    ///
+    /// The transcript, the turn card and the draft all belong to the crab
+    /// being left: keeping them up drew this machine's chat under a remote
+    /// crab's name, and a send from that composer named a session the new crab
+    /// has never seen. A turn still running is parked under its session, the
+    /// way a conversation switch parks it, and the draft is filed under it
+    /// too, so going back to this crab and that row returns both.
+    fn leave_conversation_for_swap(&mut self, cx: &mut Context<Self>) {
+        self.edit_row = None;
+        let Some(from) = self.chat_state.session() else {
+            return;
+        };
+        if self.turn.busy || !self.turn.live.is_empty() {
+            self.stashed.insert(from, std::mem::take(&mut self.turn));
+        } else {
+            self.turn = Default::default();
+        }
+        self.metrics.pending.remove(&from);
+        let draft = self.composer.editor.update(cx, |ed, cx| ed.take_draft(cx));
+        self.composer.drafts.store(from, draft);
+        self.composer
+            .editor
+            .update(cx, |ed, cx| ed.begin_conversation(cx));
+        self.set_chat_session(None);
+        self.sync_composer_session(cx);
+        self.chat_state.transcript.error = None;
+        self.chat_state.transcript.turns = Vec::new();
+        self.chat_state.transcript.rows = Vec::new();
+        self.chat_state.transcript.hidden = 0;
+        self.msg_menu = None;
+        self.msg_menu_row = None;
+        self.msg_menu_leaf = None;
+        self.msg_select.cancel();
+        self.forward_pick = None;
+        self.forward_leaf = None;
+        self.forward_query.clear();
+        self.forward_cursor = None;
+        logging::info(&format!("instances: left session {from} on a crab swap"));
+    }
+
+    /// Read the usage view again for the crab the window holds.
+    ///
+    /// The usage ledger is this machine's database; a paired crab does not
+    /// serve its own over A2A yet, so on a remote the view says so instead of
+    /// showing this machine's spend under another crab's name. The `pending`
+    /// counter drops a read that a later one overtook.
+    pub(crate) fn reload_usage(&mut self, cx: &mut Context<Self>) {
+        self.pending += 1;
+        if self.crab.as_remote().is_some() {
+            self.state = LoadState::Failed(SharedString::from(
+                "o uso de um crab emparelhado ainda não viaja por A2A",
+            ));
+            return;
+        }
+        let pending = self.pending;
+        let db_path = self.db_path.clone();
+        let period = self.dash.period;
+        cx.spawn(async move |this, cx| {
+            let state = load_view(db_path, period).await;
+            this.update(cx, |this, cx| {
+                if pending == this.pending {
+                    this.state = state;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Close the remote view and keep the pairing.
@@ -149,16 +282,9 @@ impl Dashboard {
     /// might be the reason it did not answer. Closing the view and forgetting
     /// the crab are two different acts, so they are two different controls.
     pub(crate) fn instance_disconnect(&mut self, cx: &mut Context<Self>) {
-        self.instance_remote = None;
-        self.remote_transcript = None;
-        // Closing the view drops the draft with it, for the same reason
-        // `instance_clear` does: the words were addressed to that crab.
-        self.reset_remote_field(cx);
-        let back = self.composer_entity(cx);
-        back.update(cx, |editor, _| {
-            editor.focus_pending = true;
-        });
-        cx.notify();
+        // Closing the view is going back to this machine's crab: the draft
+        // goes with it, the pairing stays in the store.
+        self.crab_switch(None, cx);
     }
 
     /// Open the badge's mark editor for one crab.
@@ -338,10 +464,10 @@ impl Dashboard {
         cx.notify();
     }
 
-    /// The crab the window's own rail reads and writes, as the switch every
-    /// sessions call goes through (#3245).
+    /// The crab the window holds, as the switch every sessions call goes
+    /// through (#3245, #3250).
     pub(crate) fn crab(&self) -> CrabSource {
-        CrabSource::local(self.db_path.clone())
+        self.crab.clone()
     }
 
     /// The crab the remote view is open on, as the switch its calls go
@@ -1682,9 +1808,8 @@ impl Dashboard {
                             )));
                         }
                         this.instances.upsert(known);
-                        this.instances.select(&paired.host_id);
                         this.instance_pairing = None;
-                        this.instance_fetch_remote(paired.host_id.clone(), cx);
+                        this.crab_switch(Some(&paired.host_id), cx);
                     }
                     Err(e) => {
                         this.instance_error =
@@ -1706,6 +1831,12 @@ impl Dashboard {
 
     /// Remove a crab from the strip and the store.
     pub(crate) fn instance_remove(&mut self, host_id: &str, cx: &mut Context<Self>) {
+        // Forgetting the crab the window holds goes home first: the swap
+        // parks and clears what belonged to it while its credentials are still
+        // known, and the window never holds a crab it no longer has.
+        if self.crab.host_id() == Some(host_id) {
+            self.crab_switch(None, cx);
+        }
         let store = InstanceStore::new(InstanceStore::default_path());
         match store.remove(host_id) {
             Ok(true) => {

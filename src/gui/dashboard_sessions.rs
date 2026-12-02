@@ -572,10 +572,19 @@ impl Dashboard {
     /// Re-read the pinned ids. A separate fetch from the rows because the
     /// sidecar can change on its own (the TUI pins too).
     pub(crate) fn refresh_favorites(&mut self, cx: &mut Context<Self>) {
+        // The pins are this machine's sidecar (#3250): not read for a paired
+        // crab, and an answer for a crab the window has left is dropped.
+        if self.crab.as_remote().is_some() {
+            return;
+        }
+        let epoch = self.crab_epoch;
         let db_path = self.db_path.clone();
         cx.spawn(async move |this, cx| {
             let result = sessions::load_favorites(db_path).await;
             this.update(cx, |this, cx| {
+                if this.crab_epoch != epoch {
+                    return;
+                }
                 match result {
                     Ok(ids) => this.sessions.favorites = ids.into_iter().collect(),
                     Err(e) => logging::error(&format!("favorites refresh: {e}")),

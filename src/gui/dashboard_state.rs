@@ -752,6 +752,15 @@ pub(crate) struct Dashboard {
     /// is looking at. Read once when the window opens and after a pairing; the
     /// health of each one is the probe loop's business, not the render's.
     pub(crate) instances: instances::Instances,
+    /// The crab the window is talking to (#3250): this machine's own ledger,
+    /// or a paired crab. Every per-crab store the window holds (the rail's
+    /// rows, topics, parents, closed set, icons, the usage view) describes
+    /// this crab, and a swap rereads all of them.
+    pub(crate) crab: opencrabs::ui_core::crab_source::CrabSource,
+    /// Moves on every swap. A read that went out for the crab the window has
+    /// since left compares its epoch on arrival and is dropped, so a slow
+    /// answer never paints the old crab's rows under the new one.
+    pub(crate) crab_epoch: u64,
     /// Whether the rail is on at all (#3178). Read once from the config when
     /// the window opens, because the mount and the probe loop are both decided
     /// there: the settings row therefore carries the restart chip.
