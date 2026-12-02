@@ -26,6 +26,7 @@ fn one_line(src: &str) -> MdLine {
     match parsed.pop().expect("length checked") {
         MdBlock::Line(line) => line,
         MdBlock::Table(_) => panic!("{src:?} unexpectedly produced a table"),
+        MdBlock::Diagram { source } => panic!("{src:?} unexpectedly produced a diagram: {source}"),
     }
 }
 
@@ -128,6 +129,9 @@ fn parsed_markdown_carries_the_structure_the_transcript_paints() {
     let table = match blocks.into_iter().next().expect("one block") {
         MdBlock::Table(table) => table,
         MdBlock::Line(line) => panic!("a table must stay a table, got {:?}", line.text),
+        MdBlock::Diagram { source } => {
+            panic!("a table must stay a table, got a diagram: {source}")
+        }
     };
     assert_eq!(table.columns(), 2);
     assert_eq!(table.header.len(), 2);

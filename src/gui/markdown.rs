@@ -655,7 +655,7 @@ fn end_tag(b: &mut Builder, tag: TagEnd) {
                             })
                             .collect::<Vec<_>>()
                             .join("\n");
-                        opencrabs::mermaid::looks_like_mermaid_source(&joined)
+                        crate::mermaid::looks_like_mermaid_source(&joined)
                     }
                     FenceInfo::Indented => false,
                 };
@@ -741,7 +741,7 @@ mod tests {
             .into_iter()
             .filter_map(|b| match b {
                 MdBlock::Line(l) => Some(l),
-                MdBlock::Table(_) => None,
+                MdBlock::Table(_) | MdBlock::Diagram { .. } => None,
             })
             .collect()
     }
@@ -851,7 +851,7 @@ mod tests {
             .iter()
             .filter_map(|b| match b {
                 MdBlock::Line(l) => Some(l.text.as_str()),
-                MdBlock::Table(_) => None,
+                MdBlock::Table(_) | MdBlock::Diagram { .. } => None,
             })
             .collect();
         assert_eq!(prose_texts, vec!["one two"], "prose folds the break");
@@ -861,7 +861,7 @@ mod tests {
             .iter()
             .filter_map(|b| match b {
                 MdBlock::Line(l) => Some(l.text.as_str()),
-                MdBlock::Table(_) => None,
+                MdBlock::Table(_) | MdBlock::Diagram { .. } => None,
             })
             .collect();
         assert_eq!(verbatim_texts, vec!["one", "two"], "verbatim keeps it");
@@ -876,7 +876,7 @@ mod tests {
             .into_iter()
             .find_map(|b| match b {
                 MdBlock::Table(t) => Some(t),
-                MdBlock::Line(_) => None,
+                MdBlock::Line(_) | MdBlock::Diagram { .. } => None,
             })
             .expect("a table");
         assert_eq!(table.header[0].align, MdAlign::Left);
