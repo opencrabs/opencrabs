@@ -226,6 +226,30 @@ fn writes_use_the_config_apis_and_credentials_stay_masked() {
 }
 
 #[test]
+fn a_pasted_key_is_sanitized_before_it_enters_the_masked_buffer() {
+    // The paste intercept (#2878) sits on the armed-secret branch: cmd/ctrl+v
+    // only, and the clipboard text goes through the control-char filter
+    // before the buffer sees it, so a copied terminal newline never lands in
+    // a key the commit would write.
+    for needle in [
+        "\"v\" if ks.modifiers.platform || ks.modifiers.control =>",
+        "cx.read_from_clipboard()",
+        "buffer.push_str(&sanitize_paste(&text));",
+    ] {
+        assert!(
+            GUI_SETTINGS.contains(needle),
+            "missing paste wiring: {needle}"
+        );
+    }
+    // The filter is a named function with its own tests, not an inline
+    // expression: the modal's commit path depends on it.
+    assert!(
+        GUI_SETTINGS.contains("pub(crate) fn sanitize_paste("),
+        "the paste filter must stay a testable function"
+    );
+}
+
+#[test]
 fn startup_only_settings_are_labelled() {
     for key in ["lazy_tools", "vector_enabled"] {
         let at = SETTINGS_VIEW

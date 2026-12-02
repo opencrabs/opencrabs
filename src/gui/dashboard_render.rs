@@ -525,7 +525,10 @@ impl Render for Dashboard {
             pane_width,
             self.rem,
             BASE_REM,
-            self.screen == Screen::Onboard,
+            // A quick jump is a single dialog: no rail beside it, the step
+            // gets the full width (#3258).
+            self.screen == Screen::Onboard
+                && !self.onboard.as_ref().is_some_and(|ob| ob.wizard.quick_jump),
         );
 
         // The chat's share of the pane area comes from the tree: a leaf under
@@ -1109,10 +1112,18 @@ impl Render for Dashboard {
                 Some(ob) => {
                     let shown = palette::current();
                     let mut model_footer = None;
+                    // The mirror seeds for whatever field the keyboard moved
+                    // to since the last frame, so a click or a Tab always
+                    // paints the caret on the field's own text, never a stale
+                    // mirror from the field before it.
+                    ob.sync_mirror_public();
                     let (number, total) = ob.progress();
                     // The rail is the flow the current mode walks, with the
                     // step the user stands on marked. Channel sub-steps are
-                    // reached from Channels and are not stops.
+                    // reached from Channels and are not stops. A quick jump is
+                    // a single dialog the user opened on purpose: it paints
+                    // only its own step, no flow to walk (#3258).
+                    let quick = ob.wizard.quick_jump;
                     let mut rail = div()
                         .flex()
                         .flex_col()
@@ -1125,34 +1136,36 @@ impl Render for Dashboard {
                     } else {
                         rail = rail.hidden();
                     }
-                    for (n, title, here) in ob.rail() {
-                        rail = rail.child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .min_w_0()
-                                .child(text(
-                                    format!("{n:>2}"),
-                                    Size::Xs,
-                                    if here { shown.amber } else { shown.text_faint },
-                                ))
-                                .child(
-                                    text(
-                                        title,
-                                        Size::Sm,
-                                        if here {
-                                            shown.text_strong
-                                        } else {
-                                            shown.text_muted
-                                        },
-                                    )
-                                    .flex_1()
+                    if !quick {
+                        for (n, title, here) in ob.rail() {
+                            rail = rail.child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
                                     .min_w_0()
-                                    .truncate(),
-                                ),
-                        );
+                                    .child(text(
+                                        format!("{n:>2}"),
+                                        Size::Xs,
+                                        if here { shown.amber } else { shown.text_faint },
+                                    ))
+                                    .child(
+                                        text(
+                                            title,
+                                            Size::Sm,
+                                            if here {
+                                                shown.text_strong
+                                            } else {
+                                                shown.text_muted
+                                            },
+                                        )
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate(),
+                                    ),
+                            );
+                        }
                     }
                     let mut column = div().flex().flex_col().gap_3().flex_1().min_w_0().min_h_0();
                     column = column.child(
@@ -1160,11 +1173,13 @@ impl Render for Dashboard {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(text(
-                                format!("step {number} of {total}"),
-                                Size::Xs,
-                                shown.text_faint,
-                            ))
+                            .when(!quick, |d| {
+                                d.child(text(
+                                    format!("step {number} of {total}"),
+                                    Size::Xs,
+                                    shown.text_faint,
+                                ))
+                            })
                             .child(text(ob.title(), Size::Xl, shown.text_title)),
                     );
 
@@ -1268,6 +1283,56 @@ impl Render for Dashboard {
                             } else {
                                 ob.wizard.ps.api_key_input.clone()
                             };
+                            // The focused row paints the mirror field: a real
+                            // caret and a selection wash (#2892), not a block
+                            // welded to the end of the string.
+                            let mut row = div()
+                                .id("onboard-key")
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .px_3()
+                                .py_2()
+                                .rounded(px(6.0))
+                                .bg(rgb(if focused { shown.panel_hi } else { shown.panel }))
+                                .border_1()
+                                .border_color(rgb(if focused { shown.focus } else { shown.track }));
+                            if focused && !saved {
+                                let (before, selected, after) = ob.mirror.render_spans();
+                                row = row
+                                    .child(SharedString::from(before.to_string()))
+                                    .when(!selected.is_empty(), |d| {
+                                        d.child(
+                                            div()
+                                                .bg(rgb(shown.selection))
+                                                .child(SharedString::from(selected.to_string())),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .w(px(1.5))
+                                            .h(rems(1.1))
+                                            .bg(rgb(shown.accent)),
+                                    )
+                                    .child(SharedString::from(after.to_string()));
+                            } else {
+                                row = row
+                                    .child(text(
+                                        value,
+                                        Size::Sm,
+                                        if ob.wizard.ps.api_key_input.is_empty() || saved {
+                                            shown.text_faint
+                                        } else {
+                                            shown.text
+                                        },
+                                    ))
+                                    .child(text(
+                                        if focused { "\u{258f}" } else { "" },
+                                        Size::Sm,
+                                        shown.amber,
+                                    ));
+                            }
                             column = column.child(
                                 div()
                                     .flex()
@@ -1278,49 +1343,14 @@ impl Render for Dashboard {
                                         Size::Xs,
                                         shown.text_faint,
                                     ))
-                                    .child(
-                                        div()
-                                            .id("onboard-key")
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .px_3()
-                                            .py_2()
-                                            .rounded(px(6.0))
-                                            .bg(rgb(if focused {
-                                                shown.panel_hi
-                                            } else {
-                                                shown.panel
-                                            }))
-                                            .border_1()
-                                            .border_color(rgb(if focused {
-                                                shown.focus
-                                            } else {
-                                                shown.track
-                                            }))
-                                            .child(text(
-                                                value,
-                                                Size::Sm,
-                                                if ob.wizard.ps.api_key_input.is_empty() || saved {
-                                                    shown.text_faint
-                                                } else {
-                                                    shown.text
-                                                },
-                                            ))
-                                            .child(text(
-                                                if focused { "\u{258f}" } else { "" },
-                                                Size::Sm,
-                                                shown.amber,
-                                            ))
-                                            .on_click(cx.listener(
-                                                move |this, _ev, _window, cx| {
-                                                    if let Some(ob) = this.onboard.as_mut() {
-                                                        ob.field = key_field;
-                                                    }
-                                                    cx.notify();
-                                                },
-                                            )),
-                                    ),
+                                    .child(row.on_click(cx.listener(
+                                        move |this, _ev, _window, cx| {
+                                            if let Some(ob) = this.onboard.as_mut() {
+                                                ob.field = key_field;
+                                            }
+                                            cx.notify();
+                                        },
+                                    ))),
                             );
                         }
 
@@ -1333,61 +1363,71 @@ impl Render for Dashboard {
                             ];
                             for (label, value, field) in fields {
                                 let focused = ob.field == field;
+                                // The focused custom row paints the mirror
+                                // field, caret and selection included (#2892).
+                                let mut row = div()
+                                    .id(SharedString::from(format!("onboard-custom-{field}")))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(px(6.0))
+                                    .bg(rgb(if focused { shown.panel_hi } else { shown.panel }))
+                                    .border_1()
+                                    .border_color(rgb(if focused {
+                                        shown.focus
+                                    } else {
+                                        shown.track
+                                    }));
+                                if focused {
+                                    let (before, selected, after) = ob.mirror.render_spans();
+                                    row =
+                                        row.child(SharedString::from(before.to_string()))
+                                            .when(!selected.is_empty(), |d| {
+                                                d.child(div().bg(rgb(shown.selection)).child(
+                                                    SharedString::from(selected.to_string()),
+                                                ))
+                                            })
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .w(px(1.5))
+                                                    .h(rems(1.1))
+                                                    .bg(rgb(shown.accent)),
+                                            )
+                                            .child(SharedString::from(after.to_string()));
+                                } else {
+                                    row = row
+                                        .child(text(
+                                            if value.is_empty() {
+                                                "\u{2014}".to_string()
+                                            } else {
+                                                value
+                                            },
+                                            Size::Sm,
+                                            shown.text_normal,
+                                        ))
+                                        .child(text(
+                                            if focused { "\u{258f}" } else { "" },
+                                            Size::Sm,
+                                            shown.amber,
+                                        ));
+                                }
                                 column = column.child(
                                     div()
                                         .flex()
                                         .flex_col()
                                         .gap_1()
                                         .child(text(label, Size::Xs, shown.text_faint))
-                                        .child(
-                                            div()
-                                                .id(SharedString::from(format!(
-                                                    "onboard-custom-{field}"
-                                                )))
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .px_3()
-                                                .py_2()
-                                                .rounded(px(6.0))
-                                                .bg(rgb(if focused {
-                                                    shown.panel_hi
-                                                } else {
-                                                    shown.panel
-                                                }))
-                                                .border_1()
-                                                .border_color(rgb(if focused {
-                                                    shown.focus
-                                                } else {
-                                                    shown.track
-                                                }))
-                                                .child(text(
-                                                    if value.is_empty() {
-                                                        "\u{2014}".to_string()
-                                                    } else {
-                                                        value
-                                                    },
-                                                    Size::Sm,
-                                                    if focused {
-                                                        shown.text
-                                                    } else {
-                                                        shown.text_normal
-                                                    },
-                                                ))
-                                                .child(text(
-                                                    if focused { "\u{258f}" } else { "" },
-                                                    Size::Sm,
-                                                    shown.amber,
-                                                ))
-                                                .on_click(cx.listener(
-                                                    move |this, _ev, _window, cx| {
-                                                        if let Some(ob) = this.onboard.as_mut() {
-                                                            ob.field = field;
-                                                        }
-                                                        cx.notify();
-                                                    },
-                                                )),
-                                        ),
+                                        .child(row.on_click(cx.listener(
+                                            move |this, _ev, _window, cx| {
+                                                if let Some(ob) = this.onboard.as_mut() {
+                                                    ob.field = field;
+                                                }
+                                                cx.notify();
+                                            },
+                                        ))),
                                 );
                             }
                         }
@@ -1402,7 +1442,8 @@ impl Render for Dashboard {
                             model_picker::ModelPickerView {
                                 rows: &self.models_rows,
                                 query: self.models_query.text(),
-                                field: None,
+                                field: (ob.field == ob.search_field())
+                                    .then_some(&self.models_query),
                                 selected: self.models_index,
                                 fetching: self.models_fetching,
                                 pending: self.models_pending.len(),
@@ -1746,6 +1787,168 @@ impl Render for Dashboard {
                                     .child(rows),
                             );
 
+                            // Whisper runs on this machine, so its model sizes
+                            // paint as radio rows the way the terminal lists
+                            // them, plus a download row. rwhisper also fetches
+                            // the weights on first use, so the row doubles as
+                            // a warm-up: pick a size, click download, the
+                            // first transcription never waits on a fetch.
+                            if ob.wizard.stt_provider
+                                == opencrabs::tui::onboarding::SttProvider::Local
+                            {
+                                #[cfg(feature = "local-stt")]
+                                {
+                                    use opencrabs::channels::voice::local_whisper::LOCAL_MODEL_PRESETS;
+                                    let mut models = div().flex().flex_col().gap_1();
+                                    for (index, preset) in LOCAL_MODEL_PRESETS.iter().enumerate() {
+                                        let picked = ob.wizard.selected_local_stt_model == index;
+                                        let downloaded =
+                                            opencrabs::channels::voice::local_whisper::is_model_downloaded(preset);
+                                        let label =
+                                            format!("{} ({})", preset.label, preset.size_label);
+                                        let running = picked
+                                            && ob.wizard.stt_model_download_progress.is_some();
+                                        let mut row = div()
+                                            .id(SharedString::from(format!(
+                                                "onboard-stt-model-{}",
+                                                preset.id
+                                            )))
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .px_3()
+                                            .py_1()
+                                            .rounded(px(6.0))
+                                            .bg(rgb(if picked {
+                                                shown.panel_hi
+                                            } else {
+                                                shown.panel
+                                            }))
+                                            .child(text(
+                                                if picked { "\u{25cf}" } else { "\u{25cb}" },
+                                                Size::Sm,
+                                                if picked {
+                                                    shown.amber
+                                                } else {
+                                                    shown.text_faint
+                                                },
+                                            ))
+                                            .child(text(
+                                                label,
+                                                Size::Sm,
+                                                if picked {
+                                                    shown.text_strong
+                                                } else {
+                                                    shown.text
+                                                },
+                                            ))
+                                            .when_some(downloaded.then_some(()), |row, _| {
+                                                row.child(text("\u{2713}", Size::Sm, shown.green))
+                                            })
+                                            .when_some(
+                                                running
+                                                    .then_some(
+                                                        ob.wizard.stt_model_download_progress,
+                                                    )
+                                                    .flatten(),
+                                                |row, frac| {
+                                                    row.child(
+                                                        div()
+                                                            .flex_1()
+                                                            .h(px(3.0))
+                                                            .ml_2()
+                                                            .rounded(px(2.0))
+                                                            .bg(rgb(shown.panel_hi))
+                                                            .child(
+                                                                div()
+                                                                    .h_full()
+                                                                    .w(relative(frac as f32))
+                                                                    .rounded(px(2.0))
+                                                                    .bg(rgb(shown.amber)),
+                                                            ),
+                                                    )
+                                                },
+                                            )
+                                            .on_click(cx.listener(
+                                                move |this, _ev, _window, cx| {
+                                                    if let Some(ob) = this.onboard.as_mut() {
+                                                        ob.set_stt_model(index);
+                                                    }
+                                                    cx.notify();
+                                                },
+                                            ));
+                                        let _ = &mut row;
+                                        models = models.child(row);
+                                    }
+                                    column = column.child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .child(text("model size", Size::Xs, shown.text_faint))
+                                            .child(models),
+                                    );
+                                    // The download row for the picked model:
+                                    // same shape as the Kokoro one below, with
+                                    // the error the last attempt left, if any.
+                                    let picked = ob.wizard.selected_local_stt_model;
+                                    let size_label = LOCAL_MODEL_PRESETS
+                                        .get(picked)
+                                        .map(|p| p.size_label)
+                                        .unwrap_or("");
+                                    let running = ob.wizard.stt_model_download_progress.is_some();
+                                    let err = ob.wizard.stt_model_download_error.clone();
+                                    let (mark, word, colour) = if let Some(why) = err {
+                                        ("\u{2717}", why, shown.red)
+                                    } else if running {
+                                        ("\u{25cb}", "fetching\u{2026}".to_string(), shown.amber)
+                                    } else {
+                                        (
+                                            "\u{2193}",
+                                            format!("fetch model now ({size_label})"),
+                                            shown.amber,
+                                        )
+                                    };
+                                    column = column.child(
+                                        div()
+                                            .id("onboard-stt-download")
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .px_3()
+                                            .py_1()
+                                            .rounded(px(6.0))
+                                            .bg(rgb(shown.panel))
+                                            .child(text(mark, Size::Sm, colour))
+                                            .child(text(word, Size::Sm, shown.text))
+                                            .on_click(cx.listener(
+                                                move |this, _ev, _window, cx| {
+                                                    this.stt_download_confirm = true;
+                                                    cx.notify();
+                                                },
+                                            )),
+                                    );
+                                    if let Some(progress) = ob.wizard.stt_model_download_progress {
+                                        column = column.child(
+                                            div()
+                                                .flex_1()
+                                                .h(px(3.0))
+                                                .rounded(px(2.0))
+                                                .bg(rgb(shown.panel_hi))
+                                                .child(
+                                                    div()
+                                                        .h_full()
+                                                        .w(relative(progress as f32))
+                                                        .rounded(px(2.0))
+                                                        .bg(rgb(shown.amber)),
+                                                ),
+                                        );
+                                    }
+                                }
+                            }
+
                             let mut rows = div().flex().flex_col().gap_1();
                             for (provider, label, here) in ob.tts_options() {
                                 let focused =
@@ -2003,6 +2206,177 @@ impl Render for Dashboard {
                                 );
                             }
 
+                            // Piper speaks on this machine too, so its voices
+                            // paint the same radio rows as the Kokoro ones,
+                            // plus a download row backed by
+                            // piper_voice_exists(). Picking a voice deletes
+                            // the other downloaded voices, the same rule the
+                            // terminal applies, so the download row is where
+                            // the fetch is armed.
+                            if ob.wizard.tts_provider
+                                == opencrabs::tui::onboarding::TtsProvider::Local
+                            {
+                                #[cfg(feature = "local-tts")]
+                                {
+                                    use opencrabs::channels::voice::local_tts::PIPER_VOICES;
+                                    let mut voices = div().flex().flex_col().gap_1();
+                                    for (voice, here) in ob.piper_voice_options() {
+                                        let voice_id =
+                                            opencrabs::channels::voice::local_tts::PIPER_VOICES
+                                                .iter()
+                                                .find(|v| v.label == voice)
+                                                .map(|v| v.id.to_string())
+                                                .unwrap_or_default();
+                                        let running =
+                                            here && ob.wizard.tts_voice_download_progress.is_some();
+                                        voices = voices.child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "onboard-piper-voice-{voice}"
+                                                )))
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap_2()
+                                                .px_3()
+                                                .py_1()
+                                                .rounded(px(6.0))
+                                                .bg(rgb(if here {
+                                                    shown.panel_hi
+                                                } else {
+                                                    shown.panel
+                                                }))
+                                                .child(text(
+                                                    if here { "\u{25cf}" } else { "\u{25cb}" },
+                                                    Size::Sm,
+                                                    if here {
+                                                        shown.amber
+                                                    } else {
+                                                        shown.text_faint
+                                                    },
+                                                ))
+                                                .child(text(
+                                                    voice,
+                                                    Size::Sm,
+                                                    if here {
+                                                        shown.text_strong
+                                                    } else {
+                                                        shown.text
+                                                    },
+                                                ))
+                                                .when_some(here.then_some(()), |row, _| {
+                                                    row.child(text(
+                                                        "\u{2713}",
+                                                        Size::Sm,
+                                                        shown.green,
+                                                    ))
+                                                })
+                                                .when_some(
+                                                    running
+                                                        .then_some(
+                                                            ob.wizard.tts_voice_download_progress,
+                                                        )
+                                                        .flatten(),
+                                                    |row, frac| {
+                                                        row.child(
+                                                            div()
+                                                                .flex_1()
+                                                                .h(px(3.0))
+                                                                .ml_2()
+                                                                .rounded(px(2.0))
+                                                                .bg(rgb(shown.panel_hi))
+                                                                .child(
+                                                                    div()
+                                                                        .h_full()
+                                                                        .w(relative(frac as f32))
+                                                                        .rounded(px(2.0))
+                                                                        .bg(rgb(shown.amber)),
+                                                                ),
+                                                        )
+                                                    },
+                                                )
+                                                .on_click(cx.listener(
+                                                    move |this, _ev, _window, cx| {
+                                                        if let Some(ob) = this.onboard.as_mut() {
+                                                            ob.set_piper_voice(&voice_id);
+                                                        }
+                                                        cx.notify();
+                                                    },
+                                                )),
+                                        );
+                                    }
+                                    column = column.child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .child(text("voice", Size::Xs, shown.text_faint))
+                                            .child(voices),
+                                    );
+                                    // The download row for the picked voice,
+                                    // same shape as the Kokoro one: the error
+                                    // the last attempt left, or the size and
+                                    // the mark.
+                                    let picked = ob.wizard.selected_tts_voice;
+                                    let label = PIPER_VOICES
+                                        .get(picked)
+                                        .map(|v| v.label.to_string())
+                                        .unwrap_or_default();
+                                    let running = ob.wizard.tts_voice_download_progress.is_some();
+                                    let err = ob.wizard.tts_voice_download_error.clone();
+                                    let (mark, word, colour) = if let Some(why) = err {
+                                        ("\u{2717}", why, shown.red)
+                                    } else if running {
+                                        ("\u{25cb}", "fetching\u{2026}".to_string(), shown.amber)
+                                    } else {
+                                        (
+                                            "\u{2193}",
+                                            format!("download voice for {label}"),
+                                            shown.amber,
+                                        )
+                                    };
+                                    column = column.child(
+                                        div()
+                                            .id("onboard-piper-download")
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .px_3()
+                                            .py_1()
+                                            .rounded(px(6.0))
+                                            .bg(rgb(shown.panel))
+                                            .child(text(mark, Size::Sm, colour))
+                                            .child(text(word, Size::Sm, shown.text))
+                                            .on_click(cx.listener(
+                                                move |this, _ev, _window, cx| {
+                                                    // Arms the confirm dialog; the
+                                                    // dialog's own button starts the
+                                                    // fetch and the venv build.
+                                                    this.piper_download_confirm = true;
+                                                    cx.notify();
+                                                },
+                                            )),
+                                    );
+                                    if let Some(progress) = ob.wizard.tts_voice_download_progress {
+                                        column = column.child(
+                                            div()
+                                                .flex_1()
+                                                .h(px(3.0))
+                                                .rounded(px(2.0))
+                                                .bg(rgb(shown.panel_hi))
+                                                .child(
+                                                    div()
+                                                        .h_full()
+                                                        .w(relative(progress as f32))
+                                                        .rounded(px(2.0))
+                                                        .bg(rgb(shown.amber)),
+                                                ),
+                                        );
+                                    }
+                                }
+                            }
+
                             for note in ob.voice_notes() {
                                 column = column.child(text(note, Size::Xs, shown.text_muted));
                             }
@@ -2169,54 +2543,67 @@ impl Render for Dashboard {
                             } else {
                                 (value, false)
                             };
-                            fields = fields.child(
-                                div()
+                            // The focused row paints from the mirror field, so
+                            // the caret sits where it is and a selection shows
+                            // as a wash (#2892); every other row paints the
+                            // stored string as before.
+                            let mut row = div()
+                                .id(SharedString::from(format!("onboard-field-{label}")))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .px_3()
+                                .py_2()
+                                .rounded(px(6.0))
+                                .bg(rgb(if focused { shown.panel_hi } else { shown.panel }))
+                                .border_1()
+                                .border_color(rgb(if focused { shown.focus } else { shown.track }));
+                            if focused && !saved {
+                                let (before, selected, after) = ob.mirror.render_spans();
+                                let field = div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .child(text(label, Size::Xs, shown.text_faint))
+                                    .flex_row()
+                                    .items_center()
+                                    .child(SharedString::from(before.to_string()))
+                                    .when(!selected.is_empty(), |d| {
+                                        d.child(
+                                            div()
+                                                .bg(rgb(shown.selection))
+                                                .child(SharedString::from(selected.to_string())),
+                                        )
+                                    })
                                     .child(
                                         div()
-                                            .id(SharedString::from(format!(
-                                                "onboard-field-{label}"
-                                            )))
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .px_3()
-                                            .py_2()
-                                            .rounded(px(6.0))
-                                            .bg(rgb(if focused {
-                                                shown.panel_hi
-                                            } else {
-                                                shown.panel
-                                            }))
-                                            .border_1()
-                                            .border_color(rgb(if focused {
-                                                shown.focus
-                                            } else {
-                                                shown.track
-                                            }))
-                                            .child(text(
-                                                painted,
-                                                Size::Sm,
-                                                if faint { shown.text_faint } else { shown.text },
-                                            ))
-                                            .child(text(
-                                                if focused { "\u{258f}" } else { "" },
-                                                Size::Sm,
-                                                shown.amber,
-                                            ))
-                                            .on_click(cx.listener(
-                                                move |this, _ev, _window, cx| {
-                                                    if let Some(ob) = this.onboard.as_mut() {
-                                                        ob.focus_text(target);
-                                                    }
-                                                    cx.notify();
-                                                },
-                                            )),
-                                    ),
-                            );
+                                            .flex_none()
+                                            .w(px(1.5))
+                                            .h(rems(1.1))
+                                            .bg(rgb(shown.accent)),
+                                    )
+                                    .child(SharedString::from(after.to_string()));
+                                row = row.child(field);
+                            } else {
+                                row = row
+                                    .child(text(
+                                        painted,
+                                        Size::Sm,
+                                        if faint { shown.text_faint } else { shown.text },
+                                    ))
+                                    .child(text(
+                                        if focused { "\u{258f}" } else { "" },
+                                        Size::Sm,
+                                        shown.amber,
+                                    ));
+                            }
+                            fields = fields.child(row.on_click(cx.listener(
+                                move |this, _ev, _window, cx| {
+                                    if let Some(ob) = this.onboard.as_mut() {
+                                        ob.focus_text(target);
+                                    }
+                                    cx.notify();
+                                },
+                            )));
                         }
                         column = column.child(fields);
                     }
@@ -3136,6 +3523,53 @@ impl Render for Dashboard {
                 cx.notify();
             });
             root = root.child(confirm_kokoro_download_overlay(confirm, cancel));
+        }
+        // Same dialog for the Whisper STT model and the Piper voice: the
+        // click on the row only arms it, the dialog's own button starts the
+        // fetch (and the venv build, for Piper).
+        if self.stt_download_confirm {
+            let size = self
+                .onboard
+                .as_ref()
+                .and_then(|ob| {
+                    opencrabs::channels::voice::local_whisper::LOCAL_MODEL_PRESETS
+                        .get(ob.wizard.selected_local_stt_model)
+                        .map(|p| p.size_label.to_string())
+                })
+                .unwrap_or_default();
+            let confirm = cx.listener(move |this, _ev, _window, cx| {
+                this.stt_download_confirm = false;
+                this.refocus_screen();
+                this.start_stt_download(cx);
+            });
+            let cancel = cx.listener(|this, _ev, _window, cx| {
+                this.stt_download_confirm = false;
+                this.refocus_screen();
+                cx.notify();
+            });
+            root = root.child(confirm_stt_download_overlay(&size, confirm, cancel));
+        }
+        if self.piper_download_confirm {
+            let voice = self
+                .onboard
+                .as_ref()
+                .and_then(|ob| {
+                    opencrabs::channels::voice::local_tts::PIPER_VOICES
+                        .get(ob.wizard.selected_tts_voice)
+                        .map(|v| v.label.to_string())
+                })
+                .unwrap_or_default();
+            let confirm = cx.listener(move |this, _ev, _window, cx| {
+                this.piper_download_confirm = false;
+                this.refocus_screen();
+                this.start_piper_download(cx);
+            });
+            let cancel = cx.listener(|this, _ev, _window, cx| {
+                this.piper_download_confirm = false;
+                this.refocus_screen();
+                cx.notify();
+            });
+            root = root.child(confirm_piper_download_overlay(&voice, confirm, cancel));
         }
         // One dialog for every delete path, painted above both panes. The
         // conversation is only named so the user knows what they are about

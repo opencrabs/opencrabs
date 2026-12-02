@@ -11,6 +11,7 @@ use opencrabs::tui::onboarding::{
     TtsProvider,
 };
 pub use opencrabs::tui::onboarding::{OnboardingStep, WizardMode};
+use opencrabs::ui_core::text_field::{self, TextField};
 
 /// The step names `/onboard` opens into, so a slash command can jump straight
 /// at the screen the user asked for instead of the first one.
@@ -120,6 +121,18 @@ pub struct Onboard {
     /// Which editable field owns the keyboard on the current step. Reset on
     /// every step change, the same way the terminal resets `focused_field`.
     pub field: usize,
+    /// The focused wizard field as a real [`TextField`]: caret, selection,
+    /// word walks, copy, cut and paste from the same engine the composer and
+    /// the Seeker use (#2892, #2432). The wizard's own fields stay plain
+    /// `String`s because the terminal edits them by appending, so this mirror
+    /// is the window's single editing surface: `sync_mirror` seeds it from the
+    /// focused slot whenever the focus moves, and every edit writes straight
+    /// back into the wizard's `String` so the step's config write sees it.
+    pub mirror: TextField,
+    /// The `(step, field)` pair the mirror was last seeded for, so a reseed
+    /// happens only when the keyboard actually moved and a caret does not
+    /// jump to the end on every keystroke.
+    mirror_seeded: (OnboardingStep, usize),
 }
 
 impl Onboard {
@@ -135,7 +148,7 @@ impl Onboard {
         };
         wizard.step = OnboardingStep::ModeSelect;
         wizard.is_first_time = opencrabs::tui::onboarding::is_first_time();
-        Self { wizard, field: 0 }
+        Self::with_field(wizard, 0)
     }
 
     /// Open the wizard at one step, for a slash command that names it.
@@ -163,7 +176,21 @@ impl Onboard {
             wizard.start_health_check();
             wizard.tick_health_check();
         }
-        Self { wizard, field: 0 }
+        Self::with_field(wizard, 0)
+    }
+
+    /// Both constructors land here: the mirror starts seeded for the opening
+    /// field so the first keystroke does not move a caret that was never put
+    /// anywhere.
+    fn with_field(wizard: OnboardingWizard, field: usize) -> Self {
+        let mut onboard = Self {
+            wizard,
+            field,
+            mirror: TextField::new(),
+            mirror_seeded: (OnboardingStep::ModeSelect, usize::MAX),
+        };
+        onboard.sync_mirror();
+        onboard
     }
 
     /// Point the provider step at the pair the session is answering with, the
@@ -674,6 +701,9 @@ impl Onboard {
         if w.tts_provider == TtsProvider::OpenAi {
             notes.push("openai voices: the key falls back to your openai chat key");
         }
+        if w.tts_provider == TtsProvider::Kokoro && w.tts_voice_downloaded {
+            notes.push("voice ready: enter saves and leaves this step");
+        }
         notes
     }
 
@@ -720,6 +750,45 @@ impl Onboard {
             .iter()
             .find(|v| v.label == label)
             .map(|v| v.id.to_string())
+    }
+
+    /// The Whisper model sizes, with the one currently picked marked. Same
+    /// shape as `kokoro_voice_options`: the window paints the rows the
+    /// terminal walks with the arrows, from the same `LOCAL_MODEL_PRESETS`.
+    /// Pick a Whisper model size from the window. The apply path at
+    /// config.rs:940 reads `selected_local_stt_model` (the index), so a click
+    /// must land there, or the dot moves and nothing persists.
+    pub fn set_stt_model(&mut self, index: usize) {
+        use opencrabs::channels::voice::local_whisper::{LOCAL_MODEL_PRESETS, is_model_downloaded};
+        if index < LOCAL_MODEL_PRESETS.len() {
+            self.wizard.selected_local_stt_model = index;
+            self.wizard.stt_model_downloaded = is_model_downloaded(&LOCAL_MODEL_PRESETS[index]);
+            self.wizard.stt_model_download_error = None;
+        }
+    }
+
+    /// The Piper voice names, with the one currently picked marked. Mirrors
+    /// `kokoro_voice_options` for the other on-machine engine.
+    pub fn piper_voice_options(&self) -> Vec<(&'static str, bool)> {
+        use opencrabs::channels::voice::local_tts::{PIPER_VOICES, piper_voice_exists};
+        PIPER_VOICES
+            .iter()
+            .map(|v| (v.label, piper_voice_exists(v.id)))
+            .collect()
+    }
+
+    /// Pick a Piper voice from the window. The apply path at config.rs:940
+    /// reads `selected_tts_voice` (the index), so a click must land there,
+    /// not only in `tts_api_voice`; otherwise the dot moves and nothing
+    /// persists. Same reasoning as `set_kokoro_voice`.
+    pub fn set_piper_voice(&mut self, voice_id: &str) {
+        use opencrabs::channels::voice::local_tts::{PIPER_VOICES, piper_voice_exists};
+        if let Some(idx) = PIPER_VOICES.iter().position(|v| v.id == voice_id) {
+            self.wizard.selected_tts_voice = idx;
+            self.wizard.tts_api_voice = voice_id.to_string();
+            self.wizard.tts_voice_downloaded = piper_voice_exists(voice_id);
+            self.wizard.tts_voice_download_error = None;
+        }
     }
 
     /// The string behind a text row. One place, so the paint and the keyboard
@@ -1089,6 +1158,11 @@ impl Onboard {
     /// Esc: clear an active model search, otherwise step back. False means
     /// there was nowhere to go and the caller closes the screen. The terminal's
     /// order exactly: a search is cleared before the step is abandoned.
+    ///
+    /// A quick jump is a single settings dialog, not a walk: Esc closes it in
+    /// one press. Stepping back through a flow the user never entered is how
+    /// `/voice` used to eat several Esc presses before it went away, and none
+    /// of them saved anything.
     pub fn escape(&mut self) -> bool {
         if self.wizard.step == OnboardingStep::ProviderAuth
             && !self.wizard.ps.model_filter.is_empty()
@@ -1096,6 +1170,9 @@ impl Onboard {
             self.wizard.ps.model_filter.clear();
             self.wizard.ps.selected_model = 0;
             return true;
+        }
+        if self.wizard.quick_jump {
+            return false;
         }
         self.back()
     }
@@ -1168,27 +1245,201 @@ impl Onboard {
     /// is already saved shows as a sentinel, and the first character typed
     /// replaces it rather than appending to it (the terminal's own rule).
     pub fn type_char(&mut self, ch: char) -> bool {
-        let replacing = self.key_field() == Some(self.field)
-            && self.wizard.ps.api_key_input == EXISTING_KEY_SENTINEL;
-        if let Some(field) = self.active_text_mut() {
-            if replacing {
-                field.clear();
-            }
-            field.push(ch);
-            return true;
+        if self.active_text_mut().is_none() {
+            return false;
         }
-        false
+        self.sync_mirror();
+        // A key already saved shows as a sentinel: the first typed character
+        // replaces it rather than appending to it (the terminal's own rule).
+        let sentinel = (self.key_field() == Some(self.field)
+            && self.wizard.ps.api_key_input == EXISTING_KEY_SENTINEL)
+            || self.active_text_is_sentinel();
+        if sentinel {
+            self.mirror.clear();
+        }
+        let changed = self.mirror.type_char(ch);
+        self.writeback_mirror();
+        changed
     }
 
     pub fn backspace(&mut self) -> bool {
-        if let Some(field) = self.active_text_mut() {
-            if field == EXISTING_KEY_SENTINEL {
-                return true;
-            }
-            field.pop();
-            return true;
+        self.mirror_edit(text_field::TextFieldEdit::Backspace { word: false })
+            .0
+    }
+
+    /// One editing chord through the mirror [`TextField`], clipboard included.
+    /// Returns whether the field changed and the clipboard request the engine
+    /// asked for, so the caller (the window, which owns GPUI's clipboard)
+    /// satisfies it and feeds a paste back through [`Onboard::paste_text`].
+    pub fn mirror_edit(
+        &mut self,
+        edit: text_field::TextFieldEdit,
+    ) -> (bool, Option<text_field::ClipboardRequest>) {
+        if self.active_text_mut().is_none() {
+            return (false, None);
         }
-        false
+        self.sync_mirror();
+        // A key already saved shows as a sentinel, and the first write replaces
+        // it rather than editing around it (the terminal's own rule). Movement,
+        // select-all and copy keep the sentinel on screen because none write.
+        let writes = matches!(
+            edit,
+            text_field::TextFieldEdit::Backspace { .. }
+                | text_field::TextFieldEdit::Delete { .. }
+                | text_field::TextFieldEdit::DeleteToLineStart
+                | text_field::TextFieldEdit::Cut
+                | text_field::TextFieldEdit::Paste
+        );
+        let sentinel = (self.key_field() == Some(self.field)
+            && self.wizard.ps.api_key_input == EXISTING_KEY_SENTINEL)
+            || self.active_text_is_sentinel();
+        if writes && sentinel {
+            self.mirror.clear();
+            // Backspace on a saved key swallows the press and keeps the
+            // sentinel, the terminal's own rule; it does not walk the focus.
+            if matches!(edit, text_field::TextFieldEdit::Backspace { word: false }) {
+                return (true, None);
+            }
+        }
+        let before = self.mirror.text().to_string();
+        let request = text_field::apply(&mut self.mirror, edit);
+        self.writeback_mirror();
+        (self.mirror.text() != before, request)
+    }
+
+    /// The clipboard text a paste carries, into the mirror at the caret.
+    /// Control characters are flattened to spaces, the settings modal's own
+    /// rule (#2878): a token pasted from a terminal arrives with a trailing
+    /// newline that would sit invisible in the field.
+    pub fn paste_text(&mut self, text: &str) -> bool {
+        if self.active_text_mut().is_none() {
+            return false;
+        }
+        self.sync_mirror();
+        let flat: String = text
+            .chars()
+            .map(|ch| if ch.is_control() { ' ' } else { ch })
+            .collect();
+        let changed = self.mirror.insert_text(flat.trim());
+        self.writeback_mirror();
+        changed
+    }
+
+    /// Whether the focused slot currently holds the saved-key sentinel. The
+    /// mirror never seeds from it: the field paints its own placeholder for a
+    /// saved key, so seeding would print the sentinel as literal text.
+    fn active_text_is_sentinel(&self) -> bool {
+        self.focused_text()
+            .is_some_and(|target| self.sentinel_target(target))
+    }
+
+    fn sentinel_target(&self, target: TextTarget) -> bool {
+        let w = &self.wizard;
+        match target {
+            TextTarget::TelegramToken => w.telegram_token_input == EXISTING_KEY_SENTINEL,
+            TextTarget::TelegramOwner => w.telegram_user_id_input == EXISTING_KEY_SENTINEL,
+            TextTarget::DiscordToken => w.discord_token_input == EXISTING_KEY_SENTINEL,
+            TextTarget::DiscordChannel => w.discord_channel_id_input == EXISTING_KEY_SENTINEL,
+            TextTarget::DiscordAllowed => w.discord_allowed_list_input == EXISTING_KEY_SENTINEL,
+            TextTarget::WhatsappPhone => w.whatsapp_phone_input == EXISTING_KEY_SENTINEL,
+            TextTarget::SlackBot => w.slack_bot_token_input == EXISTING_KEY_SENTINEL,
+            TextTarget::SlackApp => w.slack_app_token_input == EXISTING_KEY_SENTINEL,
+            TextTarget::SlackChannel => w.slack_channel_id_input == EXISTING_KEY_SENTINEL,
+            TextTarget::SlackAllowed => w.slack_allowed_list_input == EXISTING_KEY_SENTINEL,
+            TextTarget::TrelloKey => w.trello_api_key_input == EXISTING_KEY_SENTINEL,
+            TextTarget::TrelloToken => w.trello_api_token_input == EXISTING_KEY_SENTINEL,
+            TextTarget::TrelloBoard => w.trello_board_id_input == EXISTING_KEY_SENTINEL,
+            TextTarget::TrelloUsers => w.trello_allowed_users_input == EXISTING_KEY_SENTINEL,
+            TextTarget::GroqKey => w.groq_api_key_input == EXISTING_KEY_SENTINEL,
+            TextTarget::SttBaseUrl => w.stt_openai_compat_base_url == EXISTING_KEY_SENTINEL,
+            TextTarget::SttModel => w.stt_openai_compat_model == EXISTING_KEY_SENTINEL,
+            TextTarget::SttKey => w.stt_openai_compat_key_input == EXISTING_KEY_SENTINEL,
+            TextTarget::TtsBaseUrl => w.tts_openai_compat_base_url == EXISTING_KEY_SENTINEL,
+            TextTarget::TtsModel => w.tts_openai_compat_model == EXISTING_KEY_SENTINEL,
+            TextTarget::TtsVoiceField => w.tts_openai_compat_voice == EXISTING_KEY_SENTINEL,
+            TextTarget::TtsKey => w.tts_openai_compat_key_input == EXISTING_KEY_SENTINEL,
+            TextTarget::TtsApiKey => w.tts_api_key_input == EXISTING_KEY_SENTINEL,
+            TextTarget::SttVoiceboxUrl => w.stt_voicebox_base_url == EXISTING_KEY_SENTINEL,
+            TextTarget::TtsVoiceboxUrl => w.tts_voicebox_base_url == EXISTING_KEY_SENTINEL,
+            TextTarget::TtsVoiceboxProfile => w.tts_voicebox_profile_id == EXISTING_KEY_SENTINEL,
+            TextTarget::TtsVoiceboxEngine => w.tts_voicebox_engine == EXISTING_KEY_SENTINEL,
+            TextTarget::ImageKey => w.image_api_key_input == EXISTING_KEY_SENTINEL,
+            TextTarget::ImageModel => w.image_generation_model_input == EXISTING_KEY_SENTINEL,
+            TextTarget::BrainMe => w.about_me == EXISTING_KEY_SENTINEL,
+            TextTarget::BrainAgent => w.about_opencrabs == EXISTING_KEY_SENTINEL,
+            // The workspace path is never seeded as a saved-key sentinel: it
+            // starts as a real default path, so it has no sentinel state.
+            TextTarget::WorkspacePath => false,
+        }
+    }
+
+    /// The window's render entry: seed the mirror for whatever field the
+    /// keyboard moved to since the last frame, so a click or a Tab always
+    /// paints the caret on the field's own text, never a stale mirror.
+    pub fn sync_mirror_public(&mut self) {
+        self.sync_mirror();
+    }
+
+    /// Seed the mirror from the focused slot when the keyboard moved. Called
+    /// on entry to every edit, so a caret never jumps on a plain keystroke
+    /// (`mirror_seeded` matches) but always lands on the field's end when the
+    /// focus changes, which is where a freshly-focused field is edited from.
+    fn sync_mirror(&mut self) {
+        if self.mirror_seeded == (self.wizard.step, self.field) {
+            return;
+        }
+        self.mirror_seeded = (self.wizard.step, self.field);
+        let focus = self.focused_text();
+        let provider = self.wizard.step == OnboardingStep::ProviderAuth;
+        let text = if provider {
+            // The provider step's rows are the selector's own fields.
+            let custom_base = self.custom_field_base();
+            let custom = self.wizard.ps.is_custom();
+            let key_field = self.key_field();
+            match self.field {
+                1 => Some(self.wizard.ps.model_filter.clone()),
+                f if custom && f == custom_base => Some(self.wizard.ps.custom_name.clone()),
+                f if custom && f == custom_base + 1 => Some(self.wizard.ps.base_url.clone()),
+                f if custom && f == custom_base + 2 => Some(self.wizard.ps.custom_model.clone()),
+                f if Some(f) == key_field => Some(self.wizard.ps.api_key_input.clone()),
+                _ => None,
+            }
+        } else {
+            focus.map(|target| self.text_mut(target).clone())
+        };
+        match text {
+            Some(text) if !self.active_text_is_sentinel() => self.mirror.set_text(&text),
+            _ => {
+                self.mirror.clear();
+            }
+        }
+    }
+
+    /// Write the mirror back into the wizard's `String` slot, which is what
+    /// the step's config write reads. A sentinel-bearing slot is written only
+    /// when the mirror differs from what was seeded: an edit that deleted the
+    /// seeded text back to empty must store empty, not the sentinel.
+    fn writeback_mirror(&mut self) {
+        let focus = self.focused_text();
+        let provider = self.wizard.step == OnboardingStep::ProviderAuth;
+        let text = self.mirror.text().to_string();
+        if provider {
+            let custom_base = self.custom_field_base();
+            let custom = self.wizard.ps.is_custom();
+            let key_field = self.key_field();
+            match self.field {
+                1 => self.wizard.ps.model_filter = text,
+                f if custom && f == custom_base => self.wizard.ps.custom_name = text,
+                f if custom && f == custom_base + 1 => self.wizard.ps.base_url = text,
+                f if custom && f == custom_base + 2 => self.wizard.ps.custom_model = text,
+                f if Some(f) == key_field => self.wizard.ps.api_key_input = text,
+                _ => {}
+            }
+            return;
+        }
+        if let Some(target) = focus {
+            *self.text_mut(target) = text;
+        }
     }
 }
 
@@ -1201,6 +1452,19 @@ mod tests {
     /// construction, and a test must never see or touch the live one.
     fn home() -> tempfile::TempDir {
         tempfile::tempdir().expect("temp home")
+    }
+
+    /// A wizard parked on the telegram step, with the channel on.
+    ///
+    /// The step paints its text rows only when telegram is enabled, and a
+    /// throwaway home starts with every channel off, so a test that wants a
+    /// text field has to turn the channel on itself.
+    fn telegram_setup() -> Onboard {
+        let mut onboard = Onboard::open();
+        onboard.wizard.step = OnboardingStep::TelegramSetup;
+        // The toggles are in CHANNEL_NAMES order, telegram first.
+        onboard.wizard.channel_toggles[0].1 = true;
+        onboard
     }
 
     #[test]
@@ -1222,6 +1486,119 @@ mod tests {
                 "opencrabs",
                 "a fresh install starts on the free built-in provider"
             );
+        });
+    }
+
+    #[test]
+    fn a_mirror_field_types_mid_string_and_keeps_the_caret() {
+        let dir = home();
+        with_home_override(dir.path().to_path_buf(), || {
+            let mut onboard = telegram_setup();
+            onboard.wizard.telegram_token_input = "abcdef".to_string();
+            onboard.focus_text(TextTarget::TelegramToken);
+            onboard.sync_mirror_public();
+            // Left twice, then type: the character lands at the caret, not at
+            // the end. That is the whole point over the old append-only row.
+            onboard.mirror_edit(text_field::TextFieldEdit::Move {
+                delta: -2,
+                word: false,
+                select: false,
+            });
+            assert!(onboard.type_char('X'));
+            assert_eq!(onboard.wizard.telegram_token_input, "abcdXef");
+            assert_eq!(onboard.mirror.caret(), 5);
+            assert_eq!(
+                onboard.mirror_seeded,
+                (OnboardingStep::TelegramSetup, onboard.field),
+                "a keystroke reseeds nothing: the caret stays put"
+            );
+        });
+    }
+
+    #[test]
+    fn a_paste_lands_at_the_caret_without_control_characters() {
+        let dir = home();
+        with_home_override(dir.path().to_path_buf(), || {
+            let mut onboard = telegram_setup();
+            onboard.wizard.telegram_token_input = String::new();
+            onboard.focus_text(TextTarget::TelegramToken);
+            onboard.sync_mirror_public();
+            // A token pasted from a terminal arrives with a trailing newline.
+            assert!(onboard.paste_text("sk-token-123\n"));
+            assert_eq!(
+                onboard.wizard.telegram_token_input, "sk-token-123",
+                "the newline is flattened away, not stored"
+            );
+            // Select all, then paste: the paste replaces the selection.
+            onboard.mirror_edit(text_field::TextFieldEdit::SelectAll);
+            assert!(onboard.paste_text("sk-other\n"));
+            assert_eq!(onboard.wizard.telegram_token_input, "sk-other");
+        });
+    }
+
+    #[test]
+    fn the_first_write_on_a_saved_key_replaces_it() {
+        let dir = home();
+        with_home_override(dir.path().to_path_buf(), || {
+            let mut onboard = telegram_setup();
+            onboard.wizard.telegram_token_input = EXISTING_KEY_SENTINEL.to_string();
+            onboard.focus_text(TextTarget::TelegramToken);
+            onboard.sync_mirror_public();
+            // Typing replaces the sentinel instead of appending to it.
+            assert!(onboard.type_char('x'));
+            assert_eq!(onboard.wizard.telegram_token_input, "x");
+            // Backspace on a fresh sentinel is swallowed: the sentinel stays.
+            onboard.wizard.telegram_token_input = EXISTING_KEY_SENTINEL.to_string();
+            onboard.focus_text(TextTarget::TelegramToken);
+            onboard.sync_mirror_public();
+            assert!(onboard.backspace());
+            assert_eq!(
+                onboard.wizard.telegram_token_input, EXISTING_KEY_SENTINEL,
+                "backspace on a saved key keeps it, the terminal's own rule"
+            );
+        });
+    }
+
+    #[test]
+    fn editing_chords_reach_a_focused_field() {
+        let dir = home();
+        with_home_override(dir.path().to_path_buf(), || {
+            let mut onboard = telegram_setup();
+            onboard.wizard.telegram_token_input = "one two three".to_string();
+            onboard.focus_text(TextTarget::TelegramToken);
+            onboard.sync_mirror_public();
+            // ctrl+u clears to the line start, the composer's kill.
+            let (changed, _) = onboard.mirror_edit(text_field::TextFieldEdit::DeleteToLineStart);
+            assert!(changed);
+            assert_eq!(onboard.wizard.telegram_token_input, "");
+            // Select all, cut, and the string is on the clipboard side of the
+            // request; the field is empty and the caret is at 0.
+            assert!(onboard.paste_text("one two three"));
+            onboard.mirror_edit(text_field::TextFieldEdit::SelectAll);
+            let (changed, request) = onboard.mirror_edit(text_field::TextFieldEdit::Cut);
+            assert!(changed);
+            assert_eq!(
+                request,
+                Some(text_field::ClipboardRequest::Write(
+                    "one two three".to_string()
+                )),
+                "cut hands the selection to the caller's clipboard"
+            );
+            assert!(onboard.wizard.telegram_token_input.is_empty());
+        });
+    }
+
+    #[test]
+    fn editing_on_a_list_row_is_a_no_op() {
+        let dir = home();
+        with_home_override(dir.path().to_path_buf(), || {
+            let mut onboard = Onboard::open();
+            onboard.wizard.step = OnboardingStep::TelegramSetup;
+            // Field 0 on a channel step is the channel toggles, not a text row.
+            let (changed, request) = onboard.mirror_edit(text_field::TextFieldEdit::SelectAll);
+            assert!(!changed);
+            assert_eq!(request, None);
+            assert!(!onboard.type_char('x'));
         });
     }
 
@@ -1834,7 +2211,11 @@ mod tests {
     fn esc_walks_back_one_step_until_the_first() {
         let dir = home();
         with_home_override(dir.path().to_path_buf(), || {
-            let mut onboard = Onboard::open_at(OnboardingStep::VoiceSetup);
+            // The full run (`/onboard`) is the wizard that walks back: a quick
+            // jump is one dialog, and Esc closes that in a single press (see
+            // `esc_on_a_quick_jump_closes_in_one_press`).
+            let mut onboard = Onboard::open();
+            onboard.wizard.step = OnboardingStep::VoiceSetup;
             // The terminal contract: prev_step() returning false means the
             // step moved, so Esc walks back and the wizard stays open.
             assert!(onboard.escape(), "Esc on VoiceSetup walks back");
@@ -1848,10 +2229,51 @@ mod tests {
     fn esc_on_the_first_step_cancels_the_wizard() {
         let dir = home();
         with_home_override(dir.path().to_path_buf(), || {
-            let mut onboard = Onboard::open_at(OnboardingStep::ModeSelect);
+            // The full run (`/onboard`) is the wizard whose first step is the
+            // last one Esc can walk back from.
+            let mut onboard = Onboard::open();
+            onboard.wizard.step = OnboardingStep::ModeSelect;
             // The terminal contract: prev_step() returning true means cancel,
             // so Esc hands the caller the close signal instead of staying.
             assert!(!onboard.escape(), "Esc on ModeSelect says close me");
+        });
+    }
+
+    #[test]
+    fn esc_on_a_quick_jump_closes_in_one_press() {
+        let dir = home();
+        with_home_override(dir.path().to_path_buf(), || {
+            // A quick jump is a single dialog, not a walk: one Esc closes it
+            // no matter which step it opened on (#3258). Walking back through
+            // steps the user never entered is what made /voice eat several
+            // Esc presses and save nothing.
+            let mut onboard = Onboard::open_at(OnboardingStep::VoiceSetup);
+            assert!(onboard.wizard.quick_jump);
+            assert!(!onboard.escape(), "Esc closes the quick jump at once");
+            // The full run keeps its walk-back.
+            let mut onboard = Onboard::open_at(OnboardingStep::VoiceSetup);
+            onboard.wizard.quick_jump = false;
+            assert!(onboard.escape(), "without quick jump Esc walks back");
+            assert_eq!(onboard.step(), OnboardingStep::Channels);
+        });
+    }
+
+    #[test]
+    fn enter_on_a_quick_jump_saves_the_steps_section() {
+        let dir = home();
+        with_home_override(dir.path().to_path_buf(), || {
+            let mut onboard = Onboard::open_at(OnboardingStep::VoiceSetup);
+            onboard.wizard.stt_provider = SttProvider::Local;
+            assert_eq!(onboard.advance(), Advance::Done, "one Enter finishes it");
+            assert!(
+                matches!(onboard.finish(), Finish::Saved { brain_prompt: None }),
+                "the save writes the voice section"
+            );
+            // A quick jump must not mark the whole run complete (#919).
+            assert!(
+                !opencrabs::tui::onboarding::state::OnboardingState::load().completed,
+                "the quick jump never records the wizard as done"
+            );
         });
     }
 

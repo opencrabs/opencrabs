@@ -434,6 +434,11 @@ pub(crate) struct Dashboard {
     /// The Kokoro download is armed but not started: the dialog names the
     /// size and the venv, and only its own button starts the ~142 MB fetch.
     pub(crate) kokoro_download_confirm: bool,
+    /// The Whisper STT download is armed but not started: same dialog shape,
+    /// the dialog names the picked preset's size, only its button fetches.
+    pub(crate) stt_download_confirm: bool,
+    /// The Piper voice download is armed but not started: same dialog shape.
+    pub(crate) piper_download_confirm: bool,
     /// The Kokoro download that is running: a fraction in 0.0..=1.0 painted
     /// as a bar inside the picked voice card.
     pub(crate) kokoro_download_progress: Option<f64>,

@@ -148,7 +148,8 @@ use crate::mission_control_view::{
 };
 use crate::overlays::{
     DEFAULT_TOPIC_ICON, TopicPick, cd_entries_for, confirm_delete_overlay,
-    confirm_disable_topics_overlay, confirm_kokoro_download_overlay, split_pick_overlay,
+    confirm_disable_topics_overlay, confirm_kokoro_download_overlay,
+    confirm_piper_download_overlay, confirm_stt_download_overlay, split_pick_overlay,
     topic_info_overlay, topic_pick, topic_prompt_overlay, update_prompt_overlay, warning_overlay,
 };
 use crate::pane_chrome::{

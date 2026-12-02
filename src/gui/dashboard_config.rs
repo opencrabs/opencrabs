@@ -207,6 +207,211 @@ impl Dashboard {
         .detach();
     }
 
+    /// Start the Whisper STT model download for the picked preset. The same
+    /// worker-lane shape `start_kokoro_download` uses: progress lands in
+    /// `stt_model_download_progress` so the picked row paints a bar, and a
+    /// failure lands in `stt_model_download_error` so the step says why
+    /// instead of going silent. Whisper's own `is_model_downloaded()` always
+    /// answers true (rwhisper fetches on first use), so this row doubles as
+    /// the warm-up that makes the first transcription instant.
+    #[cfg(feature = "local-stt")]
+    pub(crate) fn start_stt_download(&mut self, cx: &mut Context<Self>) {
+        use opencrabs::channels::voice::local_whisper::{
+            LOCAL_MODEL_PRESETS, download_model as whisper_download,
+        };
+        let Some(ob) = self.onboard.as_mut() else {
+            return;
+        };
+        if ob.wizard.stt_model_download_progress.is_some() {
+            return; // already running
+        }
+        self.stt_download_confirm = false;
+        let idx = ob.wizard.selected_local_stt_model;
+        if idx >= LOCAL_MODEL_PRESETS.len() {
+            return;
+        }
+        ob.wizard.stt_model_download_progress = Some(0.0);
+        ob.wizard.stt_model_download_error = None;
+        cx.notify();
+        let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel::<
+            opencrabs::channels::voice::local_whisper::DownloadProgress,
+        >();
+        let (result_tx, mut result_rx) =
+            tokio::sync::mpsc::unbounded_channel::<Result<(), String>>();
+        let worker_tx = result_tx.clone();
+        let spawned = agent_bridge::spawn_worker("gui-whisper-download", move |runtime| {
+            let outcome = runtime.block_on(async move {
+                whisper_download(&LOCAL_MODEL_PRESETS[idx], progress_tx)
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            });
+            let _ = worker_tx.send(outcome);
+        });
+        if let Err(e) = spawned {
+            let _ = result_tx.send(Err(e));
+        }
+        // The lane holds the only other sender. Dropping it here means a
+        // worker that dies mid-download closes the channel instead of leaving
+        // this task waiting on a result that never comes.
+        drop(result_tx);
+        cx.spawn(async move |this, cx| {
+            while let Some(p) = progress_rx.recv().await {
+                let frac = match p.total {
+                    Some(t) if t > 0 => p.downloaded as f32 / t as f32,
+                    _ => 0.0,
+                };
+                let _ = this.update(cx, |this, cx| {
+                    if p.done {
+                        if let Some(ob) = this.onboard.as_mut() {
+                            ob.wizard.stt_model_download_progress = None;
+                        }
+                    } else if let Some(ob) = this.onboard.as_mut() {
+                        ob.wizard.stt_model_download_progress = Some(frac.clamp(0.0, 1.0) as f64);
+                    }
+                    cx.notify();
+                });
+            }
+            let result = result_rx
+                .recv()
+                .await
+                .unwrap_or_else(|| Err("the download worker dropped its result".to_string()));
+            let _ = this.update(cx, |this, cx| {
+                if let Some(ob) = this.onboard.as_mut() {
+                    ob.wizard.stt_model_download_progress = None;
+                    match result {
+                        Ok(()) => {
+                            ob.wizard.stt_model_downloaded = true;
+                        }
+                        Err(e) => {
+                            tracing::error!("whisper download: failed: {e}");
+                            logging::error(&format!("whisper download: {e}"));
+                            this.turn
+                                .live
+                                .notices
+                                .push(format!("whisper download: {e}"));
+                            ob.wizard.stt_model_download_error = Some(e);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Start the Piper voice download for the picked voice, or the Kokoro
+    /// venv plus shared model when the picked voice is a Kokoro one. The same
+    /// worker-lane shape `start_kokoro_download` uses, so the tokio::process
+    /// paths never run on gpui's executor (macOS abort, 2026-11-29).
+    #[cfg(feature = "local-tts")]
+    pub(crate) fn start_piper_download(&mut self, cx: &mut Context<Self>) {
+        use opencrabs::channels::voice::local_tts::{
+            PIPER_VOICES, delete_other_voices, download_voice as piper_download, piper_venv_exists,
+            setup_piper_venv,
+        };
+        let Some(ob) = self.onboard.as_mut() else {
+            return;
+        };
+        if ob.wizard.tts_voice_download_progress.is_some() {
+            return; // already running
+        }
+        self.piper_download_confirm = false;
+        let idx = ob.wizard.selected_tts_voice;
+        // Kokoro voices sit past the Piper list and own their download
+        // (`start_kokoro_download`); this handles the Piper half.
+        if idx >= PIPER_VOICES.len() {
+            return;
+        }
+        let voice_id = PIPER_VOICES[idx].id.to_string();
+        // One voice at a time on disk, the same rule the terminal applies.
+        delete_other_voices(&voice_id);
+        ob.wizard.tts_voice_downloaded = false;
+        ob.wizard.tts_voice_download_progress = Some(0.0);
+        ob.wizard.tts_voice_download_error = None;
+        cx.notify();
+        let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel::<
+            opencrabs::channels::voice::local_tts::DownloadProgress,
+        >();
+        let (result_tx, mut result_rx) =
+            tokio::sync::mpsc::unbounded_channel::<Result<(), String>>();
+        let worker_tx = result_tx.clone();
+        let voice_for_worker = voice_id.clone();
+        let spawned = agent_bridge::spawn_worker("gui-piper-download", move |runtime| {
+            let outcome = runtime.block_on(async move {
+                if !piper_venv_exists() {
+                    let (setup_tx, mut setup_rx) = tokio::sync::mpsc::unbounded_channel::<
+                        opencrabs::channels::voice::local_tts::SetupProgress,
+                    >();
+                    // The setup stages are worth a line each: the venv build
+                    // is the slow part of the first click.
+                    tokio::spawn(async move {
+                        while let Some(p) = setup_rx.recv().await {
+                            tracing::info!("Piper setup: {}", p.stage);
+                        }
+                    });
+                    setup_piper_venv(setup_tx)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+                piper_download(&voice_for_worker, progress_tx)
+                    .await
+                    .map_err(|e| e.to_string())
+            });
+            let _ = worker_tx.send(outcome);
+        });
+        if let Err(e) = spawned {
+            let _ = result_tx.send(Err(e));
+        }
+        // The lane holds the only other sender; dropping ours closes the
+        // channel when a worker dies mid-download.
+        drop(result_tx);
+        let voice_for_result = voice_id;
+        cx.spawn(async move |this, cx| {
+            while let Some(p) = progress_rx.recv().await {
+                let frac = match p.total {
+                    Some(t) if t > 0 => p.downloaded as f32 / t as f32,
+                    _ => 0.0,
+                };
+                let _ = this.update(cx, |this, cx| {
+                    if p.done {
+                        if let Some(ob) = this.onboard.as_mut() {
+                            ob.wizard.tts_voice_download_progress = None;
+                        }
+                    } else if let Some(ob) = this.onboard.as_mut() {
+                        ob.wizard.tts_voice_download_progress = Some(frac.clamp(0.0, 1.0) as f64);
+                    }
+                    cx.notify();
+                });
+            }
+            let result = result_rx
+                .recv()
+                .await
+                .unwrap_or_else(|| Err("the download worker dropped its result".to_string()));
+            let _ = this.update(cx, |this, cx| {
+                if let Some(ob) = this.onboard.as_mut() {
+                    ob.wizard.tts_voice_download_progress = None;
+                    match result {
+                        Ok(()) => {
+                            ob.wizard.tts_voice_downloaded =
+                                opencrabs::channels::voice::local_tts::piper_voice_exists(
+                                    &voice_for_result,
+                                );
+                        }
+                        Err(e) => {
+                            tracing::error!("piper download: failed: {e}");
+                            logging::error(&format!("piper download: {e}"));
+                            this.turn.live.notices.push(format!("piper download: {e}"));
+                            ob.wizard.tts_voice_download_error = Some(e);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// An audible preview of the picked Kokoro voice, after the model exists.
     /// Renders on a background task; the click never stalls the frame.
     pub(crate) fn preview_kokoro_voice(&mut self, voice_id: &str, cx: &mut Context<Self>) {

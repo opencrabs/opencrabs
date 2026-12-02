@@ -605,6 +605,8 @@ pub(crate) fn run() {
                         rail_slide_opened: None,
                         confirm_delete: None,
                         kokoro_download_confirm: false,
+                        stt_download_confirm: false,
+                        piper_download_confirm: false,
                         kokoro_download_progress: None,
                         kokoro_preview_pending: None,
                         confirm_disable_topics: None,

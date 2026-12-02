@@ -192,8 +192,7 @@ impl Dashboard {
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
                         && let Some((_, buffer)) = self.settings_secret.as_mut()
                     {
-                        let pasted: String = text.chars().filter(|c| !c.is_control()).collect();
-                        buffer.push_str(&pasted);
+                        buffer.push_str(&sanitize_paste(&text));
                     }
                 }
                 _ => {
@@ -449,4 +448,14 @@ impl Dashboard {
         )
         .into_any_element()
     }
+}
+
+/// What a paste is allowed to add to the masked credential buffer (#2878).
+///
+/// Control characters from a copied terminal line or a multiline key would
+/// enter the buffer invisibly: the field paints one bullet per char, so a
+/// newline shows as nothing and a later commit would write a key the config
+/// reader then trims or rejects. Everything printable passes through.
+pub(crate) fn sanitize_paste(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
 }

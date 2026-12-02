@@ -12,8 +12,8 @@ pub struct ModelPickerView<'a> {
     pub query: &'a str,
     /// The live field behind `query` (#3186): with it the renderer paints the
     /// caret where it actually is and shows the selection, instead of a bar
-    /// welded to the end. The onboarding wizard keeps its plain `String`
-    /// filter, so this stays optional.
+    /// welded to the end. The onboarding search row passes its live
+    /// `models_query` field, so its editing is composer-grade too (#2892).
     pub field: Option<&'a TextField>,
     pub selected: usize,
     pub fetching: bool,
