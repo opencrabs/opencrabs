@@ -556,6 +556,8 @@ pub mod remote_route_store_test;
 pub mod remote_routes_test;
 pub mod remote_scopes_test;
 pub mod remote_session_read_parity_test;
+// The local/remote crab switch answers the same for one ledger (#3245).
+pub mod crab_source_parity_test;
 pub mod remote_session_write_test;
 pub mod remote_state_lock_test;
 #[cfg(unix)]
