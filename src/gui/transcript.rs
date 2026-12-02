@@ -596,9 +596,17 @@ impl LiveTurn {
         // the summary on the live card (2026-11-26 GUI leak).
         let user = spoken::without_prefix(&user).to_string();
         let user = opencrabs::utils::strip_embedded_compaction(&user).unwrap_or(user);
-        self.user = Some(user);
         self.started = Some(std::time::Instant::now());
         self.sent_at = Some(chrono::Local::now());
+        // A hidden prompt paints no question (#3269). The window mints turns of
+        // its own with `[SYSTEM:` seeds (the first-run welcome), and the ledger
+        // reader already skips those rows (#2756); the live card has to read
+        // the same rule, or the whole scaffold flashes on screen until the
+        // answer replaces it.
+        if opencrabs::utils::is_internal_system_message(&user) {
+            return;
+        }
+        self.user = Some(user);
     }
 
     /// Start a turn the ledger already owns: a restart resumed it (#2740).
@@ -11285,5 +11293,23 @@ mod tests {
         assert!(!body.contains("phantom_blocked"), "got {body:?}");
         assert!(!body.contains("discarded narration"), "got {body:?}");
         assert_eq!(body.trim(), "real answer");
+    }
+
+    /// A hidden prompt paints no question (#3269). The window's first-run
+    /// welcome is a `[SYSTEM:` seed, the same shape the ledger reader already
+    /// skips; without the same rule on the live card the whole scaffold shows
+    /// up as the reader's own message until the answer replaces it.
+    #[test]
+    fn a_hidden_system_seed_paints_no_question() {
+        let mut live = LiveTurn::default();
+        live.begin("[SYSTEM: Setup just finished. Greet them in your own voice.]".to_string());
+        assert!(
+            live.user.is_none(),
+            "the scaffold must never paint as a question"
+        );
+        assert!(live.started.is_some(), "the turn still started");
+
+        live.begin("what is a crab".to_string());
+        assert_eq!(live.user.as_deref(), Some("what is a crab"));
     }
 }

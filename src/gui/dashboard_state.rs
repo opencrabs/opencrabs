@@ -821,6 +821,14 @@ pub(crate) struct Dashboard {
     /// of the bridge's own, so the answer always lands where the question was
     /// typed.
     pub(crate) agent_ready: bool,
+    /// The desktop app still owes the user its first-run welcome (#3269).
+    ///
+    /// Seeded once at construction from the progress file, so a launch that
+    /// greeted someone never greets again, and a boot that died before the
+    /// greeting never records it. It is dispatched only when the bridge is up
+    /// and a conversation is open, because the greeting is a turn and needs
+    /// both; whichever event supplies the missing half retries it.
+    pub(crate) welcome_pending: bool,
     /// The turn in flight: the card, whether it is still running, the handle
     /// that stops it, the prompt size the provider reported and the reload
     /// handshake waiting for its rows. One value, so a switch moves the turn

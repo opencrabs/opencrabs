@@ -7,6 +7,49 @@
 use super::*;
 
 impl Dashboard {
+    /// Greet a first-time user once the window can hold a turn (#3269).
+    ///
+    /// The terminal sends the same hidden prompt from its first run
+    /// (`send_onboarding_welcome`); the window opened straight into an empty
+    /// chat with nothing to read. The prompt starts with `[SYSTEM:`, so it
+    /// never paints as a question, and only the greeting it produces lands on
+    /// screen.
+    ///
+    /// Both halves have to be there: the bridge to run the turn and an open
+    /// conversation for the row to belong to. `Ready` and `SessionCreated`
+    /// both retry this, because either one can be the last to arrive.
+    pub(crate) fn send_gui_welcome(&mut self, cx: &mut Context<Self>) {
+        if !self.welcome_pending || !self.agent_ready {
+            return;
+        }
+        let Some(session) = self.chat_state.session() else {
+            return;
+        };
+        let Some(bridge) = agent_bridge::bridge() else {
+            return;
+        };
+        let provider = bridge.service.provider_name();
+        let model = bridge.service.provider_model();
+        let gaps = opencrabs::tui::onboarding::setup_gaps::read_setup_gaps();
+        let prompt = opencrabs::tui::onboarding::welcome_message_for(
+            opencrabs::tui::onboarding::WizardMode::QuickStart,
+            &provider,
+            &model,
+            &gaps,
+        );
+        // Recorded at dispatch, which is what the marker means: the greeting
+        // went out. A boot that died before this line leaves it unrecorded, so
+        // the next launch still greets.
+        self.welcome_pending = false;
+        opencrabs::tui::onboarding::state::OnboardingState::mark_gui_welcomed();
+        logging::info(&format!(
+            "first run: sending the desktop welcome into {session}"
+        ));
+        // The window asked for this turn, not a field (#2672): the same door
+        // a command's reply takes, so the overlay gate never eats it.
+        self.send_turn_to(session, prompt, None, cx);
+    }
+
     /// A pane's own send. `display` is the row the reader gets when the text is
     /// scaffolding the model needs and the user does not (#2756).
     pub(crate) fn send_from_pane(
@@ -1161,6 +1204,10 @@ impl Dashboard {
                     }
                     self.sync_composer_hint(cx);
                     self.drain_pending(cx);
+                    // A window whose ledger already holds a conversation can
+                    // greet from here; an empty one waits for the session
+                    // `new_session` just asked for.
+                    self.send_gui_welcome(cx);
                 }
                 agent_bridge::TurnEvent::SessionCreated(id) => {
                     logging::info(&format!("session created {id}"));
@@ -1171,6 +1218,8 @@ impl Dashboard {
                     } else {
                         self.open_session(id, cx);
                     }
+                    // The conversation a first run needed: greet into it now.
+                    self.send_gui_welcome(cx);
                 }
                 agent_bridge::TurnEvent::SessionCreateFailed(e) => {
                     self.turn.live.notices.push(format!("new session: {e}"));

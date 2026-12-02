@@ -742,6 +742,8 @@ pub(crate) fn run() {
                         config_reload: config_reload::spawn(),
                         sink: agent_sink,
                         agent_ready: false,
+                        welcome_pending:
+                            !opencrabs::tui::onboarding::state::OnboardingState::gui_welcomed(),
                         turn: chat_leaf::Turn::default(),
                         stashed: HashMap::new(),
                         voice_pending: std::collections::HashSet::new(),

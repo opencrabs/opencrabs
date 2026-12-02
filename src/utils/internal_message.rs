@@ -22,9 +22,9 @@ const INTERNAL_PREFIXES: [&str; 2] = ["[System:", "[SYSTEM:"];
 /// Whether this text is a synthetic seed the harness sent to itself rather
 /// than a message the user typed.
 ///
-/// Used in three places, which are the three layers a seed can leak through:
-/// the persistence check in the tool loop, the window's transcript builder,
-/// and the terminal's send-time and reload paths.
+/// Used everywhere a seed can leak through: the persistence check in the tool
+/// loop, the window's transcript builder and its live card, and the terminal's
+/// send-time and reload paths.
 pub fn is_internal_system_message(text: &str) -> bool {
     INTERNAL_PREFIXES
         .iter()
