@@ -134,20 +134,22 @@ impl Dashboard {
             let worker_tx = result_tx.clone();
             let spawned = agent_bridge::spawn_worker("gui-kokoro-download", move |runtime| {
                 let outcome = runtime.block_on(async move {
-                    if !kokoro_venv_exists() {
-                        let (setup_tx, mut setup_rx) =
-                            tokio::sync::mpsc::unbounded_channel::<
-                                opencrabs::channels::voice::local_tts::SetupProgress,
-                            >();
-                        // The setup stages are worth a line each: the venv
-                        // build is the slow part of the first click.
-                        tokio::spawn(async move {
-                            while let Some(p) = setup_rx.recv().await {
-                                tracing::info!("Kokoro setup: {}", p.stage);
-                            }
-                        });
-                        setup_kokoro_venv(setup_tx).await.map_err(|e| e.to_string())?;
-                    }
+                    // Always call setup: it is idempotent, and a venv left
+                    // behind by a crashed run has no kokoro_onnx in it. The
+                    // old existence-only guard saw the directory, skipped the
+                    // install, and the preview died with ModuleNotFoundError
+                    // (#3261).
+                    let (setup_tx, mut setup_rx) = tokio::sync::mpsc::unbounded_channel::<
+                        opencrabs::channels::voice::local_tts::SetupProgress,
+                    >();
+                    // The setup stages are worth a line each: the venv
+                    // build is the slow part of the first click.
+                    tokio::spawn(async move {
+                        while let Some(p) = setup_rx.recv().await {
+                            tracing::info!("Kokoro setup: {}", p.stage);
+                        }
+                    });
+                    setup_kokoro_venv(setup_tx).await.map_err(|e| e.to_string())?;
                     kokoro_download(progress_tx).await.map_err(|e| e.to_string())
                 });
                 let _ = worker_tx.send(outcome);
