@@ -85,25 +85,36 @@ fn a_channel_that_is_off_asks_for_nothing() {
     });
 }
 
-/// The wizard's body is centred inside a readable measure with padding of its
-/// own, and the voice step's sections stand no further apart than any other
-/// step's rows (#3262). Painted edge to edge, every step ran the whole width
-/// of the pane with its labels against the left edge.
+/// The wizard wears the window's modal card: the shared radius, ring and glass
+/// fill, centred in a readable measure, with the step scrolling between a fixed
+/// header and footer (#3262). Painted edge to edge, every step ran the whole
+/// width of the pane with its labels against the left edge, and the bare pane
+/// matched none of the chrome the `/models` card has.
 #[test]
-fn the_wizard_body_is_centred_and_the_voice_sections_sit_within_it() {
+fn the_wizard_wears_the_modal_card_and_the_voice_sections_stay_close() {
     const RENDER: &str = include_str!("../dashboard_render.rs");
-    let body = RENDER
-        .split(".id(\"onboard-body\")")
+    let card = RENDER
+        .split(".id(\"onboard-card\")")
         .nth(1)
-        .and_then(|rest| rest.split("footer.into_any_element()").next())
-        .expect("the wizard paints a body");
+        .and_then(|rest| rest.split(".child(rail)").next())
+        .expect("the wizard paints a card");
     assert!(
-        body.contains(".max_w(px(") && body.contains(".mx_auto()"),
-        "the body is centred inside a readable measure, not stretched: {body}"
+        card.contains(".rounded(px(CARD_RADIUS))")
+            && card.contains(".border_color(modal_shell::ring())")
+            && card.contains(".bg(glass_fill(shown.panel))"),
+        "the card wears the same chrome as the window's modals: {card}"
     );
     assert!(
-        body.contains(".px_4()") && body.contains(".py_3()"),
-        "the body keeps its own padding inside the measure: {body}"
+        card.contains(".max_w(px(") && card.contains(".mx_auto()"),
+        "the card is centred inside a readable measure, not stretched: {card}"
+    );
+    assert!(
+        card.contains(".id(\"onboard-scroll\")") && card.contains(".overflow_y_scroll()"),
+        "the step scrolls inside the card, under its own header: {card}"
+    );
+    assert!(
+        RENDER.contains("Screen::Onboard => right.child(middle),"),
+        "the card already carries the footer, so the shell must not stack another"
     );
 
     let voice = RENDER
@@ -116,6 +127,51 @@ fn the_wizard_body_is_centred_and_the_voice_sections_sit_within_it() {
             !voice.contains(wider),
             "the voice step must not stand its sections `{wider}` apart; \
              the rest of the wizard keeps to gap_3 or less"
+        );
+    }
+}
+
+/// Enabled is a persistent cyan pick, not the amber keyboard caret. Every
+/// provider, model and voice row keeps that distinction in its border, wash
+/// and selection dot, including when the caret is somewhere else.
+#[test]
+fn enabled_voice_choices_are_cyan_and_focus_stays_amber() {
+    const RENDER: &str = include_str!("../dashboard_render.rs");
+    let voice = RENDER
+        .split("if ob.step() == onboard::OnboardingStep::VoiceSetup")
+        .nth(1)
+        .and_then(|rest| rest.split("for note in ob.voice_notes()").next())
+        .expect("the voice step paints provider and voice rows");
+
+    for (id, picked) in [
+        ("onboard-stt-{label}", "here"),
+        ("onboard-stt-model-{}", "picked"),
+        ("onboard-tts-{label}", "here"),
+        ("onboard-voice-{index}", "vhere"),
+    ] {
+        let row = voice
+            .split(id)
+            .nth(1)
+            .and_then(|rest| rest.split(".on_click").next())
+            .expect("the voice choice row paints its own style");
+        assert!(
+            row.contains(&format!(".border_color(rgb(if {picked} {{"))
+                && row.contains("shown.teal"),
+            "the enabled pick keeps its cyan border even under focus on {id}: {row}"
+        );
+        let focus = if picked == "vhere" {
+            "vfocused"
+        } else {
+            "focused"
+        };
+        assert!(
+            row.contains(&format!("}} else if {focus} {{")) && row.contains("shown.amber"),
+            "the keyboard caret stays amber on {id}: {row}"
+        );
+        assert!(
+            row.matches("shown.teal").count() >= 2
+                && row.contains("rgba((shown.teal << 8) | 0x24)"),
+            "the enabled border or dot and its wash are cyan on {id}: {row}"
         );
     }
 }

@@ -105,6 +105,13 @@ pub fn whisper_model_count() -> usize {
     opencrabs::channels::voice::local_whisper::LOCAL_MODEL_PRESETS.len()
 }
 
+/// One row in the voice list: index in the engine's options, label, whether
+/// this is the picked voice, and whether the engine can speak it.
+pub type VoiceRow = (usize, &'static str, bool, bool);
+
+/// The slice the voice step draws, with the rows hidden above and below it.
+pub type VisibleVoiceRows = (Vec<VoiceRow>, usize, usize);
+
 /// What happened at the end of the flow. `Failed` carries the reason the
 /// terminal would print, so a window that cannot save says why instead of
 /// closing as if it had.
@@ -178,6 +185,10 @@ pub struct Onboard {
     /// fields are the other, so a form with three channels never stacks three
     /// "bot token" rows (#3263).
     pub channel_cursor: usize,
+    /// The first row in a manually paged voice list. `None` keeps the picked
+    /// voice visible; paging in either direction from that initial window must
+    /// use its actual start, not pretend it was row zero.
+    pub voice_scroll_offset: Option<usize>,
 }
 
 impl Onboard {
@@ -235,6 +246,7 @@ impl Onboard {
             mirror_seeded: (OnboardingStep::ModeSelect, usize::MAX),
             voice_confirm: None,
             channel_cursor: 0,
+            voice_scroll_offset: None,
         };
         onboard.sync_mirror();
         onboard
@@ -459,15 +471,13 @@ impl Onboard {
         }
     }
 
-    /// The channel whose fields the step shows. On the menu it follows the row
-    /// the keyboard stands on, so walking the list previews each channel's
-    /// form; a sub-step names its own channel.
+    /// The channel whose fields the step shows. Selection stays on the last
+    /// clicked or toggled channel while keyboard navigation moves independently,
+    /// so Tab cannot make the fields vanish halfway through the channel list.
+    /// A sub-step always names its own channel.
     pub fn channel_cursor(&self) -> usize {
         let last = CHANNEL_NAMES.len().saturating_sub(1);
         if let Some(index) = self.channel_step_index() {
-            return index;
-        }
-        if let Some(index) = self.focused_channel() {
             return index;
         }
         self.channel_cursor.min(last)
@@ -481,12 +491,18 @@ impl Onboard {
         }
     }
 
-    /// The name of the channel whose fields are on screen.
+    /// The stable command name of the channel whose fields are on screen.
+    /// The display label is title-cased, while this key stays lower-case so
+    /// `/channels telegram`, config and GUI callers use the same identifier.
     pub fn channel_cursor_name(&self) -> &'static str {
-        CHANNEL_NAMES
-            .get(self.channel_cursor())
-            .map(|(name, _)| *name)
-            .unwrap_or("")
+        match self.channel_cursor() {
+            0 => "telegram",
+            1 => "discord",
+            2 => "whatsapp",
+            3 => "slack",
+            4 => "trello",
+            _ => "",
+        }
     }
 
     /// The text rows one channel asks for, in the order it asks them. One
@@ -497,7 +513,10 @@ impl Onboard {
         let w = &self.wizard;
         match index {
             0 if w.is_telegram_enabled() => {
-                vec![("bot token", TelegramToken), ("owner user id", TelegramOwner)]
+                vec![
+                    ("bot token", TelegramToken),
+                    ("owner user id", TelegramOwner),
+                ]
             }
             1 if w.is_discord_enabled() => vec![
                 ("bot token", DiscordToken),
@@ -571,6 +590,17 @@ impl Onboard {
     pub fn focused_choice(&self) -> Option<ChoiceRow> {
         let index = self.field.checked_sub(self.channel_row_count())?;
         self.choice_rows().get(index).copied()
+    }
+
+    /// Put the caret on one exact row. Mouse picks use this after changing an
+    /// engine: picking a provider and focusing it are separate acts, and a
+    /// click must not leave the amber ring on whichever row had it before.
+    pub fn focus_choice(&mut self, choice: ChoiceRow) -> bool {
+        let Some(index) = self.choice_rows().iter().position(|row| *row == choice) else {
+            return false;
+        };
+        self.field = self.channel_row_count() + index;
+        true
     }
 
     /// Flip the choice under the keyboard. False when the keyboard is on a text
@@ -650,10 +680,12 @@ impl Onboard {
             .collect()
     }
 
-    /// Flip one channel on or off, by its index in the terminal's list.
+    /// Flip one channel on or off and select its form, by its index in the
+    /// terminal's list. Keyboard focus remains on the row that was toggled.
     pub fn toggle_channel(&mut self, index: usize) {
         if let Some((_, enabled)) = self.wizard.channel_toggles.get_mut(index) {
             *enabled = !*enabled;
+            self.channel_cursor = index;
         }
         // The field list changes with the toggles, so the focus cannot be left
         // pointing past the end of it.
@@ -709,6 +741,26 @@ impl Onboard {
             ],
             _ => &[],
         }
+    }
+
+    /// Whether the cursor is on WhatsApp (index 2 in CHANNEL_NAMES).
+    pub fn is_whatsapp_cursor(&self) -> bool {
+        self.channel_cursor() == 2
+    }
+
+    /// Whether WhatsApp is currently connected.
+    pub fn whatsapp_connected(&self) -> bool {
+        self.wizard.whatsapp_connected
+    }
+
+    /// Whether WhatsApp is waiting for a QR scan.
+    pub fn whatsapp_connecting(&self) -> bool {
+        self.wizard.whatsapp_connecting
+    }
+
+    /// Reset WhatsApp pairing state so a fresh QR code is generated.
+    pub fn reset_whatsapp(&mut self) {
+        self.wizard.reset_whatsapp_state();
     }
 
     /// The text rows of the current step: `(label, target)` in paint order.
@@ -879,12 +931,29 @@ impl Onboard {
 
     /// The Piper voice names, with the one currently picked marked. Mirrors
     /// `kokoro_voice_options` for the other on-machine engine.
+    ///
+    /// The mark is the PICK, not the download state. Those are two different
+    /// things, and the paint used to read one as the other: every Piper voice
+    /// already on disk looked chosen while the voice the user actually picked
+    /// never lit up (#3262).
     pub fn piper_voice_options(&self) -> Vec<(&'static str, bool)> {
-        use opencrabs::channels::voice::local_tts::{PIPER_VOICES, piper_voice_exists};
+        use opencrabs::channels::voice::local_tts::PIPER_VOICES;
+        let picked = self.wizard.selected_tts_voice;
         PIPER_VOICES
             .iter()
-            .map(|v| (v.label, piper_voice_exists(v.id)))
+            .enumerate()
+            .map(|(index, v)| (v.label, index == picked))
             .collect()
+    }
+
+    /// Whether a Piper voice's weights are already on disk. Separate from the
+    /// pick, because a voice can be on disk and not chosen, and chosen and
+    /// not on disk.
+    pub fn piper_voice_downloaded(&self, index: usize) -> bool {
+        use opencrabs::channels::voice::local_tts::{PIPER_VOICES, piper_voice_exists};
+        PIPER_VOICES
+            .get(index)
+            .is_some_and(|v| piper_voice_exists(v.id))
     }
 
     /// How many voice rows the active speech engine offers. Zero when the
@@ -899,13 +968,95 @@ impl Onboard {
         }
     }
 
-    /// The voice step's three sections: 0 transcription, 1 speech, 2 voice.
-    /// One function decides, so the paint, the walk and the tests agree.
+    /// The picked engine's voices, each with its pick mark and whether it is
+    /// ready to speak.
+    ///
+    /// One list for the paint. The OpenAI, Kokoro and Piper rows used to be
+    /// three copies of the same block, each with its own idea of what
+    /// "selected" meant, and the Piper copy read the download flag as the
+    /// pick, so every voice already on disk looked chosen (#3262).
+    pub fn voice_rows(&self) -> Vec<VoiceRow> {
+        match self.wizard.tts_provider {
+            TtsProvider::OpenAi => self
+                .tts_voice_options()
+                .into_iter()
+                .enumerate()
+                .map(|(index, (voice, here))| (index, voice, here, true))
+                .collect(),
+            TtsProvider::Kokoro => {
+                let ready = opencrabs::channels::voice::kokoro_tts::kokoro_ready();
+                self.kokoro_voice_options()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (voice, here))| (index, voice, here, ready))
+                    .collect()
+            }
+            TtsProvider::Local => self
+                .piper_voice_options()
+                .into_iter()
+                .enumerate()
+                .map(|(index, (voice, here))| {
+                    (index, voice, here, self.piper_voice_downloaded(index))
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The window of voices to draw, with how many are hidden above and below.
+    ///
+    /// Fifty four Kokoro voices stacked under the engine row is a wall, so
+    /// the list slides the way the provider list does, keeping the picked
+    /// voice on screen (#3262).
+    pub fn visible_voice_rows(&self, max: usize) -> VisibleVoiceRows {
+        let rows = self.voice_rows();
+        let total = rows.len();
+        if total <= max {
+            return (rows, 0, 0);
+        }
+        // Use the manual scroll offset when the user has paged, otherwise
+        // center on the selected voice so the pick is always visible.
+        let start = self.voice_scroll_offset.unwrap_or_else(|| {
+            let selected = rows.iter().position(|(_, _, here, _)| *here).unwrap_or(0);
+            opencrabs::tui::onboarding_render::visible_window(total, selected, max).0
+        });
+        let start = start.min(total.saturating_sub(max));
+        let end = (start + max).min(total);
+        let hidden_above = start;
+        let hidden_below = total.saturating_sub(end);
+        (rows[start..end].to_vec(), hidden_above, hidden_below)
+    }
+
+    /// Page the voice list up by one window from its current painted start.
+    pub fn voice_scroll_up(&mut self, max: usize) {
+        if max == 0 {
+            return;
+        }
+        let (_, hidden_above, _) = self.visible_voice_rows(max);
+        self.voice_scroll_offset = Some(hidden_above.saturating_sub(max));
+    }
+
+    /// Page the voice list down by one window from its current painted start.
+    pub fn voice_scroll_down(&mut self, max: usize) {
+        let total = self.voice_option_count();
+        if max == 0 || total <= max {
+            return;
+        }
+        let (_, hidden_above, _) = self.visible_voice_rows(max);
+        self.voice_scroll_offset = Some((hidden_above + max).min(total - max));
+    }
+
+    /// The voice step's two sections: 0 transcription, 1 speech. One
+    /// function decides, so the paint, the walk and the tests agree.
+    ///
+    /// The voices live in the speech section because they ARE the speech
+    /// engine's list, not a third stop of their own. A section the user has
+    /// to find before an engine's voices show up is a step the flow never
+    /// asked for, and the card that named it read as a feature (#3262).
     pub fn voice_section_of(&self, choice: ChoiceRow) -> usize {
         match choice {
             ChoiceRow::Stt(_) | ChoiceRow::Model(_) => 0,
-            ChoiceRow::Tts(_) => 1,
-            ChoiceRow::Voice(_) => 2,
+            ChoiceRow::Tts(_) | ChoiceRow::Voice(_) => 1,
             _ => 0,
         }
     }
@@ -929,32 +1080,40 @@ impl Onboard {
                 .find(|(_, _, here)| *here)
                 .map(|(_, label, _)| label.to_string())
                 .unwrap_or_else(|| "off".to_string()),
-            1 => self
-                .tts_options()
-                .into_iter()
-                .find(|(_, _, here)| *here)
-                .map(|(_, label, _)| label.to_string())
-                .unwrap_or_else(|| "off".to_string()),
             _ => {
-                let picked = match self.wizard.tts_provider {
-                    TtsProvider::OpenAi => self
-                        .tts_voice_options()
-                        .into_iter()
-                        .find(|(_, here)| *here)
-                        .map(|(voice, _)| voice.to_string()),
-                    TtsProvider::Kokoro => self
-                        .kokoro_voice_options()
-                        .into_iter()
-                        .find(|(_, here)| *here)
-                        .map(|(voice, _)| voice.to_string()),
-                    TtsProvider::Local => self
-                        .piper_voice_options()
-                        .get(self.wizard.selected_tts_voice)
-                        .map(|(voice, _)| voice.to_string()),
-                    _ => None,
-                };
-                picked.unwrap_or_else(|| "none yet".to_string())
+                let engine = self
+                    .tts_options()
+                    .into_iter()
+                    .find(|(_, _, here)| *here)
+                    .map(|(_, label, _)| label.to_string())
+                    .unwrap_or_else(|| "off".to_string());
+                match self.picked_voice_label() {
+                    Some(voice) => format!("{engine} \u{b7} {voice}"),
+                    None => engine,
+                }
             }
+        }
+    }
+
+    /// The voice the picked engine holds, named for the section summary.
+    fn picked_voice_label(&self) -> Option<String> {
+        let w = &self.wizard;
+        match w.tts_provider {
+            TtsProvider::OpenAi => self
+                .tts_voice_options()
+                .into_iter()
+                .find(|(_, here)| *here)
+                .map(|(voice, _)| voice.to_string()),
+            TtsProvider::Kokoro => self
+                .kokoro_voice_options()
+                .into_iter()
+                .find(|(_, here)| *here)
+                .map(|(voice, _)| voice.to_string()),
+            TtsProvider::Local => self
+                .piper_voice_options()
+                .get(w.selected_tts_voice)
+                .map(|(voice, _)| voice.to_string()),
+            _ => None,
         }
     }
 
@@ -979,6 +1138,34 @@ impl Onboard {
                     .position(|choice| self.voice_section_of(*choice) == section)
             });
         match picked {
+            Some(index) => {
+                self.field = base + index;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Put the keyboard on the picked engine's voice list. False when the
+    /// engine offers no voices, so the caller can finish the step instead of
+    /// parking the caret on a row that cannot move.
+    ///
+    /// Enter uses this to advance from an engine into its voices. A mouse
+    /// click only focuses the engine card it picked; revealing the voices is
+    /// not a reason to move that card's ring (#3262).
+    pub fn focus_voice_list(&mut self) -> bool {
+        let rows = self.choice_rows();
+        let base = self.channel_row_count();
+        let found = rows
+            .iter()
+            .position(|choice| {
+                matches!(choice, ChoiceRow::Voice(_)) && self.choice_is_picked(*choice)
+            })
+            .or_else(|| {
+                rows.iter()
+                    .position(|choice| matches!(choice, ChoiceRow::Voice(_)))
+            });
+        match found {
             Some(index) => {
                 self.field = base + index;
                 true
@@ -1013,7 +1200,8 @@ impl Onboard {
 
     /// A Whisper size pick, held for the confirm dialog.
     pub fn request_stt_model(&mut self, index: usize) {
-        let Some(preset) = opencrabs::channels::voice::local_whisper::LOCAL_MODEL_PRESETS.get(index)
+        let Some(preset) =
+            opencrabs::channels::voice::local_whisper::LOCAL_MODEL_PRESETS.get(index)
         else {
             return;
         };
@@ -1090,7 +1278,7 @@ impl Onboard {
         self.voice_confirm = None;
     }
 
-    /// Enter on the voice step walks the three sections instead of confirming
+    /// Enter on the voice step walks the two sections instead of confirming
     /// the whole step. True means the step is done and should be saved; false
     /// means the key was consumed by the walk (#3262).
     pub fn voice_enter(&mut self) -> bool {
@@ -1116,8 +1304,8 @@ impl Onboard {
                 self.set_tts_provider(provider);
                 // An engine with no voices has nothing left to ask, so Enter
                 // finishes the step rather than parking on a row that cannot
-                // move.
-                if !self.focus_voice_section(2) {
+                // move. One that has them walks straight into its list.
+                if !self.focus_voice_list() {
                     return true;
                 }
                 false
@@ -1327,6 +1515,7 @@ impl Onboard {
 
     pub fn set_tts_provider(&mut self, provider: TtsProvider) {
         self.wizard.tts_provider = provider;
+        self.voice_scroll_offset = None;
         self.clamp_field();
     }
 
@@ -2066,7 +2255,11 @@ mod tests {
         let dir = home();
         with_home_override(dir.path().to_path_buf(), || {
             let mut onboard = Onboard::open_at(OnboardingStep::Channels);
-            // A fresh home has nothing enabled, so there is nothing to fill in.
+            // Isolate this switch from whatever channels the supplied config
+            // enables: only Telegram's own fields may be visible afterwards.
+            for (_, enabled) in &mut onboard.wizard.channel_toggles {
+                *enabled = false;
+            }
             let before = onboard.slots();
             assert!(before.is_empty(), "no channel means no fields: {before:?}");
             let telegram = onboard
@@ -2081,8 +2274,9 @@ mod tests {
             // Every row is reachable by the keyboard: the toggles first, then
             // the fields, so a row cannot paint and swallow the key.
             assert_eq!(onboard.field_count(), 5 + after.len());
-            // The keyboard starts on the first channel, not in a text field.
-            assert_eq!(onboard.focused_channel(), Some(0));
+            // The keyboard stays on the channel whose fields were opened, not
+            // in a text field and not on an unrelated first channel.
+            assert_eq!(onboard.focused_channel(), Some(telegram));
             assert_eq!(onboard.focused_text(), None);
             // Tab walking reaches the fields behind the toggles.
             for _ in 0..5 {
@@ -2101,13 +2295,15 @@ mod tests {
     fn space_flips_the_channel_under_the_keyboard() {
         let dir = home();
         with_home_override(dir.path().to_path_buf(), || {
-            let mut onboard = Onboard::open_at(OnboardingStep::TelegramSetup);
+            let mut onboard = Onboard::open_at(OnboardingStep::Channels);
             let before = onboard.channels()[0].2;
             assert!(onboard.toggle_focused_channel(), "the keyboard is on a row");
             assert_ne!(onboard.channels()[0].2, before);
-            // Moving onto the fields turns Space back into an ordinary key.
-            onboard.field = onboard.channel_row_count();
-            assert!(!onboard.toggle_focused_channel());
+            // A single-channel setup step has no painted channel menu, so
+            // Space belongs to its text field rather than an invisible row.
+            let mut setup = Onboard::open_at(OnboardingStep::TelegramSetup);
+            assert_eq!(setup.channel_row_count(), 0);
+            assert!(!setup.toggle_focused_channel());
         });
     }
 

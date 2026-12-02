@@ -61,12 +61,16 @@ fn model_layout_handles_narrow_and_invalid_geometry_without_negative_space() {
 /// outruns the room it has on a narrow one (#3262). Painted at the pane's
 /// full width, every step put its labels against the left edge with an
 /// empty half window beside them.
+///
+/// The cap is 64rem, 896px at the stock 14px rem: the wizard is the whole
+/// screen, so on a full-screen desktop it is at least as wide as the `/models`
+/// card (880px) rather than a narrow column in the middle of a large pane.
 #[test]
 fn model_layout_gives_the_wizard_body_a_readable_measure() {
     let wide = model_layout(1_400.0, BASE_REM, BASE_REM, false);
     assert_eq!(
         wide.onboarding_body_width,
-        46.0 * BASE_REM,
+        64.0 * BASE_REM,
         "a wide window caps the body instead of stretching the step across it"
     );
     assert!(
@@ -85,4 +89,31 @@ fn model_layout_gives_the_wizard_body_a_readable_measure() {
             "the body never outruns the pane it is drawn in: {width}"
         );
     }
+}
+
+/// A narrow window stacks a step's nav column above its rows, and a wide one
+/// keeps them side by side (#3262).
+#[test]
+fn model_layout_stacks_the_step_columns_only_when_they_no_longer_fit() {
+    let wide = model_layout(1_400.0, BASE_REM, BASE_REM, false);
+    assert!(
+        !wide.onboarding_columns_stacked,
+        "a desktop window has room for the nav beside the rows"
+    );
+    // The measure is capped at 64rem and the threshold is 34rem, so the
+    // stacking decision has to be driven by the pane, not by the cap.
+    for width in [0.0, 200.0, 400.0, 500.0] {
+        let layout = model_layout(width, BASE_REM, BASE_REM, true);
+        assert!(
+            layout.onboarding_columns_stacked,
+            "{width}px leaves no room for a nav column beside the rows"
+        );
+    }
+    // Zooming in grows every rem-based measure, so a window that was wide
+    // enough has to stack once the rows need the room back.
+    let zoomed = model_layout(900.0, BASE_REM * 2.0, BASE_REM, false);
+    assert!(
+        zoomed.onboarding_columns_stacked,
+        "at 200% zoom a 900px pane leaves 816px of body, about 29rem, below the 34rem threshold"
+    );
 }

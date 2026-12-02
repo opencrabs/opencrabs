@@ -18,7 +18,15 @@ const PROVIDER_LABEL_REM: f32 = 12.0;
 /// The measure the wizard's body is allowed to run to. A wizard step painted
 /// at the window's full width puts its labels against the left edge with an
 /// empty half window beside them, which reads as an unfinished pane (#3262).
-const ONBOARDING_BODY_MAX_REM: f32 = 46.0;
+///
+/// 64rem is 896px at the stock 14px rem: a little wider than the `/models`
+/// card (880px), because the wizard is the whole screen rather than a dialog
+/// over one, and the voice step carries a nav column beside its rows.
+const ONBOARDING_BODY_MAX_REM: f32 = 64.0;
+/// Below this body width a step's nav column moves above its rows. Two
+/// columns need room for the nav and for a row's label, and below this the
+/// rows are squeezed into a sliver (#3262).
+const ONBOARDING_COLUMNS_MIN_REM: f32 = 34.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FooterLayout {
@@ -46,6 +54,9 @@ pub struct ModelLayout {
     /// picker has room for. The body is centred inside the pane with it, so
     /// a wide window keeps the rows together instead of stretching them.
     pub onboarding_body_width: f32,
+    /// True when a step's nav column stacks above its rows instead of sitting
+    /// beside them. Narrow windows have no room for both.
+    pub onboarding_columns_stacked: bool,
 }
 
 /// Plan one picker frame. `pane_width` is the live middle-pane width, `rem`
@@ -91,6 +102,7 @@ pub fn model_layout(
         0.0
     };
     let onboarding_body_width = (ONBOARDING_BODY_MAX_REM * rem).min(picker_width);
+    let onboarding_columns_stacked = onboarding_body_width < ONBOARDING_COLUMNS_MIN_REM * rem;
     ModelLayout {
         pane_width,
         onboarding_rail_width,
@@ -98,5 +110,6 @@ pub fn model_layout(
         model_row,
         provider_label_width,
         onboarding_body_width,
+        onboarding_columns_stacked,
     }
 }

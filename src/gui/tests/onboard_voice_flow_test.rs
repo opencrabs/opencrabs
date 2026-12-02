@@ -2,8 +2,9 @@
 //!
 //! The window used to paint every engine, every Whisper size and all 54
 //! voices in one column, and a pick saved the moment it was clicked. These
-//! cases pin the flow the terminal has: Enter walks transcription, then
-//! speech, then the voices, and a pick waits for a dialog that names it.
+//! cases pin the flow: Enter walks transcription, then speech, and an engine
+//! that has voices walks straight into them, because they are that engine's
+//! list and not a third section. A pick waits for a dialog that names it.
 
 use crate::onboard::{ChoiceRow, Onboard, VoicePick};
 use opencrabs::config::profile::with_home_override;
@@ -50,9 +51,141 @@ fn enter_walks_the_voice_sections() {
         );
         assert!(
             !onboard.voice_enter(),
-            "Enter on a speech engine moves on to the voices"
+            "Enter on a speech engine moves on to its voices"
         );
-        assert_eq!(onboard.voice_section(), 2, "the voices are next");
+        assert!(
+            matches!(onboard.focused_choice(), Some(ChoiceRow::Voice(_))),
+            "the caret stands on a voice, not on a third section"
+        );
+        assert_eq!(
+            onboard.voice_section(),
+            1,
+            "the voices belong to speech, so the section does not change"
+        );
+    });
+}
+
+/// Clicking an engine selects and focuses that exact card. Its voices appear
+/// below it, but they do not steal the ring from the card the user clicked.
+#[test]
+fn clicking_a_speech_engine_keeps_its_ring() {
+    let dir = home();
+    with_home_override(dir.path().to_path_buf(), || {
+        let mut onboard = voice_setup();
+        onboard.set_tts_provider(TtsProvider::OpenAi);
+        assert!(onboard.focus_choice(ChoiceRow::Tts(TtsProvider::OpenAi)));
+        assert_eq!(
+            onboard.focused_choice(),
+            Some(ChoiceRow::Tts(TtsProvider::OpenAi))
+        );
+        assert_eq!(onboard.wizard.tts_provider, TtsProvider::OpenAi);
+        assert!(
+            onboard.voice_option_count() > 0,
+            "the picked engine still reveals its voices"
+        );
+    });
+}
+
+/// Transcription engines follow the same mouse rule as speech engines.
+#[test]
+fn clicking_a_transcription_engine_moves_its_ring() {
+    let dir = home();
+    with_home_override(dir.path().to_path_buf(), || {
+        let mut onboard = voice_setup();
+        onboard.set_stt_provider(SttProvider::OpenAiCompatible);
+        assert!(onboard.focus_choice(ChoiceRow::Stt(SttProvider::OpenAiCompatible)));
+        assert_eq!(
+            onboard.focused_choice(),
+            Some(ChoiceRow::Stt(SttProvider::OpenAiCompatible))
+        );
+        assert_eq!(onboard.wizard.stt_provider, SttProvider::OpenAiCompatible);
+        assert_eq!(onboard.voice_section(), 0);
+    });
+}
+
+/// The dot means picked, never downloaded. With no weights on disk at all,
+/// exactly one Piper voice is picked and not one of them is ready (#3262).
+#[test]
+fn a_piper_voice_is_picked_not_merely_downloaded() {
+    let dir = home();
+    with_home_override(dir.path().to_path_buf(), || {
+        let mut onboard = voice_setup();
+        onboard.wizard.tts_provider = TtsProvider::Local;
+        onboard.wizard.selected_tts_voice = 2;
+        let rows = onboard.voice_rows();
+        assert!(rows.len() > 3, "piper offers a list of voices");
+        assert_eq!(
+            rows.iter().filter(|row| row.2).count(),
+            1,
+            "one pick, not one dot per voice on disk"
+        );
+        assert!(rows[2].2, "the picked voice is the one marked");
+        for (index, _, _picked, ready) in &rows {
+            assert_eq!(
+                *ready,
+                onboard.piper_voice_downloaded(*index),
+                "readiness follows this voice's own weights, not the pick or another voice"
+            );
+        }
+        assert!(
+            rows.iter().filter(|row| row.2).count() == 1,
+            "downloaded weights cannot create another selection"
+        );
+    });
+}
+
+/// The window keeps the picked voice on screen and accounts for every row it
+/// hides, so 54 Kokoro voices never become a wall under the engine (#3262).
+#[test]
+fn the_voice_window_keeps_the_pick_on_screen() {
+    let dir = home();
+    with_home_override(dir.path().to_path_buf(), || {
+        let mut onboard = voice_setup();
+        onboard.request_voice(30);
+        onboard.confirm_voice_pick();
+        let total = onboard.voice_option_count();
+        let (visible, above, below) = onboard.visible_voice_rows(8);
+        assert!(visible.len() <= 8, "the window is bounded");
+        assert_eq!(
+            above + visible.len() + below,
+            total,
+            "the counts and the window account for every voice"
+        );
+        assert!(
+            visible.iter().any(|row| row.2),
+            "the picked voice is inside the window"
+        );
+    });
+}
+
+/// Both paging buttons work from the initial selected-centred window. Paging
+/// down must not snap back to the pick, and paging up must not be a no-op.
+#[test]
+fn the_voice_window_pages_from_its_current_start() {
+    let dir = home();
+    with_home_override(dir.path().to_path_buf(), || {
+        let mut onboard = voice_setup();
+        onboard.request_voice(24);
+        onboard.confirm_voice_pick();
+        let (initial, above, _) = onboard.visible_voice_rows(8);
+        let first = initial[0].0;
+        assert!(above > 0, "the centred pick has rows above it");
+
+        onboard.voice_scroll_down(8);
+        let (down, _, _) = onboard.visible_voice_rows(8);
+        assert_eq!(down[0].0, first + 8, "down advances from the shown start");
+
+        onboard.voice_scroll_up(8);
+        onboard.voice_scroll_up(8);
+        let (up, above, _) = onboard.visible_voice_rows(8);
+        assert_eq!(up[0].0, first.saturating_sub(8));
+        assert_eq!(above, first.saturating_sub(8));
+
+        onboard.voice_scroll_up(8);
+        onboard.voice_scroll_up(8);
+        let (top, above, _) = onboard.visible_voice_rows(8);
+        assert_eq!(top[0].0, 0);
+        assert_eq!(above, 0, "paging cannot underflow before the first voice");
     });
 }
 
@@ -148,4 +281,3 @@ fn every_voice_is_a_reachable_row() {
         );
     });
 }
-
