@@ -490,8 +490,9 @@ impl Dashboard {
         cx: &mut Context<Self>,
     ) {
         let db_path = self.db_path.clone();
+        let crab = self.crab();
         cx.spawn(async move |this, cx| {
-            if let Err(e) = sessions::set_topics(db_path.clone(), id, true).await {
+            if let Err(e) = sessions::set_topics(crab, id, true).await {
                 logging::error(&format!("enable topics {id}: {e}"));
                 this.update(cx, |this, cx| {
                     this.turn.live.notices.push(format!("enable topics: {e}"));
@@ -539,9 +540,9 @@ impl Dashboard {
         let open_was_topic = self
             .chat_session
             .is_some_and(|open| self.sessions.parents.get(&open) == Some(&id));
-        let db_path = self.db_path.clone();
+        let crab = self.crab();
         cx.spawn(
-            async move |this, cx| match sessions::merge_topics(db_path, id).await {
+            async move |this, cx| match sessions::merge_topics(crab, id).await {
                 Ok(folded) => {
                     this.update(cx, |this, cx| {
                         logging::info(&format!("topics disabled on {id}: folded {folded}"));
@@ -802,7 +803,7 @@ impl Dashboard {
     /// ledger. The row disappears because the row is gone, not because a
     /// local list was filtered.
     pub(crate) fn delete_session(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        agent_bridge::spawn_delete_session(self.db_path.clone(), id, self.sink.clone());
+        agent_bridge::spawn_delete_session(self.crab(), id, self.sink.clone());
         // A deleted conversation must not keep a draft waiting for a composer
         // it can never reach. Its pane's editor leaves with the conversation.
         self.composer.drafts.remove(id);

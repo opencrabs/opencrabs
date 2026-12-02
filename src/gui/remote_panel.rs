@@ -11,8 +11,9 @@
 //! painters of the same data drift the moment either one changes, and the drift
 //! is invisible until someone puts both side by side.
 //!
-//! What this module owns, then, is the conversion (`RemoteMessage` is not a
-//! `Message`) and the chrome. Everything else is the transcript's: what counts
+//! What this module owns, then, is the chrome. The conversion of a wire row
+//! into a `Message` is `ui_core::crab_source`'s, shared with every other
+//! reader of a remote crab. Everything else is the transcript's: what counts
 //! as a row, how reasoning folds, how a 40 KB answer is capped, which anchors
 //! exist. Re-deciding any of that here is how the two views started
 //! disagreeing.
@@ -28,59 +29,21 @@ use crate::instances::Health;
 use crate::palette;
 use crate::transcript;
 use opencrabs::db::models::Message;
-use opencrabs::remote::instance_client::RemoteMessage;
 
 /// Build the transcript state a remote session paints with.
 ///
-/// The rows are converted, never filtered. `turns_with_origins` and
-/// `row_blocks` already decide what is conversation: a `[SYSTEM: ...]` seed is
-/// not, a `[CONTEXT COMPACTION` marker is not, and reasoning folds into a
-/// `Thinking` block instead of leaking into the answer. Letting the transcript
-/// apply those rules is the only way a remote panel stays identical to the
-/// local one when those rules change.
+/// The rows arrive already converted (`ui_core::crab_source` turns the wire
+/// rows into `Message`s, once, for every caller) and are never filtered here.
+/// `turns_with_origins` and `row_blocks` already decide what is conversation:
+/// a `[SYSTEM: ...]` seed is not, a `[CONTEXT COMPACTION` marker is not, and
+/// reasoning folds into a `Thinking` block instead of leaking into the answer.
+/// Letting the transcript apply those rules is the only way a remote panel
+/// stays identical to the local one when those rules change.
 ///
 /// Called once per fetch, not per paint: the turn split and the row walk cost
 /// real work on a 216 KB session, and a paint must not redo it.
-pub(crate) fn state_for(
-    session_id: &str,
-    messages: &[RemoteMessage],
-) -> transcript::TranscriptState {
-    let session = uuid::Uuid::parse_str(session_id).ok();
-    // A remote id that is not a UUID still needs a stable row id: the transcript
-    // keys its handlers and reaction chips by it, and two rows sharing one id
-    // would make one of them unclickable. Falling back to the row's position
-    // keeps it unique inside the session and stable across a re-read of it.
-    let rows: Vec<Message> = messages
-        .iter()
-        .enumerate()
-        .map(|(i, m)| {
-            let id = uuid::Uuid::parse_str(&m.id)
-                .unwrap_or_else(|_| uuid::Uuid::from_u128((i as u128) + 1));
-            let mut row = Message::new(
-                session.unwrap_or_else(uuid::Uuid::nil),
-                m.role.clone(),
-                m.content.clone(),
-                i as i32,
-            );
-            row.id = id;
-            row.created_at =
-                chrono::DateTime::from_timestamp(m.created_at, 0).unwrap_or_else(chrono::Utc::now);
-            // Everything the painter reads from a row travels with the row, and
-            // these are the columns that make a remote answer look like a local
-            // one: the reasoning it folds, the calls the card counts, the clock,
-            // the ctx budget, the rate, and whether the row continues the turn
-            // above it. Copying them here, instead of re-deciding any of it in
-            // this module, is what keeps the two views from drifting.
-            row.thinking = m.thinking.clone();
-            row.tool_calls = m.tool_calls;
-            row.duration_secs = m.duration_secs;
-            row.ctx_window = m.ctx_window;
-            row.tokens_per_sec = m.tokens_per_sec;
-            row.input_tokens = m.input_tokens;
-            row.continuation = m.continuation;
-            row
-        })
-        .collect();
+pub(crate) fn state_for(session: uuid::Uuid, rows: Vec<Message>) -> transcript::TranscriptState {
+    let session = Some(session);
     let total = rows.len() as i64;
     // The card's footer comes from the rows themselves: `TurnMetrics::from_row`
     // reads `input_tokens`, `ctx_window`, `tokens_per_sec` and `tool_calls` off

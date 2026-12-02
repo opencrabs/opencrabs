@@ -97,7 +97,9 @@ pub(crate) fn run() {
         }
     }
     let state = futures::executor::block_on(load_view(db_path.clone(), Period::AllTime));
-    let session_list = futures::executor::block_on(sessions::load_sessions(db_path.clone()));
+    let session_list = futures::executor::block_on(sessions::load_sessions(
+        opencrabs::ui_core::crab_source::CrabSource::local(db_path.clone()),
+    ));
     // Which hints the reader has hidden, read before the first frame so a
     // dismissed line never flashes in and out (#3121). A read that fails shows
     // every hint rather than none: a repeated hint is a small annoyance, a

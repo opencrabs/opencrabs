@@ -11,8 +11,21 @@
 use crate::remote_panel::state_for;
 use crate::transcript;
 use opencrabs::remote::instance_client::RemoteMessage;
+use opencrabs::ui_core::crab_source::message_from_remote;
 
 const SID: &str = "fd3fdf11-58bb-4414-b499-6dd1dc2203a9";
+
+/// The road a fetched remote row takes: the switch converts it, the panel
+/// builds the state from the converted rows.
+fn built(rows: &[RemoteMessage]) -> transcript::TranscriptState {
+    let session = uuid::Uuid::parse_str(SID).expect("the fixture id is a UUID");
+    let rows = rows
+        .iter()
+        .enumerate()
+        .map(|(i, m)| message_from_remote(session, i, m))
+        .collect();
+    state_for(session, rows)
+}
 
 fn message(role: &str, content: &str) -> RemoteMessage {
     RemoteMessage {
@@ -49,7 +62,7 @@ fn the_seed_the_harness_sent_itself_is_not_painted() {
         ),
         message("assistant", "Brain's online."),
     ];
-    let state = state_for(SID, &rows);
+    let state = built(&rows);
     assert_eq!(state.rows.len(), 2);
     let painted = drawn(&state);
     assert_eq!(painted.len(), 1, "painted {painted:?}");
@@ -63,7 +76,7 @@ fn a_compaction_marker_is_not_painted() {
         message("user", "olá"),
         message("assistant", "olá!"),
     ];
-    let state = state_for(SID, &rows);
+    let state = built(&rows);
     let painted = drawn(&state);
     assert_eq!(painted.len(), 2, "painted {painted:?}");
     assert!(!painted.iter().any(|(_, c)| c.contains("COMPACTION")));
@@ -78,7 +91,7 @@ fn reasoning_folds_instead_of_leaking_into_the_answer() {
             "<!-- reasoning -->\nI should think.\n<!-- /reasoning -->\n\nThe answer.",
         ),
     ];
-    let state = state_for(SID, &rows);
+    let state = built(&rows);
     let thinking = state
         .turns
         .iter()
@@ -121,7 +134,7 @@ fn a_remote_row_arrives_with_what_the_card_draws() {
             continuation: false,
         },
     ];
-    let state = state_for(SID, &rows);
+    let state = built(&rows);
     let row = state.rows.last().expect("the answer row");
     assert_eq!(row.thinking.as_deref(), Some("pensei nisto"));
     assert_eq!(row.tool_calls, Some(3));
@@ -152,13 +165,13 @@ fn a_non_uuid_remote_id_still_gets_a_distinct_row_id() {
             ..Default::default()
         },
     ];
-    let state = state_for(SID, &rows);
+    let state = built(&rows);
     assert_ne!(state.rows[0].id, state.rows[1].id);
 }
 
 #[test]
 fn an_empty_session_paints_nothing_and_does_not_panic() {
-    let state = state_for(SID, &[]);
+    let state = built(&[]);
     assert!(state.turns.is_empty());
     assert!(drawn(&state).is_empty());
 }

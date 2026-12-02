@@ -29,6 +29,7 @@ use opencrabs::db::repository::session::{
 };
 use opencrabs::db::repository::session_favorites::SessionFavoritesRepository;
 use opencrabs::db::repository::{ContentSearchRow, MessageRepository};
+use opencrabs::ui_core::crab_source::CrabSource;
 use opencrabs::ui_core::rail;
 
 // The menu primitives moved to `menu.rs` (#2613) so the transcript can draw
@@ -647,42 +648,17 @@ pub async fn load_live_session_ids(db_path: std::path::PathBuf) -> Result<Vec<uu
     }
 }
 
-/// Fetch the real session list on a thread with a real stack, same shape as
-/// `load_view` in `main.rs`: tokio current-thread runtime on a 4 MB thread,
-/// result over a oneshot. `Database::connect` runs pragmas only, never
-/// migrations, so a read cannot race the daemon that owns the schema.
-pub async fn load_sessions(db_path: std::path::PathBuf) -> Result<Vec<Session>, String> {
-    let (tx, rx) = futures::channel::oneshot::channel::<Result<Vec<Session>, String>>();
-    let spawned = std::thread::Builder::new()
-        .name("sessions-fetch".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => rt
-                    .block_on(async {
-                        let db = Database::connect(&db_path).await?;
-                        let repo = SessionRepository::new(db.pool().clone());
-                        repo.list(SessionListOptions {
-                            limit: Some(RAIL_LIMIT),
-                            ..Default::default()
-                        })
-                        .await
-                    })
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("tokio runtime failed: {e}")),
-            };
-            let _ = tx.send(result);
-        });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("sessions fetch thread dropped its result".into()),
-        },
-        Err(e) => Err(format!("sessions fetch thread failed to spawn: {e}")),
-    }
+/// Fetch the crab's session list through the switch (#3245): on this
+/// machine a 4 MB thread with its own current-thread runtime, the shape of
+/// `load_view` in `main.rs`, over `Database::connect`, which runs pragmas
+/// only, never migrations, so a read cannot race the daemon that owns the
+/// schema. On a paired crab, `session/list`.
+pub async fn load_sessions(crab: CrabSource) -> Result<Vec<Session>, String> {
+    crab.run("sessions-fetch", |crab| async move {
+        crab.list_sessions(RAIL_LIMIT).await
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// The rail's ledger signature, read through the same no-migration door as
@@ -903,38 +879,12 @@ pub async fn load_topic_info(
 }
 
 /// Rename a session or topic. The caller re-reads the rail afterwards.
-pub async fn rename_session(
-    db_path: std::path::PathBuf,
-    id: uuid::Uuid,
-    title: String,
-) -> Result<(), String> {
-    let (tx, rx) = futures::channel::oneshot::channel::<Result<(), String>>();
-    let spawned = std::thread::Builder::new()
-        .name("rename-write".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => rt
-                    .block_on(async {
-                        let db = Database::connect(&db_path).await?;
-                        let repo = SessionRepository::new(db.pool().clone());
-                        repo.rename(id, &title).await
-                    })
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("tokio runtime failed: {e}")),
-            };
-            let _ = tx.send(result);
-        });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("rename thread dropped its result".into()),
-        },
-        Err(e) => Err(format!("rename thread failed to spawn: {e}")),
-    }
+pub async fn rename_session(crab: CrabSource, id: uuid::Uuid, title: String) -> Result<(), String> {
+    crab.run("rename-write", move |crab| async move {
+        crab.rename_session(id, &title).await
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Every closed session. A closed topic is dimmed and refuses new turns (#2305).
@@ -1041,37 +991,15 @@ pub async fn load_topic_parents(
 /// Create a topic under a session and return its id. The database refuses a
 /// parent that is already a topic; that refusal comes back as the error.
 pub async fn create_topic(
-    db_path: std::path::PathBuf,
+    crab: CrabSource,
     parent: uuid::Uuid,
     title: String,
 ) -> Result<uuid::Uuid, String> {
-    let (tx, rx) = futures::channel::oneshot::channel::<Result<uuid::Uuid, String>>();
-    let spawned = std::thread::Builder::new()
-        .name("topic-create".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => rt
-                    .block_on(async {
-                        let db = Database::connect(&db_path).await?;
-                        let repo = SessionRepository::new(db.pool().clone());
-                        repo.create_topic(parent, &title).await
-                    })
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("tokio runtime failed: {e}")),
-            };
-            let _ = tx.send(result);
-        });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("topic create thread dropped its result".into()),
-        },
-        Err(e) => Err(format!("topic create thread failed to spawn: {e}")),
-    }
+    crab.run("topic-create", move |crab| async move {
+        crab.create_topic(parent, &title).await
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Candidate sessions for the Group topics picker: live, non-subagent rows
@@ -1126,37 +1054,15 @@ pub async fn load_group_candidates(
 /// back as its plain sentence (the typed error's Display), so the picker can
 /// show why instead of a raw constraint error.
 pub async fn attach_topic(
-    db_path: std::path::PathBuf,
+    crab: CrabSource,
     child: uuid::Uuid,
     parent: uuid::Uuid,
 ) -> Result<(), String> {
-    let (tx, rx) = futures::channel::oneshot::channel::<Result<(), String>>();
-    let spawned = std::thread::Builder::new()
-        .name("topic-attach".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => rt
-                    .block_on(async {
-                        let db = Database::connect(&db_path).await?;
-                        let repo = SessionRepository::new(db.pool().clone());
-                        repo.attach_topic(child, parent).await
-                    })
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("tokio runtime failed: {e}")),
-            };
-            let _ = tx.send(result);
-        });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("topic attach thread dropped its result".into()),
-        },
-        Err(e) => Err(format!("topic attach thread failed to spawn: {e}")),
-    }
+    crab.run("topic-attach", move |crab| async move {
+        crab.attach_topic(child, parent).await
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Every session with topics turned on. Read separately from the rows, the
@@ -1348,38 +1254,12 @@ pub async fn set_topic_icon(
 }
 
 /// Turn topics on or off for one session. The caller re-reads afterwards.
-pub async fn set_topics(
-    db_path: std::path::PathBuf,
-    id: uuid::Uuid,
-    enabled: bool,
-) -> Result<(), String> {
-    let (tx, rx) = futures::channel::oneshot::channel::<Result<(), String>>();
-    let spawned = std::thread::Builder::new()
-        .name("topics-write".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => rt
-                    .block_on(async {
-                        let db = Database::connect(&db_path).await?;
-                        let repo = SessionRepository::new(db.pool().clone());
-                        repo.set_topics_enabled(id, enabled).await
-                    })
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("tokio runtime failed: {e}")),
-            };
-            let _ = tx.send(result);
-        });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("topics write thread dropped its result".into()),
-        },
-        Err(e) => Err(format!("topics write thread failed to spawn: {e}")),
-    }
+pub async fn set_topics(crab: CrabSource, id: uuid::Uuid, enabled: bool) -> Result<(), String> {
+    crab.run("topics-write", move |crab| async move {
+        crab.set_topics_enabled(id, enabled).await
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Fold every topic of `id` back into it and switch topics off (#2863).
@@ -1389,34 +1269,12 @@ pub async fn set_topics(
 /// rail and the topic store afterwards rather than patching its own copy: a
 /// topic that moved is a session row that changed, and guessing at that in
 /// memory is how two surfaces end up disagreeing.
-pub async fn merge_topics(db_path: std::path::PathBuf, id: uuid::Uuid) -> Result<usize, String> {
-    let (tx, rx) = futures::channel::oneshot::channel::<Result<usize, String>>();
-    let spawned = std::thread::Builder::new()
-        .name("topics-fold".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => rt
-                    .block_on(async {
-                        let db = Database::connect(&db_path).await?;
-                        let repo = SessionRepository::new(db.pool().clone());
-                        repo.merge_topics_into_parent(id).await
-                    })
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("tokio runtime failed: {e}")),
-            };
-            let _ = tx.send(result);
-        });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("topics fold thread dropped its result".into()),
-        },
-        Err(e) => Err(format!("topics fold thread failed to spawn: {e}")),
-    }
+pub async fn merge_topics(crab: CrabSource, id: uuid::Uuid) -> Result<usize, String> {
+    crab.run("topics-fold", move |crab| async move {
+        crab.merge_topics(id).await
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Pin or unpin one session in the shared sidecar table. The caller refetches
@@ -2900,7 +2758,7 @@ mod tests {
                     .enable_all()
                     .build()
                     .expect("runtime");
-                rt.block_on(load_sessions(db_path))
+                rt.block_on(load_sessions(super::CrabSource::local(db_path)))
             })
             .expect("spawn tiny caller");
         let result = handle.join().expect("tiny caller must survive");
