@@ -2372,11 +2372,13 @@ The macOS archive ships `OpenCrabs.app`, not a loose binary: macOS reads an app 
 
 Every archive ships both apps, `opencrabs` (the terminal app, which is also the CLI, the daemon and the ACP server) and `opencrabs-gui` (the desktop window), plus `rtk`. Until v0.6.0 the archives did not carry the window: the v0.5.15 linux tarball lists only `opencrabs`, `rtk`, `opencrabs.desktop` and `opencrabs.png`, so the release built the desktop app on every target and then packed it nowhere.
 
-| Archive | Files | What the window needs on top | What a server needs |
+| Archive | Files | Runtime libraries the window needs on top | What a server needs |
 |---|---|---|---|
 | Linux amd64 / arm64 | `opencrabs`, `opencrabs-gui`, `rtk`, `opencrabs.desktop`, `opencrabs-gui.desktop`, `opencrabs.png` | a running display (X11 or Wayland) and a Vulkan driver: `mesa-vulkan-drivers` for Intel and AMD, or the vendor driver on NVIDIA. With no Vulkan driver at all there is no renderer | the runtime libraries listed below and nothing else. The terminal client and the daemon link no display library and no Vulkan library, so never install a driver or display packages on a VPS |
 | macOS amd64 / arm64 | `OpenCrabs.app`, `OpenCrabs Desktop.app`, `opencrabs` and `opencrabs-gui` at the archive root, hard linked to the bundle copies | nothing. `otool -L` on the desktop app lists system frameworks only: AppKit, Metal, CoreText, CoreGraphics, QuartzCore and friends, with no third party dylib | the same archive. Launch `OpenCrabs.app/Contents/MacOS/opencrabs` over ssh |
 | Windows amd64 | `opencrabs.exe`, `opencrabs-gui.exe`, `rtk.exe`, `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`, `vcomp140.dll` | the four DLLs above, which the archive already carries, so keep them beside both exes | the same archive |
+
+That column is about runtime libraries only: a display, a Vulkan driver, the framework set. Filesystem permissions are a different thing and they have their own table below.
 
 The two apps share one profile, one SQLite database and one `last_session` pointer, so a session started in the terminal is the session the window opens, and the channels keep answering whichever surface owns the profile.
 
@@ -2384,11 +2386,12 @@ Then just type `opencrabs` to start. The onboarding wizard handles everything on
 
 > **Strongly recommended for everyday users.** Once installed, ask OpenCrabs to set itself up as a system service — it starts with your machine and shuts down cleanly when you power off. Just say *"set yourself up to start with my computer"* or *"remove the auto-start service"* anytime. OpenCrabs handles the launchd (macOS) or systemd (Linux) setup (and removal) automatically. You can also ask it to set up the `opencrabs` alias if you moved the binary somewhere outside your PATH.
 
-> **Terminal permissions required.** OpenCrabs reads/writes brain files, config, and project files. Your terminal app needs filesystem access or the OS will block operations.
+> **Filesystem permissions.** OpenCrabs reads and writes its brain files, its config and your project files. Both macOS and Windows gate some of those folders, so the app that opens them needs permission.
 >
 > | OS | What to do |
 > |---|---|
-> | **macOS** | **System Settings → Privacy & Security → Full Disk Access** → toggle your terminal app ON (Alacritty, iTerm2, Terminal, etc.). If not listed, click "+" and add it from `/Applications/`. Without this, macOS repeatedly prompts "would like to access data from other apps". |
+> | **macOS, terminal** | **System Settings → Privacy & Security → Full Disk Access** → toggle your terminal app ON (Alacritty, iTerm2, Terminal, etc.). If not listed, click "+" and add it from `/Applications/`. Without this, macOS repeatedly prompts "would like to access data from other apps". |
+> | **macOS, desktop app** | The default install needs **nothing**. The profile lives at `~/.opencrabs/` (`opencrabs.db`, brain files, config) and macOS does not gate that folder. Grant `OpenCrabs Desktop.app` its own Full Disk Access entry only if you point the workspace or the database at `~/Desktop`, `~/Documents` or `~/Downloads`. macOS treats the bundle as a separate app from Terminal, so Terminal's entry does not cover it, and no app can grant itself this permission: the most it can do is tell you it was denied and open the right System Settings pane. |
 > | **Windows** | No Administrator needed. Make sure your user has **write access** to `%USERPROFILE%\.opencrabs\` and your project directories. Windows Defender may also prompt: click "Allow". |
 > | **Linux** | Ensure your user owns `~/.opencrabs/` and project directories. On SELinux/AppArmor systems, the terminal process needs read/write access to those paths. Flatpak/Snap terminals may need `--filesystem=home` or equivalent permission. |
 
