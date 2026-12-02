@@ -2,7 +2,7 @@
 //! `METHOD_NOT_FOUND`.
 
 use super::stores::{CancelStore, TaskStore};
-use super::{notify, send, session_writes, sessions, tasks};
+use super::{approvals, notify, send, session_writes, sessions, tasks};
 use crate::a2a::types::*;
 use crate::brain::agent::service::AgentService;
 use crate::services::ServiceContext;
@@ -63,6 +63,8 @@ pub async fn dispatch(
         "session/topics-merge" => {
             session_writes::handle_topics_merge(req.id, req.params, service_context).await
         }
+        // `a2a:manage` too: a yes runs a tool on this crab.
+        "session/approval-answer" => approvals::handle_approval_answer(req.id, req.params),
         "tasks/list" => sessions::handle_list_tasks(req.id, req.params, store).await,
         "tasks/get" => tasks::handle_get_task(req.id, req.params, store).await,
         "tasks/cancel" => {

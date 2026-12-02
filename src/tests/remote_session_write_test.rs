@@ -184,7 +184,7 @@ fn sid(v: &serde_json::Value) -> Uuid {
 
 // ── the gate ───────────────────────────────────────────────────────────────
 
-async fn state_with(api_key: Option<&str>, dir: &Path, ctx: ServiceContext) -> A2aState {
+pub(crate) async fn state_with(api_key: Option<&str>, dir: &Path, ctx: ServiceContext) -> A2aState {
     A2aState {
         task_store: handler::new_task_store(),
         cancel_store: handler::new_cancel_store(),
@@ -199,7 +199,7 @@ async fn state_with(api_key: Option<&str>, dir: &Path, ctx: ServiceContext) -> A
     }
 }
 
-async fn post(
+pub(crate) async fn post(
     app: &Router,
     uri: &str,
     body: serde_json::Value,
@@ -228,7 +228,12 @@ async fn post(
     (status, json)
 }
 
-async fn paired_token(app: &Router, store: &PairingStore, scopes: &[&str], ip: &str) -> String {
+pub(crate) async fn paired_token(
+    app: &Router,
+    store: &PairingStore,
+    scopes: &[&str],
+    ip: &str,
+) -> String {
     let scopes: Vec<String> = scopes.iter().map(|s| s.to_string()).collect();
     let code = store.mint_code(&scopes).expect("mint");
     let (status, body) = post(
