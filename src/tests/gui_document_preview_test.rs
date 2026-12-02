@@ -97,9 +97,11 @@ fn document_preview_gui_keeps_io_parsing_scrolling_and_lifetime_wired() {
     assert!(document.contains("vertical_scroll_thumb("));
 
     let transcript = include_str!("../gui/transcript.rs");
-    assert!(transcript.contains("md_parsed_blocks(parsed.as_slice(), look, selection)"));
+    assert!(transcript.contains("md_parsed_blocks(parsed.as_slice(), look, selection, false)"));
     assert!(transcript.contains("pub(super) fn document_blocks"));
-    assert!(transcript.contains("md_parsed_blocks(blocks, MdLook::body(USER_TEXT_SIZE), None)"));
+    assert!(
+        transcript.contains("md_parsed_blocks(blocks, MdLook::body(USER_TEXT_SIZE), None, true)")
+    );
 
     let preview = include_str!("../gui/preview.rs");
     // The body is a sequence, not a chain: content first, then the button row
