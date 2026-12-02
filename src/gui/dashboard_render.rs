@@ -1975,10 +1975,12 @@ impl Render for Dashboard {
                                             move |this, _ev, _window, cx| {
                                                 if let Some(ob) = this.onboard.as_mut() {
                                                     ob.set_stt_provider(provider);
+                                                }
                                                 cx.notify();
                                             },
                                         )),
                                 );
+                            }
                             body0 = body0.child(rows);
 
                             // Whisper runs on this machine, so its model
@@ -2092,11 +2094,13 @@ impl Render for Dashboard {
                                                 move |this, _ev, _window, cx| {
                                                     if let Some(ob) = this.onboard.as_mut() {
                                                         ob.request_stt_model(index);
+                                                    }
                                                     cx.notify();
                                                 },
                                             ));
                                         let _ = &mut row;
                                         models = models.child(row);
+                                    }
                                     body0 = body0.child(models);
                                     // The download row for the picked
                                     // model: same shape as the Kokoro one,
@@ -2162,6 +2166,10 @@ impl Render for Dashboard {
                                                 ),
                                         );
 
+                                    }
+                                }
+                            }
+
                             let mut rows = div().flex().flex_col().gap_1();
                             for (provider, label, here) in ob.tts_options() {
                                 let focused = ob.focused_choice()
@@ -2210,10 +2218,12 @@ impl Render for Dashboard {
                                             move |this, _ev, _window, cx| {
                                                 if let Some(ob) = this.onboard.as_mut() {
                                                     ob.set_tts_provider(provider);
+                                                }
                                                 cx.notify();
                                             },
                                         )),
                                 );
+                            }
                             body1 = body1.child(rows);
 
                             // A voice pick never saves on the spot: the
@@ -2282,11 +2292,15 @@ impl Render for Dashboard {
                                                 move |this, _ev, _window, cx| {
                                                     if let Some(ob) = this.onboard.as_mut() {
                                                         ob.request_voice(index);
+                                                    }
                                                     cx.notify();
                                                 },
                                             )),
                                     );
+                                }
                                 body2 = body2.child(voices);
+
+                            }
 
                             // Kokoro speaks on this machine with no key and
                             // no endpoint, so its 54 voices paint the same
@@ -2378,10 +2392,12 @@ impl Render for Dashboard {
                                                 move |this, _ev, _window, cx| {
                                                     if let Some(ob) = this.onboard.as_mut() {
                                                         ob.request_voice(index);
+                                                    }
                                                     cx.notify();
                                                 },
                                             )),
                                     );
+                                }
                                 body2 = body2.child(voices);
                                 // Download state for the on-machine model:
                                 // the venv plus the int8 weights and shared
@@ -2429,6 +2445,8 @@ impl Render for Dashboard {
                                             },
                                         )),
                                 );
+
+                            }
 
                             // Piper speaks on this machine too, so its
                             // voices paint the same radio rows as the
@@ -2538,10 +2556,12 @@ impl Render for Dashboard {
                                                             this.onboard.as_mut()
                                                         {
                                                             ob.request_voice(index);
+                                                        }
                                                         cx.notify();
                                                     },
                                                 )),
                                         );
+                                    }
                                     body2 = body2.child(voices);
                                     // The download row for the picked
                                     // voice, same shape as the Kokoro one:
@@ -2612,6 +2632,10 @@ impl Render for Dashboard {
                                                         .bg(rgb(shown.amber)),
                                                 ),
                                         );
+
+                                    }
+                                }
+                            }
 
                             // The three sections down the left, each naming what it
                             // currently holds, so the step reads as three answers
