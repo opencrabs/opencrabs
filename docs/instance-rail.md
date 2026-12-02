@@ -50,6 +50,24 @@ the composer.
 window reads (`SessionRepository::list`, `MessageRepository::find_by_session`),
 so a remote crab lists exactly what it would list on its own screen.
 
+Session writes sit behind `a2a:manage`, an elevated scope a pairing code
+carries only when the operator asked for it (`opencrabs connect --scopes
+read,send,manage`). Each one calls the `SessionService` method the terminal
+calls for the same action, so the ledger ends up the same either way.
+
+| Method | Params | Answer |
+|---|---|---|
+| `session/create` | optional `title` | `{ sessionId, title }`, on the crab's running provider and model |
+| `session/rename` | `sessionId`, `title` | `{ sessionId, title }` |
+| `session/delete` | `sessionId` | `{ sessionId, deleted }`; the row is archived, its messages go |
+| `session/topic-create` | `parentId`, `title` | `{ sessionId, parentId, title }` |
+| `session/topic-attach` | `sessionId`, `parentId` | `{ sessionId, parentId }` |
+| `session/topics-set` | `sessionId`, `enabled` | `{ sessionId, enabled }` |
+| `session/topics-merge` | `sessionId` | `{ sessionId, merged }` |
+
+A missing session answers `-32001`, a blank title or a refused attach
+`-32602`, and a credential without `a2a:manage` `-32004`.
+
 A crab whose build predates these methods answers `-32601`. The rail then falls
 back to `tasks/list` and says so; it does not paint an empty list and pretend
 the crab has no sessions.
