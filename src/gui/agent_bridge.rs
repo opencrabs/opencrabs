@@ -25,7 +25,7 @@ use opencrabs::brain::tools::suggest_options::SuggestionItem;
 use opencrabs::config::Config;
 use opencrabs::db::Database;
 use opencrabs::services::ServiceContext;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 /// A turn outcome the worker thread hands back to the UI thread.
@@ -606,12 +606,59 @@ pub fn bridge() -> Option<&'static AgentBridge> {
     SERVICE_VEHICLE.get()
 }
 
+/// Why the bootstrap could not open the database, in terms a user can act on
+/// (#3271).
+///
+/// The bare `Display` of a wrapped error named neither the class of failure
+/// nor the file, so a permission denial, a full disk and a read-only home all
+/// read the same on screen. The marker list is the one `brain::bash_failure`
+/// already uses to tell an environment problem from a wrong command, so
+/// "permission denied" means the same thing in both places.
+fn db_failure_notice(err: &anyhow::Error, path: &Path) -> String {
+    let chain = format!("{err:#}").to_ascii_lowercase();
+    let at = path.display();
+
+    let locked = chain.contains("database is locked") || chain.contains("database table is locked");
+    let action = if locked {
+        Some(format!(
+            "the database is locked by another process, close any other OpenCrabs instance and retry ({at})"
+        ))
+    } else if let Some(marker) = opencrabs::brain::bash_failure::ENVIRONMENTAL_MARKERS
+        .iter()
+        .copied()
+        .find(|m| chain.contains(m))
+    {
+        Some(match marker {
+            "operation not permitted" | "permission denied" | "cannot access" => format!(
+                "the app has no access to {at}, fix its ownership or grant access to that path"
+            ),
+            "no space left on device" => {
+                format!("the disk is full, free space so {at} can grow")
+            }
+            "read-only file system" => {
+                format!("{at} sits on a read-only filesystem, make it writable")
+            }
+            "no such file or directory" | "does not exist" => {
+                format!("{at} does not exist and its directory could not be created")
+            }
+            other => format!("{other} while opening {at}"),
+        })
+    } else {
+        None
+    };
+
+    match action {
+        Some(action) => format!("db connect: {action}"),
+        None => format!("db connect failed at {at}: {err}"),
+    }
+}
+
 async fn build(config: Config, sink: EventSink) -> Result<AgentBridge, String> {
     let db = Database::connect(&config.database.path)
         .await
         .map_err(|e| {
             crate::logging::error(&format!("bootstrap db connect failed: {e:#}"));
-            format!("db connect: {e}")
+            db_failure_notice(&e, &config.database.path)
         })?;
     // The on-screen line stays short; the log gets the whole chain. Before
     // #2299 "Failed to run database migrations" reached the user with its
@@ -786,7 +833,7 @@ pub fn spawn_create_session(
         let result = runtime.block_on(async move {
             let db = Database::connect(&db_path)
                 .await
-                .map_err(|e| format!("db connect: {e}"))?;
+                .map_err(|e| db_failure_notice(&e, &db_path))?;
             let service =
                 opencrabs::services::SessionService::new(ServiceContext::new(db.pool().clone()));
             let working_directory = Some(
@@ -845,7 +892,7 @@ pub fn spawn_track_files(db_path: PathBuf, session_id: Uuid, paths: Vec<PathBuf>
             let db = match Database::connect(&db_path).await {
                 Ok(db) => db,
                 Err(e) => {
-                    crate::logging::error(&format!("file track db connect: {e}"));
+                    crate::logging::error(&format!("file track db connect failed: {e:#}"));
                     return;
                 }
             };
@@ -960,7 +1007,7 @@ pub fn spawn_speak_reply(db_path: PathBuf, sink: EventSink, session_id: Uuid, te
             let db = match Database::connect(&db_path).await {
                 Ok(db) => db,
                 Err(e) => {
-                    crate::logging::error(&format!("voice reply db connect: {e}"));
+                    crate::logging::error(&format!("voice reply db connect failed: {e:#}"));
                     return;
                 }
             };
@@ -1060,7 +1107,7 @@ pub fn spawn_delete_session(db_path: std::path::PathBuf, session_id: Uuid, sink:
         let result = runtime.block_on(async move {
             let db = Database::connect(&db_path)
                 .await
-                .map_err(|e| format!("db connect: {e}"))?;
+                .map_err(|e| db_failure_notice(&e, &db_path))?;
             let service =
                 opencrabs::services::SessionService::new(ServiceContext::new(db.pool().clone()));
             service
@@ -3281,5 +3328,35 @@ mod tests {
         .await
         .expect("marker row");
         assert!(ledger_question(&repo, fresh.id).await.is_none());
+    }
+
+    /// A bootstrap failure has to name the class and the path (#3271). The
+    /// bare `Display` of the wrapped error left a dead window with no way to
+    /// tell a permission denial from a full disk or a held database.
+    #[test]
+    fn db_failure_notice_names_the_class_and_the_path() {
+        let path = Path::new("/tmp/oc-test/opencrabs.db");
+
+        let denied = anyhow::anyhow!("Failed to create connection pool: permission denied");
+        let notice = db_failure_notice(&denied, path);
+        assert!(notice.contains("no access"), "{notice}");
+        assert!(notice.contains("/tmp/oc-test/opencrabs.db"), "{notice}");
+
+        let full = anyhow::anyhow!("disk I/O error: no space left on device");
+        assert!(
+            db_failure_notice(&full, path).contains("disk is full"),
+            "a full disk must say so"
+        );
+
+        let locked = anyhow::anyhow!("database is locked");
+        assert!(
+            db_failure_notice(&locked, path).contains("locked by another process"),
+            "a held database must say so"
+        );
+
+        let other = anyhow::anyhow!("some unexpected failure");
+        let notice = db_failure_notice(&other, path);
+        assert!(notice.contains("/tmp/oc-test/opencrabs.db"), "{notice}");
+        assert!(notice.contains("some unexpected failure"), "{notice}");
     }
 }

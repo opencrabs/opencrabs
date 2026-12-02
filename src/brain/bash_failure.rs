@@ -53,7 +53,7 @@ const MODEL_ERROR_MARKERS: &[&str] = &[
 /// `command not found`, which is the single most common model error in the
 /// ledger; `#236`'s regression test has pinned that string as a genuine defect
 /// since before this classifier existed.
-const ENVIRONMENTAL_MARKERS: &[&str] = &[
+pub const ENVIRONMENTAL_MARKERS: &[&str] = &[
     "no such file or directory",
     "cannot access",
     "does not exist",
