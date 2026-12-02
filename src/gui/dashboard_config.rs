@@ -248,8 +248,8 @@ impl Dashboard {
             });
             let _ = worker_tx.send(outcome);
         });
-        if spawned.is_err() {
-            let _ = result_tx.send(Err(spawned.unwrap_err()));
+        if let Err(e) = spawned {
+            let _ = result_tx.send(Err(e));
         }
         // The lane holds the only other sender. Dropping it here means a
         // worker that dies mid-download closes the channel instead of leaving
@@ -360,8 +360,8 @@ impl Dashboard {
             });
             let _ = worker_tx.send(outcome);
         });
-        if spawned.is_err() {
-            let _ = result_tx.send(Err(spawned.unwrap_err()));
+        if let Err(e) = spawned {
+            let _ = result_tx.send(Err(e));
         }
         // The lane holds the only other sender; dropping ours closes the
         // channel when a worker dies mid-download.
