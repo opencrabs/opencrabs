@@ -9269,7 +9269,9 @@ mod tests {
             .into_iter()
             .filter_map(|b| match b {
                 crate::markdown::MdBlock::Line(l) => Some(l),
-                crate::markdown::MdBlock::Table(_) => None,
+                crate::markdown::MdBlock::Table(_) | crate::markdown::MdBlock::Diagram { .. } => {
+                    None
+                }
             })
             .collect();
         assert!(
@@ -9301,7 +9303,9 @@ mod tests {
             .iter()
             .find_map(|b| match b {
                 crate::markdown::MdBlock::Table(t) => Some(t),
-                crate::markdown::MdBlock::Line(_) => None,
+                crate::markdown::MdBlock::Line(_) | crate::markdown::MdBlock::Diagram { .. } => {
+                    None
+                }
             })
             .expect("a markdown table must parse as a table block, not as lines");
         assert_eq!(table.columns(), 3, "three columns, never three lines");
