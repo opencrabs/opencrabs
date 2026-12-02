@@ -25,16 +25,24 @@ use crate::topic_icons;
 use crate::transcript;
 use gpui::ScrollHandle;
 use opencrabs::config::Config;
+use opencrabs::db::models::Session;
 use opencrabs::remote::instance_client::{self, Target};
 use opencrabs::remote::instance_store::{InstanceStore, KnownInstance, now};
 use opencrabs::remote::pairing::{CODE_TTL_SECS, PairingStore};
 use opencrabs::remote::tunnel;
+use opencrabs::ui_core::crab_source::CrabSource;
 use opencrabs::ui_core::scroll::{Follow, scrolled_from_top};
 
 /// How often the probe loop wakes. Five seconds is the same cadence the
 /// channel chip already pays, and it is the only clock the strip has: the
 /// paint never asks for a probe, it only draws what the last one recorded.
 const PROBE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How many of a remote crab's sessions its rail lists.
+const REMOTE_RAIL_ROWS: usize = 50;
+
+/// How many rows of a remote conversation one read brings: the newest page.
+const REMOTE_TAIL_ROWS: usize = 40;
 
 /// Run one remote call on the shared runtime.
 ///
@@ -330,6 +338,20 @@ impl Dashboard {
         cx.notify();
     }
 
+    /// The crab the window's own rail reads and writes, as the switch every
+    /// sessions call goes through (#3245).
+    pub(crate) fn crab(&self) -> CrabSource {
+        CrabSource::local(self.db_path.clone())
+    }
+
+    /// The crab the remote view is open on, as the switch its calls go
+    /// through (#3245). `None` when no remote is open, or when the crab it
+    /// names has since been forgotten.
+    pub(crate) fn remote_crab(&self) -> Option<CrabSource> {
+        let remote = self.instance_remote.as_ref()?;
+        Some(self.instances.get(&remote.host_id)?.crab())
+    }
+
     /// Whether the window is showing a remote crab rather than its own.
     pub(crate) fn instance_remote_open(&self) -> bool {
         self.instance_remote.is_some()
@@ -349,23 +371,19 @@ impl Dashboard {
             // take back.
             _ => return Some(Vec::new()),
         };
-        let selected = self
-            .remote_transcript
-            .as_ref()
-            .map(|t| t.session_id.as_str());
+        let selected = self.remote_transcript.as_ref().map(|t| t.session_id);
         Some(
             sessions
                 .iter()
-                .filter_map(|s| {
-                    let id = uuid::Uuid::parse_str(&s.id).ok()?;
-                    Some(rail_view::RailRow {
+                .map(|s| {
+                    rail_view::RailRow {
                         card: sessions::RailCard {
-                            id,
-                            title: Some(s.title.clone()).filter(|t| !t.is_empty()),
+                            id: s.id,
+                            title: s.title.clone().filter(|t| !t.is_empty()),
                         },
                         favorite: false,
                         flags: rail_view::RailRowFlags {
-                            selected: selected == Some(s.id.as_str()),
+                            selected: selected == Some(s.id),
                             cursored: false,
                             indented: false,
                             closed: false,
@@ -376,15 +394,14 @@ impl Dashboard {
                             flash: false,
                             running: None,
                             cost: 0.0,
-                            // The remote speaks unix seconds, the rail paints
-                            // `DateTime<Utc>`, and a stamp of zero is a session
-                            // the remote never dated: epoch, not a panic.
-                            stamp_at: chrono::DateTime::from_timestamp(s.updated_at, 0)
-                                .unwrap_or(chrono::DateTime::<chrono::Utc>::UNIX_EPOCH),
+                            // The switch already turned the remote's unix
+                            // seconds into the stamp the rail paints; a session
+                            // the remote never dated reads as the epoch.
+                            stamp_at: s.updated_at,
                             icon: None,
                         },
                         chips: None,
-                    })
+                    }
                 })
                 .collect(),
         )
@@ -429,22 +446,16 @@ impl Dashboard {
     /// Open one of the remote's sessions: fetch its transcript.
     pub(crate) fn open_remote_session(
         &mut self,
-        session_id: String,
+        session_id: uuid::Uuid,
         title: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(remote) = self.instance_remote.as_ref() else {
+        let Some(crab) = self.remote_crab() else {
             return;
         };
-        let url = remote.url.clone();
-        let host_id = remote.host_id.clone();
-        let Some(entry) = self.instances.get(&host_id) else {
-            return;
-        };
-        let token = entry.known.token.clone();
         self.remote_new = false;
         self.remote_transcript = Some(RemoteTranscript {
-            session_id: session_id.clone(),
+            session_id,
             context_id: None,
             title: SharedString::from(title),
             state: Default::default(),
@@ -458,8 +469,6 @@ impl Dashboard {
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let fetch_url = url.clone();
-            let fetch_id = session_id.clone();
             // The turns are built here, on the background executor, not inside
             // `this.update` below. Building them parses markdown for every row
             // of the session, and a 216 KB session is tens of thousands of
@@ -468,21 +477,21 @@ impl Dashboard {
             // (measured 21 Nov, P4 in perf-switch.md). `TranscriptState` is
             // plain data with no `Rc` in it, so it crosses the executor
             // boundary intact.
-            let build_id = session_id.clone();
+            let fetch = crab.run("remote-transcript", move |crab| async move {
+                crab.transcript(session_id, REMOTE_TAIL_ROWS).await
+            });
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let read = on_remote_runtime(async {
-                        let target = Target::new(&fetch_url, Some(&token));
-                        instance_client::transcript(&target, &fetch_id, 40).await
-                    })?;
-                    let state = remote_panel::state_for(&build_id, &read.messages);
+                    let read = fetch.await?;
+                    let title = read.title.unwrap_or_default();
+                    let state = remote_panel::state_for(session_id, read.messages);
                     let has_rows = state.turns.iter().any(|t| !t.blocks.is_empty());
                     // The context rides with the rows: a send that does not
                     // carry it opens a new session on the far side, and the
                     // reply lands in a conversation this panel is not drawing
                     // (#3133).
-                    Ok::<_, anyhow::Error>((read.title, read.context_id, state, has_rows))
+                    Ok::<_, anyhow::Error>((title, read.context_id, state, has_rows))
                 })
                 .await;
 
@@ -540,30 +549,22 @@ impl Dashboard {
     /// conversation (#3133). The follow loop is the only way a reply becomes
     /// visible at all, because A2A answers a send with a task id rather than
     /// with the words.
-    pub(crate) fn reload_remote_tail(&mut self, session_id: String, cx: &mut Context<Self>) {
-        let Some(remote) = self.instance_remote.as_ref() else {
+    pub(crate) fn reload_remote_tail(&mut self, session_id: uuid::Uuid, cx: &mut Context<Self>) {
+        let Some(crab) = self.remote_crab() else {
             return;
         };
-        let url = remote.url.clone();
-        let host_id = remote.host_id.clone();
-        let Some(entry) = self.instances.get(&host_id) else {
-            return;
-        };
-        let token = entry.known.token.clone();
         cx.spawn(async move |this, cx| {
-            let fetch_url = url.clone();
-            let fetch_id = session_id.clone();
-            let build_id = session_id.clone();
+            let fetch = crab.run("remote-transcript", move |crab| async move {
+                crab.transcript(session_id, REMOTE_TAIL_ROWS).await
+            });
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let read = on_remote_runtime(async {
-                        let target = Target::new(&fetch_url, Some(&token));
-                        instance_client::transcript(&target, &fetch_id, 40).await
-                    })?;
-                    let state = remote_panel::state_for(&build_id, &read.messages);
+                    let read = fetch.await?;
+                    let title = read.title.unwrap_or_default();
+                    let state = remote_panel::state_for(session_id, read.messages);
                     let has_rows = state.turns.iter().any(|t| !t.blocks.is_empty());
-                    Ok::<_, anyhow::Error>((read.title, read.context_id, state, has_rows))
+                    Ok::<_, anyhow::Error>((title, read.context_id, state, has_rows))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -1301,15 +1302,9 @@ impl Dashboard {
         if text.trim().is_empty() {
             return;
         }
-        let Some(remote) = self.instance_remote.as_ref() else {
+        let Some(crab) = self.remote_crab() else {
             return;
         };
-        let url = remote.url.clone();
-        let host_id = remote.host_id.clone();
-        let Some(entry) = self.instances.get(&host_id) else {
-            return;
-        };
-        let token = entry.known.token.clone();
         // One send at a time. The field empties the moment the words leave, so
         // a second Enter would post nothing, but a second *click* on "enviar"
         // could still fire on the frame before `sending` paints.
@@ -1324,32 +1319,24 @@ impl Dashboard {
             .remote_transcript
             .as_ref()
             .and_then(|t| t.context_id.clone());
-        let session_id = self
-            .remote_transcript
-            .as_ref()
-            .map(|t| t.session_id.clone());
+        let session_id = self.remote_transcript.as_ref().map(|t| t.session_id);
         if let Some(transcript) = self.remote_transcript.as_mut() {
             transcript.sending = true;
         }
         cx.notify();
 
-        // Cloned before the spawn takes `url` and `token`: the follow loop
-        // needs its own copy of both, and an `async move` closure takes every
-        // name it touches.
-        let follow_url = url.clone();
-        let follow_token = token.clone();
+        // Cloned before the spawn takes `crab`: the follow loop needs its own
+        // copy, and an `async move` closure takes every name it touches.
+        let follow_crab = crab.clone();
 
         cx.spawn(async move |this, cx| {
-            let send_url = url.clone();
             let body = text.clone();
             let ctx = context_id.clone();
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    on_remote_runtime(async {
-                        let target = Target::new(&send_url, Some(&token));
-                        instance_client::send(&target, &body, ctx.as_deref()).await
-                    })
+            let result = crab
+                .run("remote-send", move |crab| async move {
+                    crab.require_remote()?
+                        .send_turn(&body, ctx.as_deref())
+                        .await
                 })
                 .await;
             let sent_task = result.as_ref().ok().map(|t| t.id.clone());
@@ -1405,7 +1392,7 @@ impl Dashboard {
             // parece funcionar super mal", 22 Nov). The task poll is one small
             // JSON and says when the far side has stopped; the tail re-read is
             // what puts the rows on screen. Both run until the task settles.
-            let follow_session = session_id.clone();
+            let follow_session = session_id;
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20 * 60);
             let mut tick: u32 = 0;
             loop {
@@ -1445,20 +1432,16 @@ impl Dashboard {
                 // session three times a second.
                 if tick.is_multiple_of(2) {
                     let _ = this.update(cx, |this, cx| {
-                        this.reload_remote_tail(follow_session.clone(), cx);
+                        this.reload_remote_tail(follow_session, cx);
                     });
                 }
                 tick += 1;
                 let probe = {
-                    let url = follow_url.clone();
-                    let token = follow_token.clone();
                     let id = task_id.clone();
-                    cx.background_executor()
-                        .spawn(async move {
-                            on_remote_runtime(async {
-                                let target = Target::new(&url, Some(&token));
-                                instance_client::task(&target, &id).await
-                            })
+                    follow_crab
+                        .clone()
+                        .run("remote-task", move |crab| async move {
+                            crab.require_remote()?.turn_state(&id).await
                         })
                         .await
                 };
@@ -1470,7 +1453,7 @@ impl Dashboard {
                             {
                                 t.following = None;
                             }
-                            this.reload_remote_tail(follow_session.clone(), cx);
+                            this.reload_remote_tail(follow_session, cx);
                             cx.notify();
                         });
                         return;
@@ -1600,7 +1583,7 @@ impl Dashboard {
         // borrow: the resets below take `&mut self`, so reading through
         // `entry` after them no longer compiles.
         let url = entry.url().to_string();
-        let token = entry.known.token.clone();
+        let crab = entry.crab();
         // Every way into a crab lands here: the badge, the pairing form, and
         // the Ctrl+Alt+Up/Down switch. The draft is per crab, so it is dropped
         // at the one door they all use.
@@ -1617,14 +1600,9 @@ impl Dashboard {
         self.instance_remote = Some(RemoteView::loading(host_id.clone()));
 
         cx.spawn(async move |this, cx| {
-            let target_url = url.clone();
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    on_remote_runtime(async {
-                        let target = Target::new(&target_url, Some(&token));
-                        instance_client::list_sessions(&target, 50).await
-                    })
+            let result = crab
+                .run("remote-sessions", |crab| async move {
+                    crab.list_sessions(REMOTE_RAIL_ROWS).await
                 })
                 .await;
 
@@ -2604,7 +2582,7 @@ fn qr_modules(link: &str) -> (Vec<bool>, usize) {
 /// window ever copies or compares two transcripts, so a derive would only be a
 /// promise the type cannot keep.
 pub(crate) struct RemoteTranscript {
-    pub(crate) session_id: String,
+    pub(crate) session_id: uuid::Uuid,
     /// The A2A context this session is bound to, as the host reports it. A
     /// send carries it so the message joins this conversation; without it the
     /// host mints a context per message, which is a new session per message
@@ -2828,19 +2806,20 @@ pub(crate) fn pair_link(url: &str, code: &str, label: &str) -> String {
 }
 
 /// What the panel shows for the selected remote.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct RemoteView {
     pub(crate) host_id: String,
     pub(crate) url: String,
     pub(crate) state: RemoteState,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) enum RemoteState {
     /// The list is in flight.
     Loading,
-    /// The crab answered with these sessions.
-    Ready(Vec<instance_client::RemoteSession>),
+    /// The crab answered with these sessions, as the same `Session` rows the
+    /// local rail holds (#3245).
+    Ready(Vec<Session>),
     /// It did not answer, or it answered with an error. The string is what the
     /// human reads, so it is the real error, not a code.
     Failed(String),
@@ -2855,11 +2834,7 @@ impl RemoteView {
         }
     }
 
-    pub(crate) fn ready(
-        host_id: String,
-        url: String,
-        sessions: Vec<instance_client::RemoteSession>,
-    ) -> Self {
+    pub(crate) fn ready(host_id: String, url: String, sessions: Vec<Session>) -> Self {
         Self {
             host_id,
             url,

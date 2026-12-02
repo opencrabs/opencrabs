@@ -409,12 +409,13 @@ impl Dashboard {
         // A rename prompt renames the topic in place and changes nothing else.
         if let Some(target) = self.topic_rename {
             let db_path = self.db_path.clone();
+            let crab = self.crab();
             // The icon rides along with the rename (#2791): the draft was
             // seeded from the stored value, so only a real change writes.
             let stored_icon = self.sessions.topic_icons.get(&target).cloned();
             let draft_icon = self.topic_draft_icon.clone();
             cx.spawn(async move |this, cx| {
-                match sessions::rename_session(db_path.clone(), target, name).await {
+                match sessions::rename_session(crab, target, name).await {
                     Ok(()) => {
                         let icon_err = if sessions::icon_write_needed(
                             stored_icon.as_deref(),
@@ -465,6 +466,7 @@ impl Dashboard {
             return;
         };
         let db_path = self.db_path.clone();
+        let crab = self.crab();
         let icon = self
             .topic_draft_icon
             .clone()
@@ -484,7 +486,7 @@ impl Dashboard {
             .await
             {
                 Ok(Some(topic)) => Ok(topic),
-                Ok(None) => sessions::create_topic(db_path.clone(), parent, name).await,
+                Ok(None) => sessions::create_topic(crab, parent, name).await,
                 Err(e) => Err(e),
             };
             match created {
@@ -614,7 +616,7 @@ impl Dashboard {
         }
         self.group_busy = true;
         self.group_error = None;
-        let db_path = self.db_path.clone();
+        let crab = self.crab();
         cx.spawn(async move |this, cx| {
             for child in children {
                 // Fold first when the candidate carries topics of its own:
@@ -622,7 +624,7 @@ impl Dashboard {
                 // children, and after the fold it has none (#2864). The fold
                 // is its own transaction, so a refusal below leaves a
                 // session with no topics rather than half a family.
-                if let Err(e) = sessions::merge_topics(db_path.clone(), child).await {
+                if let Err(e) = sessions::merge_topics(crab.clone(), child).await {
                     this.update(cx, |this, cx| {
                         this.group_busy = false;
                         this.group_error = Some(e);
@@ -631,7 +633,7 @@ impl Dashboard {
                     .ok();
                     return;
                 }
-                if let Err(e) = sessions::attach_topic(db_path.clone(), child, parent).await {
+                if let Err(e) = sessions::attach_topic(crab.clone(), child, parent).await {
                     this.update(cx, |this, cx| {
                         this.group_busy = false;
                         this.group_error = Some(e);

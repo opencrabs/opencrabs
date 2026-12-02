@@ -18,6 +18,7 @@
 //!    noise nobody recognises.
 
 use opencrabs::remote::instance_store::{InstanceFile, KnownInstance};
+use opencrabs::ui_core::crab_source::CrabSource;
 
 /// What the last probe of a remote told us.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +65,16 @@ impl InstanceEntry {
 
     pub fn url(&self) -> &str {
         &self.known.url
+    }
+
+    /// The crab this entry names, as the switch every call goes through
+    /// (#3245).
+    pub fn crab(&self) -> CrabSource {
+        CrabSource::remote(
+            self.known.host_id.clone(),
+            self.known.url.clone(),
+            Some(self.known.token.clone()),
+        )
     }
 
     /// What the badge draws: the owner's mark when they set one, otherwise the

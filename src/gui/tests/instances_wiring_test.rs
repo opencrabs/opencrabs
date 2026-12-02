@@ -543,7 +543,7 @@ fn a_remote_send_carries_the_conversation_on_screen() {
         "the send must read the context off the transcript it is showing"
     );
     assert!(
-        body.contains("instance_client::send(&target, &body, ctx.as_deref())"),
+        body.contains(".send_turn(&body, ctx.as_deref())"),
         "the context must reach the client as its third argument, not be \
          dropped on the way"
     );
@@ -567,7 +567,7 @@ fn a_remote_send_follows_the_task_to_its_answer() {
         "the send claims the follow slot with the id the host handed back"
     );
     assert!(
-        body.contains("instance_client::task("),
+        body.contains(".turn_state(&id)"),
         "a task id with no poll is a reply nobody ever sees"
     );
     assert!(
