@@ -2,8 +2,8 @@ use crate::remote::scopes::*;
 
 /// The complete dispatched method surface at time of writing:
 /// dispatch.rs (message/send, tasks/get, tasks/list, tasks/cancel,
-/// session/list, session/transcript, session/notify, session/notify-status)
-/// + server.rs SSE (message/stream).
+/// session/list, session/transcript, session/notify, session/notify-status,
+/// and the `a2a:manage` session writes) + server.rs SSE (message/stream).
 const KNOWN_METHODS: &[&str] = &[
     "message/send",
     "message/stream",
@@ -14,6 +14,24 @@ const KNOWN_METHODS: &[&str] = &[
     "session/transcript",
     "session/notify",
     "session/notify-status",
+    "session/create",
+    "session/rename",
+    "session/delete",
+    "session/topic-create",
+    "session/topic-attach",
+    "session/topics-set",
+    "session/topics-merge",
+];
+
+/// The session writes: every one of them is `a2a:manage` and nothing else.
+const MANAGE_METHODS: &[&str] = &[
+    "session/create",
+    "session/rename",
+    "session/delete",
+    "session/topic-create",
+    "session/topic-attach",
+    "session/topics-set",
+    "session/topics-merge",
 ];
 
 #[test]
@@ -44,12 +62,16 @@ fn scope_assignment_matrix() {
     assert_eq!(scope_for_method("message/stream"), Some(SCOPE_SEND));
     assert_eq!(scope_for_method("tasks/cancel"), Some(SCOPE_SEND));
     assert_eq!(scope_for_method("session/notify"), Some(SCOPE_SEND));
+    for m in MANAGE_METHODS {
+        assert_eq!(scope_for_method(m), Some(SCOPE_MANAGE), "{m}");
+    }
 }
 
 #[test]
 fn known_scopes_validate() {
     assert!(is_known_scope(SCOPE_READ));
     assert!(is_known_scope(SCOPE_SEND));
+    assert!(is_known_scope(SCOPE_MANAGE));
     assert!(!is_known_scope("a2a:admin"));
     assert!(!is_known_scope("a2a:*"));
     assert!(!is_known_scope(""));
@@ -73,4 +95,42 @@ fn every_known_method_maps_to_a_known_scope() {
         let s = scope_for_method(m).expect("known method");
         assert!(is_known_scope(s), "{m} maps to unknown scope {s}");
     }
+}
+
+#[test]
+fn base_and_elevated_partition_the_known_scopes() {
+    for s in ALL_SCOPES {
+        assert_ne!(
+            BASE_SCOPES.contains(s),
+            ELEVATED_SCOPES.contains(s),
+            "{s} must be exactly one of base or elevated"
+        );
+    }
+    for s in BASE_SCOPES.iter().chain(ELEVATED_SCOPES) {
+        assert!(is_known_scope(s), "{s} is not mintable");
+    }
+    assert!(is_elevated(SCOPE_MANAGE));
+    assert!(!is_elevated(SCOPE_READ));
+    assert!(!is_elevated(SCOPE_SEND));
+    assert!(!is_elevated("a2a:root"));
+}
+
+#[test]
+fn only_session_writes_need_an_elevated_scope() {
+    for m in KNOWN_METHODS {
+        let s = scope_for_method(m).expect("known method");
+        assert_eq!(
+            is_elevated(s),
+            MANAGE_METHODS.contains(m),
+            "{m} maps to {s}"
+        );
+    }
+}
+
+#[test]
+fn holding_manage_does_not_imply_read_or_send() {
+    let manage_only = vec![SCOPE_MANAGE.to_string()];
+    assert!(allows(&manage_only, SCOPE_MANAGE));
+    assert!(!allows(&manage_only, SCOPE_READ));
+    assert!(!allows(&manage_only, SCOPE_SEND));
 }
