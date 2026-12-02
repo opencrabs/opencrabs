@@ -12,7 +12,7 @@ use crate::a2a::{agent_card, handler, pairing_http, routes_http, types::*};
 use crate::brain::agent::service::AgentService;
 use crate::config::A2aConfig;
 use crate::remote::pairing::PairingStore;
-use crate::remote::scopes::{ALL_SCOPES, allows, scope_for_method};
+use crate::remote::scopes::{ALL_SCOPES, BASE_SCOPES, allows, scope_for_method};
 use crate::services::ServiceContext;
 use axum::{
     Extension, Router,
@@ -55,6 +55,10 @@ fn all_scopes() -> Vec<String> {
     ALL_SCOPES.iter().map(|s| s.to_string()).collect()
 }
 
+fn base_scopes() -> Vec<String> {
+    BASE_SCOPES.iter().map(|s| s.to_string()).collect()
+}
+
 /// Compare a presented bearer token against the configured one without a
 /// timing side-channel on the secret.
 ///
@@ -79,8 +83,9 @@ pub(crate) fn tokens_match(presented: &str, expected: &str) -> bool {
 /// - A paired `ocpair_` session token → the scopes its code carried.
 ///
 /// When no api_key is configured the legacy loopback-open posture stands:
-/// everything through (`check_gate_authenticated` guarantees that posture
-/// can only bind loopback). Successful auth attaches [`GrantedScopes`] for
+/// every request through with the base scopes only, never an elevated one
+/// (`check_gate_authenticated` guarantees that posture can only bind
+/// loopback). Successful auth attaches [`GrantedScopes`] for
 /// the per-method check in `handle_jsonrpc`.
 async fn require_bearer(
     State(state): State<A2aState>,
@@ -108,12 +113,15 @@ pub(crate) fn bearer_from_headers(headers: &axum::http::HeaderMap) -> Option<&st
 /// `health_check` (the auth-gated routes block).
 ///
 /// - No api_key configured → legacy loopback-open posture: everyone gets
-///   all scopes (`check_gate_authenticated` keeps that posture loopback-only).
-/// - The api_key itself → all scopes (backward compatible).
+///   [`BASE_SCOPES`] and nothing elevated, since no credential was presented
+///   to earn more (`check_gate_authenticated` keeps that posture
+///   loopback-only).
+/// - The api_key itself → all scopes, elevated included: it is the owner's
+///   credential (backward compatible).
 /// - An `ocpair_` session token → the scopes its pairing code carried.
 pub(crate) fn credential_scopes(state: &A2aState, presented: Option<&str>) -> Option<Vec<String>> {
     match (&state.api_key, presented) {
-        (None, _) => Some(all_scopes()),
+        (None, _) => Some(base_scopes()),
         (Some(expected), Some(token)) if tokens_match(token, expected) => Some(all_scopes()),
         (Some(_), Some(token)) if token.starts_with(crate::remote::pairing::TOKEN_PREFIX) => {
             // Paired session. Small blocking JSON read per request: fine at

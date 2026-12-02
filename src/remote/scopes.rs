@@ -1,16 +1,20 @@
 //! Capability scopes for remote A2A access.
 //!
-//! Two scopes, plain wire strings, stored verbatim on pairing codes and
+//! Three scopes, plain wire strings, stored verbatim on pairing codes and
 //! session tokens:
 //!
-//! | Scope      | Grants                                                  |
-//! |------------|---------------------------------------------------------|
-//! | `a2a:read` | `tasks/get`, `tasks/list`, `session/list`, `session/transcript`, `session/notify-status` |
-//! | `a2a:send` | `message/send`, `message/stream`, `tasks/cancel`, `session/notify` |
+//! | Scope        | Grants                                                  |
+//! |--------------|---------------------------------------------------------|
+//! | `a2a:read`   | `tasks/get`, `tasks/list`, `session/list`, `session/transcript`, `session/notify-status` |
+//! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify` |
+//! | `a2a:manage` | `session/create`, `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge` |
 //!
 //! Rules:
 //! - Scopes only ever narrow: a pairing exchange picks a subset of
 //!   [`ALL_SCOPES`], never adds to what the code carried.
+//! - [`ELEVATED_SCOPES`] are never granted by default: a pairing code carries
+//!   them only when the operator named them, and the open loopback posture
+//!   (no api_key) holds [`BASE_SCOPES`] only.
 //! - The config `[a2a].api_key` bearer implicitly holds every scope
 //!   (full access, backward compatible with existing callers).
 //! - Flat strings, exact membership: no wildcards, no hierarchy, no
@@ -22,10 +26,21 @@
 pub const SCOPE_READ: &str = "a2a:read";
 /// Operate scope: send/stream messages, cancel tasks, push notifications.
 pub const SCOPE_SEND: &str = "a2a:send";
+/// Ledger-write scope: create, rename and delete sessions, and shape topics.
+/// Elevated: held only when the operator asked for it by name.
+pub const SCOPE_MANAGE: &str = "a2a:manage";
 
 /// Every scope the system knows. Mint-time validation rejects anything
 /// else so stored state never contains typos that silently grant nothing.
-pub const ALL_SCOPES: &[&str] = &[SCOPE_READ, SCOPE_SEND];
+pub const ALL_SCOPES: &[&str] = &[SCOPE_READ, SCOPE_SEND, SCOPE_MANAGE];
+
+/// The non-elevated scopes: what a credential holds when nobody named
+/// anything more. `opencrabs connect` defaults to exactly these.
+pub const BASE_SCOPES: &[&str] = &[SCOPE_READ, SCOPE_SEND];
+
+/// Scopes a credential carries only when the operator named them. Every
+/// default the pairing surface offers stays inside the complement.
+pub const ELEVATED_SCOPES: &[&str] = &[SCOPE_MANAGE];
 
 /// The scope required by one JSON-RPC method, or `None` when the method
 /// needs no scope gate (unknown methods: the dispatcher rejects them).
@@ -41,6 +56,13 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         | "session/transcript"
         | "session/notify-status" => Some(SCOPE_READ),
         "message/send" | "message/stream" | "tasks/cancel" | "session/notify" => Some(SCOPE_SEND),
+        "session/create"
+        | "session/rename"
+        | "session/delete"
+        | "session/topic-create"
+        | "session/topic-attach"
+        | "session/topics-set"
+        | "session/topics-merge" => Some(SCOPE_MANAGE),
         _ => None,
     }
 }
@@ -48,6 +70,11 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
 /// Is `s` a scope this system knows? Case-sensitive, exact match.
 pub fn is_known_scope(s: &str) -> bool {
     ALL_SCOPES.contains(&s)
+}
+
+/// Is `s` a scope that must be asked for by name? Exact match.
+pub fn is_elevated(s: &str) -> bool {
+    ELEVATED_SCOPES.contains(&s)
 }
 
 /// Does a session's granted scope list satisfy `required`?
