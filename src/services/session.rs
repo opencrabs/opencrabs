@@ -5,8 +5,8 @@
 use crate::db::{
     models::{Session, TitleSource},
     repository::{
-        HintDismissalRepository, SessionFavoritesRepository, SessionListOptions, SessionRepository,
-        UsageLedgerRepository,
+        AttachTopicError, HintDismissalRepository, SessionFavoritesRepository, SessionListOptions,
+        SessionRepository, UsageLedgerRepository,
     },
 };
 use crate::services::ServiceContext;
@@ -439,6 +439,43 @@ impl SessionService {
 
         tracing::info!("Deleted session: {}", id);
         Ok(())
+    }
+
+    /// Create a topic under `parent` and answer its id. The parent's topics
+    /// switch on in the same write; a parent that is itself a topic is
+    /// refused by the depth trigger and comes back as the error.
+    pub async fn create_topic(&self, parent: Uuid, title: &str) -> Result<Uuid> {
+        let repo = SessionRepository::new(self.context.pool());
+        let id = repo.create_topic(parent, title).await?;
+        tracing::info!("Created topic {} under session {}", id, parent);
+        Ok(id)
+    }
+
+    /// Attach an existing session as a topic of `parent`, transcript
+    /// untouched. A guard refusal comes back as its own variant, so a caller
+    /// can tell the human why instead of showing a constraint error.
+    pub async fn attach_topic(&self, child: Uuid, parent: Uuid) -> Result<(), AttachTopicError> {
+        let repo = SessionRepository::new(self.context.pool());
+        repo.attach_topic(child, parent).await?;
+        tracing::info!("Attached session {} as a topic of {}", child, parent);
+        Ok(())
+    }
+
+    /// Turn topics on or off for one session. Only the flag moves: existing
+    /// topics stay where they are (folding them home is
+    /// [`Self::merge_topics`]).
+    pub async fn set_topics_enabled(&self, id: Uuid, enabled: bool) -> Result<()> {
+        let repo = SessionRepository::new(self.context.pool());
+        repo.set_topics_enabled(id, enabled).await
+    }
+
+    /// Fold every live topic of `parent` back into it and switch topics off,
+    /// in one transaction. Answers how many topics came home.
+    pub async fn merge_topics(&self, parent: Uuid) -> Result<usize> {
+        let repo = SessionRepository::new(self.context.pool());
+        let merged = repo.merge_topics_into_parent(parent).await?;
+        tracing::info!("Merged {} topic(s) into session {}", merged, parent);
+        Ok(merged)
     }
 
     /// Write `provider/model` to every non-archived session (#468 scope-all,
