@@ -172,7 +172,9 @@ pub enum Commands {
         #[arg(long)]
         port: Option<u16>,
 
-        /// Scopes for the pairing code: "read", "send", or "read,send"
+        /// Scopes for the pairing code: "read", "send", "manage", comma
+        /// separated. "manage" (create, rename, delete sessions and shape
+        /// topics) is elevated and never on by default.
         #[arg(long, default_value = "read,send")]
         scopes: String,
 
