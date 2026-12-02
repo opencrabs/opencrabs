@@ -547,6 +547,7 @@ pub mod release_gate_test;
 pub mod reload_phantom_blocked_test;
 pub mod reload_quoted_markers_test;
 pub mod remote_approval_replay_test;
+pub mod remote_approval_test;
 pub mod remote_connect_scopes_test;
 pub mod remote_events_wire_test;
 pub mod remote_pairing_test;
