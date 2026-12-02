@@ -5,7 +5,7 @@ use crate::a2a::{persistence, types::*};
 use crate::brain::agent::service::AgentService;
 use crate::services::ServiceContext;
 use crate::services::SessionService;
-use crate::services::remote_turn;
+use crate::services::{remote_approval, remote_turn};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -215,22 +215,16 @@ async fn process_task(
         cancel_token.cancel();
     }
 
-    // Build approval callback that respects config-level approval policy.
-    // A2A has no interactive UI, so if policy is not auto-always/auto-session,
-    // tools are denied (no human to ask).
-    let approval_cb: crate::brain::agent::ApprovalCallback = Arc::new(move |_info| {
-        Box::pin(async move {
-            match crate::utils::check_approval_policy() {
-                Some(result) => Ok(result),
-                None => {
-                    tracing::warn!(
-                        "A2A: Tool requires approval but no interactive UI available and policy is not auto-always"
-                    );
-                    Ok((false, false))
-                }
-            }
-        })
-    });
+    // The configured policy grants a tool as it always did. When it leaves
+    // the call to a human, the surfaces watching the session are asked and
+    // the turn waits for one of them (#3249); with nobody watching the tool
+    // is denied at once, as it was before there was anyone to ask.
+    let approval_cb = remote_approval::approval_callback(
+        Arc::clone(gui_stream::hub()),
+        crate::utils::check_approval_policy,
+        remote_approval::APPROVAL_TIMEOUT,
+        cancel_token.clone(),
+    );
 
     // Every surface watching the session sees the turn run and end (#3247).
     let result = remote_turn::run(
