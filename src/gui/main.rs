@@ -192,6 +192,13 @@ use crate::window_input::{
 };
 
 use opencrabs::db::models::Message;
+// The markdown parser (`gui/markdown.rs`) classifies mermaid fences through
+// `crate::mermaid`, and that file is compiled twice: here in this binary and,
+// through a `#[path]` include, inside the library's own test tree
+// (`src/tests/gui_markdown_theme_test.rs`), where `crate::` is the library
+// root. The library root already has `pub mod mermaid`; importing it here
+// gives this binary root the same name so the path resolves in both builds.
+use opencrabs::mermaid;
 use opencrabs::ui_core::actions;
 use opencrabs::ui_core::channel_status;
 use opencrabs::ui_core::composer;
