@@ -2,7 +2,7 @@
 //! `METHOD_NOT_FOUND`.
 
 use super::stores::{CancelStore, TaskStore};
-use super::{notify, send, sessions, tasks};
+use super::{notify, send, session_writes, sessions, tasks};
 use crate::a2a::types::*;
 use crate::brain::agent::service::AgentService;
 use crate::services::ServiceContext;
@@ -40,6 +40,28 @@ pub async fn dispatch(
         "session/list" => sessions::handle_list_sessions(req.id, req.params, service_context).await,
         "session/transcript" => {
             sessions::handle_transcript(req.id, req.params, service_context).await
+        }
+        // Session writes, all `a2a:manage` (gated in `a2a::server`).
+        "session/create" => {
+            session_writes::handle_create(req.id, req.params, &agent_service, service_context).await
+        }
+        "session/rename" => {
+            session_writes::handle_rename(req.id, req.params, service_context).await
+        }
+        "session/delete" => {
+            session_writes::handle_delete(req.id, req.params, service_context).await
+        }
+        "session/topic-create" => {
+            session_writes::handle_topic_create(req.id, req.params, service_context).await
+        }
+        "session/topic-attach" => {
+            session_writes::handle_topic_attach(req.id, req.params, service_context).await
+        }
+        "session/topics-set" => {
+            session_writes::handle_topics_set(req.id, req.params, service_context).await
+        }
+        "session/topics-merge" => {
+            session_writes::handle_topics_merge(req.id, req.params, service_context).await
         }
         "tasks/list" => sessions::handle_list_tasks(req.id, req.params, store).await,
         "tasks/get" => tasks::handle_get_task(req.id, req.params, store).await,
