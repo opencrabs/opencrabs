@@ -2574,13 +2574,16 @@ fn mermaid_diagram_block(source: &str, look: MdLook, selection: Option<&Selectio
             ));
             block
         }
-        Some(opencrabs::mermaid::MermaidOutcome::Transport(note)) | None => {
+        other @ (Some(opencrabs::mermaid::MermaidOutcome::Transport(_)) | None) => {
             // Transport (or still in flight): nothing here says the diagram
             // is wrong, so the source stays and the note says what happened.
             // A failed render gets the [svg] escape hatch (#189), a link to
             // the vector render the browser can open even when the inline
             // fetch did not answer.
-            let note = note.unwrap_or_else(|| "Rendering diagram...".to_string());
+            let note = match other {
+                Some(opencrabs::mermaid::MermaidOutcome::Transport(note)) => note,
+                _ => "Rendering diagram...".to_string(),
+            };
             let mut block = mermaid_source_block(source, look, selection);
             block = block.child(selectable_styled_text(
                 note,
@@ -6117,6 +6120,10 @@ fn markdown_copy_text(src: &str, flow: markdown::MdFlow) -> String {
                         segments.push(row.get(i).map_or("", |cell| cell.text.as_str()).to_string());
                     }
                 }
+            }
+            markdown::MdBlock::Diagram { .. } => {
+                // A diagram paints the fetched SVG, not text, so it adds no
+                // copy segment.
             }
         }
     }

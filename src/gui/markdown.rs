@@ -528,7 +528,6 @@ fn start_tag(b: &mut Builder, tag: Tag) {
                 CodeBlockKind::Fenced(f) if !f.is_empty() => FenceInfo::Tagged(f.to_string()),
                 CodeBlockKind::Fenced(_) => FenceInfo::Bare,
                 CodeBlockKind::Indented => FenceInfo::Indented,
-                _ => FenceInfo::Bare,
             };
             b.fence = Some(FenceOpen {
                 info,
