@@ -68,6 +68,39 @@ calls for the same action, so the ledger ends up the same either way.
 A missing session answers `-32001`, a blank title or a refused attach
 `-32602`, and a credential without `a2a:manage` `-32004`.
 
+### Tool approval on a remote turn
+
+A turn started by `message/send` that reaches a tool needing approval, under
+an `agent.approval_policy` that does not grant it, publishes
+`approval_requested` on the session's event stream (`GET /gui/events`, or
+`/gui/events/ws`) and waits for an answer:
+
+| Field | Meaning |
+|---|---|
+| `session_id`, `request_id` | what the answer must name |
+| `tool_name`, `tool_description`, `tool_input`, `capabilities` | what the card shows |
+| `expires_in_ms` | how long the crab still waits, counted when the event left it |
+
+| Method | Params | Answer |
+|---|---|---|
+| `session/approval-answer` | `sessionId`, `requestId`, `decision` (`approve`, `allow_turn`, `deny`) | `{ sessionId, requestId, decision }` |
+
+`allow_turn` runs this tool and every later tool of the same turn without
+asking again. The method is `a2a:manage`. A request that is unknown, already
+answered, expired or another session's answers `-32005` and changes nothing.
+
+The request is held for the whole wait: a surface that opens the session's
+stream while it waits receives it first, with the wait that is left, so its
+countdown ends with the crab's. A surface that already saw it is not asked
+twice, and nothing is replayed once it is answered or expired, or on another
+session.
+
+The tool is denied when nobody is watching the session as the request goes
+out (at once, the denial an A2A turn always got), when nobody answers within
+300 s, or when the turn is stopped. The window's own turn and the channels
+keep their own approval and never ask a remote surface. `message/stream`
+turns are not covered yet.
+
 A crab whose build predates these methods answers `-32601`. The rail then falls
 back to `tasks/list` and says so; it does not paint an empty list and pretend
 the crab has no sessions.
