@@ -773,9 +773,7 @@ impl KokoroTts {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let _ = std::fs::remove_file(&tmp);
             if stderr.contains("ModuleNotFoundError: No module named 'kokoro_onnx'") {
-                anyhow::bail!(
-                    "Kokoro python env is missing kokoro_onnx. Run /voice to set it up."
-                );
+                anyhow::bail!("Kokoro python env is missing kokoro_onnx. Run /voice to set it up.");
             }
             anyhow::bail!("Kokoro python failed: {stderr}");
         }

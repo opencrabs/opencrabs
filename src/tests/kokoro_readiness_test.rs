@@ -15,10 +15,7 @@ const KOKORO_READY_SITES: &[(&str, &str)] = &[
         "tui wizard load",
         include_str!("../tui/onboarding/wizard.rs"),
     ),
-    (
-        "tui voice rows",
-        include_str!("../tui/onboarding/voice.rs"),
-    ),
+    ("tui voice rows", include_str!("../tui/onboarding/voice.rs")),
     ("tui download action", include_str!("../tui/app/dialogs.rs")),
 ];
 

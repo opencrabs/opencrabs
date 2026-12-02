@@ -1238,6 +1238,7 @@ pub mod discord_voice_message_test;
 pub mod flock_retry_test;
 pub mod flow_progress_key_test;
 pub mod halt_answer_test;
+pub mod kokoro_readiness_test;
 #[cfg(feature = "code-graph")]
 pub mod memory_search_code_graph_test;
 #[cfg(feature = "code-graph")]
@@ -1366,7 +1367,6 @@ pub mod tunnel_idle_reaper_test;
 pub mod turn_duration_test;
 pub mod turn_ranges_test;
 pub mod turn_retrieval_recording_test;
-pub mod kokoro_readiness_test;
 pub mod turn_sticky_expand_test;
 pub mod vision_candidate_auth_gate_1792_test;
 pub mod vision_max_tokens_2120_test;

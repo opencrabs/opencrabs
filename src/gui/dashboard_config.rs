@@ -92,8 +92,7 @@ impl Dashboard {
     /// `kokoro_download_progress` so the picked voice card paints a bar.
     pub(crate) fn start_kokoro_download(&mut self, cx: &mut Context<Self>) {
         use opencrabs::channels::voice::kokoro_tts::{
-            download_model as kokoro_download, kokoro_ready, kokoro_venv_exists,
-            setup_kokoro_venv,
+            download_model as kokoro_download, kokoro_ready, kokoro_venv_exists, setup_kokoro_venv,
         };
         if self.kokoro_download_progress.is_some() {
             return; // already running
