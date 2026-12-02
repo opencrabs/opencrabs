@@ -492,7 +492,7 @@ impl OnboardingWizard {
     }
 
     /// Reset WhatsApp pairing state (for entering/re-entering the setup step)
-    pub(super) fn reset_whatsapp_state(&mut self) {
+    pub fn reset_whatsapp_state(&mut self) {
         self.whatsapp_qr_text = None;
         self.whatsapp_connecting = false;
         self.whatsapp_connected = false;

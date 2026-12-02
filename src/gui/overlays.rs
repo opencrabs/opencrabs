@@ -17,9 +17,10 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, IntoElement, SharedString, Stateful, Window, div, prelude::*,
     px, rems, rgb, rgba,
 };
-use opencrabs::ui_core::card::{CARD_RADIUS, glass_fill};
+use opencrabs::ui_core::card::{CARD_RADIUS, concentric_radius, glass_fill};
 use opencrabs::ui_core::split::Layout;
 use opencrabs::ui_core::text_field::TextField;
+use std::rc::Rc;
 
 use crate::palette;
 use crate::sessions;
@@ -971,92 +972,91 @@ pub(crate) fn confirm_stt_download_overlay(
 /// The voice pick confirm: one line naming the exact voice, one line saying
 /// what the key does, and two buttons. Both input paths land here, so a click
 /// and an Enter save the same thing (#3262).
+///
+/// It stands on the shared modal shell rather than a card of its own: the same
+/// scrim, ink ring, radius and ruled header and footer the `/models` card has,
+/// and a click on the scrim cancels like every other dialog in the window.
 pub(crate) fn confirm_voice_pick_overlay(
     label: &str,
     confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cancel: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let shown = palette::current();
-    div()
-        .id("voice-pick-scrim")
-        .occlude()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+    // The cancel button and the scrim are the same answer, so they share one
+    // callback instead of the window minting two.
+    let cancel = Rc::new(cancel);
+    let cancel_button = {
+        let cancel = cancel.clone();
+        move |ev: &ClickEvent, window: &mut Window, app: &mut App| cancel(ev, window, app)
+    };
+    let dismiss =
+        move |ev: &ClickEvent, window: &mut Window, app: &mut App| cancel(ev, window, app);
+    let actions = div()
         .flex()
-        .flex_col()
+        .flex_row()
         .items_center()
-        .justify_center()
-        .bg(rgba(0x0a0a0acc))
+        .justify_end()
+        .gap_2()
+        .w_full()
         .child(
             div()
-                .id("voice-pick")
-                .flex()
-                .flex_col()
-                .gap_3()
-                .w(rems(24.0))
-                .p_4()
-                .rounded(px(CARD_RADIUS))
-                .border_1()
-                .border_color(rgb(shown.panel_hi))
-                .bg(glass_fill(shown.panel))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(shown.text_faint))
-                        .child(SharedString::from("use this voice?")),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(shown.text_strong))
-                        .child(SharedString::from(label.to_string())),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(shown.text_muted))
-                        .child(SharedString::from(
-                            "enter saves it \u{b7} esc keeps what you had",
-                        )),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .justify_end()
-                        .gap_2()
-                        .child(
-                            div()
-                                .id("voice-pick-cancel")
-                                .px_3()
-                                .py_1()
-                                .rounded(px(4.0))
-                                .text_xs()
-                                .text_color(rgb(shown.text_normal))
-                                .cursor_pointer()
-                                .hover(|d| d.bg(rgb(shown.panel_hi)))
-                                .child(SharedString::from("cancel"))
-                                .on_click(cancel),
-                        )
-                        .child(
-                            div()
-                                .id("voice-pick-yes")
-                                .px_3()
-                                .py_1()
-                                .rounded(px(4.0))
-                                .text_xs()
-                                .text_color(rgb(shown.accent))
-                                .cursor_pointer()
-                                .border_1()
-                                .border_color(rgb(shown.accent))
-                                .hover(|d| d.bg(rgb(shown.selection)))
-                                .child(SharedString::from("use voice"))
-                                .on_click(confirm),
-                        ),
-                ),
+                .flex_1()
+                .min_w_0()
+                .text_xs()
+                .text_color(rgb(shown.text_muted))
+                .child(SharedString::from(
+                    "enter saves it \u{b7} esc keeps what you had",
+                )),
         )
+        .child(
+            div()
+                .id("voice-pick-cancel")
+                .flex_none()
+                .px_3()
+                .py_1()
+                .rounded(px(concentric_radius(8.0)))
+                .text_xs()
+                .text_color(rgb(shown.text_normal))
+                .cursor_pointer()
+                .hover(|d| d.bg(rgb(shown.panel_hi)))
+                .child(SharedString::from("cancel"))
+                .on_click(cancel_button),
+        )
+        .child(
+            div()
+                .id("voice-pick-yes")
+                .flex_none()
+                .px_3()
+                .py_1()
+                .rounded(px(concentric_radius(8.0)))
+                .text_xs()
+                .text_color(rgb(shown.accent))
+                .cursor_pointer()
+                .border_1()
+                .border_color(rgb(shown.accent))
+                .hover(|d| d.bg(rgb(shown.selection)))
+                .child(SharedString::from("use voice"))
+                .on_click(confirm),
+        );
+    crate::modal_shell::render(
+        crate::modal_shell::ModalView {
+            id: "voice-pick",
+            title: "use this voice?".to_string(),
+            subtitle: "the voice your agent answers with".to_string(),
+            actions: None,
+            header_close: false,
+            body: div()
+                .w_full()
+                .text_sm()
+                .text_color(rgb(shown.text_strong))
+                .child(SharedString::from(label.to_string()))
+                .into_any_element(),
+            footer: Some(actions.into_any_element()),
+            width: 384.0,
+            max_height: 320.0,
+        },
+        dismiss,
+    )
 }
 
 /// The Piper voice download confirm: same shape, and it names the venv the

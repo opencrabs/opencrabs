@@ -433,10 +433,7 @@ impl Dashboard {
     /// is already there is previewed. One method, so the dialog's button and
     /// the Enter key cannot do different things (#3262).
     pub(crate) fn confirm_onboard_voice_pick(&mut self, cx: &mut Context<Self>) {
-        let applied = self
-            .onboard
-            .as_mut()
-            .and_then(|ob| ob.confirm_voice_pick());
+        let applied = self.onboard.as_mut().and_then(|ob| ob.confirm_voice_pick());
         let Some(pick) = applied else {
             return;
         };
