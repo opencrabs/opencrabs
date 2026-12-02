@@ -35,9 +35,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{
-    AbsoluteLength, AnyElement, App, ClickEvent, Div, HighlightStyle, MouseButton, MouseDownEvent,
-    Pixels, Point, Rems, ScrollHandle, SharedString, Stateful, Styled, StyledText, TextLayout,
-    TextStyle, Window, div, point, prelude::*, px, rems, rgb, rgba,
+    AbsoluteLength, AnyElement, App, ClickEvent, Div, HighlightStyle, Image, ImageFormat,
+    MouseButton, MouseDownEvent, ObjectFit, Pixels, Point, Rems, ScrollHandle, SharedString,
+    Stateful, Styled, StyledText, TextLayout, TextStyle, Window, div, img, point, prelude::*, px,
+    rems, rgb, rgba,
 };
 
 use opencrabs::channels::voice::spoken;
@@ -2242,6 +2243,10 @@ const RHYTHM_HEADING_ABOVE: f32 = 12.0;
 const RHYTHM_HEADING_BELOW: f32 = 4.0;
 const RHYTHM_BLOCK_MARGIN: f32 = 10.0;
 const RHYTHM_CELL_PAD_X: f32 = 16.0;
+/// The tallest a rendered mermaid diagram draws in a document (#3266). Wider
+/// diagrams scale down through `object_fit`, the same containment a photo
+/// row gets; a taller ceiling is why the [svg] escape hatch exists.
+const MERMAID_MAX_HEIGHT: f32 = 480.0;
 const RHYTHM_CELL_PAD_Y: f32 = 6.0;
 
 /// Message text sits inside the rounded surface, never on its curved edge.
@@ -2450,7 +2455,7 @@ fn md_block(
     selection: Option<&SelectionContext>,
 ) -> Div {
     let parsed = md_blocks(src, flow);
-    md_parsed_blocks(parsed.as_slice(), look, selection)
+    md_parsed_blocks(parsed.as_slice(), look, selection, false)
 }
 
 /// Paint blocks that were already parsed, so document previews never parse on
@@ -2459,6 +2464,7 @@ fn md_parsed_blocks(
     blocks: &[markdown::MdBlock],
     look: MdLook,
     selection: Option<&SelectionContext>,
+    render_diagrams: bool,
 ) -> Div {
     let mut out = div()
         .flex()
@@ -2471,6 +2477,17 @@ fn md_parsed_blocks(
         match &blocks[i] {
             markdown::MdBlock::Table(table) => {
                 out = out.child(md_table(table, selection));
+                i += 1;
+            }
+            markdown::MdBlock::Diagram { source } if render_diagrams => {
+                out = out.child(mermaid_diagram_block(source, look, selection));
+                i += 1;
+            }
+            // The chat path keeps the fence as source: a message row does
+            // not fetch, so a diagram there stays the text the author typed
+            // (#3266). Document surfaces pass `render_diagrams: true`.
+            markdown::MdBlock::Diagram { source } => {
+                out = out.child(mermaid_source_block(source, look, None));
                 i += 1;
             }
             markdown::MdBlock::Line(line) if line.mono => {
@@ -2513,7 +2530,132 @@ fn md_parsed_blocks(
 /// with the larger reading size already proven in user messages. It has no
 /// transcript selection or per-message cache.
 pub(super) fn document_blocks(blocks: &[markdown::MdBlock]) -> Div {
-    md_parsed_blocks(blocks, MdLook::body(USER_TEXT_SIZE), None)
+    md_parsed_blocks(blocks, MdLook::body(USER_TEXT_SIZE), None, true)
+}
+
+/// The diagram, once its SVG is in the cache; the source and a note while it
+/// is in flight or failed (#3266). The fetch itself is kicked by the
+/// dashboard's poll tick (and only for the open document), never here: this
+/// runs on the UI thread every repaint, and a paint path that spawns work
+/// would queue a fetch per frame.
+fn mermaid_diagram_block(
+    source: &str,
+    look: MdLook,
+    selection: Option<&SelectionContext>,
+) -> Div {
+    match opencrabs::mermaid::cache_get(source) {
+        Some(opencrabs::mermaid::MermaidOutcome::Svg(bytes)) => {
+            let image = Image::from_bytes(ImageFormat::Svg, bytes);
+            div()
+                .flex()
+                .w_full()
+                .justify_center()
+                .mt(px(RHYTHM_BLOCK_MARGIN))
+                .mb(px(RHYTHM_BLOCK_MARGIN))
+                .child(
+                    img(std::sync::Arc::new(image))
+                        .max_w_full()
+                        .max_h(px(MERMAID_MAX_HEIGHT))
+                        .object_fit(ObjectFit::Contain),
+                )
+        }
+        Some(opencrabs::mermaid::MermaidOutcome::ParseError(note)) => {
+            // A deterministic rejection of this exact source: the diagram is
+            // the problem, so the note names it and the source follows for
+            // fixing. No [svg] link, because the renderer produced nothing
+            // for this input and the link would be dead (#189's reasoning).
+            let mut block = mermaid_source_block(source, look, selection);
+            block = block.child(
+                selectable_styled_text(
+                    format!("Mermaid could not parse this diagram: {note}"),
+                    TextStyle {
+                        color: rgb(palette::current().warn).into(),
+                        font_size: AbsoluteLength::Pixels(px(mono_size_for(look.base))),
+                        ..mono_style(mono_size_for(look.base))
+                    },
+                    Vec::new(),
+                    &[],
+                    None,
+                ),
+            );
+            block
+        }
+        Some(opencrabs::mermaid::MermaidOutcome::Transport(note))
+        | None => {
+            // Transport (or still in flight): nothing here says the diagram
+            // is wrong, so the source stays and the note says what happened.
+            // A failed render gets the [svg] escape hatch (#189), a link to
+            // the vector render the browser can open even when the inline
+            // fetch did not answer.
+            let note = note.unwrap_or_else(|| "Rendering diagram...".to_string());
+            let mut block = mermaid_source_block(source, look, selection);
+            block = block.child(
+                selectable_styled_text(
+                    note,
+                    TextStyle {
+                        color: rgb(palette::current().text_muted).into(),
+                        font_size: AbsoluteLength::Pixels(px(mono_size_for(look.base))),
+                        ..mono_style(mono_size_for(look.base))
+                    },
+                    Vec::new(),
+                    &[],
+                    None,
+                ),
+            );
+            block.child(mermaid_svg_link(source))
+        }
+    }
+}
+
+/// The diagram's source in the same mono container a code fence draws, plus
+/// an optional dim status line above it.
+fn mermaid_source_block(
+    source: &str,
+    look: MdLook,
+    selection: Option<&SelectionContext>,
+) -> Div {
+    let mut block = div()
+        .flex()
+        .flex_col()
+        .bg(rgb(palette::current().panel_hi))
+        .rounded_sm()
+        .p_2()
+        .mt(px(RHYTHM_BLOCK_MARGIN))
+        .mb(px(RHYTHM_BLOCK_MARGIN))
+        .gap_0p5();
+    for line in source.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        block = block.child(selectable_styled_text(
+            line.to_string(),
+            mono_style(mono_size_for(look.base)),
+            markdown::resolve_highlights(&[], &palette::current()),
+            &[],
+            selection,
+        ));
+    }
+    block
+}
+
+/// The `[svg]` escape hatch: a link-styled line whose whole text is one link
+/// to the vector render, carried by the same mechanism a markdown link uses,
+/// so a click opens it through the existing URL path.
+fn mermaid_svg_link(source: &str) -> Div {
+    let text = "[svg]".to_string();
+    let dest = opencrabs::mermaid::svg_url(source);
+    let size = mono_size_for(MdLook::body(USER_TEXT_SIZE).base);
+    selectable_styled_text(
+        text.clone(),
+        TextStyle {
+            color: rgb(palette::current().blue).into(),
+            font_size: AbsoluteLength::Pixels(px(size)),
+            ..mono_style(size)
+        },
+        Vec::new(),
+        &[(0..text.len(), dest)],
+        None,
+    )
 }
 
 /// One stored row as the human-readable text a reply quotes (#2868).
