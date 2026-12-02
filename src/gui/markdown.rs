@@ -157,11 +157,17 @@ impl MdTable {
 }
 
 /// A renderable block: either a run of lines (paragraphs, headings, code
-/// fences) or a table, which must not be flattened into lines.
+/// fences), a table, which must not be flattened into lines, or a mermaid
+/// diagram, which the surface paints as a rendered image (#3266).
 #[derive(Clone)]
 pub enum MdBlock {
     Line(MdLine),
     Table(MdTable),
+    /// A fence whose body is a mermaid diagram: tagged ```mermaid, or an
+    /// untagged fence whose body starts like one. The renderer receives the
+    /// diagram source and decides what to show while the render is in
+    /// flight or failed; the parser only locates and hands off.
+    Diagram { source: String },
 }
 
 /// Inline context while walking events: which emphases are open.
@@ -218,12 +224,34 @@ struct ListState {
     next: u64,
 }
 
+/// A code fence while it is open. `Bare` is a fenced block with an empty
+/// info string, the shape models emit an untagged diagram as; only that
+/// shape qualifies for content classification, never indented code.
+enum FenceInfo {
+    Tagged(String),
+    Bare,
+    Indented,
+}
+
+/// An open fence plus the index in `out` where its first line landed, so the
+/// block's lines can be gathered back into one diagram source at the end.
+struct FenceOpen {
+    info: FenceInfo,
+    start: usize,
+}
+
 struct Builder {
     out: Vec<MdBlock>,
     buf: String,
     hl: Vec<(Range<usize>, MdStyle)>,
     links: Vec<(Range<usize>, String)>,
     mono: bool,
+    /// The fence currently open, if any: its classification (tagged, bare,
+    /// or indented) and the index in `out` where its first line landed. The
+    /// parser used to discard the info string entirely, which is why a
+    /// ```mermaid fence and a ```rust fence reached the renderer as the same
+    /// thing (#3266).
+    fence: Option<FenceOpen>,
     indent: u8,
     inline: Inline,
     /// Every list currently open, outermost first.
@@ -422,6 +450,7 @@ pub fn blocks_flow(src: &str, flow: MdFlow) -> Vec<MdBlock> {
         hl: Vec::new(),
         links: Vec::new(),
         mono: false,
+        fence: None,
         indent: 0,
         inline: Inline::default(),
         list_stack: Vec::new(),
@@ -490,6 +519,19 @@ fn start_tag(b: &mut Builder, tag: Tag) {
         Tag::CodeBlock(kind) => {
             b.flush();
             b.mono = matches!(kind, CodeBlockKind::Fenced(_) | CodeBlockKind::Indented);
+            // Keep the info string: a fenced ```mermaid block is a diagram,
+            // not a mono block (#3266). The start index lets the end handler
+            // gather the fence's lines back into one source.
+            let info = match kind {
+                CodeBlockKind::Fenced(f) if !f.is_empty() => FenceInfo::Tagged(f.to_string()),
+                CodeBlockKind::Fenced(_) => FenceInfo::Bare,
+                CodeBlockKind::Indented => FenceInfo::Indented,
+                _ => FenceInfo::Bare,
+            };
+            b.fence = Some(FenceOpen {
+                info,
+                start: b.out.len(),
+            });
         }
         Tag::List(start) => {
             b.flush();
@@ -593,6 +635,42 @@ fn end_tag(b: &mut Builder, tag: TagEnd) {
         TagEnd::CodeBlock => {
             b.flush();
             b.mono = false;
+            // A diagram fence becomes a Diagram block, and the renderer
+            // decides what to show while the render is pending or failed
+            // (#3266). Everything else stays the mono block it always was.
+            if let Some(open) = b.fence.take() {
+                let is_diagram = match &open.info {
+                    FenceInfo::Tagged(lang) => lang.trim().eq_ignore_ascii_case("mermaid"),
+                    // Bare fences get content classification, so an untagged
+                    // ```graph TD block renders too. Indented code never
+                    // does: an indented snippet that starts with "graph TD"
+                    // is not an author's diagram.
+                    FenceInfo::Bare => {
+                        let joined = b.out[open.start..]
+                            .iter()
+                            .filter_map(|block| match block {
+                                MdBlock::Line(line) if line.mono => Some(line.text.as_str()),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        opencrabs::mermaid::looks_like_mermaid_source(&joined)
+                    }
+                    FenceInfo::Indented => false,
+                };
+                if is_diagram {
+                    let source = b.out[open.start..]
+                        .iter()
+                        .filter_map(|block| match block {
+                            MdBlock::Line(line) if line.mono => Some(line.text.clone()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    b.out.truncate(open.start);
+                    b.out.push(MdBlock::Diagram { source });
+                }
+            }
         }
         TagEnd::List(_) => {
             b.flush();
@@ -665,6 +743,52 @@ mod tests {
                 MdBlock::Table(_) => None,
             })
             .collect()
+    }
+
+    /// A tagged mermaid fence is a Diagram block carrying the full body,
+    /// not a mono block (#3266).
+    #[test]
+    fn mermaid_fence_becomes_a_diagram_block() {
+        let parsed = blocks_flow("before\n\n```mermaid\ngraph TD\n  A-->B\n  B-->C\n```\n\nafter\n", MdFlow::Prose);
+        let diagrams: Vec<&str> = parsed
+            .iter()
+            .filter_map(|b| match b {
+                MdBlock::Diagram { source } => Some(source.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(diagrams, vec!["graph TD\n  A-->B\n  B-->C"]);
+    }
+
+    /// An untagged fence whose body starts like a diagram renders too:
+    /// models frequently emit ```graph TD without the tag (#3266).
+    #[test]
+    fn untagged_graph_fence_becomes_a_diagram_block() {
+        let parsed = blocks_flow("```\nflowchart LR\n  A-->B\n```\n", MdFlow::Prose);
+        assert!(parsed
+            .iter()
+            .any(|b| matches!(b, MdBlock::Diagram { .. })));
+    }
+
+    /// A foreign fence stays a mono block: content classification never
+    /// promotes ```rust, and a bare fence whose body is not diagram-shaped
+    /// does not either.
+    #[test]
+    fn non_diagram_fences_stay_mono_blocks() {
+        let parsed = blocks_flow(
+            "```rust\nfn main() {}\n```\n\n```\ngraph G {\n  a -- b\n}\n```\n",
+            MdFlow::Prose,
+        );
+        assert!(parsed.iter().all(|b| !matches!(b, MdBlock::Diagram { .. })));
+        assert_eq!(parsed.iter().filter(|b| matches!(b, MdBlock::Line(l) if l.mono)).count(), 4);
+    }
+
+    /// An indented snippet that happens to start like a diagram is not a
+    /// diagram: only bare *fences* get content classification.
+    #[test]
+    fn indented_graph_snippet_stays_mono() {
+        let parsed = blocks_flow("    graph TD\n      A-->B\n", MdFlow::Prose);
+        assert!(parsed.iter().all(|b| !matches!(b, MdBlock::Diagram { .. })));
     }
 
     /// The defect this stack exists for: item one printed `1.` and every item
