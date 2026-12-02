@@ -22,6 +22,13 @@ pub struct OnboardingState {
     /// or once by the migration below for installs that predate this file.
     #[serde(default)]
     pub completed: bool,
+    /// The desktop app sent its first-run welcome.
+    ///
+    /// Kept apart from `completed` on purpose (#3268): the terminal owns that
+    /// flag, and a window that greeted a user must not tell the terminal its
+    /// wizard has been seen. Each surface greets once, on its own terms.
+    #[serde(default)]
+    pub gui_welcomed: bool,
     /// The step the user was last on, so an interrupted run resumes there
     /// instead of restarting from step one.
     #[serde(default)]
@@ -109,5 +116,37 @@ impl OnboardingState {
         state.completed = true;
         state.last_step = None;
         state.save();
+    }
+
+    /// Record that the desktop app sent its first-run welcome, so the next
+    /// launch goes straight to chat instead of greeting again.
+    pub fn mark_gui_welcomed() {
+        let mut state = Self::load();
+        if state.gui_welcomed {
+            return;
+        }
+        state.gui_welcomed = true;
+        state.save();
+    }
+
+    /// Whether the desktop app still owes the user its welcome.
+    pub fn gui_welcomed() -> bool {
+        Self::load().gui_welcomed
+    }
+
+    /// Make sure a progress file exists, so an install the desktop app has
+    /// just provisioned is not mistaken for one that predates the file
+    /// (#3268).
+    ///
+    /// `is_first_time()` reads "no file, but the config looks finished" as an
+    /// install older than this bookkeeping and records it complete. A fresh
+    /// home the window provisioned matches that shape exactly, so the terminal
+    /// would skip its own welcome. Writing the empty progress first keeps the
+    /// two apart; nothing here claims the setup is done.
+    pub fn ensure_progress_file() {
+        if Self::path().exists() {
+            return;
+        }
+        Self::default().save();
     }
 }

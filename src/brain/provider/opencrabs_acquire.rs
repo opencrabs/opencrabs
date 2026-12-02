@@ -233,8 +233,12 @@ pub async fn provision_builtin_provider(config: &mut Config) -> bool {
 
     apply_install(config, &install.token);
 
-    // The install is set up now, so a later TUI launch goes straight to chat
-    // instead of running first-run provisioning a second time.
-    crate::tui::onboarding::state::OnboardingState::mark_completed();
+    // Deliberately no onboarding completion recorded here (#3268). A token is
+    // not a welcome: the flag exists so the surface that greets a first-time
+    // user does it exactly once, and provisioning runs on paths that greet
+    // nobody (the window's boot, `run`, `daemon`). Recording completion here
+    // consumed the flag before any welcome could use it, and a boot that failed
+    // later left it burned with nothing to show for it. The surfaces that do
+    // greet record their own completion.
     true
 }

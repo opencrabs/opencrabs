@@ -177,3 +177,40 @@ fn remaining_steps_are_reported_for_the_flow_the_user_chose() {
             .is_empty()
     );
 }
+
+#[test]
+fn a_fresh_home_the_window_provisioned_still_gets_the_terminal_welcome() {
+    // #3268: the window provisions a blank home, so the config looks finished
+    // while nothing has greeted anyone. Without the recorded empty progress the
+    // terminal reads that shape as an install predating the file and skips its
+    // own welcome.
+    let (_temp, home) = temp_home(Some(ENABLED_CLI_WITH_MODEL));
+    with_home_override(home, || {
+        OnboardingState::ensure_progress_file();
+        assert!(
+            is_first_time(),
+            "a home that was only provisioned has not finished onboarding"
+        );
+        assert!(
+            !OnboardingState::load().completed,
+            "recording the file must not claim completion"
+        );
+    });
+}
+
+#[test]
+fn the_window_welcome_does_not_finish_the_terminal_onboarding() {
+    // #3268: each surface greets once. The desktop marker must not answer for
+    // the terminal's wizard, and the terminal's completion must not answer for
+    // the desktop app.
+    let (_temp, home) = temp_home(Some(ENABLED_CLI_ONLY));
+    with_home_override(home, || {
+        OnboardingState::mark_gui_welcomed();
+        assert!(OnboardingState::gui_welcomed(), "the window greeted once");
+        assert!(
+            !OnboardingState::load().completed,
+            "a window welcome is not a finished wizard"
+        );
+        assert!(is_first_time(), "the terminal still has its own first run");
+    });
+}

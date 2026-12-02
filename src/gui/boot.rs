@@ -65,6 +65,11 @@ pub(crate) fn boot_config() -> Result<Config, String> {
         opencrabs::brain::provider::opencrabs_acquire::provision_builtin_provider(&mut config),
     ) {
         logging::info("first run: built-in provider token acquired");
+        // A home the window has just provisioned is a fresh install, not one
+        // that predates the progress file. Record the empty progress before a
+        // terminal can read the configured provider as a finished onboarding
+        // and skip its own welcome (#3268).
+        opencrabs::tui::onboarding::state::OnboardingState::ensure_progress_file();
     }
     Ok(config)
 }
