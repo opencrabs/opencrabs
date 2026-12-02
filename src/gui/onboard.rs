@@ -1454,6 +1454,19 @@ mod tests {
         tempfile::tempdir().expect("temp home")
     }
 
+    /// A wizard parked on the telegram step, with the channel on.
+    ///
+    /// The step paints its text rows only when telegram is enabled, and a
+    /// throwaway home starts with every channel off, so a test that wants a
+    /// text field has to turn the channel on itself.
+    fn telegram_setup() -> Onboard {
+        let mut onboard = Onboard::open();
+        onboard.wizard.step = OnboardingStep::TelegramSetup;
+        // The toggles are in CHANNEL_NAMES order, telegram first.
+        onboard.wizard.channel_toggles[0].1 = true;
+        onboard
+    }
+
     #[test]
     fn a_first_run_lands_on_the_built_in_provider() {
         let dir = home();
@@ -1480,8 +1493,7 @@ mod tests {
     fn a_mirror_field_types_mid_string_and_keeps_the_caret() {
         let dir = home();
         with_home_override(dir.path().to_path_buf(), || {
-            let mut onboard = Onboard::open();
-            onboard.wizard.step = OnboardingStep::TelegramSetup;
+            let mut onboard = telegram_setup();
             onboard.wizard.telegram_token_input = "abcdef".to_string();
             onboard.focus_text(TextTarget::TelegramToken);
             onboard.sync_mirror_public();
@@ -1507,8 +1519,7 @@ mod tests {
     fn a_paste_lands_at_the_caret_without_control_characters() {
         let dir = home();
         with_home_override(dir.path().to_path_buf(), || {
-            let mut onboard = Onboard::open();
-            onboard.wizard.step = OnboardingStep::TelegramSetup;
+            let mut onboard = telegram_setup();
             onboard.wizard.telegram_token_input = String::new();
             onboard.focus_text(TextTarget::TelegramToken);
             onboard.sync_mirror_public();
@@ -1529,8 +1540,7 @@ mod tests {
     fn the_first_write_on_a_saved_key_replaces_it() {
         let dir = home();
         with_home_override(dir.path().to_path_buf(), || {
-            let mut onboard = Onboard::open();
-            onboard.wizard.step = OnboardingStep::TelegramSetup;
+            let mut onboard = telegram_setup();
             onboard.wizard.telegram_token_input = EXISTING_KEY_SENTINEL.to_string();
             onboard.focus_text(TextTarget::TelegramToken);
             onboard.sync_mirror_public();
@@ -1553,8 +1563,7 @@ mod tests {
     fn editing_chords_reach_a_focused_field() {
         let dir = home();
         with_home_override(dir.path().to_path_buf(), || {
-            let mut onboard = Onboard::open();
-            onboard.wizard.step = OnboardingStep::TelegramSetup;
+            let mut onboard = telegram_setup();
             onboard.wizard.telegram_token_input = "one two three".to_string();
             onboard.focus_text(TextTarget::TelegramToken);
             onboard.sync_mirror_public();
@@ -1564,11 +1573,9 @@ mod tests {
             assert_eq!(onboard.wizard.telegram_token_input, "");
             // Select all, cut, and the string is on the clipboard side of the
             // request; the field is empty and the caret is at 0.
-            let (changed, request) = onboard
-                .mirror_edit(text_field::TextFieldEdit::SelectAll)
-                .0
-                .then(|| onboard.mirror_edit(text_field::TextFieldEdit::Cut))
-                .unwrap();
+            assert!(onboard.paste_text("one two three"));
+            onboard.mirror_edit(text_field::TextFieldEdit::SelectAll);
+            let (changed, request) = onboard.mirror_edit(text_field::TextFieldEdit::Cut);
             assert!(changed);
             assert_eq!(
                 request,
