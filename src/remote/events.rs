@@ -29,6 +29,25 @@ pub enum Event {
     TurnCancelled { session_id: Uuid },
     /// The session changed in a way a patch cannot follow: reload it.
     TranscriptChanged { session_id: Uuid },
+    /// A remote turn reached a tool that needs a human's yes and is waiting
+    /// for one. A surface asks its user and answers with
+    /// `session/approval-answer`, copying `request_id`.
+    ///
+    /// `expires_in_ms` is how long the crab still waits, counted when the
+    /// event left it. A surface that opens the session while the request
+    /// waits receives it again with what is left, so its countdown ends when
+    /// the crab's does. Past it the tool is denied.
+    ApprovalRequested {
+        session_id: Uuid,
+        request_id: Uuid,
+        tool_name: String,
+        tool_description: String,
+        /// The JSON the model gave the tool, as it will run.
+        tool_input: serde_json::Value,
+        /// What the tool may touch.
+        capabilities: Vec<String>,
+        expires_in_ms: u64,
+    },
 }
 
 impl Event {
@@ -40,7 +59,8 @@ impl Event {
             | Event::TurnDone { session_id }
             | Event::TurnFailed { session_id, .. }
             | Event::TurnCancelled { session_id }
-            | Event::TranscriptChanged { session_id } => *session_id,
+            | Event::TranscriptChanged { session_id }
+            | Event::ApprovalRequested { session_id, .. } => *session_id,
         }
     }
 }

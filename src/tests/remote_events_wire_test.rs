@@ -179,6 +179,15 @@ fn every_session_event_survives_the_wire_and_names_its_session() {
         },
         Event::TurnCancelled { session_id: id },
         Event::TranscriptChanged { session_id: id },
+        Event::ApprovalRequested {
+            session_id: id,
+            request_id: Uuid::new_v4(),
+            tool_name: "bash".into(),
+            tool_description: "run a command".into(),
+            tool_input: serde_json::json!({"command": "ls -la", "note": "olá"}),
+            capabilities: vec!["ExecuteShell".into()],
+            expires_in_ms: 300_000,
+        },
     ];
     for event in all {
         let json = serde_json::to_string(&event).expect("encode");
@@ -186,4 +195,35 @@ fn every_session_event_survives_the_wire_and_names_its_session() {
         assert_eq!(back, event, "{json}");
         assert_eq!(back.session_id(), id, "{json}");
     }
+}
+
+/// The approval request names every field a surface's card reads, under
+/// the names the card reads them by. A renamed field would decode as a
+/// missing one on the far side and the card would never show.
+#[test]
+fn an_approval_request_carries_its_wait_under_stable_names() {
+    let (session_id, request_id) = (Uuid::new_v4(), Uuid::new_v4());
+    let json = serde_json::to_value(Event::ApprovalRequested {
+        session_id,
+        request_id,
+        tool_name: "bash".into(),
+        tool_description: "run a command".into(),
+        tool_input: serde_json::json!({"command": "pwd"}),
+        capabilities: Vec::new(),
+        expires_in_ms: 1_500,
+    })
+    .expect("encode");
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "kind": "approval_requested",
+            "session_id": session_id,
+            "request_id": request_id,
+            "tool_name": "bash",
+            "tool_description": "run a command",
+            "tool_input": {"command": "pwd"},
+            "capabilities": [],
+            "expires_in_ms": 1_500,
+        })
+    );
 }
