@@ -178,7 +178,10 @@ pub fn cache_get(source: &str) -> Option<MermaidOutcome> {
 /// not pin a stuck failure for ten minutes.
 pub fn cache_put(source: &str, outcome: &MermaidOutcome) {
     let key = cache_key(source).to_string();
-    if !matches!(outcome, MermaidOutcome::Svg(_) | MermaidOutcome::ParseError(_)) {
+    if !matches!(
+        outcome,
+        MermaidOutcome::Svg(_) | MermaidOutcome::ParseError(_)
+    ) {
         return;
     }
     let Ok(mut cache) = CACHE.lock() else {
@@ -320,7 +323,9 @@ mod tests {
     fn tagged_and_shape_matching_bodies_classify_as_diagrams() {
         assert!(looks_like_mermaid_source("graph TD\n  A-->B"));
         assert!(looks_like_mermaid_source("flowchart LR\n  A-->B"));
-        assert!(looks_like_mermaid_source("%% comment\nsequenceDiagram\n  A->>B: hi"));
+        assert!(looks_like_mermaid_source(
+            "%% comment\nsequenceDiagram\n  A->>B: hi"
+        ));
         // `graph` without a direction word is DOT shape, not mermaid.
         assert!(!looks_like_mermaid_source("graph G {\n  a -- b\n}"));
         assert!(!looks_like_mermaid_source("fn main() {}"));
@@ -350,7 +355,10 @@ mod tests {
 
     #[test]
     fn error_note_names_an_empty_body_with_the_status() {
-        assert_eq!(error_note(503, "  \n"), "diagram renderer returned HTTP 503");
+        assert_eq!(
+            error_note(503, "  \n"),
+            "diagram renderer returned HTTP 503"
+        );
         let long = error_note(400, &"x".repeat(1000));
         assert_eq!(long.chars().count(), 400);
     }
@@ -361,7 +369,10 @@ mod tests {
         cache_put(key, &MermaidOutcome::Transport("down".into()));
         assert_eq!(cache_get(key), None);
         cache_put(key, &MermaidOutcome::ParseError("bad".into()));
-        assert_eq!(cache_get(key), Some(MermaidOutcome::ParseError("bad".into())));
+        assert_eq!(
+            cache_get(key),
+            Some(MermaidOutcome::ParseError("bad".into()))
+        );
         cache_put(key, &MermaidOutcome::Svg(b"<svg/>".to_vec()));
         assert_eq!(
             cache_get(key),

@@ -2538,11 +2538,7 @@ pub(super) fn document_blocks(blocks: &[markdown::MdBlock]) -> Div {
 /// dashboard's poll tick (and only for the open document), never here: this
 /// runs on the UI thread every repaint, and a paint path that spawns work
 /// would queue a fetch per frame.
-fn mermaid_diagram_block(
-    source: &str,
-    look: MdLook,
-    selection: Option<&SelectionContext>,
-) -> Div {
+fn mermaid_diagram_block(source: &str, look: MdLook, selection: Option<&SelectionContext>) -> Div {
     match opencrabs::mermaid::cache_get(source) {
         Some(opencrabs::mermaid::MermaidOutcome::Svg(bytes)) => {
             let image = Image::from_bytes(ImageFormat::Svg, bytes);
@@ -2565,23 +2561,20 @@ fn mermaid_diagram_block(
             // fixing. No [svg] link, because the renderer produced nothing
             // for this input and the link would be dead (#189's reasoning).
             let mut block = mermaid_source_block(source, look, selection);
-            block = block.child(
-                selectable_styled_text(
-                    format!("Mermaid could not parse this diagram: {note}"),
-                    TextStyle {
-                        color: rgb(palette::current().warn).into(),
-                        font_size: AbsoluteLength::Pixels(px(mono_size_for(look.base))),
-                        ..mono_style(mono_size_for(look.base))
-                    },
-                    Vec::new(),
-                    &[],
-                    None,
-                ),
-            );
+            block = block.child(selectable_styled_text(
+                format!("Mermaid could not parse this diagram: {note}"),
+                TextStyle {
+                    color: rgb(palette::current().warn).into(),
+                    font_size: AbsoluteLength::Pixels(px(mono_size_for(look.base))),
+                    ..mono_style(mono_size_for(look.base))
+                },
+                Vec::new(),
+                &[],
+                None,
+            ));
             block
         }
-        Some(opencrabs::mermaid::MermaidOutcome::Transport(note))
-        | None => {
+        Some(opencrabs::mermaid::MermaidOutcome::Transport(note)) | None => {
             // Transport (or still in flight): nothing here says the diagram
             // is wrong, so the source stays and the note says what happened.
             // A failed render gets the [svg] escape hatch (#189), a link to
@@ -2589,19 +2582,17 @@ fn mermaid_diagram_block(
             // fetch did not answer.
             let note = note.unwrap_or_else(|| "Rendering diagram...".to_string());
             let mut block = mermaid_source_block(source, look, selection);
-            block = block.child(
-                selectable_styled_text(
-                    note,
-                    TextStyle {
-                        color: rgb(palette::current().text_muted).into(),
-                        font_size: AbsoluteLength::Pixels(px(mono_size_for(look.base))),
-                        ..mono_style(mono_size_for(look.base))
-                    },
-                    Vec::new(),
-                    &[],
-                    None,
-                ),
-            );
+            block = block.child(selectable_styled_text(
+                note,
+                TextStyle {
+                    color: rgb(palette::current().text_muted).into(),
+                    font_size: AbsoluteLength::Pixels(px(mono_size_for(look.base))),
+                    ..mono_style(mono_size_for(look.base))
+                },
+                Vec::new(),
+                &[],
+                None,
+            ));
             block.child(mermaid_svg_link(source))
         }
     }
@@ -2609,11 +2600,7 @@ fn mermaid_diagram_block(
 
 /// The diagram's source in the same mono container a code fence draws, plus
 /// an optional dim status line above it.
-fn mermaid_source_block(
-    source: &str,
-    look: MdLook,
-    selection: Option<&SelectionContext>,
-) -> Div {
+fn mermaid_source_block(source: &str, look: MdLook, selection: Option<&SelectionContext>) -> Div {
     let mut block = div()
         .flex()
         .flex_col()

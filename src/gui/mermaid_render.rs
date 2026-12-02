@@ -80,9 +80,9 @@ fn spawn_render(source: String) {
             // source; it also caches the outcome and bumps the stamp.
             match runtime.block_on(mermaid::fetch_svg(&source)) {
                 Some(MermaidOutcome::Svg(_)) => {}
-                Some(MermaidOutcome::ParseError(note)) => logging::info(&format!(
-                    "mermaid: renderer rejected a diagram: {note}"
-                )),
+                Some(MermaidOutcome::ParseError(note)) => {
+                    logging::info(&format!("mermaid: renderer rejected a diagram: {note}"))
+                }
                 Some(MermaidOutcome::Transport(note)) => {
                     logging::warn(&format!("mermaid: render failed: {note}"))
                 }

@@ -167,7 +167,9 @@ pub enum MdBlock {
     /// untagged fence whose body starts like one. The renderer receives the
     /// diagram source and decides what to show while the render is in
     /// flight or failed; the parser only locates and hands off.
-    Diagram { source: String },
+    Diagram {
+        source: String,
+    },
 }
 
 /// Inline context while walking events: which emphases are open.
@@ -749,7 +751,10 @@ mod tests {
     /// not a mono block (#3266).
     #[test]
     fn mermaid_fence_becomes_a_diagram_block() {
-        let parsed = blocks_flow("before\n\n```mermaid\ngraph TD\n  A-->B\n  B-->C\n```\n\nafter\n", MdFlow::Prose);
+        let parsed = blocks_flow(
+            "before\n\n```mermaid\ngraph TD\n  A-->B\n  B-->C\n```\n\nafter\n",
+            MdFlow::Prose,
+        );
         let diagrams: Vec<&str> = parsed
             .iter()
             .filter_map(|b| match b {
@@ -765,9 +770,7 @@ mod tests {
     #[test]
     fn untagged_graph_fence_becomes_a_diagram_block() {
         let parsed = blocks_flow("```\nflowchart LR\n  A-->B\n```\n", MdFlow::Prose);
-        assert!(parsed
-            .iter()
-            .any(|b| matches!(b, MdBlock::Diagram { .. })));
+        assert!(parsed.iter().any(|b| matches!(b, MdBlock::Diagram { .. })));
     }
 
     /// A foreign fence stays a mono block: content classification never
@@ -780,7 +783,13 @@ mod tests {
             MdFlow::Prose,
         );
         assert!(parsed.iter().all(|b| !matches!(b, MdBlock::Diagram { .. })));
-        assert_eq!(parsed.iter().filter(|b| matches!(b, MdBlock::Line(l) if l.mono)).count(), 4);
+        assert_eq!(
+            parsed
+                .iter()
+                .filter(|b| matches!(b, MdBlock::Line(l) if l.mono))
+                .count(),
+            4
+        );
     }
 
     /// An indented snippet that happens to start like a diagram is not a
