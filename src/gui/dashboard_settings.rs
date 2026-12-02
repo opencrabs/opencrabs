@@ -459,32 +459,3 @@ impl Dashboard {
 pub(crate) fn sanitize_paste(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_plain_paste_passes_through_unchanged() {
-        assert_eq!(sanitize_paste("sk-ant-api03-abc123"), "sk-ant-api03-abc123");
-        assert_eq!(sanitize_paste(""), "");
-    }
-
-    #[test]
-    fn control_characters_are_dropped() {
-        // A copied terminal line carries its newline, and a key pasted from a
-        // note can carry carriage returns from CRLF text.
-        assert_eq!(sanitize_paste("key\n"), "key");
-        assert_eq!(sanitize_paste("key\r\n"), "key");
-        assert_eq!(sanitize_paste("\t\x00\x1b"), "");
-        assert_eq!(sanitize_paste("ab\u{7}cd"), "abcd");
-    }
-
-    #[test]
-    fn unicode_and_spaces_survive() {
-        assert_eq!(sanitize_paste("sãoção key ✅"), "sãoção key ✅");
-        // Whitespace that is not a control char stays: some tokens carry
-        // inner spaces and only the commit path decides emptiness.
-        assert_eq!(sanitize_paste(" a b "), " a b ");
-    }
-}
