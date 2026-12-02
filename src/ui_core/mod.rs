@@ -19,6 +19,9 @@ pub mod channel_status;
 pub mod commands;
 pub mod composer;
 pub mod copy_select;
+// Which crab the window talks to, local or paired, and the one door both
+// answer through (#3245).
+pub mod crab_source;
 pub mod docs;
 // The text behind the built-in editor the bang operator opens (#3163).
 pub mod editor_buffer;
