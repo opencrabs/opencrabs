@@ -597,13 +597,9 @@ impl Dashboard {
                     // goes through the mirror field, the same engine the
                     // Seeker and the name prompts use (#2892). What comes back
                     // is a clipboard request the window satisfies itself.
-                    if let Some(edit) = text_field::editing_chord(
-                        &key,
-                        m.control,
-                        m.platform,
-                        m.alt,
-                        m.shift,
-                    ) {
+                    if let Some(edit) =
+                        text_field::editing_chord(&key, m.control, m.platform, m.alt, m.shift)
+                    {
                         let (changed, request) = ob.mirror_edit(edit);
                         match request {
                             Some(text_field::ClipboardRequest::Write(text)) => {

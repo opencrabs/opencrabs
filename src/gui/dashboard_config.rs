@@ -236,7 +236,8 @@ impl Dashboard {
         let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel::<
             opencrabs::channels::voice::local_whisper::DownloadProgress,
         >();
-        let (result_tx, mut result_rx) = tokio::sync::mpsc::unbounded_channel::<Result<(), String>>();
+        let (result_tx, mut result_rx) =
+            tokio::sync::mpsc::unbounded_channel::<Result<(), String>>();
         let worker_tx = result_tx.clone();
         let spawned = agent_bridge::spawn_worker("gui-whisper-download", move |runtime| {
             let outcome = runtime.block_on(async move {
@@ -285,7 +286,10 @@ impl Dashboard {
                         Err(e) => {
                             tracing::error!("whisper download: failed: {e}");
                             logging::error(&format!("whisper download: {e}"));
-                            this.turn.live.notices.push(format!("whisper download: {e}"));
+                            this.turn
+                                .live
+                                .notices
+                                .push(format!("whisper download: {e}"));
                             ob.wizard.stt_model_download_error = Some(e);
                         }
                     }
@@ -303,8 +307,8 @@ impl Dashboard {
     #[cfg(feature = "local-tts")]
     pub(crate) fn start_piper_download(&mut self, cx: &mut Context<Self>) {
         use opencrabs::channels::voice::local_tts::{
-            PIPER_VOICES, delete_other_voices, download_voice as piper_download,
-            piper_venv_exists, setup_piper_venv,
+            PIPER_VOICES, delete_other_voices, download_voice as piper_download, piper_venv_exists,
+            setup_piper_venv,
         };
         let Some(ob) = self.onboard.as_mut() else {
             return;
@@ -329,7 +333,8 @@ impl Dashboard {
         let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel::<
             opencrabs::channels::voice::local_tts::DownloadProgress,
         >();
-        let (result_tx, mut result_rx) = tokio::sync::mpsc::unbounded_channel::<Result<(), String>>();
+        let (result_tx, mut result_rx) =
+            tokio::sync::mpsc::unbounded_channel::<Result<(), String>>();
         let worker_tx = result_tx.clone();
         let voice_for_worker = voice_id.clone();
         let spawned = agent_bridge::spawn_worker("gui-piper-download", move |runtime| {
@@ -345,7 +350,9 @@ impl Dashboard {
                             tracing::info!("Piper setup: {}", p.stage);
                         }
                     });
-                    setup_piper_venv(setup_tx).await.map_err(|e| e.to_string())?;
+                    setup_piper_venv(setup_tx)
+                        .await
+                        .map_err(|e| e.to_string())?;
                 }
                 piper_download(&voice_for_worker, progress_tx)
                     .await

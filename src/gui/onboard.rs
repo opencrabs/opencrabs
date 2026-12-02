@@ -10,8 +10,8 @@ use opencrabs::tui::onboarding::{
     CHANNEL_NAMES, EXISTING_KEY_SENTINEL, HealthStatus, OnboardingWizard, PROVIDERS, SttProvider,
     TtsProvider,
 };
-use opencrabs::ui_core::text_field::{self, TextField};
 pub use opencrabs::tui::onboarding::{OnboardingStep, WizardMode};
+use opencrabs::ui_core::text_field::{self, TextField};
 
 /// The step names `/onboard` opens into, so a slash command can jump straight
 /// at the screen the user asked for instead of the first one.
@@ -1329,7 +1329,8 @@ impl Onboard {
     /// mirror never seeds from it: the field paints its own placeholder for a
     /// saved key, so seeding would print the sentinel as literal text.
     fn active_text_is_sentinel(&self) -> bool {
-        self.focused_text().is_some_and(|target| self.sentinel_target(target))
+        self.focused_text()
+            .is_some_and(|target| self.sentinel_target(target))
     }
 
     fn sentinel_target(&self, target: TextTarget) -> bool {
@@ -1558,8 +1559,7 @@ mod tests {
             onboard.focus_text(TextTarget::TelegramToken);
             onboard.sync_mirror_public();
             // ctrl+u clears to the line start, the composer's kill.
-            let (changed, _) =
-                onboard.mirror_edit(text_field::TextFieldEdit::DeleteToLineStart);
+            let (changed, _) = onboard.mirror_edit(text_field::TextFieldEdit::DeleteToLineStart);
             assert!(changed);
             assert_eq!(onboard.wizard.telegram_token_input, "");
             // Select all, cut, and the string is on the clipboard side of the
@@ -1572,7 +1572,9 @@ mod tests {
             assert!(changed);
             assert_eq!(
                 request,
-                Some(text_field::ClipboardRequest::Write("one two three".to_string())),
+                Some(text_field::ClipboardRequest::Write(
+                    "one two three".to_string()
+                )),
                 "cut hands the selection to the caller's clipboard"
             );
             assert!(onboard.wizard.telegram_token_input.is_empty());
@@ -1586,8 +1588,7 @@ mod tests {
             let mut onboard = Onboard::open();
             onboard.wizard.step = OnboardingStep::TelegramSetup;
             // Field 0 on a channel step is the channel toggles, not a text row.
-            let (changed, request) =
-                onboard.mirror_edit(text_field::TextFieldEdit::SelectAll);
+            let (changed, request) = onboard.mirror_edit(text_field::TextFieldEdit::SelectAll);
             assert!(!changed);
             assert_eq!(request, None);
             assert!(!onboard.type_char('x'));
@@ -2251,10 +2252,7 @@ mod tests {
             onboard.wizard.stt_provider = SttProvider::Local;
             assert_eq!(onboard.advance(), Advance::Done, "one Enter finishes it");
             assert!(
-                matches!(
-                    onboard.finish(),
-                    Finish::Saved { brain_prompt: None }
-                ),
+                matches!(onboard.finish(), Finish::Saved { brain_prompt: None }),
                 "the save writes the voice section"
             );
             // A quick jump must not mark the whole run complete (#919).

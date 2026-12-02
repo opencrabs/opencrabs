@@ -1294,17 +1294,9 @@ impl Render for Dashboard {
                                 .px_3()
                                 .py_2()
                                 .rounded(px(6.0))
-                                .bg(rgb(if focused {
-                                    shown.panel_hi
-                                } else {
-                                    shown.panel
-                                }))
+                                .bg(rgb(if focused { shown.panel_hi } else { shown.panel }))
                                 .border_1()
-                                .border_color(rgb(if focused {
-                                    shown.focus
-                                } else {
-                                    shown.track
-                                }));
+                                .border_color(rgb(if focused { shown.focus } else { shown.track }));
                             if focused && !saved {
                                 let (before, selected, after) = ob.mirror.render_spans();
                                 row = row
@@ -1313,9 +1305,7 @@ impl Render for Dashboard {
                                         d.child(
                                             div()
                                                 .bg(rgb(shown.selection))
-                                                .child(SharedString::from(
-                                                    selected.to_string(),
-                                                )),
+                                                .child(SharedString::from(selected.to_string())),
                                         )
                                     })
                                     .child(
@@ -1376,20 +1366,14 @@ impl Render for Dashboard {
                                 // The focused custom row paints the mirror
                                 // field, caret and selection included (#2892).
                                 let mut row = div()
-                                    .id(SharedString::from(format!(
-                                        "onboard-custom-{field}"
-                                    )))
+                                    .id(SharedString::from(format!("onboard-custom-{field}")))
                                     .flex()
                                     .flex_row()
                                     .items_center()
                                     .px_3()
                                     .py_2()
                                     .rounded(px(6.0))
-                                    .bg(rgb(if focused {
-                                        shown.panel_hi
-                                    } else {
-                                        shown.panel
-                                    }))
+                                    .bg(rgb(if focused { shown.panel_hi } else { shown.panel }))
                                     .border_1()
                                     .border_color(rgb(if focused {
                                         shown.focus
@@ -1398,25 +1382,21 @@ impl Render for Dashboard {
                                     }));
                                 if focused {
                                     let (before, selected, after) = ob.mirror.render_spans();
-                                    row = row
-                                        .child(SharedString::from(before.to_string()))
-                                        .when(!selected.is_empty(), |d| {
-                                            d.child(
+                                    row =
+                                        row.child(SharedString::from(before.to_string()))
+                                            .when(!selected.is_empty(), |d| {
+                                                d.child(div().bg(rgb(shown.selection)).child(
+                                                    SharedString::from(selected.to_string()),
+                                                ))
+                                            })
+                                            .child(
                                                 div()
-                                                    .bg(rgb(shown.selection))
-                                                    .child(SharedString::from(
-                                                        selected.to_string(),
-                                                    )),
+                                                    .flex_none()
+                                                    .w(px(1.5))
+                                                    .h(rems(1.1))
+                                                    .bg(rgb(shown.accent)),
                                             )
-                                        })
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .w(px(1.5))
-                                                .h(rems(1.1))
-                                                .bg(rgb(shown.accent)),
-                                        )
-                                        .child(SharedString::from(after.to_string()));
+                                            .child(SharedString::from(after.to_string()));
                                 } else {
                                     row = row
                                         .child(text(
@@ -1824,7 +1804,8 @@ impl Render for Dashboard {
                                         let picked = ob.wizard.selected_local_stt_model == index;
                                         let downloaded =
                                             opencrabs::channels::voice::local_whisper::is_model_downloaded(preset);
-                                        let label = format!("{} ({})", preset.label, preset.size_label);
+                                        let label =
+                                            format!("{} ({})", preset.label, preset.size_label);
                                         let running = picked
                                             && ob.wizard.stt_model_download_progress.is_some();
                                         let mut row = div()
@@ -1847,7 +1828,11 @@ impl Render for Dashboard {
                                             .child(text(
                                                 if picked { "\u{25cf}" } else { "\u{25cb}" },
                                                 Size::Sm,
-                                                if picked { shown.amber } else { shown.text_faint },
+                                                if picked {
+                                                    shown.amber
+                                                } else {
+                                                    shown.text_faint
+                                                },
                                             ))
                                             .child(text(
                                                 label,
@@ -1859,15 +1844,13 @@ impl Render for Dashboard {
                                                 },
                                             ))
                                             .when_some(downloaded.then_some(()), |row, _| {
-                                                row.child(text(
-                                                    "\u{2713}",
-                                                    Size::Sm,
-                                                    shown.green,
-                                                ))
+                                                row.child(text("\u{2713}", Size::Sm, shown.green))
                                             })
                                             .when_some(
                                                 running
-                                                    .then_some(ob.wizard.stt_model_download_progress)
+                                                    .then_some(
+                                                        ob.wizard.stt_model_download_progress,
+                                                    )
                                                     .flatten(),
                                                 |row, frac| {
                                                     row.child(
@@ -1914,8 +1897,7 @@ impl Render for Dashboard {
                                         .get(picked)
                                         .map(|p| p.size_label)
                                         .unwrap_or("");
-                                    let running =
-                                        ob.wizard.stt_model_download_progress.is_some();
+                                    let running = ob.wizard.stt_model_download_progress.is_some();
                                     let err = ob.wizard.stt_model_download_error.clone();
                                     let (mark, word, colour) = if let Some(why) = err {
                                         ("\u{2717}", why, shown.red)
@@ -2239,13 +2221,14 @@ impl Render for Dashboard {
                                     use opencrabs::channels::voice::local_tts::PIPER_VOICES;
                                     let mut voices = div().flex().flex_col().gap_1();
                                     for (voice, here) in ob.piper_voice_options() {
-                                        let voice_id = opencrabs::channels::voice::local_tts::PIPER_VOICES
-                                            .iter()
-                                            .find(|v| v.label == voice)
-                                            .map(|v| v.id.to_string())
-                                            .unwrap_or_default();
-                                        let running = here
-                                            && ob.wizard.tts_voice_download_progress.is_some();
+                                        let voice_id =
+                                            opencrabs::channels::voice::local_tts::PIPER_VOICES
+                                                .iter()
+                                                .find(|v| v.label == voice)
+                                                .map(|v| v.id.to_string())
+                                                .unwrap_or_default();
+                                        let running =
+                                            here && ob.wizard.tts_voice_download_progress.is_some();
                                         voices = voices.child(
                                             div()
                                                 .id(SharedString::from(format!(
@@ -2266,7 +2249,11 @@ impl Render for Dashboard {
                                                 .child(text(
                                                     if here { "\u{25cf}" } else { "\u{25cb}" },
                                                     Size::Sm,
-                                                    if here { shown.amber } else { shown.text_faint },
+                                                    if here {
+                                                        shown.amber
+                                                    } else {
+                                                        shown.text_faint
+                                                    },
                                                 ))
                                                 .child(text(
                                                     voice,
@@ -2278,11 +2265,17 @@ impl Render for Dashboard {
                                                     },
                                                 ))
                                                 .when_some(here.then_some(()), |row, _| {
-                                                    row.child(text("\u{2713}", Size::Sm, shown.green))
+                                                    row.child(text(
+                                                        "\u{2713}",
+                                                        Size::Sm,
+                                                        shown.green,
+                                                    ))
                                                 })
                                                 .when_some(
                                                     running
-                                                        .then_some(ob.wizard.tts_voice_download_progress)
+                                                        .then_some(
+                                                            ob.wizard.tts_voice_download_progress,
+                                                        )
                                                         .flatten(),
                                                     |row, frac| {
                                                         row.child(
@@ -2562,17 +2555,9 @@ impl Render for Dashboard {
                                 .px_3()
                                 .py_2()
                                 .rounded(px(6.0))
-                                .bg(rgb(if focused {
-                                    shown.panel_hi
-                                } else {
-                                    shown.panel
-                                }))
+                                .bg(rgb(if focused { shown.panel_hi } else { shown.panel }))
                                 .border_1()
-                                .border_color(rgb(if focused {
-                                    shown.focus
-                                } else {
-                                    shown.track
-                                }));
+                                .border_color(rgb(if focused { shown.focus } else { shown.track }));
                             if focused && !saved {
                                 let (before, selected, after) = ob.mirror.render_spans();
                                 let field = div()
@@ -2586,9 +2571,7 @@ impl Render for Dashboard {
                                         d.child(
                                             div()
                                                 .bg(rgb(shown.selection))
-                                                .child(SharedString::from(
-                                                    selected.to_string(),
-                                                )),
+                                                .child(SharedString::from(selected.to_string())),
                                         )
                                     })
                                     .child(
@@ -2613,16 +2596,14 @@ impl Render for Dashboard {
                                         shown.amber,
                                     ));
                             }
-                            fields = fields.child(
-                                row.on_click(cx.listener(
-                                    move |this, _ev, _window, cx| {
-                                        if let Some(ob) = this.onboard.as_mut() {
-                                            ob.focus_text(target);
-                                        }
-                                        cx.notify();
-                                    },
-                                )),
-                            );
+                            fields = fields.child(row.on_click(cx.listener(
+                                move |this, _ev, _window, cx| {
+                                    if let Some(ob) = this.onboard.as_mut() {
+                                        ob.focus_text(target);
+                                    }
+                                    cx.notify();
+                                },
+                            )));
                         }
                         column = column.child(fields);
                     }
