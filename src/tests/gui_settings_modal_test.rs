@@ -236,7 +236,10 @@ fn a_pasted_key_is_sanitized_before_it_enters_the_masked_buffer() {
         "cx.read_from_clipboard()",
         "buffer.push_str(&sanitize_paste(&text));",
     ] {
-        assert!(GUI_SETTINGS.contains(needle), "missing paste wiring: {needle}");
+        assert!(
+            GUI_SETTINGS.contains(needle),
+            "missing paste wiring: {needle}"
+        );
     }
     // The filter is a named function with its own tests, not an inline
     // expression: the modal's commit path depends on it.
