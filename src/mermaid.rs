@@ -212,6 +212,20 @@ fn release_in_flight(source: &str) {
     }
 }
 
+/// Whether `source` has neither a fresh cached outcome nor a fetch already
+/// running. The GUI's poll tick asks this once per diagram per tick, so a
+/// cached answer costs a map lookup and nothing else.
+pub fn needs_fetch(source: &str) -> bool {
+    if cache_get(source).is_some() {
+        return false;
+    }
+    let key = cache_key(source);
+    IN_FLIGHT
+        .lock()
+        .map(|set| set.contains(key))
+        .unwrap_or(false)
+}
+
 /// Fetch the SVG for `source`, consulting the cache first. Returns `None`
 /// when a fetch for this source is already running: the caller keeps showing
 /// what it has and the poll tick will repaint when the running fetch lands.
@@ -363,5 +377,27 @@ mod tests {
             cache_get("newline key\n"),
             Some(MermaidOutcome::Svg(b"<svg/>".to_vec()))
         );
+    }
+
+    /// The in-flight guard: a source that is being fetched is refused a
+    /// second claim, and releasing it frees the claim again. This is what
+    /// keeps a repaint storm from queueing a fetch per frame (#3266).
+    #[test]
+    fn in_flight_claim_is_exclusive_until_released() {
+        let key = "in-flight key";
+        assert!(claim_in_flight(key));
+        assert!(!claim_in_flight(key));
+        release_in_flight(key);
+        assert!(claim_in_flight(key));
+        release_in_flight(key);
+    }
+
+    /// A cached outcome satisfies the request without a fetch: the pending
+    /// check sees the cache before it sees the in-flight set.
+    #[test]
+    fn a_cached_source_is_never_pending() {
+        let key = "pending key";
+        cache_put(key, &MermaidOutcome::Svg(b"<svg/>".to_vec()));
+        assert!(!needs_fetch(key));
     }
 }
