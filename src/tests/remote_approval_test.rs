@@ -168,12 +168,18 @@ async fn turn_answered(
             Ok(()),
             "the waiting tool took the answer"
         );
-        assert!(
-            !hub.is_waiting(request_id),
-            "an answered request is still held for replay"
-        );
+        request_id
     };
-    let (result, ()) = tokio::join!(turn, answer);
+    let (result, request_id) = tokio::join!(turn, answer);
+    assert!(
+        !hub.is_waiting(request_id),
+        "an answered request is still held for replay"
+    );
+    let replayed = requests_within(&mut hub.subscribe(session), Duration::from_millis(50)).await;
+    assert!(
+        replayed.is_empty(),
+        "an answered request was replayed: {replayed:?}"
+    );
     (result, sub)
 }
 
