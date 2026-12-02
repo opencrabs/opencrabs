@@ -92,25 +92,29 @@ impl Dashboard {
     /// `kokoro_download_progress` so the picked voice card paints a bar.
     pub(crate) fn start_kokoro_download(&mut self, cx: &mut Context<Self>) {
         use opencrabs::channels::voice::kokoro_tts::{
-            download_model as kokoro_download, kokoro_venv_exists, setup_kokoro_venv,
+            download_model as kokoro_download, kokoro_ready, kokoro_venv_exists,
+            setup_kokoro_venv,
         };
         if self.kokoro_download_progress.is_some() {
             return; // already running
         }
         self.kokoro_download_confirm = false;
-        if opencrabs::channels::voice::kokoro_tts::kokoro_model_exists() {
+        if kokoro_ready() {
             if let Some(ob) = self.onboard.as_mut() {
                 ob.wizard.tts_voice_downloaded = true;
             }
             cx.notify();
             return;
         }
+        let model_already_downloaded =
+            opencrabs::channels::voice::kokoro_tts::kokoro_model_exists();
         self.kokoro_download_progress = Some(0.0);
         cx.notify();
         tracing::info!(
-            "kokoro download: starting (venv_exists={}, model_exists={})",
+            "kokoro download: starting (venv_exists={}, model_exists={}, ready={})",
             kokoro_venv_exists(),
-            opencrabs::channels::voice::kokoro_tts::kokoro_model_exists()
+            model_already_downloaded,
+            kokoro_ready()
         );
         cx.spawn(async move |this, cx| {
             tracing::info!("kokoro download: gpui task entered, tokio reactor ok={}",
@@ -150,7 +154,18 @@ impl Dashboard {
                         }
                     });
                     setup_kokoro_venv(setup_tx).await.map_err(|e| e.to_string())?;
-                    kokoro_download(progress_tx).await.map_err(|e| e.to_string())
+                    if model_already_downloaded {
+                        let _ = progress_tx
+                            .send(opencrabs::channels::voice::local_tts::DownloadProgress {
+                                downloaded: 0,
+                                total: None,
+                                done: true,
+                                error: None,
+                            });
+                        Ok(())
+                    } else {
+                        kokoro_download(progress_tx).await.map_err(|e| e.to_string())
+                    }
                 });
                 let _ = worker_tx.send(outcome);
             });
@@ -188,7 +203,7 @@ impl Dashboard {
                         this.kokoro_download_progress = None;
                         if let Some(ob) = this.onboard.as_mut() {
                             ob.wizard.tts_voice_downloaded =
-                                opencrabs::channels::voice::kokoro_tts::kokoro_model_exists();
+                                opencrabs::channels::voice::kokoro_tts::kokoro_ready();
                             ob.wizard.tts_voice_download_progress = None;
                         }
                     }
@@ -450,7 +465,7 @@ impl Dashboard {
     /// An audible preview of the picked Kokoro voice, after the model exists.
     /// Renders on a background task; the click never stalls the frame.
     pub(crate) fn preview_kokoro_voice(&mut self, voice_id: &str, cx: &mut Context<Self>) {
-        if !opencrabs::channels::voice::kokoro_tts::kokoro_model_exists() {
+        if !opencrabs::channels::voice::kokoro_tts::kokoro_ready() {
             return;
         }
         self.kokoro_preview_pending = Some(voice_id.to_string());

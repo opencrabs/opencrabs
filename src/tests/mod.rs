@@ -1366,6 +1366,7 @@ pub mod tunnel_idle_reaper_test;
 pub mod turn_duration_test;
 pub mod turn_ranges_test;
 pub mod turn_retrieval_recording_test;
+pub mod kokoro_readiness_test;
 pub mod turn_sticky_expand_test;
 pub mod vision_candidate_auth_gate_1792_test;
 pub mod vision_max_tokens_2120_test;

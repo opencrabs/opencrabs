@@ -761,7 +761,7 @@ fn render_local_tts_fields(lines: &mut Vec<Line<'static>>, wizard: &OnboardingWi
 
     #[cfg(feature = "local-tts")]
     {
-        use crate::channels::voice::kokoro_tts::{KOKORO_VOICES, kokoro_model_exists};
+        use crate::channels::voice::kokoro_tts::{KOKORO_VOICES, kokoro_ready};
         use crate::channels::voice::local_tts::{PIPER_VOICES, piper_voice_exists};
         for (i, voice) in PIPER_VOICES.iter().enumerate() {
             let selected = i == wizard.selected_tts_voice;
@@ -782,7 +782,7 @@ fn render_local_tts_fields(lines: &mut Vec<Line<'static>>, wizard: &OnboardingWi
         for (i, voice) in KOKORO_VOICES.iter().enumerate() {
             let idx = PIPER_VOICES.len() + i;
             let selected = idx == wizard.selected_tts_voice;
-            let downloaded = kokoro_model_exists();
+            let downloaded = kokoro_ready();
             let label = format!(
                 "{}{}",
                 voice.label,

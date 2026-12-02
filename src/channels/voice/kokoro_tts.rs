@@ -427,6 +427,19 @@ pub fn kokoro_model_exists() -> bool {
     dir.join(KOKORO_MODEL_FILE).exists() && dir.join(KOKORO_VOICES_FILE).exists()
 }
 
+/// Check if the venv exists and `kokoro_onnx` actually imports.
+/// A directory left by a crashed setup is not a working install.
+pub fn kokoro_venv_ready() -> bool {
+    kokoro_venv_exists() && kokoro_package_installed()
+}
+
+/// Everything Kokoro needs to speak is on disk.
+/// A finished model download with a stale venv still dies on the first
+/// preview, so readiness is both the files and the Python package (#3261).
+pub fn kokoro_ready() -> bool {
+    kokoro_model_exists() && kokoro_venv_ready()
+}
+
 // ─── Venv setup ───────────────────────────────────────────────────────────────
 
 /// Set up the Kokoro Python venv and install kokoro-onnx + soundfile.
@@ -439,12 +452,13 @@ pub async fn setup_kokoro_venv(
     // A venv binary existing is not the same as the package being installed.
     // The 2026-11-29 crash run created the venv but died before pip install,
     // and every later run then skipped setup while kokoro_onnx was missing.
-    let package_ok = kokoro_package_installed();
-    if kokoro_venv_exists() && package_ok {
+    let venv_ok = kokoro_venv_exists();
+    let package_ok = venv_ok && kokoro_package_installed();
+    if venv_ok && package_ok {
         tracing::info!("Kokoro venv already exists, skipping setup");
         return Ok(());
     }
-    if kokoro_venv_exists() && !package_ok {
+    if venv_ok && !package_ok {
         tracing::warn!(
             "Kokoro venv exists at {} but kokoro_onnx is not importable; \
              finishing the pip install",
@@ -508,6 +522,17 @@ pub async fn setup_kokoro_venv(
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         anyhow::bail!("pip install kokoro-onnx failed: {stderr}");
+    }
+
+    // pip exiting zero does not mean the venv can import the package. A setup
+    // that claims success here leaves every later preview with a raw
+    // ModuleNotFoundError and no retry, so check the import before reporting
+    // done.
+    if !kokoro_package_installed() {
+        anyhow::bail!(
+            "kokoro-onnx installed but is not importable from {}",
+            kokoro_python().display()
+        );
     }
 
     let _ = progress_tx.send(SetupProgress {
@@ -629,8 +654,11 @@ impl KokoroTts {
         let model_path = dir.join(KOKORO_MODEL_FILE);
         let voices_path = dir.join(KOKORO_VOICES_FILE);
 
-        if !python.exists() {
-            anyhow::bail!("Kokoro not installed. Run /voice to set up local TTS.");
+        if !kokoro_venv_ready() {
+            anyhow::bail!(
+                "Kokoro is not installed or its python env is missing kokoro_onnx. \
+                 Run /voice to set it up."
+            );
         }
         if !model_path.exists() || !voices_path.exists() {
             anyhow::bail!("Kokoro model not downloaded. Run /voice to download (~142 MB).");
@@ -744,6 +772,11 @@ impl KokoroTts {
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let _ = std::fs::remove_file(&tmp);
+            if stderr.contains("ModuleNotFoundError: No module named 'kokoro_onnx'") {
+                anyhow::bail!(
+                    "Kokoro python env is missing kokoro_onnx. Run /voice to set it up."
+                );
+            }
             anyhow::bail!("Kokoro python failed: {stderr}");
         }
 

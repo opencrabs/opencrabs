@@ -845,12 +845,12 @@ impl Onboard {
     /// Piper list), so a click must land there, not only in `tts_api_voice`;
     /// otherwise the dot moves and nothing persists.
     pub fn set_kokoro_voice(&mut self, voice_id: &str) {
-        use opencrabs::channels::voice::kokoro_tts::{KOKORO_VOICES, kokoro_model_exists};
+        use opencrabs::channels::voice::kokoro_tts::{KOKORO_VOICES, kokoro_ready};
         use opencrabs::channels::voice::local_tts::PIPER_VOICES;
         if let Some(idx) = KOKORO_VOICES.iter().position(|v| v.id == voice_id) {
             self.wizard.selected_tts_voice = PIPER_VOICES.len() + idx;
             self.wizard.tts_api_voice = voice_id.to_string();
-            self.wizard.tts_voice_downloaded = kokoro_model_exists();
+            self.wizard.tts_voice_downloaded = kokoro_ready();
         }
     }
 
