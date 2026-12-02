@@ -330,7 +330,7 @@ impl LocalCrab {
 
 impl RemoteCrab {
     /// The client's view of this crab, borrowed for one call.
-    pub fn target(&self) -> Target<'_> {
+    fn target(&self) -> Target<'_> {
         Target::new(&self.base_url, self.token.as_deref())
     }
 

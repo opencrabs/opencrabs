@@ -102,3 +102,55 @@ fn the_settings_row_carries_the_restart_chip() {
         "the spec has a reader"
     );
 }
+
+/// With the gate off the Seeker lists no crab and a crab row does nothing
+/// (#3250): the rows come from the same gated frame the rail reads, and the
+/// handler they reach answers the gate before anything else.
+#[test]
+fn the_seeker_offers_no_crab_with_the_gate_off() {
+    let finder = include_str!("../gui/dashboard_finder.rs");
+    let listed = finder
+        .split("crate::instance_strip::seeker_items(")
+        .nth(1)
+        .and_then(|tail| tail.split(';').next())
+        .expect("the Seeker lists the crabs in one place");
+    assert!(
+        listed.contains("self.crab_list_frame()"),
+        "the Seeker's crab rows come from the gated frame"
+    );
+    let pick = CRABS
+        .split("pub(crate) fn run_crab_pick(")
+        .nth(1)
+        .and_then(|tail| tail.split("match pick").next())
+        .expect("a crab row's handler");
+    assert!(
+        pick.contains("if !self.instance_rail {") && pick.contains("return;"),
+        "a crab row does nothing with the gate off"
+    );
+}
+
+/// With the gate off no event stream and no remote call can start: the
+/// window only ever holds a paired crab it read from the store, and the store
+/// is read behind the gate.
+#[test]
+fn nothing_reaches_a_remote_crab_with_the_gate_off() {
+    let switch = CRABS
+        .split("pub(crate) fn crab_switch(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
+        .expect("the switch");
+    assert!(
+        switch.contains("Some(host_id) => match self.instances.get(host_id) {")
+            && switch.contains("None => return,"),
+        "a paired crab is only ever taken from the instances the store filled"
+    );
+    let pump = CRABS
+        .split("pub(crate) fn pump_remote_events(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
+        .expect("the event pump");
+    assert!(
+        pump.contains("self.crab.as_remote()"),
+        "the event stream opens only on a paired crab the window holds"
+    );
+}
