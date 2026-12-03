@@ -562,6 +562,10 @@ pub mod remote_scopes_test;
 pub mod remote_session_read_parity_test;
 // The local/remote crab switch answers the same for one ledger (#3245).
 pub mod crab_source_parity_test;
+// The window's half of a remote tool approval (#3251).
+pub mod remote_approval_card_test;
+// Pairing, the share card and the approval card, pinned in the window (#3251).
+pub mod gui_remote_pairing_test;
 pub mod remote_session_write_test;
 pub mod remote_state_lock_test;
 #[cfg(unix)]
