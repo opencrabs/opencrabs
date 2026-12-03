@@ -5,6 +5,7 @@
 //! earlier (#2690).
 
 use super::*;
+use crate::status::{FooterPartKind, footer_parts};
 use opencrabs::ui_core::hints::{CONTEXT_TIGHT, Hint, HintState, dismissible};
 
 /// The text rows of the current step, read from the wizard's own slot table so
@@ -835,10 +836,16 @@ impl Render for Dashboard {
                         // branch is read from that same directory, and only
                         // when it changes, because `git` is a subprocess.
                         let (cwd, branch) = self.footer_place();
-                        let identity = format!(
-                            "{} · {}",
-                            self.session_title().unwrap_or_else(|| "chat".to_string()),
-                            status_identity(&provider, &model, &cwd, &branch)
+                        // Split into the runs the row is painted from: the
+                        // provider/model pair opens `/models` and the
+                        // directory opens `/cd`, the same two fields the
+                        // terminal's footer answers a click on (#3276).
+                        let identity_parts = footer_parts(
+                            &self.session_title().unwrap_or_else(|| "chat".to_string()),
+                            &provider,
+                            &model,
+                            &cwd,
+                            &branch,
                         );
                         div()
                             .flex()
@@ -874,9 +881,11 @@ impl Render for Dashboard {
                             // off that edge for a permanent chord label.
                             .child(
                                 div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
                                     .flex_1()
                                     .min_w_0()
-                                    .truncate()
                                     // Same 4 as the row's other labels: the
                                     // truncated text starts and ends on the
                                     // composer's column, not on the raw pad
@@ -884,7 +893,77 @@ impl Render for Dashboard {
                                     .px(transcript::hover_pill_inset())
                                     .text_xs()
                                     .text_color(rgb(palette::current().text_faint))
-                                    .child(SharedString::from(identity)),
+                                    .children(identity_parts.into_iter().enumerate().map(
+                                        |(index, part)| {
+                                            // The separator is its own plain
+                                            // run, so a click never lands on
+                                            // the gap between two fields.
+                                            let gap = (index > 0).then(|| {
+                                                div()
+                                                    .flex_none()
+                                                    .child(SharedString::from(" · "))
+                                                    .into_any_element()
+                                            });
+                                            let label = SharedString::from(part.text);
+                                            // A clickable run carries the same
+                                            // pill affordance as the Seeker
+                                            // hint: pointer cursor and a hover
+                                            // fill, so the door is visible
+                                            // before it is pressed.
+                                            let cell = match part.kind {
+                                                FooterPartKind::Plain => {
+                                                    div().flex_none().child(label).into_any_element()
+                                                }
+                                                FooterPartKind::Models => div()
+                                                    .id("footer-models")
+                                                    .flex_none()
+                                                    .rounded_sm()
+                                                    .cursor_pointer()
+                                                    .hover(|d| {
+                                                        d.bg(rgb(palette::current().panel_hi))
+                                                    })
+                                                    .on_click(cx.listener(
+                                                        |this,
+                                                         _ev: &gpui::ClickEvent,
+                                                         _window,
+                                                         cx| {
+                                                            // The pane the
+                                                            // reader is in,
+                                                            // as `/models`
+                                                            // itself resolves
+                                                            // it.
+                                                            let session =
+                                                                this.focused_pane();
+                                                            this.open_models(
+                                                                None, session, cx,
+                                                            );
+                                                        },
+                                                    ))
+                                                    .child(label)
+                                                    .into_any_element(),
+                                                FooterPartKind::Directory => div()
+                                                    .id("footer-cd")
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .rounded_sm()
+                                                    .cursor_pointer()
+                                                    .hover(|d| {
+                                                        d.bg(rgb(palette::current().panel_hi))
+                                                    })
+                                                    .on_click(cx.listener(
+                                                        |this,
+                                                         _ev: &gpui::ClickEvent,
+                                                         _window,
+                                                         cx| {
+                                                            this.open_cd_picker(cx);
+                                                        },
+                                                    ))
+                                                    .child(label)
+                                                    .into_any_element(),
+                                            };
+                                            gap.into_iter().chain(std::iter::once(cell))
+                                        },
+                                    )),
                             )
                             // The Seeker opens with a chord nothing on
                             // screen named (#2747). The hint is permanent and

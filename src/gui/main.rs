@@ -164,7 +164,6 @@ use crate::screen_keys::{
     ChordMods, FocusTarget, KeyboardOwner, OverlayId, ScreenAction, focus_target, keyboard_owner,
     screen_chord,
 };
-use crate::status::status_identity;
 use crate::theme::{BASE_REM, Size, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, text};
 use crate::topic_bar_view::{overflow_chip, topic_label, topic_strip, topic_tab};
 

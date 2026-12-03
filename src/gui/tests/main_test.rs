@@ -3104,12 +3104,13 @@ fn chat_footer_points_at_the_seeker() {
         "usage and files carry the sidebar chord; the chat dock does not"
     );
     // And the chat dock's row really is the one without it, rather than this
-    // count happening to match some other pair: the row opens on the identity
-    // string and closes after the Seeker pill, so slice from the first to the
-    // element that ends it (#3144).
+    // count happening to match some other pair: the row opens on the first
+    // identity run and the Seeker pill closes it, so slice from the runs to
+    // the pill (#3144). The identity is split into clickable runs now
+    // (#3276), so the anchor is the first run's label rather than one string.
     let identity_start = src
-        .find("SharedString::from(identity)")
-        .expect("the identity string opens the dock row");
+        .find("SharedString::from(part.text)")
+        .expect("the identity runs open the dock row");
     let dock_start = src
         .find("id(\"seeker-hint\")")
         .expect("the chat footer still carries the Seeker pill");
@@ -3120,22 +3121,33 @@ fn chat_footer_points_at_the_seeker() {
     let dock_tail = src
         .get(identity_start..)
         .expect("a find lands on a char boundary");
-    let dock_end = dock_tail
-        .find(".into_any_element()")
-        .expect("the row ends after the Seeker pill");
+    let pill_start = dock_tail
+        .find("id(\"seeker-hint\")")
+        .expect("the pill sits inside the row");
     let dock = dock_tail
-        .get(..dock_end)
+        .get(..pill_start)
         .expect("a find lands on a char boundary");
     assert!(
         !dock.contains(&sidebar_label),
         "the chat dock prints no chord label beside the Seeker pill"
     );
+    // The pill's own block, so the doors this row now carries for /models and
+    // /cd cannot stand in for it (#3276).
+    let pill_tail = dock_tail
+        .get(pill_start..)
+        .expect("a find lands on a char boundary");
+    let pill_end = pill_tail
+        .find(".child(\"\u{b7} seek\")")
+        .expect("the hint names what it opens");
+    let pill = pill_tail
+        .get(..pill_end)
+        .expect("a find lands on a char boundary");
     assert!(
-        dock.contains(".on_click(cx.listener("),
+        pill.contains(".on_click(cx.listener("),
         "the one door on the row stays: the Seeker pill is a click target"
     );
     assert!(
-        dock.contains("palette::seeker_chord_label()"),
+        pill.contains("palette::seeker_chord_label()"),
         "the chat door names the chord the window answers"
     );
     // And ctrl+s is taught by the line built for teaching one thing at a time,
@@ -3173,14 +3185,16 @@ fn chat_footer_points_at_the_seeker() {
             "the footer must not advertise {needle} any more"
         );
     }
-    // The identity line survives: it is live state, which the strip was not.
+    // The identity row survives: it is live state, which the strip was not.
     // It lives in `status.rs` now (#2817 follow-up), so the scan names that
-    // file. The ctx budget that used to sit beside it is gone on purpose
-    // (#2628): the tool block's own footer already prints it. The streaming
-    // rate is gone too (#3143): a number that changes several times a second
-    // is a measurement of the turn, not of who is answering.
+    // file, and it is split into runs so the provider/model pair and the
+    // directory can open /models and /cd (#3276). The ctx budget that used to
+    // sit beside it is gone on purpose (#2628): the tool block's own footer
+    // already prints it. The streaming rate is gone too (#3143): a number that
+    // changes several times a second is a measurement of the turn, not of who
+    // is answering.
     let status = include_str!("../status.rs");
-    assert!(status.contains("fn status_identity"));
+    assert!(status.contains("fn footer_parts"));
     assert!(
         !status.contains("tok/s"),
         "the identity line carries no streaming rate"

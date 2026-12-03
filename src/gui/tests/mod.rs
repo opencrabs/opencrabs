@@ -11,6 +11,7 @@ mod composer_orb_test;
 mod composer_prompt_test;
 // The bang operator's built-in editor (#3163), read as source text.
 mod editor_dialog_test;
+mod footer_parts_test;
 mod instance_glyph_test;
 mod instances_test;
 mod instances_wiring_test;

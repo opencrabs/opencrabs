@@ -1,23 +1,65 @@
-//! The footer's identity line and the key reference's rows.
+//! The footer's identity row parts and the key reference's rows.
 //!
-//! Both are plain data: a string built from state the window already holds,
-//! and the list of chords the window actually answers. Neither needs a
-//! window, which is why a test can read them without one.
+//! Both are plain data: the runs a row is painted from, built from state the
+//! window already holds, and the list of chords the window actually answers.
+//! Neither needs a window, which is why a test can read them without one.
 //!
 //! Moved out of the crate root (#2817 follow-up) as pure code motion: the
 //! functions and their comments are unchanged, only the module boundary is
 //! new.
 
-/// The footer's identity line: who is answering, from where, and on what
-/// branch. Every field is read live; a field with no value prints a dash
-/// instead of a guess.
+/// What one run of the footer identity row does when clicked.
+///
+/// The row is live state, and two of its fields have a screen behind them:
+/// the provider/model pair is `/models`, the directory is `/cd`. The
+/// terminal's footer answers a click on those same two fields, so the
+/// window's does too (#3276).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum FooterPartKind {
+    /// Live state with no screen behind it: the conversation's name, the
+    /// branch.
+    Plain,
+    /// Opens what bare `/models` opens.
+    Models,
+    /// Opens what bare `/cd` opens.
+    Directory,
+}
+
+/// One run of the footer identity row.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct FooterPart {
+    pub(crate) text: String,
+    pub(crate) kind: FooterPartKind,
+}
+
+/// The footer identity row, split into the runs it is painted from.
+///
+/// Session, provider/model, directory and branch, in that order: the fields
+/// the terminal's footer carries. Every field is read live; a field with no
+/// value prints a dash instead of a guess.
+///
+/// The provider/model pair travels as ONE run, so a click cannot land between
+/// the two halves of a single choice, and the directory is its own run, so
+/// `/cd` has a target. Session and branch stay plain: nothing behind them is
+/// a screen.
 ///
 /// No streaming rate here (#3143). A number that moves several times a second
 /// while an answer is written is a per-turn measurement, not an identity: it
-/// says nothing about who is answering or from where, so it spent the widest
-/// field on the row on a number that is stale the moment the turn ends.
-pub(crate) fn status_identity(provider: &str, model: &str, cwd: &str, branch: &str) -> String {
-    format!("{provider} · {model} · {cwd} · {branch}")
+/// says nothing about who is answering or from where.
+pub(crate) fn footer_parts(
+    session: &str,
+    provider: &str,
+    model: &str,
+    cwd: &str,
+    branch: &str,
+) -> Vec<FooterPart> {
+    let run = |text: String, kind| FooterPart { text, kind };
+    vec![
+        run(session.to_string(), FooterPartKind::Plain),
+        run(format!("{provider} · {model}"), FooterPartKind::Models),
+        run(cwd.to_string(), FooterPartKind::Directory),
+        run(branch.to_string(), FooterPartKind::Plain),
+    ]
 }
 
 /// A path with the home directory collapsed to `~`, the way a shell prompt
