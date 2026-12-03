@@ -2731,10 +2731,10 @@ impl App {
         // Non-assistant rows can carry a pasted summary after the typed words.
         // Assistant rows must walk raw tool ledgers first: a banner inside a
         // JSON output field is tool data, not compaction scaffold (#3274).
-        if msg.role != "assistant" {
-            if let Some(stripped) = crate::utils::strip_embedded_compaction(&msg.content) {
-                msg.content = stripped;
-            }
+        if msg.role != "assistant"
+            && let Some(stripped) = crate::utils::strip_embedded_compaction(&msg.content)
+        {
+            msg.content = stripped;
         }
         // A synthetic seed is context for the model, never a message the user
         // wrote (#2756). Rows persisted before the fix still carry the whole
@@ -2762,10 +2762,10 @@ impl App {
                 && !has_db_thinking
                 && !has_tool_call_tag)
         {
-            if msg.role == "assistant" {
-                if let Some(stripped) = crate::utils::strip_embedded_compaction(&msg.content) {
-                    msg.content = stripped;
-                }
+            if msg.role == "assistant"
+                && let Some(stripped) = crate::utils::strip_embedded_compaction(&msg.content)
+            {
+                msg.content = stripped;
             }
             return vec![DisplayMessage::from(msg)];
         }
