@@ -397,11 +397,55 @@ fn an_expanded_pane_lists_every_task() {
     let lines = pane_lines(&plan_with(20, 3, Some(4)), PaneDensity::Bar, true);
     assert_eq!(lines[0].0, LineKind::Title);
     assert_eq!(lines[0].1, "Landing · 3/20");
-    assert_eq!(lines[1].0, LineKind::Bar);
-    assert_eq!(lines.len(), 22, "header, bar and all twenty tasks");
-    assert!(lines[2].1.starts_with("1. "), "{:?}", lines[2]);
-    assert!(lines[21].1.starts_with("20. "), "{:?}", lines[21]);
-    assert!(lines.iter().skip(2).any(|(k, _)| *k == LineKind::Running));
+    // The bar folded into the title row (#3204): no separate Bar line, so
+    // the tasks start at index 1 and the count is header + twenty tasks.
+    assert_eq!(lines.len(), 21, "header and all twenty tasks");
+    assert!(lines[1].1.starts_with("1. "), "{:?}", lines[1]);
+    assert!(lines[20].1.starts_with("20. "), "{:?}", lines[20]);
+    assert!(lines.iter().skip(1).any(|(k, _)| *k == LineKind::Running));
+}
+
+#[test]
+fn pane_task_rows_carry_status_marks_and_track_spacing() {
+    // #3204: the pane card dropped every status glyph when it moved to
+    // drawn bars, and the track touched the percentage with no gap. The
+    // full card never lost either, so a split read as a bare list.
+    let src = include_str!("../plan_strip.rs");
+    let body = src
+        .split("pub fn pane_view(")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    pub fn ").next())
+        .expect("pane view body");
+    assert!(
+        body.contains("LineKind::Running => \"▶\""),
+        "the running row carries the play mark: {body}"
+    );
+    assert!(
+        body.contains("LineKind::Done => \"☑\""),
+        "the finished row carries the checked box: {body}"
+    );
+    assert!(
+        body.contains("\"☐\""),
+        "the pending row carries the empty box: {body}"
+    );
+    assert!(
+        body.contains(".ml_2()"),
+        "the pane percentage has a left margin so it is not glued to the track: {body}"
+    );
+    // The title row draws the track in expanded mode, not a separate bar row.
+    assert!(
+        body.contains("matches!(kind, LineKind::Title)"),
+        "the expanded title row draws the track: {body}"
+    );
+    let header = src
+        .split("fn progress_header_row(")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .expect("header row body");
+    assert!(
+        header.contains(".ml_1()"),
+        "the full card percentage has a left margin too: {header}"
+    );
 }
 
 #[test]

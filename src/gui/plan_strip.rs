@@ -366,12 +366,17 @@ impl PlanStripState {
                 LineKind::Running => palette::current().text,
                 LineKind::Next => palette::current().text_faint,
             };
-            // The bar row draws the track and the percentage (#3131): the
-            // same drawn bar the composer header paints, never the glyph
-            // string. The wall-of-panes count stays plain text, because a
-            // wall has room for the count alone and the click expands it.
-            let draws_track =
-                matches!(kind, LineKind::Bar) && (expanded || density != PaneDensity::Bar);
+            // The title row draws the track and the percentage beside the
+            // name (#3204): the same drawn bar the composer header paints,
+            // never the glyph string. A separate bar row used to spend a
+            // second line on the same information. The collapsed densities
+            // keep the count on the bar row, because a wall has room for
+            // the count alone and the click expands it.
+            let draws_track = if expanded {
+                matches!(kind, LineKind::Title)
+            } else {
+                matches!(kind, LineKind::Bar) && density != PaneDensity::Bar
+            };
             // A flex row with a growing, shrinkable text child, not a
             // width-full block div holding truncating text (#2624). gpui
             // measures a nowrap child once, at the flex basis it is handed, and
@@ -399,6 +404,30 @@ impl PlanStripState {
                             .child(disclosure_icon(color, 1.0)),
                     )
                 })
+                // A task row carries the same status mark the full card
+                // paints (#3204): the play triangle on the task in flight,
+                // the checked box on a finished one, the empty box on a
+                // pending one. The pane card dropped every glyph when it
+                // moved to drawn bars, so a split showed a bare list while
+                // the unsplit card showed the checklist.
+                .when(
+                    matches!(kind, LineKind::Running | LineKind::Next | LineKind::Done),
+                    |d| {
+                        let mark = match kind {
+                            LineKind::Running => "▶",
+                            LineKind::Done => "☑",
+                            _ => "☐",
+                        };
+                        d.child(
+                            div()
+                                .flex_none()
+                                .w(px(16.0))
+                                .text_xs()
+                                .text_color(rgb(color))
+                                .child(mark),
+                        )
+                    },
+                )
                 .child(
                     div()
                         .flex_1()
@@ -413,6 +442,12 @@ impl PlanStripState {
                 row.child(progress_bar_view(percent, color)).child(
                     div()
                         .flex_none()
+                        // The track and the count were glued together with
+                        // no space between them (#3204): the row carried no
+                        // gap, so the bar's right edge touched the first
+                        // digit. A margin on the count puts the space back
+                        // without depending on the parent's gap semantics.
+                        .ml_2()
                         .text_xs()
                         .text_color(rgb(color))
                         .child(SharedString::from(format!("{percent}%"))),
@@ -420,7 +455,11 @@ impl PlanStripState {
             } else {
                 row
             };
-            if expanded && index >= 2 {
+            // The title row (index 0) stays pinned; the task rows scroll
+            // (#3124). The bar row used to be index 1 and stay pinned too,
+            // but it folded into the title row (#3204), so the tasks now
+            // start at index 1.
+            if expanded && index >= 1 {
                 scroll.push(row);
             } else {
                 col = col.child(row);
@@ -582,13 +621,11 @@ pub fn pane_lines(
         ];
     }
     if expanded {
-        let mut out = vec![
-            (LineKind::Title, format!("{} · {done}/{total}", plan.title)),
-            // The bar row carries no text: the view draws the track and the
-            // percentage itself (#3131), and the count already rides the
-            // title beside it.
-            (LineKind::Bar, String::new()),
-        ];
+        // The title row carries the track and the percentage beside the
+        // name (#3204): a separate bar row spent a second line on the same
+        // information, so the pane card was one line taller than the plan
+        // it described. The view draws the track on the title row itself.
+        let mut out = vec![(LineKind::Title, format!("{} · {done}/{total}", plan.title))];
         // Every task, not the six-row window (#3124). The card that draws this
         // list scrolls, so the window only ever hid work: a twenty-task plan in
         // a pane stopped at six rows with no way to reach the rest, while the
@@ -734,6 +771,9 @@ fn progress_header_row(plan: &PlanDocument, text: String) -> Div {
         .child(
             div()
                 .flex_none()
+                // Same spacing fix as the pane row (#3204): the bar and the
+                // percentage were touching with no space between them.
+                .ml_1()
                 .text_xs()
                 .text_color(rgb(palette::current().text_faint))
                 .child(SharedString::from(format!("{percent}%"))),
