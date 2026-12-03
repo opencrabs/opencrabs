@@ -899,24 +899,30 @@ impl Render for Dashboard {
                                             // run, so a click never lands on
                                             // the gap between two fields.
                                             let gap = (index > 0).then(|| {
-                                                div().flex_none().child(SharedString::from(" · "))
+                                                div()
+                                                    .id(("footer-gap", index))
+                                                    .flex_none()
+                                                    .child(SharedString::from(" · "))
                                             });
                                             let label = SharedString::from(part.text);
                                             // A clickable run carries the same
                                             // pill affordance as the Seeker
                                             // hint: pointer cursor and a hover
                                             // fill, so the door is visible
-                                            // before it is pressed. Arms stay
-                                            // plain Div on purpose: the #3114
-                                            // scan reads this row up to the
-                                            // first type-erase call, so nothing
-                                            // in this map may erase inside it,
-                                            // and a click needs no id.
+                                            // before it is pressed. Every run
+                                            // is stateful on purpose: a click
+                                            // handler only exists on the
+                                            // stateful element form, and the
+                                            // #3114 scanner reads this row up
+                                            // to the first erase call, so this
+                                            // closure erases nothing.
                                             let cell = match part.kind {
-                                                FooterPartKind::Plain => {
-                                                    div().flex_none().child(label)
-                                                }
+                                                FooterPartKind::Plain => div()
+                                                    .id(("footer-part", index))
+                                                    .flex_none()
+                                                    .child(label),
                                                 FooterPartKind::Models => div()
+                                                    .id(("footer-part", index))
                                                     .flex_none()
                                                     .rounded_sm()
                                                     .cursor_pointer()
@@ -942,6 +948,7 @@ impl Render for Dashboard {
                                                     ))
                                                     .child(label),
                                                 FooterPartKind::Directory => div()
+                                                    .id(("footer-part", index))
                                                     .min_w_0()
                                                     .truncate()
                                                     .rounded_sm()
