@@ -1311,6 +1311,14 @@ impl Onboard {
                 false
             }
             ChoiceRow::Voice(index) => {
+                // Enter on the voice the step already picked finishes instead
+                // of re-opening the confirm for the same pick: confirm,
+                // preview, Enter opened the dialog again with no way out
+                // except walking every row (#3284). A different row still
+                // asks first, unchanged.
+                if self.choice_is_picked(ChoiceRow::Voice(index)) {
+                    return true;
+                }
                 self.request_voice(index);
                 false
             }

@@ -259,6 +259,51 @@ fn cancelling_the_pick_writes_nothing() {
     });
 }
 
+/// Enter on the voice the step already picked finishes the step instead of
+/// re-opening the confirm for the same pick: confirm, preview, Enter opened
+/// the dialog again with no way out except walking every row (#3284). A row
+/// that is not the pick still asks first.
+#[test]
+fn enter_on_the_picked_voice_finishes_and_a_new_pick_still_asks() {
+    let dir = home();
+    with_home_override(dir.path().to_path_buf(), || {
+        let mut onboard = voice_setup();
+        onboard.focus_voice_list();
+        assert!(
+            matches!(onboard.focused_choice(), Some(ChoiceRow::Voice(_))),
+            "the keyboard stands on the voice list"
+        );
+
+        // Nothing picked yet: Enter must open the dialog, not finish.
+        assert!(
+            !onboard.voice_enter(),
+            "an unpicked row asks before it saves"
+        );
+        assert!(
+            onboard.voice_confirm.is_some(),
+            "the confirm dialog is what an unpicked pick opens"
+        );
+        onboard.confirm_voice_pick();
+        let saved = onboard.wizard.tts_api_voice.clone();
+        assert!(!saved.is_empty(), "the pick applied");
+
+        // The keyboard never moved: the same row is now the pick, and Enter
+        // on it finishes the step instead of re-asking.
+        assert!(
+            matches!(onboard.focused_choice(), Some(ChoiceRow::Voice(_))),
+            "focus stays on the voice row after a confirm"
+        );
+        assert!(
+            onboard.voice_enter(),
+            "Enter on the picked voice finishes the step"
+        );
+        assert!(
+            onboard.voice_confirm.is_none(),
+            "finishing does not leave a dialog behind"
+        );
+    });
+}
+
 /// Every voice the active engine offers is a row the keyboard can stand on,
 /// and every row is a row the arrows reach.
 #[test]
