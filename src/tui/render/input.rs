@@ -1064,14 +1064,14 @@ pub(super) fn render_status_bar(
 
     let mut spans = vec![
         Span::styled(
-            session_text,
+            session_text.as_str(),
             Style::default().fg(orange).add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            provider_model_text,
+            provider_model_text.as_str(),
             Style::default().fg(theme::role(Role::BlueSlate)),
         ),
-        Span::styled(short_dir, Style::default().fg(theme::role(Role::BlueSlate))),
+        Span::styled(short_dir.as_str(), Style::default().fg(theme::role(Role::BlueSlate))),
     ];
     if let Some(branch) = branch_text {
         spans.push(Span::styled(
@@ -1427,7 +1427,11 @@ mod tests {
         let hits = footer_hit_ranges(0, 10, " Chat", "  ·  a / b  ·  ", "");
         assert_eq!(hits.len(), 1, "empty dir span must not produce a range");
         let hits = footer_hit_ranges(0, 10, " Chat", "  ·  a / b  ·  ", "~/x");
-        assert_eq!(hits.len(), 1, "dir range past the right edge must be dropped");
+        assert_eq!(
+            hits.len(),
+            1,
+            "dir range past the right edge must be dropped"
+        );
     }
 
     /// The stored ranges must match the cells the bar actually renders:
@@ -1474,6 +1478,10 @@ mod tests {
             "s",
             "last dir cell is the span's last glyph"
         );
-        assert_eq!(buffer[(d1, 2)].symbol(), " ", "range ends exactly after the span");
+        assert_eq!(
+            buffer[(d1, 2)].symbol(),
+            " ",
+            "range ends exactly after the span"
+        );
     }
 }
