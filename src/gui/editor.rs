@@ -2104,16 +2104,16 @@ impl Editor {
         let _ = composer::append_history(&self.history_path, entry);
     }
 
-    /// The state a conversation switch has to carry: the text, the caret, and
-    /// any recall in progress. Attachments are deliberately not part of it:
-    /// a chip points at a file for the message being written, and carrying it
-    /// into another conversation would aim it at the wrong one.
+    /// The state a conversation switch has to carry: text, caret, recall and
+    /// attachments. The conversation key keeps the files from crossing into
+    /// another conversation while keeping them when the user comes back.
     pub fn draft(&self) -> ComposerDraft {
         ComposerDraft {
             text: self.content.clone(),
             cursor: self.cursor_offset(),
             history_index: self.input_history_index,
             history_stash: self.input_history_stash.clone(),
+            attachments: self.attachments.iter().map(|a| a.path.clone()).collect(),
         }
     }
 
@@ -2123,6 +2123,7 @@ impl Editor {
     pub fn take_draft(&mut self, cx: &mut Context<Self>) -> ComposerDraft {
         let draft = self.draft();
         self.content.clear();
+        self.attachments.clear();
         self.selected_range = 0..0;
         self.selection_reversed = false;
         self.marked_range = None;
@@ -2141,6 +2142,11 @@ impl Editor {
     pub fn restore_state(&mut self, draft: ComposerDraft, cx: &mut Context<Self>) {
         let end = draft.cursor.min(draft.text.len());
         self.content = draft.text;
+        self.attachments = draft
+            .attachments
+            .into_iter()
+            .filter_map(Attachment::from_path)
+            .collect();
         let end = self.content.floor_char_boundary(end);
         self.selected_range = end..end;
         self.selection_reversed = false;

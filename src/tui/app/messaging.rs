@@ -340,6 +340,7 @@ impl App {
             cursor: self.cursor_position,
             history_index: self.input_history_index.take(),
             history_stash: std::mem::take(&mut self.input_history_stash),
+            attachments: Vec::new(),
         };
         if let Some(outgoing) = outgoing {
             // A pane with no session has nothing to file the text under.

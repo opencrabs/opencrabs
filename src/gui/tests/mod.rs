@@ -6,6 +6,7 @@
 //! library, which cannot see the window at all.
 
 mod command_palette_test;
+mod composer_draft_test;
 mod composer_orb_test;
 mod composer_prompt_test;
 // The bang operator's built-in editor (#3163), read as source text.

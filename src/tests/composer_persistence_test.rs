@@ -90,11 +90,78 @@ fn composer_switch_back_returns_the_same_draft() {
             cursor: 6,
             history_index: None,
             history_stash: String::new(),
+            attachments: Vec::new(),
         },
     );
     let back = drafts.take(session).expect("the draft came back");
     assert_eq!(back.text, "unsent");
     assert_eq!(back.cursor, 6);
+}
+
+#[test]
+fn attachment_only_draft_survives_a_b_a_and_never_crosses_conversations() {
+    let mut drafts = DraftStore::new();
+    let a = uuid::Uuid::new_v4();
+    let b = uuid::Uuid::new_v4();
+    let attachment = std::path::PathBuf::from("draft-image.png");
+
+    // Leaving A files its attachment even when no text was typed.
+    drafts.store(
+        a,
+        ComposerDraft {
+            text: String::new(),
+            cursor: 0,
+            history_index: None,
+            history_stash: String::new(),
+            attachments: vec![attachment.clone()],
+        },
+    );
+    assert_eq!(drafts.len(), 1, "an attachment alone is a real draft");
+    assert!(
+        drafts.take(b).is_none(),
+        "B must not inherit A's attachment"
+    );
+
+    // B has its own attachment. A comes back with only A's file.
+    drafts.store(
+        b,
+        ComposerDraft {
+            text: "B draft".to_string(),
+            cursor: 7,
+            history_index: None,
+            history_stash: String::new(),
+            attachments: vec![std::path::PathBuf::from("b-image.png")],
+        },
+    );
+    let back = drafts.take(a).expect("A's draft survives the round trip");
+    assert_eq!(back.text, "");
+    assert_eq!(back.attachments, vec![attachment]);
+    assert!(drafts.peek(a).is_none(), "restoring takes A out of the store");
+    assert_eq!(drafts.peek(b).map(|d| d.text.as_str()), Some("B draft"));
+}
+
+#[test]
+fn empty_draft_clears_only_its_own_conversations_attachments() {
+    let mut drafts = DraftStore::new();
+    let a = uuid::Uuid::new_v4();
+    let b = uuid::Uuid::new_v4();
+    let draft = |path: &str| ComposerDraft {
+        text: String::new(),
+        cursor: 0,
+        history_index: None,
+        history_stash: String::new(),
+        attachments: vec![std::path::PathBuf::from(path)],
+    };
+    drafts.store(a, draft("a.png"));
+    drafts.store(b, draft("b.png"));
+
+    drafts.store(a, ComposerDraft::default());
+    assert!(drafts.peek(a).is_none(), "clearing A removes only A");
+    assert_eq!(drafts.len(), 1, "B remains independently stored");
+    assert_eq!(
+        drafts.peek(b).map(|d| d.attachments.clone()),
+        Some(vec![std::path::PathBuf::from("b.png")])
+    );
 }
 
 /// The session rebind is the one place that decides a draft's fate, so both

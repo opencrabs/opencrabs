@@ -24,6 +24,9 @@ pub struct ComposerDraft {
     pub cursor: usize,
     pub history_index: Option<usize>,
     pub history_stash: String,
+    /// Files waiting beside the text. They belong to this conversation, not
+    /// to the next one the user opens. The terminal leaves this empty.
+    pub attachments: Vec<PathBuf>,
 }
 
 impl ComposerDraft {
@@ -31,7 +34,9 @@ impl ComposerDraft {
     /// empty stash both count as nothing, so switching conversations does not
     /// accumulate blank entries.
     pub fn is_empty(&self) -> bool {
-        self.text.trim().is_empty() && self.history_stash.is_empty()
+        self.text.trim().is_empty()
+            && self.history_stash.is_empty()
+            && self.attachments.is_empty()
     }
 }
 
