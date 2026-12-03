@@ -195,6 +195,9 @@ pub(crate) fn view(
     // Stop the turn the far side is running (#3250): `tasks/cancel` on the
     // task this panel follows.
     on_stop: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    // The card a tool waiting on a yes is answered on (#3251), drawn above
+    // the composer. `None` when nothing waits.
+    approval: Option<AnyElement>,
 ) -> AnyElement {
     let p = palette::current();
     let dot = match frame.health {
@@ -440,6 +443,7 @@ pub(crate) fn view(
         .child(banner)
         .child(div().flex().flex_col().flex_1().min_h_0().child(body))
         .children(notice)
+        .children(approval)
         .child(composer)
         .into_any_element()
 }

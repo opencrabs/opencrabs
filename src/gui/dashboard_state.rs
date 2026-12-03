@@ -766,6 +766,12 @@ pub(crate) struct Dashboard {
     pub(crate) remote_watch: Option<opencrabs::remote::instance_client::EventWatch>,
     /// When the last stream closed on its own, so the next one waits a pause.
     pub(crate) remote_watch_closed_at: Option<std::time::Instant>,
+    /// Tools a remote turn waits on a yes for (#3251), by session. Filled
+    /// from the stream above, answered by the card in the remote panel.
+    pub(crate) remote_approvals: opencrabs::ui_core::remote_approval::Approvals,
+    /// The countdown second the approval card last painted, so the poll tick
+    /// repaints once a second while a card waits and never otherwise.
+    pub(crate) remote_approval_painted: Option<u64>,
     /// Whether the rail is on at all (#3178). Read once from the config when
     /// the window opens, because the mount and the probe loop are both decided
     /// there: the settings row therefore carries the restart chip.

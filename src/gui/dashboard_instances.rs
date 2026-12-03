@@ -144,9 +144,13 @@ impl Dashboard {
         self.crab = target;
         self.crab_epoch = self.crab_epoch.wrapping_add(1);
         self.remote_transcript = None;
-        // The stream belonged to a conversation on the crab being left.
+        // The stream belonged to a conversation on the crab being left, and
+        // so did every tool it was waiting on a yes for: an answer from here
+        // would go to the new crab, which never asked.
         self.remote_watch = None;
         self.remote_watch_closed_at = None;
+        self.remote_approvals.clear();
+        self.remote_approval_painted = None;
         self.clear_crab_stores();
         match to {
             None => {
@@ -771,39 +775,63 @@ impl Dashboard {
             self.remote_watch = None;
             self.remote_watch_closed_at = Some(std::time::Instant::now());
         }
+        // The approval card counts down (#3251): one repaint when the second
+        // it shows changes, none while nothing waits.
+        self.tick_remote_approval(cx);
         if events.is_empty() {
             return;
         }
         let Some(transcript) = self.remote_transcript.as_mut() else {
+            logging::warn(&format!(
+                "instances: {} event(s) arrived with no remote conversation open; not shown",
+                events.len()
+            ));
             return;
         };
         let session = transcript.session_id;
         let at = std::time::Instant::now();
         let mut reload = false;
         for event in events {
+            // A watch is opened for one session and the crab filters by it,
+            // so another session's event is a crab misbehaving: said in the
+            // log, never dropped without a word (#3251).
             if event.session_id() != session {
+                logging::warn(&format!(
+                    "instances: an event for session {} arrived on the watch of {session}; not shown",
+                    event.session_id()
+                ));
                 continue;
             }
             match event {
                 RemoteEvent::Turn { progress, .. } => {
                     crate::live_fold::fold_live(&mut transcript.live, progress, at);
                 }
+                // A turn that ended takes its approval cards with it: the
+                // crab stopped waiting on them when the turn settled.
                 RemoteEvent::TurnDone { .. } | RemoteEvent::TurnCancelled { .. } => {
                     transcript.live_done = true;
+                    self.remote_approvals.turn_ended(session);
                     reload = true;
                 }
                 RemoteEvent::TurnFailed { message, .. } => {
                     transcript.live.notices.push(message);
                     transcript.live_done = true;
+                    self.remote_approvals.turn_ended(session);
                     reload = true;
                 }
                 RemoteEvent::TranscriptChanged { .. } => reload = true,
-                // The approval card is the next slice's (#3249 serves it);
-                // until then the far side's own wait denies the tool.
-                RemoteEvent::ApprovalRequested { tool_name, .. } => {
-                    logging::info(&format!(
-                        "instances: {tool_name} waits for an approval this window cannot give yet"
-                    ));
+                // A tool waits on a yes (#3251): the card in the panel asks,
+                // and its answer goes back as `session/approval-answer`.
+                event @ RemoteEvent::ApprovalRequested { .. } => {
+                    if let Some((on, approval)) = opencrabs::ui_core::remote_approval::from_event(
+                        &event,
+                        std::time::Instant::now(),
+                    ) {
+                        let tool = approval.tool_name.clone();
+                        if self.remote_approvals.ask(on, approval) {
+                            logging::info(&format!("instances: {tool} waits for an approval"));
+                        }
+                    }
                 }
             }
         }
@@ -811,6 +839,24 @@ impl Dashboard {
             self.reload_remote_tail(session, cx);
         }
         cx.notify();
+    }
+
+    /// Repaint the approval card when the second its countdown shows moved,
+    /// and only then: a card that waits is the one thing on the panel that
+    /// changes with no event behind it. A card whose wait ran out goes in the
+    /// same pass, because the crab already denied that tool.
+    fn tick_remote_approval(&mut self, cx: &mut Context<Self>) {
+        let session = self.remote_transcript.as_ref().map(|t| t.session_id);
+        let now = std::time::Instant::now();
+        let shown = session.and_then(|session| {
+            self.remote_approvals
+                .shown(session, now)
+                .map(|(card, _)| card.seconds_left(now))
+        });
+        if shown != self.remote_approval_painted {
+            self.remote_approval_painted = shown;
+            cx.notify();
+        }
     }
 
     /// Stop the turn the remote panel follows: `tasks/cancel` on its task.
@@ -1748,6 +1794,9 @@ impl Dashboard {
         let stop = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
             this.stop_remote_turn(cx);
         });
+        // A tool the far side waits on a yes for (#3251), between the
+        // conversation and the composer, where the reader already looks.
+        let approval = self.remote_approval_row(cx);
         let body = self
             .remote_transcript
             .as_ref()
@@ -1763,6 +1812,7 @@ impl Dashboard {
             move |ev, window, app| send(ev, window, app),
             move |ev, window, app| close(ev, window, app),
             move |ev, window, app| stop(ev, window, app),
+            approval,
         );
         // The measure and the centre, the way the local conversation gets them
         // (#2586): the transcript caps itself, and the column it sits in is
