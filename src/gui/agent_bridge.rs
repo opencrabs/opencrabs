@@ -3331,6 +3331,10 @@ mod tests {
     /// A bootstrap failure has to name the class and the path (#3271). The
     /// bare `Display` of the wrapped error left a dead window with no way to
     /// tell a permission denial from a full disk or a held database.
+    ///
+    /// Gated off Windows: the test uses a POSIX `/tmp` path literal that the
+    /// footgun scanner flags as live for the windows build.
+    #[cfg(not(windows))]
     #[test]
     fn db_failure_notice_names_the_class_and_the_path() {
         let path = Path::new("/tmp/oc-test/opencrabs.db");
