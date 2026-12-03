@@ -43,6 +43,7 @@ const KEY: &str = "crab-source-parity-key";
 struct Crab {
     _dir: TempDir,
     ctx: ServiceContext,
+    url: String,
     local: CrabSource,
     remote: CrabSource,
 }
@@ -74,6 +75,7 @@ async fn crab() -> Crab {
     Crab {
         _dir: dir,
         ctx,
+        url: format!("http://{addr}"),
         local: CrabSource::local(db_path),
         remote: CrabSource::remote(
             "parity-host".to_string(),
@@ -332,6 +334,27 @@ async fn crab_source_reports_a_refused_attach_on_both_arms() {
     let id = seeded(&crab.ctx, "sozinho").await;
     assert!(crab.local.attach_topic(id, id).await.is_err());
     assert!(crab.remote.attach_topic(id, id).await.is_err());
+}
+
+/// A pairing minted without `a2a:manage` is refused a write by the gateway's
+/// scope gate, and the switch names that as the pairing's refusal, not as a
+/// transport error. The gate answers HTTP 200 with `INSUFFICIENT_SCOPE`, so a
+/// client that only looks for 401/403 would call it `Other`.
+#[tokio::test]
+async fn crab_source_names_a_write_without_manage_as_a_refusal() {
+    let crab = crab().await;
+    let id = seeded(&crab.ctx, "só leitura").await;
+    let store = PairingStore::new(crab._dir.path().join("pairing.json"));
+    let scopes = vec!["a2a:read".to_string(), "a2a:send".to_string()];
+    let code = store.mint_code(&scopes).expect("mint");
+    let (token, _) = store.verify_code(&code, "read-only").expect("redeem");
+    let read_only = CrabSource::remote("read-only".to_string(), crab.url.clone(), Some(token));
+
+    let refused = read_only
+        .rename_session(id, "não deve pegar")
+        .await
+        .expect_err("a read-only pairing may not write");
+    assert_eq!(failure_of(&refused), Some(Failure::Unauthorized));
 }
 
 // ── the remote-only side: turns and live events ────────────────────────────

@@ -276,10 +276,13 @@ pub async fn call(
             .unwrap_or("remote error");
         // -32601 is JSON-RPC MethodNotFound; the gateway's own table agrees
         // (`error_codes::METHOD_NOT_FOUND`).
-        let failure = if code == -32601 {
-            Failure::MethodNotFound
-        } else {
-            Failure::Other
+        // -32004 is `error_codes::INSUFFICIENT_SCOPE`: the gateway answers a
+        // credential without the method's scope with HTTP 200 and this code,
+        // not with a 403, so it is the pairing's refusal too.
+        let failure = match code {
+            -32601 => Failure::MethodNotFound,
+            -32004 => Failure::Unauthorized,
+            _ => Failure::Other,
         };
         return Err(call_error(failure, message.to_string()));
     }
@@ -403,7 +406,7 @@ pub async fn cancel_task(target: &Target<'_>, task_id: &str) -> Result<()> {
 // ─── Session writes, all `a2a:manage` on the far side ────────────────────
 //
 // The host serves these in `a2a::handler::session_writes` with camelCase
-// params. A token without `manage` is refused with 403, which `call` turns
+// params. A token without `manage` is refused with `INSUFFICIENT_SCOPE` (-32004), which `call` turns
 // into `Failure::Unauthorized`, so a caller can say "this pairing may only
 // read" instead of showing a transport error.
 
