@@ -74,7 +74,11 @@ const DELEGATING_SOURCES: &[(&str, &str, &[&str])] = &[
     (
         "telegram/resume.rs",
         include_str!("../channels/telegram/resume.rs"),
-        &["deliver_final_response(", "drain_remaining_display(", "chat_id.0 > 0"],
+        &[
+            "deliver_final_response(",
+            "drain_remaining_display(",
+            "chat_id.0 > 0",
+        ],
     ),
     (
         "discord/resume.rs",
