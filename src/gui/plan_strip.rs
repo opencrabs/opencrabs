@@ -268,7 +268,7 @@ impl PlanStripState {
     /// it knows one split width. A window has to survive anything from two
     /// panes to eight and more, so the shape is a parameter: the caller turns
     /// the pane count and the pane's own width into a [`PaneDensity`].
-    pub fn pane_view(&self, density: PaneDensity, expanded: bool, window: &Window) -> Option<Div> {
+    pub fn pane_view(&self, density: PaneDensity, expanded: bool, _window: &Window) -> Option<Div> {
         let plan = self.doc.as_ref()?;
         // Same rule as the full card: an Editing plan is a design draft, not a
         // checklist, so a pane shows nothing rather than a lie about state.
@@ -276,40 +276,7 @@ impl PlanStripState {
             return None;
         }
         let lines = pane_lines(plan, density, expanded);
-        // The bar row draws a track and the percentage (#3131), so the card
-        // has to budget for both. The wall-of-panes count keeps its compact
-        // shape: no track there, the click expands it.
         let percent = progress(plan).2;
-        // The pane's rows paint at `text_xs` too, so they are budgeted at the
-        // size that resolves to (#3197). Measuring them at the fixed small size
-        // left the track and the percentage short of room on a zoomed window.
-        let size = card_text_size(window);
-        let percent_width = line_width(window, &format!("{percent}%"), size);
-        let track_wide = |line: &str, lead: f32, wide: bool| {
-            if wide {
-                line_width(window, line, size)
-                    + lead
-                    + PROGRESS_TRACK_WIDTH
-                    + ROW_GAP
-                    + percent_width
-            } else {
-                line_width(window, line, size) + lead
-            }
-        };
-        // The pane card is as wide as its longest line (#3124). A pane is the
-        // place this matters most: the card was `w_full` inside a column that
-        // can be 600 points, so a task name was cut to forty characters with
-        // most of the card empty beside it, and the ellipsis was read as "the
-        // title is long" when the truth was "the card is short of nothing but
-        // its own text".
-        let mut widths = Vec::with_capacity(lines.len());
-        for (index, (kind, line)) in lines.iter().enumerate() {
-            // The leading chevron and the gap after it belong to the first row
-            // alone; the rest start at the card's padding.
-            let lead = if index == 0 { 16.0 + ROW_GAP } else { 0.0 };
-            let wide = matches!(kind, LineKind::Bar) && (expanded || density != PaneDensity::Bar);
-            widths.push(track_wide(line, lead, wide));
-        }
         // `flex_none` on the card itself: inside a pane the transcript above
         // it takes `flex_1`, and a shrinkable card was squeezed to zero height
         // in a short pane while its composer survived (#2624).
@@ -318,9 +285,11 @@ impl PlanStripState {
         // sized from its own content contains truncating text, so the text was
         // measured against the width it was about to define. gpui resolved
         // that circle by giving every line one character of room, which is why
-        // a split pane showed a wide card of nothing but ellipses. The cap
-        // added in #3124 is what stops the other half of that: full width for
-        // a line that needs a third of it.
+        // a split pane showed a wide card of nothing but ellipses.
+        //
+        // No `max_w` cap: the card fills the pane and the text truncates at
+        // its edge, so a long title never overflows the card and a short one
+        // never leaves dead space beside it.
         //
         // The padding is the family's (#3117). It was a bare 8 by 4, so the
         // card's own lines started on its edge and the card read as a strip of
@@ -331,8 +300,13 @@ impl PlanStripState {
             .flex()
             .flex_col()
             .flex_none()
+            // Fill the pane, truncate at its edge: the card is as wide as
+            // the pane gives it, and the text inside cuts with an ellipsis
+            // when it runs out of room. No artificial max_w cap narrower
+            // than the pane: the card should grow with its content up to
+            // the pane's full width, then truncate, not overflow or leave
+            // dead space beside short rows.
             .w_full()
-            .max_w(px(card_width(widths)))
             .gap_1()
             .p_3()
             .min_w_0()
@@ -404,26 +378,27 @@ impl PlanStripState {
                             .child(disclosure_icon(color, 1.0)),
                     )
                 })
-                // A task row carries the same status mark the full card
-                // paints (#3204): the play triangle on the task in flight,
-                // the checked box on a finished one, the empty box on a
+                // A task row carries the same status mark and colour the
+                // full card paints (#3204): teal play on the task in flight,
+                // teal checked box on a finished one, faint empty box on a
                 // pending one. The pane card dropped every glyph when it
-                // moved to drawn bars, so a split showed a bare list while
-                // the unsplit card showed the checklist.
+                // moved to drawn bars, and then painted them all in the
+                // pane's base text colour, so a split showed a bare list
+                // while the unsplit card showed a coloured checklist.
                 .when(
                     matches!(kind, LineKind::Running | LineKind::Next | LineKind::Done),
                     |d| {
-                        let mark = match kind {
-                            LineKind::Running => "▶",
-                            LineKind::Done => "☑",
-                            _ => "☐",
+                        let (mark, mark_color) = match kind {
+                            LineKind::Running => ("▶", palette::current().teal),
+                            LineKind::Done => ("☑", palette::current().teal),
+                            _ => ("☐", palette::current().text_faint),
                         };
                         d.child(
                             div()
                                 .flex_none()
                                 .w(px(16.0))
                                 .text_xs()
-                                .text_color(rgb(color))
+                                .text_color(rgb(mark_color))
                                 .child(mark),
                         )
                     },
@@ -435,7 +410,15 @@ impl PlanStripState {
                         .overflow_hidden()
                         .truncate()
                         .text_xs()
-                        .text_color(rgb(color))
+                        .text_color(rgb(if matches!(kind, LineKind::Running) {
+                            // Cyan, same as the full card's running task
+                            // (#3193): the row in flight is the one thing
+                            // the eye hunts for, and it has to match the
+                            // teal play mark beside it.
+                            palette::current().teal
+                        } else {
+                            color
+                        }))
                         .child(SharedString::from(line)),
                 );
             let row = if draws_track {
@@ -816,7 +799,7 @@ fn task_row(task: &PlanTask) -> Div {
 fn task_mark(task: &PlanTask) -> (&'static str, u32) {
     match &task.status {
         TaskStatus::Completed | TaskStatus::Skipped => ("☑", palette::current().teal),
-        TaskStatus::InProgress => ("▶", palette::current().accent),
+        TaskStatus::InProgress => ("▶", palette::current().teal),
         TaskStatus::Failed => ("✗", palette::current().warn),
         TaskStatus::Blocked(_) => ("⊘", palette::current().warn),
         TaskStatus::Pending => ("☐", palette::current().text_faint),

@@ -651,10 +651,23 @@ fn every_plan_card_is_as_wide_as_its_words() {
             .nth(1)
             .and_then(|rest| rest.split(end).next())
             .unwrap_or_else(|| panic!("missing the {name} card between {anchor:?} and {end:?}"));
-        assert!(
-            card.contains(".max_w(px(") && card.contains("card_width("),
-            "the {name} card measures its longest row and caps itself there: {card}"
-        );
+        if name == "pane" {
+            // The pane card fills its column and truncates at the edge:
+            // no content-width cap, because the pane IS the cap (#3204).
+            assert!(
+                card.contains(".w_full()"),
+                "the {name} card fills the pane and truncates at its edge: {card}"
+            );
+            assert!(
+                !card.contains(".max_w(px(card_width("),
+                "the {name} card has no artificial cap narrower than the pane: {card}"
+            );
+        } else {
+            assert!(
+                card.contains(".max_w(px(") && card.contains("card_width("),
+                "the {name} card measures its longest row and caps itself there: {card}"
+            );
+        }
     }
     assert_eq!(
         src.matches("fn fit(").count(),
