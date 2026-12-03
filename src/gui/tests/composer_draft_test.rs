@@ -21,13 +21,11 @@ fn draft(text: &str, paths: &[&str]) -> ComposerDraft {
 }
 
 fn method<'a>(source: &'a str, name: &str) -> &'a str {
-    let start = source
-        .find(&format!("pub fn {name}"))
-        .unwrap_or_else(|| panic!("missing Editor method {name}"));
-    let rest = &source[start..];
-    rest.find("\n    pub fn ")
-        .map(|end| &rest[..end])
-        .unwrap_or(rest)
+    let needle = format!("{name}(");
+    source
+        .split("\n    pub fn ")
+        .find(|section| section.starts_with(&needle))
+        .unwrap_or_else(|| panic!("missing Editor method {name}"))
 }
 
 #[test]
