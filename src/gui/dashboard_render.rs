@@ -899,23 +899,24 @@ impl Render for Dashboard {
                                             // run, so a click never lands on
                                             // the gap between two fields.
                                             let gap = (index > 0).then(|| {
-                                                div()
-                                                    .flex_none()
-                                                    .child(SharedString::from(" · "))
-                                                    .into_any_element()
+                                                div().flex_none().child(SharedString::from(" · "))
                                             });
                                             let label = SharedString::from(part.text);
                                             // A clickable run carries the same
                                             // pill affordance as the Seeker
                                             // hint: pointer cursor and a hover
                                             // fill, so the door is visible
-                                            // before it is pressed.
+                                            // before it is pressed. Arms stay
+                                            // plain Div on purpose: the #3114
+                                            // scan reads this row up to the
+                                            // first type-erase call, so nothing
+                                            // in this map may erase inside it,
+                                            // and a click needs no id.
                                             let cell = match part.kind {
                                                 FooterPartKind::Plain => {
-                                                    div().flex_none().child(label).into_any_element()
+                                                    div().flex_none().child(label)
                                                 }
                                                 FooterPartKind::Models => div()
-                                                    .id("footer-models")
                                                     .flex_none()
                                                     .rounded_sm()
                                                     .cursor_pointer()
@@ -939,10 +940,8 @@ impl Render for Dashboard {
                                                             );
                                                         },
                                                     ))
-                                                    .child(label)
-                                                    .into_any_element(),
+                                                    .child(label),
                                                 FooterPartKind::Directory => div()
-                                                    .id("footer-cd")
                                                     .min_w_0()
                                                     .truncate()
                                                     .rounded_sm()
@@ -958,8 +957,7 @@ impl Render for Dashboard {
                                                             this.open_cd_picker(cx);
                                                         },
                                                     ))
-                                                    .child(label)
-                                                    .into_any_element(),
+                                                    .child(label),
                                             };
                                             gap.into_iter().chain(std::iter::once(cell))
                                         },
