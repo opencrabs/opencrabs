@@ -241,6 +241,10 @@ if [ "$DRY_RUN" -eq 1 ]; then
     info "Dry run: would add ${INSTALL_DIR} to your shell startup file if it is not already on PATH"
   [ "$WITH_LAUN" -eq 1 ] &&
     info "Dry run: would start OpenCrabs when the install finishes"
+  if [ "$OS" = "macos" ]; then
+    info "macOS: remove quarantine from the installed app with: xattr -dr com.apple.quarantine \"${APP_DIR}/OpenCrabs Desktop.app\""
+    info "macOS: enable System Settings > Privacy & Security > Full Disk Access for the app or terminal you use."
+  fi
   exit 0
 fi
 
@@ -433,6 +437,19 @@ if [ "$WITH_PATH_ENTRY" -eq 1 ]; then
     error "opencrabs was installed but is not callable.
    Add this line to your shell startup file and open a new terminal:
      export PATH=\"${INSTALL_DIR}:\$PATH\""
+fi
+
+# The apps are unsigned, so a browser-downloaded copy needs its quarantine
+# removed after it is installed. Explain the permission before handing over.
+# Only a real terminal may open System Settings; unattended runs stay quiet.
+if [ "$OS" = "macos" ]; then
+  info "macOS: remove quarantine from each app you installed, for example:"
+  info "  xattr -dr com.apple.quarantine \"${APP_DIR}/OpenCrabs Desktop.app\""
+  info "Then enable System Settings > Privacy & Security > Full Disk Access for the app, or for the terminal that runs opencrabs."
+  if [ "$INTERACTIVE" -eq 1 ] && [ "$WITH_LAUN" -eq 1 ] && command -v open >/dev/null 2>&1; then
+    open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles" ||
+      warn "Could not open Full Disk Access settings. Open them from System Settings manually."
+  fi
 fi
 
 # Hand the terminal to the crab. A one-liner that installs and then asks for a

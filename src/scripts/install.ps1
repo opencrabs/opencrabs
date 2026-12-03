@@ -398,6 +398,9 @@ if ($Client -eq 'desktop') {
     Write-Say "Setup wizard: $BinName --onboard"
 }
 
+Write-Say 'The downloaded programs have been unblocked. If SmartScreen warns on first launch,'
+Write-Say 'verify the official OpenCrabs release, then choose More info > Run anyway.'
+
 # The one-liner should end in the client the user asked for, not in an
 # instruction to type another command. A piped run, a redirected host, or CI
 # has no console to draw in: launching there would either hang the job or paint

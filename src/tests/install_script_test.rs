@@ -126,6 +126,37 @@ fn the_macos_asset_name_matches_what_the_releases_publish() {
 }
 
 #[test]
+fn macos_permission_guidance_precedes_launch_and_never_opens_settings_unattended() {
+    let src = script();
+    for required in [
+        "xattr -dr com.apple.quarantine",
+        "System Settings > Privacy & Security > Full Disk Access",
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
+    ] {
+        assert!(src.contains(required), "installer is missing {required}");
+    }
+    let guidance = src
+        .find("xattr -dr com.apple.quarantine")
+        .expect("quarantine guidance");
+    let handoff = src
+        .find("# Hand the terminal to the crab")
+        .expect("launch handoff");
+    assert!(guidance < handoff, "permission guidance must precede launch");
+    let open = src
+        .split("open \"x-apple.systempreferences")
+        .next()
+        .expect("settings opening has a guard");
+    assert!(open.contains("if [ \"$INTERACTIVE\" -eq 1 ] && [ \"$WITH_LAUN\" -eq 1 ]"));
+}
+
+#[test]
+fn windows_guidance_names_unblocking_and_smartscreen() {
+    let src = fs::read_to_string("src/scripts/install.ps1").expect("install.ps1 readable");
+    assert!(src.contains("Unblock-File"));
+    assert!(src.contains("More info > Run anyway"));
+}
+
+#[test]
 fn the_installer_verifies_the_download_before_unpacking() {
     let src = script();
     let verify = src
