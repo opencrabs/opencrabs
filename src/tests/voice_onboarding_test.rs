@@ -7,6 +7,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::config::profile::with_home_override;
+use crate::config::Config;
 use crate::tui::onboarding::{
     OnboardingStep, OnboardingWizard, SttProvider, TtsProvider, VoiceField, WizardAction,
 };
@@ -942,6 +943,56 @@ fn tts_local_voice_up_down_cycles() {
 }
 
 // ─── TTS config persistence ────────────────────────────────────────────────
+
+/// A saved kokoro engine reloads as Kokoro, not Piper (#3283). The write
+/// side saves `engine = "kokoro"` and the runtime loader reads it, so the
+/// wizard is the one place the distinction was dropped.
+#[test]
+fn from_config_reads_the_local_tts_engine_field() {
+    let mut config = Config::default();
+    config.providers.tts = Some(crate::config::TtsProviders {
+        local: Some(crate::config::LocalTtsConfig {
+            enabled: true,
+            voice: "am_echo".to_string(),
+            engine: "kokoro".to_string(),
+        }),
+        ..Default::default()
+    });
+    let wizard = OnboardingWizard::from_config(&config);
+    if crate::channels::voice::local_tts_available() {
+        assert_eq!(
+            wizard.tts_provider,
+            TtsProvider::Kokoro,
+            "engine = \"kokoro\" on disk must reopen the wizard on Kokoro, \
+             not repaint Piper over it"
+        );
+    } else {
+        // No python/venv on the machine: the availability reset owns the
+        // answer, and it must cover Kokoro the same way it covers Piper.
+        assert_eq!(wizard.tts_provider, TtsProvider::Off);
+    }
+}
+
+/// An empty engine (the pre-Kokoro shape and the migration default) stays
+/// Piper (#3283).
+#[test]
+fn from_config_keeps_piper_for_a_blank_engine() {
+    let mut config = Config::default();
+    config.providers.tts = Some(crate::config::TtsProviders {
+        local: Some(crate::config::LocalTtsConfig {
+            enabled: true,
+            voice: "en_US-ryan-high".to_string(),
+            engine: String::new(),
+        }),
+        ..Default::default()
+    });
+    let wizard = OnboardingWizard::from_config(&config);
+    if crate::channels::voice::local_tts_available() {
+        assert_eq!(wizard.tts_provider, TtsProvider::Local);
+    } else {
+        assert_eq!(wizard.tts_provider, TtsProvider::Off);
+    }
+}
 
 #[test]
 fn tts_mode_config_round_trip() {

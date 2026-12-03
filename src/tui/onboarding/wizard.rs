@@ -1030,7 +1030,15 @@ impl OnboardingWizard {
                 wizard.tts_openai_compat_key_input =
                     super::types::EXISTING_KEY_SENTINEL.to_string();
             } else if tts.local.as_ref().is_some_and(|l| l.enabled) {
-                wizard.tts_provider = TtsProvider::Local;
+                // The engine field splits Local into Piper and Kokoro, and the
+                // write side saves it, so the load must read it back: enabled
+                // alone repainted Piper over a saved kokoro on every reopen
+                // (#3283).
+                wizard.tts_provider = if l.engine.as_deref() == Some("kokoro") {
+                    TtsProvider::Kokoro
+                } else {
+                    TtsProvider::Local
+                };
                 wizard.tts_enabled = true;
             } else if tts.openai.as_ref().is_some_and(|o| o.enabled) {
                 wizard.tts_provider = TtsProvider::OpenAi;
@@ -1064,8 +1072,10 @@ impl OnboardingWizard {
         {
             wizard.stt_provider = SttProvider::Off;
         }
-        if wizard.tts_provider == TtsProvider::Local
-            && !crate::channels::voice::local_tts_available()
+        if matches!(
+            wizard.tts_provider,
+            TtsProvider::Local | TtsProvider::Kokoro
+        ) && !crate::channels::voice::local_tts_available()
         {
             wizard.tts_provider = TtsProvider::Off;
             wizard.tts_enabled = false;
@@ -1085,6 +1095,14 @@ impl OnboardingWizard {
             {
                 wizard.selected_tts_voice = PIPER_VOICES.len() + idx;
                 wizard.tts_voice_downloaded = kokoro_ready();
+            }
+            // The voice rows mark the pick by this id (kokoro_voice_options
+            // compares against it), so a reloaded local pick must seed it too
+            // or the list shows no dot over the voice disk holds (#3283).
+            // Only when a local engine is the active pick: the OpenAI arm
+            // above owns this field otherwise.
+            if matches!(wizard.tts_provider, TtsProvider::Local | TtsProvider::Kokoro) {
+                wizard.tts_api_voice = vc.local_tts_voice.clone();
             }
         }
 
