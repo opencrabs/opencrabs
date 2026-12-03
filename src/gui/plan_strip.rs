@@ -379,7 +379,7 @@ impl PlanStripState {
                     )
                 })
                 // A task row carries the same status mark and colour the
-                // full card paints (#3204): teal play on the task in flight,
+                // full card paints (#3204): accent play on the task in flight,
                 // teal checked box on a finished one, faint empty box on a
                 // pending one. The pane card dropped every glyph when it
                 // moved to drawn bars, and then painted them all in the
@@ -389,7 +389,7 @@ impl PlanStripState {
                     matches!(kind, LineKind::Running | LineKind::Next | LineKind::Done),
                     |d| {
                         let (mark, mark_color) = match kind {
-                            LineKind::Running => ("▶", palette::current().teal),
+                            LineKind::Running => ("▶", palette::current().accent),
                             LineKind::Done => ("☑", palette::current().teal),
                             _ => ("☐", palette::current().text_faint),
                         };
@@ -799,7 +799,7 @@ fn task_row(task: &PlanTask) -> Div {
 fn task_mark(task: &PlanTask) -> (&'static str, u32) {
     match &task.status {
         TaskStatus::Completed | TaskStatus::Skipped => ("☑", palette::current().teal),
-        TaskStatus::InProgress => ("▶", palette::current().teal),
+        TaskStatus::InProgress => ("▶", palette::current().accent),
         TaskStatus::Failed => ("✗", palette::current().warn),
         TaskStatus::Blocked(_) => ("⊘", palette::current().warn),
         TaskStatus::Pending => ("☐", palette::current().text_faint),
