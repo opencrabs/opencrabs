@@ -1010,6 +1010,12 @@ impl Dashboard {
                         div()
                             .w_full()
                             .min_w_0()
+                            // A pasted tunnel URL is longer than the card is
+                            // wide. The field is one line, clipped at its own
+                            // border: a flex row with no clip drew the tail
+                            // past the border and over the card's edge (#3251).
+                            .overflow_hidden()
+                            .whitespace_nowrap()
                             .flex()
                             .flex_row()
                             .items_center()
@@ -1029,7 +1035,7 @@ impl Dashboard {
                             // a hole in the form, so it says what it wants.
                             .when(field.is_empty() && !here, |d| {
                                 d.child(SharedString::from(match index {
-                                    0 => "https://…",
+                                    0 => "https://… ou o link opencrabs://pair",
                                     1 => "8 caracteres",
                                     _ => "o nome do outro crab",
                                 }))
@@ -1985,6 +1991,11 @@ impl Dashboard {
     /// The `+` chip was clicked. It opens the pairing form; it does not touch
     /// the network until the form is submitted with a URL and a code.
     pub(crate) fn instance_add_clicked(&mut self, cx: &mut Context<Self>) {
+        // Every way in is drawn behind `[gui] instance_rail`; the card itself
+        // checks too, so a path added later cannot open it with the gate off.
+        if !self.instance_rail {
+            return;
+        }
         self.instance_pairing = Some(PairingForm::default());
         cx.notify();
     }
