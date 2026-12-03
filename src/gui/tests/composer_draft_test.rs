@@ -20,7 +20,7 @@ fn draft(text: &str, paths: &[&str]) -> ComposerDraft {
     }
 }
 
-fn method(source: &str, name: &str) -> &str {
+fn method<'a>(source: &'a str, name: &str) -> &'a str {
     let start = source
         .find(&format!("pub fn {name}"))
         .unwrap_or_else(|| panic!("missing Editor method {name}"));
