@@ -893,7 +893,7 @@ impl Render for Dashboard {
                                     .px(transcript::hover_pill_inset())
                                     .text_xs()
                                     .text_color(rgb(palette::current().text_faint))
-                                    .children(identity_parts.into_iter().enumerate().map(
+                                    .children(identity_parts.into_iter().enumerate().flat_map(
                                         |(index, part)| {
                                             // The separator is its own plain
                                             // run, so a click never lands on

@@ -6,7 +6,7 @@
 //! tests need no window: the parts are what the row paints, in the order the
 //! row paints them, and the two doors ride the right runs.
 
-use crate::status::{FooterPartKind, footer_parts};
+use crate::status::{FooterPart, FooterPartKind, footer_parts};
 
 fn kinds(parts: &[FooterPart]) -> Vec<FooterPartKind> {
     parts.iter().map(|p| p.kind).collect()

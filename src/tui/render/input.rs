@@ -1071,7 +1071,10 @@ pub(super) fn render_status_bar(
             provider_model_text.as_str(),
             Style::default().fg(theme::role(Role::BlueSlate)),
         ),
-        Span::styled(short_dir.as_str(), Style::default().fg(theme::role(Role::BlueSlate))),
+        Span::styled(
+            short_dir.as_str(),
+            Style::default().fg(theme::role(Role::BlueSlate)),
+        ),
     ];
     if let Some(branch) = branch_text {
         spans.push(Span::styled(

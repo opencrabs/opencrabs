@@ -29,7 +29,7 @@ use tokio::sync::mpsc;
 
 /// Which clickable composer-footer (status bar) element a hit range opens.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum StatusFooterHit {
+pub enum StatusFooterHit {
     /// The provider/model span opens what bare `/models` opens.
     Models,
     /// The working-directory span opens what bare `/cd` opens.
