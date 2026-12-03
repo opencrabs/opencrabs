@@ -260,6 +260,7 @@ mod tests {
             cursor: text.len(),
             history_index: None,
             history_stash: String::new(),
+            attachments: Vec::new(),
         }
     }
 
