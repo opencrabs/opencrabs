@@ -1035,7 +1035,7 @@ impl OnboardingWizard {
                 // write side saves it, so the load must read it back: enabled
                 // alone repainted Piper over a saved kokoro on every reopen
                 // (#3283).
-                wizard.tts_provider = if l.engine.as_deref() == Some("kokoro") {
+                wizard.tts_provider = if l.engine == "kokoro" {
                     TtsProvider::Kokoro
                 } else {
                     TtsProvider::Local
