@@ -350,6 +350,17 @@ impl RemoteCrab {
         instance_client::cancel_task(&self.target(), task_id).await
     }
 
+    /// Answer the tool a turn of `session_id` waits on:
+    /// `session/approval-answer` (#3249).
+    pub async fn answer_approval(
+        &self,
+        session_id: Uuid,
+        request_id: Uuid,
+        decision: crate::services::remote_approval::Decision,
+    ) -> Result<()> {
+        instance_client::answer_approval(&self.target(), session_id, request_id, decision).await
+    }
+
     /// Watch one session's live events while the returned value lives.
     pub fn watch(&self, session_id: Uuid) -> EventWatch {
         instance_client::watch_events(&self.base_url, self.token.as_deref(), session_id)

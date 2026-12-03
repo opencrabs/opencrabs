@@ -58,6 +58,9 @@ pub enum Failure {
     MethodNotFound,
     /// The credential was refused (expired, revoked, wrong scopes).
     Unauthorized,
+    /// The remote answered `-32005`: the approval request an answer named is
+    /// not waiting any more (answered, given up, or never this session's).
+    NotPending,
     /// Anything else: transport, 5xx, a malformed body.
     Other,
 }
@@ -279,9 +282,12 @@ pub async fn call(
         // -32004 is `error_codes::INSUFFICIENT_SCOPE`: the gateway answers a
         // credential without the method's scope with HTTP 200 and this code,
         // not with a 403, so it is the pairing's refusal too.
+        // -32005 is `error_codes::APPROVAL_NOT_PENDING`: the request an
+        // approval answer named no longer waits (#3249).
         let failure = match code {
             -32601 => Failure::MethodNotFound,
             -32004 => Failure::Unauthorized,
+            -32005 => Failure::NotPending,
             _ => Failure::Other,
         };
         return Err(call_error(failure, message.to_string()));
@@ -490,6 +496,30 @@ pub async fn merge_topics(target: &Target<'_>, session_id: &str) -> Result<usize
         .and_then(|v| v.as_u64())
         .ok_or_else(|| call_error(Failure::Other, "session/topics-merge carried no count"))?;
     Ok(usize::try_from(merged).unwrap_or(usize::MAX))
+}
+
+/// `session/approval-answer`: answer the tool a remote turn waits on
+/// (#3249). `a2a:manage` on the far side, like the session writes: a yes runs
+/// a tool on that crab. A request that no longer waits answers
+/// [`Failure::NotPending`]; a token without `manage` answers
+/// [`Failure::Unauthorized`].
+pub async fn answer_approval(
+    target: &Target<'_>,
+    session_id: uuid::Uuid,
+    request_id: uuid::Uuid,
+    decision: crate::services::remote_approval::Decision,
+) -> Result<()> {
+    call(
+        target,
+        "session/approval-answer",
+        serde_json::json!({
+            "sessionId": session_id,
+            "requestId": request_id,
+            "decision": decision,
+        }),
+    )
+    .await?;
+    Ok(())
 }
 
 /// The `sessionId` a write answered with.
