@@ -623,28 +623,26 @@ fn db_failure_notice(err: &anyhow::Error, path: &Path) -> String {
         Some(format!(
             "the database is locked by another process, close any other OpenCrabs instance and retry ({at})"
         ))
-    } else if let Some(marker) = opencrabs::brain::bash_failure::ENVIRONMENTAL_MARKERS
-        .iter()
-        .copied()
-        .find(|m| chain.contains(m))
-    {
-        Some(match marker {
-            "operation not permitted" | "permission denied" | "cannot access" => format!(
-                "the app has no access to {at}, fix its ownership or grant access to that path"
-            ),
-            "no space left on device" => {
-                format!("the disk is full, free space so {at} can grow")
-            }
-            "read-only file system" => {
-                format!("{at} sits on a read-only filesystem, make it writable")
-            }
-            "no such file or directory" | "does not exist" => {
-                format!("{at} does not exist and its directory could not be created")
-            }
-            other => format!("{other} while opening {at}"),
-        })
     } else {
-        None
+        opencrabs::brain::bash_failure::ENVIRONMENTAL_MARKERS
+            .iter()
+            .copied()
+            .find(|m| chain.contains(m))
+            .map(|marker| match marker {
+                "operation not permitted" | "permission denied" | "cannot access" => format!(
+                    "the app has no access to {at}, fix its ownership or grant access to that path"
+                ),
+                "no space left on device" => {
+                    format!("the disk is full, free space so {at} can grow")
+                }
+                "read-only file system" => {
+                    format!("{at} sits on a read-only filesystem, make it writable")
+                }
+                "no such file or directory" | "does not exist" => {
+                    format!("{at} does not exist and its directory could not be created")
+                }
+                other => format!("{other} while opening {at}"),
+            })
     };
 
     match action {
