@@ -730,6 +730,7 @@ pub(crate) fn run() {
                         instance_menu_at: None,
                         instance_menu_for: None,
                         instance_share: None,
+                        instance_share_owned: None,
                         instance_glyph: None,
                         instance_repoint: None,
                         instance_remote: None,

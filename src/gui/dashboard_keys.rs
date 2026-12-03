@@ -87,6 +87,12 @@ impl Dashboard {
             self.repoint_key(&ev.keystroke, cx);
             return;
         }
+        // The sharing card has no field, but its footer promises Esc, and
+        // closing it is what stops a tunnel it opened (#3251).
+        if self.instance_share.is_some() && ev.keystroke.key == "escape" {
+            self.instance_share_close(cx);
+            return;
+        }
         // The settings modal owns every key while it is open, on every screen
         // (#2878): an armed credential edit must not leak a typed character
         // into the composer, and the rows' arrows belong to the modal alone.

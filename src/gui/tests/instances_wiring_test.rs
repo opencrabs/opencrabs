@@ -301,6 +301,7 @@ fn card_on_loopback() -> ShareView {
         warning: Some("esta máquina só aceita ligações locais".into()),
         snippet: Some("[a2a]\nbind = \"0.0.0.0\"".into()),
         tunnel: ShareTunnel::Idle,
+        tunnel_blocked: None,
         ttl_secs: 300,
     }
 }

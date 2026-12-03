@@ -805,6 +805,10 @@ pub(crate) struct Dashboard {
     /// The sharing card: a fresh single-use code and the QR that carries it,
     /// minted when the mark's menu asked for one and dropped when it closes.
     pub(crate) instance_share: Option<dashboard_instances::ShareView>,
+    /// The public tunnel the sharing card opened, if it opened one (#3251).
+    /// Closing the card drops it, and the drop stops cloudflared; a tunnel
+    /// that was already running when the card asked is not held here.
+    pub(crate) instance_share_owned: Option<opencrabs::remote::tunnel::OwnedTunnel>,
     /// The badge's mark editor: which crab, and the one field. `None` is the
     /// normal state. Kept beside the pairing form because it is the same kind
     /// of surface (a modal that owns the keyboard) for a one-character job.
