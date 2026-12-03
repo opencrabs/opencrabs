@@ -101,3 +101,71 @@ fn collect_interfaces_smoke() {
     assert!(ifaces.iter().all(|i| !i.name.starts_with("lo")));
     assert!(ifaces.iter().all(|i| !i.ipv4.is_loopback()));
 }
+
+// ── #3251: the direct addresses a pairing names ─────────────────────────────
+
+#[test]
+fn the_tailnet_address_is_the_one_a_tailnet_route_would_announce() {
+    // The share card suggests this address; it has to be the same pair the
+    // route announcement accepts, or the card names a door nobody announces.
+    let table = vec![
+        iface("docker0", "100.70.0.1"),
+        iface("eth0", "192.168.1.20"),
+        iface("tailscale0", "100.98.134.73"),
+    ];
+    assert_eq!(tailnet_ipv4(&table), Some("100.98.134.73".parse().unwrap()));
+    let tailnet: Vec<_> = select_advertised_routes(&table, 1, None)
+        .into_iter()
+        .filter(|r| r.kind == RouteKind::Tailnet)
+        .map(|r| r.url)
+        .collect();
+    assert_eq!(tailnet, vec!["http://100.98.134.73:1".to_string()]);
+
+    // A CGNAT address on a non-tailnet interface is not a tailnet.
+    assert_eq!(tailnet_ipv4(&table[..2]), None);
+}
+
+#[test]
+fn announced_routes_follow_the_bind_address() {
+    let machine = vec![
+        iface("eth0", "192.168.1.185"),
+        iface("tailscale0", "100.118.255.80"),
+    ];
+    let urls = |bind: &str| -> Vec<String> {
+        select_advertised_routes(&reachable_through_bind(&machine, bind), 9, None)
+            .into_iter()
+            .map(|r| r.url)
+            .collect()
+    };
+    // A loopback gateway answers nobody else: nothing to announce.
+    assert!(urls("127.0.0.1").is_empty());
+    assert!(urls("::1").is_empty());
+    // A gateway bound to one address is reachable there and nowhere else.
+    assert_eq!(urls("100.118.255.80"), vec!["http://100.118.255.80:9"]);
+    assert_eq!(urls("192.168.1.185"), vec!["http://192.168.1.185:9"]);
+    // Unspecified listens everywhere.
+    assert_eq!(urls("0.0.0.0").len(), 2);
+    assert_eq!(urls("").len(), 2);
+    // A hostname cannot be resolved here: unfiltered, as before the filter.
+    assert_eq!(urls("buildbox").len(), 2);
+}
+
+#[test]
+fn direct_routes_name_the_tailnet_before_the_lan_and_never_a_tunnel() {
+    let machine = vec![
+        iface("eth0", "192.168.1.185"),
+        iface("tailscale0", "100.118.255.80"),
+    ];
+    let direct = direct_routes(&machine, "0.0.0.0", 18790);
+    let kinds: Vec<_> = direct.iter().map(|r| r.kind).collect();
+    assert_eq!(kinds, vec![RouteKind::Tailnet, RouteKind::Lan]);
+    assert_eq!(direct[0].url, "http://100.118.255.80:18790");
+    // Loopback: no direct address at all, so the caller falls to the tunnel.
+    assert!(direct_routes(&machine, "127.0.0.1", 18790).is_empty());
+    // A concrete LAN bind: the tailnet does not answer for it.
+    let lan: Vec<_> = direct_routes(&machine, "192.168.1.185", 18790)
+        .into_iter()
+        .map(|r| r.kind)
+        .collect();
+    assert_eq!(lan, vec![RouteKind::Lan]);
+}

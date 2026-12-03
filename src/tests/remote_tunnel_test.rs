@@ -369,3 +369,79 @@ fn a_tunnel_dials_where_the_gateway_listens() {
         "http://10.0.0.4:9000"
     );
 }
+
+// ── #3251: the one door into a public tunnel ────────────────────────────────
+
+fn gateway(enabled: bool, api_key: Option<&str>) -> crate::config::A2aConfig {
+    crate::config::A2aConfig {
+        enabled,
+        api_key: api_key.map(str::to_string),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_tunnel_gate_refuses_a_keyless_or_switched_off_gateway() {
+    let off = gateway_gate(&gateway(false, Some("k"))).expect_err("disabled gateway");
+    assert!(off.to_string().contains("disabled"), "{off}");
+    for keyless in [None, Some(""), Some("   ")] {
+        let err = gateway_gate(&gateway(true, keyless)).expect_err("keyless gateway");
+        assert!(err.to_string().contains("KEYLESS"), "{err}");
+    }
+    assert!(gateway_gate(&gateway(true, Some("a-long-key"))).is_ok());
+}
+
+#[test]
+fn open_refuses_a_keyless_gateway_before_spawning_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = stub_script(dir.path(), true);
+    let spec = TunnelSpec {
+        origin_host: "127.0.0.1".to_string(),
+        port: 18997,
+        state_dir: dir.path().to_path_buf(),
+        binary: Some(stub),
+        url_timeout: Duration::from_secs(10),
+    };
+    assert!(open(&gateway(true, None), &spec).is_err());
+    assert!(
+        status(dir.path()).unwrap().is_none(),
+        "a refused open must leave no tunnel behind"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_owned_tunnel_stops_when_dropped_and_a_reused_one_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = stub_script(dir.path(), true);
+    let spec = TunnelSpec {
+        origin_host: "127.0.0.1".to_string(),
+        port: 18996,
+        state_dir: dir.path().to_path_buf(),
+        binary: Some(stub),
+        url_timeout: Duration::from_secs(10),
+    };
+    let a2a = gateway(true, Some("a-long-key"));
+    let started = match open(&a2a, &spec).expect("stub open") {
+        Opened::Started(st) => st,
+        Opened::Reused(_) => panic!("nothing was running, so this call started it"),
+    };
+    // A second open for the same port reuses it and owns nothing.
+    assert!(matches!(open(&a2a, &spec), Ok(Opened::Reused(_))));
+    // Another port is a conflict, not a reuse.
+    assert!(reusable(dir.path(), 1).is_err());
+
+    // A guard for a pid that is not the recorded one stops nothing.
+    let mut stranger = started.clone();
+    stranger.pid = started.pid.wrapping_add(1);
+    drop(OwnedTunnel::adopt(dir.path(), &stranger));
+    assert!(status(dir.path()).unwrap().is_some(), "not ours to stop");
+
+    let owned = OwnedTunnel::adopt(dir.path(), &started);
+    assert_eq!(owned.pid(), started.pid);
+    drop(owned);
+    assert!(
+        status(dir.path()).unwrap().is_none(),
+        "the owner's drop stops it"
+    );
+}

@@ -79,3 +79,42 @@ fn an_unknown_scope_names_manage_in_its_hint() {
     let err = parse_scopes("admin").expect_err("admin is not a scope");
     assert!(err.to_string().contains("manage"), "{err}");
 }
+
+/// `connect --no-tunnel` exists and is off unless typed: the default still
+/// prints the direct addresses first and opens the quick tunnel last (#3251).
+#[test]
+fn connect_no_tunnel_is_a_flag_that_defaults_off() {
+    let parsed = |args: &[&str]| -> bool {
+        match Cli::try_parse_from(args).expect("connect parses").command {
+            Some(Commands::Connect { no_tunnel, .. }) => no_tunnel,
+            other => panic!("expected the connect command, got {other:?}"),
+        }
+    };
+    assert!(!parsed(&["opencrabs", "connect"]));
+    assert!(parsed(&["opencrabs", "connect", "--no-tunnel"]));
+}
+
+/// The pairing flow names the direct addresses before it starts a tunnel,
+/// and every way into the tunnel goes through the shared gate (#3251).
+#[test]
+fn connect_names_direct_addresses_before_the_tunnel_and_gates_it() {
+    let source = include_str!("../cli/connect.rs");
+    let (_, flow) = source
+        .split_once("// ── main flow")
+        .expect("the main flow is marked");
+    let gate = flow.find("tunnel::gateway_gate(").expect("the gate runs");
+    let direct = flow
+        .find("direct_routes(")
+        .expect("direct addresses are read");
+    let open = flow
+        .find("tunnel::open(")
+        .expect("the tunnel opens through the shared door");
+    assert!(
+        gate < direct && direct < open,
+        "gate, then direct, then tunnel"
+    );
+    assert!(
+        !flow.contains("tunnel::start("),
+        "connect must not bypass tunnel::open"
+    );
+}
