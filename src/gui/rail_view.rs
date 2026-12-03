@@ -757,12 +757,6 @@ impl RailView {
         cx: &mut Context<Self>,
     ) -> sessions::BrandCrabs {
         let pal = palette::current();
-        let fold = |cx: &mut Context<Self>| {
-            let link = self.dashboard.clone();
-            cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
-                link.act(cx, move |dash, cx| dash.toggle_crab_list(cx));
-            })
-        };
         // The logo sits on the window's drag handle (#3014), so the press is
         // kept as a press on the button instead of starting a window move.
         let logo = crate::window_controls::inside_drag_handle(div().id("rail-crab-logo"))
@@ -773,7 +767,12 @@ impl RailView {
             .rounded_sm()
             .cursor_pointer()
             .hover(|d| d.bg(rgb(palette::current().panel_hi)))
-            .on_click(fold(cx))
+            .on_click(cx.listener({
+                let link = self.dashboard.clone();
+                move |_rail, _ev: &ClickEvent, _window, cx| {
+                    link.act(cx, move |dash, cx| dash.toggle_crab_list(cx));
+                }
+            }))
             .child(crate::icon::banner_logo())
             .into_any_element();
         let arrow = header_button(
@@ -783,7 +782,12 @@ impl RailView {
                 .text_color(rgb(pal.text_muted))
                 .child(SharedString::from(if crabs.open { "▾" } else { "▸" })),
         )
-        .on_click(fold(cx))
+        .on_click(cx.listener({
+            let link = self.dashboard.clone();
+            move |_rail, _ev: &ClickEvent, _window, cx| {
+                link.act(cx, move |dash, cx| dash.toggle_crab_list(cx));
+            }
+        }))
         .into_any_element();
         sessions::BrandCrabs {
             logo,
