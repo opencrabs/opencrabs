@@ -2161,7 +2161,8 @@ pub(crate) async fn handle_message(
             // Extract <<IMG:path>> markers — send each as a real WhatsApp image message.
             let (text_content, img_paths) = crate::utils::extract_img_markers(&answer);
             let text_content = crate::utils::sanitize::strip_llm_artifacts(&text_content);
-            let text_content = crate::utils::redact_secrets_scoped(&text_content, !reply_target.is_group());
+            let text_content =
+                crate::utils::redact_secrets_scoped(&text_content, !reply_target.is_group());
             let text_content = crate::utils::slack_fmt::markdown_to_mrkdwn(&text_content);
 
             // Context budget footer is appended INLINE to the last chunk of

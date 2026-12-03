@@ -31,7 +31,10 @@ fn attachment_only_draft_survives_switching_away_and_back(cx: &mut gpui::TestApp
     let editor = cx.new(|cx| Editor::new(cx));
     editor.update(cx, |editor, cx| {
         editor.restore_state(draft("", &[&a_string]), cx);
-        assert_eq!(editor.attachments, vec![Attachment::from_path(a.clone()).unwrap()]);
+        assert_eq!(
+            editor.attachments,
+            vec![Attachment::from_path(a.clone()).unwrap()]
+        );
 
         let outgoing = editor.take_draft(cx);
         assert!(editor.content.is_empty());
@@ -118,4 +121,3 @@ fn switching_still_drops_reply_and_voice_state(cx: &mut gpui::TestAppContext) {
         assert!(editor.attachments.is_empty());
     });
 }
-

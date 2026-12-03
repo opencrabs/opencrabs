@@ -12,8 +12,8 @@
 //! the same pattern `discord_resume_turn_tracking_test.rs` uses for the
 //! #1990 orderings.
 
-use crate::config::profile::with_home_override;
 use crate::config::Config;
+use crate::config::profile::with_home_override;
 use crate::utils::redact_secrets_scoped;
 use std::path::PathBuf;
 
@@ -22,22 +22,61 @@ use std::path::PathBuf;
 // argument, breaks these pins.
 const DELIVERY_SOURCES: &[(&str, &str)] = &[
     // telegram
-    ("telegram/delivery.rs", include_str!("../channels/telegram/delivery.rs")),
-    ("telegram/handler.rs", include_str!("../channels/telegram/handler.rs")),
-    ("telegram/resume.rs", include_str!("../channels/telegram/resume.rs")),
+    (
+        "telegram/delivery.rs",
+        include_str!("../channels/telegram/delivery.rs"),
+    ),
+    (
+        "telegram/handler.rs",
+        include_str!("../channels/telegram/handler.rs"),
+    ),
+    (
+        "telegram/resume.rs",
+        include_str!("../channels/telegram/resume.rs"),
+    ),
     // discord
-    ("discord/handler.rs", include_str!("../channels/discord/handler.rs")),
-    ("discord/interactions.rs", include_str!("../channels/discord/interactions.rs")),
-    ("discord/tracked_turn.rs", include_str!("../channels/discord/tracked_turn.rs")),
-    ("discord/resume.rs", include_str!("../channels/discord/resume.rs")),
+    (
+        "discord/handler.rs",
+        include_str!("../channels/discord/handler.rs"),
+    ),
+    (
+        "discord/interactions.rs",
+        include_str!("../channels/discord/interactions.rs"),
+    ),
+    (
+        "discord/tracked_turn.rs",
+        include_str!("../channels/discord/tracked_turn.rs"),
+    ),
+    (
+        "discord/resume.rs",
+        include_str!("../channels/discord/resume.rs"),
+    ),
     // slack
-    ("slack/handler.rs", include_str!("../channels/slack/handler.rs")),
-    ("slack/resume_turn.rs", include_str!("../channels/slack/resume_turn.rs")),
+    (
+        "slack/handler.rs",
+        include_str!("../channels/slack/handler.rs"),
+    ),
+    (
+        "slack/resume_turn.rs",
+        include_str!("../channels/slack/resume_turn.rs"),
+    ),
     // whatsapp
-    ("whatsapp/handler.rs", include_str!("../channels/whatsapp/handler.rs")),
-    ("whatsapp/flow_render.rs", include_str!("../channels/whatsapp/flow_render.rs")),
-    ("whatsapp/flow_message.rs", include_str!("../channels/whatsapp/flow_message.rs")),
-    ("whatsapp/resume.rs", include_str!("../channels/whatsapp/resume.rs")),
+    (
+        "whatsapp/handler.rs",
+        include_str!("../channels/whatsapp/handler.rs"),
+    ),
+    (
+        "whatsapp/flow_render.rs",
+        include_str!("../channels/whatsapp/flow_render.rs"),
+    ),
+    (
+        "whatsapp/flow_message.rs",
+        include_str!("../channels/whatsapp/flow_message.rs"),
+    ),
+    (
+        "whatsapp/resume.rs",
+        include_str!("../channels/whatsapp/resume.rs"),
+    ),
 ];
 
 /// A config home with stock defaults: group redacts, DM shows.

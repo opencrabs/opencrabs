@@ -136,7 +136,10 @@ fn attachment_only_draft_survives_a_b_a_and_never_crosses_conversations() {
     let back = drafts.take(a).expect("A's draft survives the round trip");
     assert_eq!(back.text, "");
     assert_eq!(back.attachments, vec![attachment]);
-    assert!(drafts.peek(a).is_none(), "restoring takes A out of the store");
+    assert!(
+        drafts.peek(a).is_none(),
+        "restoring takes A out of the store"
+    );
     assert_eq!(drafts.peek(b).map(|d| d.text.as_str()), Some("B draft"));
 }
 

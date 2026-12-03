@@ -34,9 +34,7 @@ impl ComposerDraft {
     /// empty stash both count as nothing, so switching conversations does not
     /// accumulate blank entries.
     pub fn is_empty(&self) -> bool {
-        self.text.trim().is_empty()
-            && self.history_stash.is_empty()
-            && self.attachments.is_empty()
+        self.text.trim().is_empty() && self.history_stash.is_empty() && self.attachments.is_empty()
     }
 }
 

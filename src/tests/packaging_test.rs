@@ -52,15 +52,12 @@ fn every_release_archive_contains_its_operating_systems_readme() {
     for platform in ["macos", "windows", "linux"] {
         let path = format!("packaging/{platform}/README.txt");
         let guide = read(&path);
-        for required in [
-            "opencrabs",
-            "opencrabs-gui",
-            "https://docs.opencrabs.com",
-        ] {
+        for required in ["opencrabs", "opencrabs-gui", "https://docs.opencrabs.com"] {
             assert!(guide.contains(required), "{path}: missing {required}");
         }
         assert!(
-            archive.contains(&path) || archive.contains(&format!("packaging/{platform}/README.txt")),
+            archive.contains(&path)
+                || archive.contains(&format!("packaging/{platform}/README.txt")),
             "the release archive does not copy {path}"
         );
     }
@@ -76,7 +73,10 @@ fn the_macos_readme_covers_quarantine_and_full_disk_access() {
         "xattr -dr com.apple.quarantine",
         "System Settings > Privacy & Security > Full Disk Access",
     ] {
-        assert!(guide.contains(required), "macOS guide is missing {required}");
+        assert!(
+            guide.contains(required),
+            "macOS guide is missing {required}"
+        );
     }
 }
 

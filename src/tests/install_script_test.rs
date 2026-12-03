@@ -141,7 +141,10 @@ fn macos_permission_guidance_precedes_launch_and_never_opens_settings_unattended
     let handoff = src
         .find("# Hand the terminal to the crab")
         .expect("launch handoff");
-    assert!(guidance < handoff, "permission guidance must precede launch");
+    assert!(
+        guidance < handoff,
+        "permission guidance must precede launch"
+    );
     let open = src
         .split("open \"x-apple.systempreferences")
         .next()
