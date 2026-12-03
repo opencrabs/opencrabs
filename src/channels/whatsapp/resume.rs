@@ -112,6 +112,9 @@ pub(crate) fn build_enqueue_callback(
                 // suggestions is not repeated from the sign-off (#2030).
                 let held = posted.lock().await.clone();
                 let content = super::flow_render::drop_held(&content, &held);
+                // This direct send bypasses the live handler, so apply the
+                // same chat scope before the answer reaches WhatsApp.
+                let content = crate::utils::redact_secrets_scoped(&content, !jid.is_group());
                 if content.trim().is_empty() {
                     return;
                 }

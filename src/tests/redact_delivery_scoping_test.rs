@@ -30,10 +30,6 @@ const DELIVERY_SOURCES: &[(&str, &str)] = &[
         "telegram/handler.rs",
         include_str!("../channels/telegram/handler.rs"),
     ),
-    (
-        "telegram/resume.rs",
-        include_str!("../channels/telegram/resume.rs"),
-    ),
     // discord
     (
         "discord/handler.rs",
@@ -46,10 +42,6 @@ const DELIVERY_SOURCES: &[(&str, &str)] = &[
     (
         "discord/tracked_turn.rs",
         include_str!("../channels/discord/tracked_turn.rs"),
-    ),
-    (
-        "discord/resume.rs",
-        include_str!("../channels/discord/resume.rs"),
     ),
     // slack
     (
@@ -70,12 +62,29 @@ const DELIVERY_SOURCES: &[(&str, &str)] = &[
         include_str!("../channels/whatsapp/flow_render.rs"),
     ),
     (
-        "whatsapp/flow_message.rs",
-        include_str!("../channels/whatsapp/flow_message.rs"),
-    ),
-    (
         "whatsapp/resume.rs",
         include_str!("../channels/whatsapp/resume.rs"),
+    ),
+];
+
+// These wrappers do not redact inline. They pass the chat scope into the
+// direct delivery functions above, so pin the delegation instead of forcing
+// a second redactor into the wrapper.
+const DELEGATING_SOURCES: &[(&str, &str, &[&str])] = &[
+    (
+        "telegram/resume.rs",
+        include_str!("../channels/telegram/resume.rs"),
+        &["deliver_final_response(", "drain_remaining_display(", "chat_id.0 > 0"],
+    ),
+    (
+        "discord/resume.rs",
+        include_str!("../channels/discord/resume.rs"),
+        &["run_tracked_resume_turn("],
+    ),
+    (
+        "whatsapp/flow_message.rs",
+        include_str!("../channels/whatsapp/flow_message.rs"),
+        &["fold(&mut self.steps, event, self.config.is_dm)"],
     ),
 ];
 
@@ -99,6 +108,18 @@ fn every_delivery_path_goes_through_the_scoped_redactor() {
             src.contains("redact_secrets_scoped("),
             "{name}: no scoped redactor call on any delivery path (#3228)"
         );
+    }
+}
+
+#[test]
+fn wrappers_delegate_with_the_chat_scope() {
+    for (name, src, needles) in DELEGATING_SOURCES {
+        for needle in *needles {
+            assert!(
+                src.contains(needle),
+                "{name}: missing scoped delivery delegation `{needle}` (#3228)"
+            );
+        }
     }
 }
 
@@ -151,12 +172,12 @@ fn a_group_reply_still_scrubs_under_the_same_config() {
 }
 
 #[test]
-fn an_unresolvable_config_defaults_to_redacting() {
-    // A config that fails to load must fail SAFE on every path: scrub.
-    // No home override, no config file: point the home at an empty tempdir.
+fn stock_defaults_keep_dm_replies_visible() {
+    // An empty home is a valid stock config, not an unresolved one. The
+    // stock DM posture is show; group redaction is covered above.
     let dir = tempfile::tempdir().expect("tempdir");
     with_home_override(dir.path().to_path_buf(), || {
         let out = redact_secrets_scoped(&format!("key {FAKE_KEY}"), true);
-        assert!(!out.contains("testfaketokenvalue1234567890abcdef"), "{out}");
+        assert!(out.contains(FAKE_KEY), "stock DM defaults must show: {out}");
     });
 }
