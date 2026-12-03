@@ -1464,15 +1464,14 @@ fn row_blocks(m: &Message, forward: Option<ForwardMark>) -> Vec<Block> {
     if m.content.starts_with("[CONTEXT COMPACTION") {
         return blocks;
     }
-    // A row that QUOTES the scaffold must not paint it either. The summary is
-    // context wherever it sits, so an assistant reply citing the marker (or a
-    // user row carrying a copy of it) renders the words before the banner and
-    // a one-line placeholder after, never the scaffold itself (2026-11-26,
-    // session 00d3619d: the display painted a full delta-segment summary
-    // inside a quoted reply, which is the never-visible rule broken on the
-    // one row type the starts_with skip does not reach).
-    let content = opencrabs::utils::strip_embedded_compaction(&m.content)
-        .unwrap_or_else(|| m.content.clone());
+    // Non-assistant rows strip pasted summaries here. Assistant rows must walk
+    // raw tool ledgers first: a banner inside a JSON output field is tool data,
+    // not the start of compaction scaffold (#3274).
+    let content = if m.role == "assistant" {
+        m.content.clone()
+    } else {
+        opencrabs::utils::strip_embedded_compaction(&m.content).unwrap_or_else(|| m.content.clone())
+    };
     // A hidden prompt is not a conversation row (#2756). Rows written before
     // the display line existed still hold the `[SYSTEM: ...]` scaffolding, and
     // a row persisted while a turn was in flight can too; neither may render.
@@ -1521,9 +1520,10 @@ fn row_blocks(m: &Message, forward: Option<ForwardMark>) -> Vec<Block> {
         || has_db_thinking
         || has_tool_tag;
     if !expandable {
+        let content = opencrabs::utils::strip_embedded_compaction(&content).unwrap_or(content);
         blocks.push(Block::Msg {
             role: "assistant".into(),
-            content: content.clone(),
+            content,
             time: stamp(m),
             placeholder: false,
             message_id: Some(m.id),
@@ -1535,9 +1535,16 @@ fn row_blocks(m: &Message, forward: Option<ForwardMark>) -> Vec<Block> {
     let mut before: &str = content.as_str();
     while let Some(ledger) = next_ledger(before) {
         if let Some(head) = before.get(..ledger.start) {
-            let text_before = head.trim();
+            let stripped = opencrabs::utils::strip_embedded_compaction(head);
+            let text_before = stripped.as_deref().unwrap_or(head).trim();
             if !text_before.is_empty() {
                 push_text(&mut blocks, text_before);
+            }
+            if stripped.is_some() {
+                // A real prose banner still hides the rest of the row. Only a
+                // banner inside an already-parsed ledger output is preserved.
+                before = "";
+                break;
             }
         }
         blocks.push(Block::Tools {
@@ -1545,7 +1552,8 @@ fn row_blocks(m: &Message, forward: Option<ForwardMark>) -> Vec<Block> {
         });
         before = before.get(ledger.end..).unwrap_or_default();
     }
-    let trailing = before.trim();
+    let stripped_trailing = opencrabs::utils::strip_embedded_compaction(before);
+    let trailing = stripped_trailing.as_deref().unwrap_or(before).trim();
     if !trailing.is_empty() {
         push_text(&mut blocks, trailing);
     }
@@ -8490,6 +8498,70 @@ mod tests {
             !calls[1].success,
             "a failed call must not render as success"
         );
+    }
+
+    #[test]
+    fn gui_tool_ledger_survives_a_compaction_banner_in_its_output() {
+        let content = concat!(
+            "Checking the marker.\n",
+            "<!-- tools-v2: [{\"d\":\"bash: grep banner\",\"s\":true,",
+            "\"o\":\"match: [CONTEXT COMPACTION DELTA SEGMENT\"}] -->\n",
+            "Done."
+        );
+        let blocks = row_blocks(&row("assistant", content, 1), None);
+        let calls = blocks
+            .iter()
+            .find_map(|block| match block {
+                Block::Tools { calls } => Some(calls),
+                _ => None,
+            })
+            .expect("the banner-bearing ledger stays a folded tool block");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].description, "bash: grep banner");
+        assert!(
+            blocks.iter().any(|block| matches!(
+                block,
+                Block::Msg { content, .. } if content == "Done."
+            )),
+            "the answer after the ledger survives"
+        );
+        assert!(
+            !blocks.iter().any(|block| matches!(
+                block,
+                Block::Msg { content, .. }
+                    if content.contains("<!-- tools-v2:") || content.contains("\"d\":")
+            )),
+            "no raw tool envelope leaks into a message block"
+        );
+    }
+
+    #[test]
+    fn gui_assistant_prose_still_strips_an_embedded_compaction_banner() {
+        let content = concat!(
+            "Visible answer [CONTEXT COMPACTION DELTA SEGMENT\n",
+            "hidden scaffold\n",
+            "<!-- tools-v2: [{\"d\":\"bash: must stay hidden\",\"s\":true}] -->"
+        );
+        let blocks = row_blocks(&row("assistant", content, 1), None);
+        assert_eq!(blocks.len(), 1);
+        assert!(matches!(
+            &blocks[0],
+            Block::Msg { content, .. } if content == "Visible answer"
+        ));
+
+        let blocks = row_blocks(
+            &row(
+                "assistant",
+                "Plain answer [CONTEXT COMPACTION DELTA SEGMENT\nhidden scaffold",
+                2,
+            ),
+            None,
+        );
+        assert_eq!(blocks.len(), 1);
+        assert!(matches!(
+            &blocks[0],
+            Block::Msg { content, .. } if content == "Plain answer"
+        ));
     }
 
     #[test]

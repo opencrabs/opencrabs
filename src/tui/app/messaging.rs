@@ -2728,13 +2728,13 @@ impl App {
         if msg.content.starts_with("[CONTEXT COMPACTION") {
             return vec![];
         }
-        // A row the user DID author can carry the scaffold EMBEDDED: a summary
-        // copied out of the transcript and pasted into the composer rides after
-        // the typed words, and Enter persists it as one row (2026-11-26 GUI
-        // leak). Cut everything from the banner down before any render path
-        // sees it; the typed head is what the user wrote, the tail is scaffold.
-        if let Some(stripped) = crate::utils::strip_embedded_compaction(&msg.content) {
-            msg.content = stripped;
+        // Non-assistant rows can carry a pasted summary after the typed words.
+        // Assistant rows must walk raw tool ledgers first: a banner inside a
+        // JSON output field is tool data, not compaction scaffold (#3274).
+        if msg.role != "assistant" {
+            if let Some(stripped) = crate::utils::strip_embedded_compaction(&msg.content) {
+                msg.content = stripped;
+            }
         }
         // A synthetic seed is context for the model, never a message the user
         // wrote (#2756). Rows persisted before the fix still carry the whole
@@ -2762,6 +2762,11 @@ impl App {
                 && !has_db_thinking
                 && !has_tool_call_tag)
         {
+            if msg.role == "assistant" {
+                if let Some(stripped) = crate::utils::strip_embedded_compaction(&msg.content) {
+                    msg.content = stripped;
+                }
+            }
             return vec![DisplayMessage::from(msg)];
         }
 
@@ -2781,8 +2786,11 @@ impl App {
         let mut remaining = content.as_str();
         let mut first_text = true;
         while let Some(ledger) = super::ledger_scan::next_ledger(remaining) {
-            // Text before marker
-            let text_before = remaining[..ledger.start].trim();
+            // Strip real prose banners only after the raw ledger walk has
+            // protected any banner quoted inside a valid JSON output field.
+            let head = &remaining[..ledger.start];
+            let stripped = crate::utils::strip_embedded_compaction(head);
+            let text_before = stripped.as_deref().unwrap_or(head).trim();
             if !text_before.is_empty() {
                 Self::push_segments(
                     &mut result,
@@ -2793,6 +2801,12 @@ impl App {
                     cost,
                     &mut first_text,
                 );
+            }
+            if stripped.is_some() {
+                // A real prose banner still hides the rest of the row. Only a
+                // banner inside an already-parsed ledger output is preserved.
+                remaining = "";
+                break;
             }
             let is_v2 = ledger.is_v2;
             let tools_str = ledger.body;
@@ -2861,7 +2875,8 @@ impl App {
         }
 
         // Any remaining text after the last marker
-        let trailing = remaining.trim();
+        let stripped_trailing = crate::utils::strip_embedded_compaction(remaining);
+        let trailing = stripped_trailing.as_deref().unwrap_or(remaining).trim();
         if !trailing.is_empty() {
             Self::push_segments(
                 &mut result,
@@ -4815,6 +4830,70 @@ mod embedded_compaction_render_tests {
             shown.contains("what the actual fuck"),
             "the user's own words survive: {shown}"
         );
+    }
+
+    #[test]
+    fn expand_message_preserves_a_compaction_banner_inside_tool_output() {
+        let content = concat!(
+            "Checking the marker.\n",
+            "<!-- tools-v2: [{\"d\":\"bash: grep banner\",\"s\":true,",
+            "\"o\":\"match: [CONTEXT COMPACTION DELTA SEGMENT\"}] -->\n",
+            "Done."
+        );
+        let msg = crate::db::models::Message::new(
+            uuid::Uuid::new_v4(),
+            "assistant".to_string(),
+            content.to_string(),
+            0,
+        );
+        let rows = crate::tui::app::App::expand_message(msg);
+        let group = rows
+            .iter()
+            .find_map(|row| row.tool_group.as_ref())
+            .expect("the banner-bearing ledger stays a folded tool group");
+        assert_eq!(group.calls.len(), 1);
+        assert_eq!(group.calls[0].description, "bash: grep banner");
+        assert!(
+            rows.iter()
+                .any(|row| row.role == "assistant" && row.content == "Done."),
+            "the answer after the ledger survives"
+        );
+        assert!(
+            !rows.iter().any(|row| {
+                row.role == "assistant"
+                    && (row.content.contains("<!-- tools-v2:") || row.content.contains("\"d\":"))
+            }),
+            "no raw tool envelope leaks into an assistant message"
+        );
+    }
+
+    #[test]
+    fn expand_message_still_strips_assistant_compaction_prose() {
+        let content = concat!(
+            "Visible answer [CONTEXT COMPACTION DELTA SEGMENT\n",
+            "hidden scaffold\n",
+            "<!-- tools-v2: [{\"d\":\"bash: must stay hidden\",\"s\":true}] -->"
+        );
+        let msg = crate::db::models::Message::new(
+            uuid::Uuid::new_v4(),
+            "assistant".to_string(),
+            content.to_string(),
+            0,
+        );
+        let rows = crate::tui::app::App::expand_message(msg);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].content, "Visible answer");
+        assert!(rows[0].tool_group.is_none());
+
+        let plain = crate::db::models::Message::new(
+            uuid::Uuid::new_v4(),
+            "assistant".to_string(),
+            "Plain answer [CONTEXT COMPACTION DELTA SEGMENT\nhidden scaffold".to_string(),
+            0,
+        );
+        let rows = crate::tui::app::App::expand_message(plain);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].content, "Plain answer");
     }
 
     /// A row without the banner is untouched.
