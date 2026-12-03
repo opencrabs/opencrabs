@@ -417,11 +417,11 @@ fn pane_task_rows_carry_status_marks_and_track_spacing() {
         .and_then(|rest| rest.split("\n    pub fn ").next())
         .expect("pane view body");
     assert!(
-        body.contains("LineKind::Running => \"▶\""),
+        body.contains("LineKind::Running => (\"▶\""),
         "the running row carries the play mark: {body}"
     );
     assert!(
-        body.contains("LineKind::Done => \"☑\""),
+        body.contains("LineKind::Done => (\"☑\""),
         "the finished row carries the checked box: {body}"
     );
     assert!(
@@ -628,9 +628,9 @@ fn every_plan_card_is_as_wide_as_its_words() {
     let src = include_str!("../plan_strip.rs");
     assert_eq!(
         src.matches(".max_w(px(").count(),
-        4,
-        "the unseeded row, the approval card, the live checklist and the pane \
-         card each cap themselves"
+        3,
+        "the unseeded row, the approval card and the live checklist each cap \
+         themselves; the pane card fills its column and truncates (#3204)"
     );
     for (name, anchor, end) in [
         ("unseeded", "pub fn view(", "pub fn editing_view("),
@@ -756,20 +756,14 @@ fn every_card_measures_the_size_its_rows_paint_at() {
         "the header row is measured at the size it paints: {header}"
     );
 
-    for (name, anchor, end) in [
-        ("task row", "fn task_row_width(", "\nfn "),
-        (
-            "pane row",
-            "pub fn pane_view(",
-            "/// What the approval card calls the plan",
-        ),
-    ] {
-        let body = body_of(anchor, end);
-        assert!(
-            body.contains("card_text_size(window)"),
-            "the {name} is measured at the size it paints: {body}"
-        );
-    }
+    // The pane card fills its pane and truncates at the edge (#3204): it has
+    // no content-width cap, so it never calls card_text_size. Only the cards
+    // that measure their own width need to shape at the paint size.
+    let body = body_of("fn task_row_width(", "\nfn ");
+    assert!(
+        body.contains("card_text_size(window)"),
+        "the task row is measured at the size it paints: {body}"
+    );
 
     let chip = body_of("fn action_chip_width(", "}\n");
     assert!(
