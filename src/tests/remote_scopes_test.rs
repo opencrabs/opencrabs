@@ -3,7 +3,8 @@ use crate::remote::scopes::*;
 /// The complete dispatched method surface at time of writing:
 /// dispatch.rs (message/send, tasks/get, tasks/list, tasks/cancel,
 /// session/list, session/transcript, session/notify, session/notify-status,
-/// and the `a2a:manage` session writes) + server.rs SSE (message/stream).
+/// and the `a2a:manage` session writes and approval answer) + server.rs SSE
+/// (message/stream).
 const KNOWN_METHODS: &[&str] = &[
     "message/send",
     "message/stream",
@@ -21,9 +22,11 @@ const KNOWN_METHODS: &[&str] = &[
     "session/topic-attach",
     "session/topics-set",
     "session/topics-merge",
+    "session/approval-answer",
 ];
 
-/// The session writes: every one of them is `a2a:manage` and nothing else.
+/// The session writes and the tool approval answer: every one of them is
+/// `a2a:manage` and nothing else.
 const MANAGE_METHODS: &[&str] = &[
     "session/create",
     "session/rename",
@@ -32,6 +35,7 @@ const MANAGE_METHODS: &[&str] = &[
     "session/topic-attach",
     "session/topics-set",
     "session/topics-merge",
+    "session/approval-answer",
 ];
 
 #[test]

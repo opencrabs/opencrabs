@@ -2273,7 +2273,7 @@ curl -s https://<tunnel>.trycloudflare.com/a2a/pair \
 
 - `a2a:read` — `tasks/get`, `session/notify-status`
 - `a2a:send` — `message/send`, `message/stream`, `tasks/cancel`, `session/notify`
-- `a2a:manage`: `session/create`, `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`. Elevated: `connect` mints it only when named (`--scopes read,send,manage`), the default stays `read,send`, and a keyless loopback gateway never grants it.
+- `a2a:manage`: `session/create`, `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/approval-answer`. Elevated: `connect` mints it only when named (`--scopes read,send,manage`), the default stays `read,send`, and a keyless loopback gateway never grants it.
 - The config `api_key` keeps full access; pairing codes carry a subset and can only narrow, never widen.
 - Codes and tokens are stored as SHA-256 only (`state/remote/pairing.json`, mode 0600). Codes are single-use; 10 consecutive misses lock pairing for 15 minutes; `/a2a/pair` is additionally rate-limited to 10 attempts/min per client IP.
 - Insufficient scope → JSON-RPC `-32004`.

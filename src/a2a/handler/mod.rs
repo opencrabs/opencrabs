@@ -11,6 +11,8 @@
 //! - `session/create`, `session/rename`, `session/delete`,
 //!   `session/topic-create`, `session/topic-attach`, `session/topics-set`,
 //!   `session/topics-merge` → session writes behind `a2a:manage`
+//! - `session/approval-answer` → answer a remote turn's tool approval
+//!   request, behind `a2a:manage`
 //!
 //! [`gui_stream`] serves one session's live events on `GET /gui/events`
 //! (SSE) and `GET /gui/events/ws` (WebSocket).
@@ -19,6 +21,7 @@
 //! method has its own module. This file is declarations only — no function
 //! definitions live here (CONTRIBUTING.md).
 
+mod approvals;
 mod dispatch;
 pub mod gui_stream;
 pub(crate) mod notify;
