@@ -1030,6 +1030,7 @@ impl OnboardingWizard {
                 wizard.tts_openai_compat_key_input =
                     super::types::EXISTING_KEY_SENTINEL.to_string();
             } else if tts.local.as_ref().is_some_and(|l| l.enabled) {
+                let l = tts.local.as_ref().unwrap();
                 // The engine field splits Local into Piper and Kokoro, and the
                 // write side saves it, so the load must read it back: enabled
                 // alone repainted Piper over a saved kokoro on every reopen
