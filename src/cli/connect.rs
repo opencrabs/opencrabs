@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 
 use crate::config::Config;
 use crate::remote::pairing::{GUEST_TTL_SECS, PairingStore, TOKEN_TTL_SECS, parse_ttl};
+use crate::remote::routes::{AnnouncedRoute, RouteKind, collect_interfaces, direct_routes};
 use crate::remote::scopes::{SCOPE_MANAGE, SCOPE_READ, SCOPE_SEND};
 use crate::remote::tunnel::{self, TunnelSpec};
 
@@ -51,6 +52,7 @@ pub fn cmd_connect(
     stop: bool,
     list_sessions: bool,
     revoke: Option<&str>,
+    no_tunnel: bool,
 ) -> Result<()> {
     let state_dir = tunnel::default_state_dir();
     let store = PairingStore::new(PairingStore::default_path());
@@ -127,19 +129,12 @@ pub fn cmd_connect(
         return Ok(());
     }
 
-    // ── main flow: mint code + start tunnel ──────────────────────────────
-    if !config.a2a.enabled {
-        anyhow::bail!(
-            "the A2A gateway is disabled ([a2a].enabled = false); a tunnel to a closed door helps nobody. Enable it first."
-        );
-    }
-    if config.a2a.api_key.as_deref().unwrap_or("").is_empty() {
-        anyhow::bail!(
-            "refusing to open a tunnel to a KEYLESS gateway: set [a2a].api_key first. \
-             Without it, anyone who learns the tunnel URL gets the agent's full tool \
-             surface (the #1473 open-gate posture), and route announcement stays suppressed."
-        );
-    }
+    // ── main flow: direct addresses first, the quick tunnel last ─────────
+    // The same gate the window's share card applies: both doors into a
+    // public tunnel go through `tunnel::open`, and this early call makes the
+    // refusal land before a code is minted. A keyless gateway is refused on
+    // the direct path too: on a LAN it is the same open gate.
+    tunnel::gateway_gate(&config.a2a)?;
     let port = port.unwrap_or(config.a2a.port);
     let scope_list = parse_scopes(scopes)?;
     // Session lifetime for whatever this code redeems into. Absent means the
@@ -150,20 +145,36 @@ pub fn cmd_connect(
         None => TOKEN_TTL_SECS,
     };
 
-    // A running tunnel for THIS port is reused — `connect` means "make me
-    // reachable and give me a code", not "start a second tunnel". A tunnel
-    // bound to a different port is a conflict the caller must resolve.
-    let existing = tunnel::status(&state_dir)?;
-    if let Some(st) = &existing
-        && st.port != port
-    {
-        anyhow::bail!(
-            "a tunnel for port {} is already running ({}); use --port {}, or --stop first",
-            st.port,
-            st.url,
-            st.port
-        );
+    // Direct addresses first: a tailnet or LAN address the gateway is bound
+    // to survives a restart, a quick tunnel URL does not. Pairing at a fixed
+    // address is what saves the client from pasting a new URL every time
+    // cloudflared comes back up with another hostname.
+    let direct = direct_routes(&collect_interfaces(), &config.a2a.bind, port);
+
+    if no_tunnel {
+        if direct.is_empty() {
+            anyhow::bail!(
+                "--no-tunnel needs an address another machine can reach, and the gateway \
+                 is bound to '{}'. Bind [a2a].bind to a tailnet or LAN address (or 0.0.0.0), \
+                 or drop --no-tunnel to open a quick tunnel.",
+                config.a2a.bind
+            );
+        }
+        let code = store
+            .mint_code_with_ttl(&scope_list, session_ttl)
+            .context("mint pairing code")?;
+        println!("Pair at a fixed address (no tunnel started):");
+        print_direct(&direct);
+        println!();
+        print_code(&code, &scope_list, ttl, session_ttl);
+        return Ok(());
     }
+
+    // A running tunnel for THIS port is reused: `connect` means "make me
+    // reachable and give me a code", not "start a second tunnel". A tunnel
+    // bound to a different port is a conflict the caller must resolve, and
+    // checking here makes it fail before a code is minted.
+    let existing = tunnel::reusable(&state_dir, port)?;
 
     // Mint BEFORE the tunnel so the code's 5-minute TTL covers the
     // (up to 60 s) URL wait, not just the moment it's printed.
@@ -171,34 +182,80 @@ pub fn cmd_connect(
         .mint_code_with_ttl(&scope_list, session_ttl)
         .context("mint pairing code")?;
 
-    let state = match existing {
-        Some(st) => {
+    let spec = TunnelSpec::on(port, &config.a2a.bind);
+    if existing.is_none() {
+        println!("Starting cloudflared quick tunnel → {} …", spec.origin());
+    }
+    // The one tunnel path, shared with the window's share card.
+    let state = match tunnel::open(&config.a2a, &spec) {
+        Ok(tunnel::Opened::Reused(st)) => {
             println!("Reusing running tunnel (pid {}): {}", st.pid, st.url);
             st
         }
-        None => {
-            let spec = TunnelSpec::on(port, &config.a2a.bind);
-            println!("Starting cloudflared quick tunnel → {} …", spec.origin());
-            match tunnel::start(&spec) {
-                Ok(st) => st,
-                Err(e) => {
-                    eprintln!("Tunnel failed: {e:#}");
-                    eprintln!("Log: {}", state_dir.join("tunnel.log").display());
-                    eprintln!("The minted pairing code was NOT consumed; it expires in 5 minutes.");
-                    return Err(e);
+        Ok(tunnel::Opened::Started(st)) => st,
+        Err(e) => {
+            eprintln!("Tunnel failed: {e:#}");
+            eprintln!("Log: {}", state_dir.join("tunnel.log").display());
+            if !direct.is_empty() {
+                eprintln!("The direct addresses still work from a machine that reaches them:");
+                for r in &direct {
+                    eprintln!("  {:<8} {}", route_kind(r.kind), r.url);
                 }
             }
+            eprintln!("The minted pairing code was NOT consumed; it expires in 5 minutes.");
+            return Err(e);
         }
     };
 
     let url = state.url.trim_end_matches('/');
     println!();
+    if !direct.is_empty() {
+        println!("Pair at a fixed address when the other machine can reach it (preferred):");
+        print_direct(&direct);
+        println!();
+    }
     println!("✔ Tunnel up (pid {})", state.pid);
     // The recorded host, like `--status`: the arrow says where cloudflared
     // dials, and a literal here named loopback for a tunnel pointed at a
     // tailnet address (2026-11-21).
     println!("  URL:   {url}  →  {}:{port}", state.origin_host);
+    println!("  (a quick tunnel gets a new hostname every time it restarts)");
     println!();
+    print_code(&code, &scope_list, ttl, session_ttl);
+    println!();
+    println!("From the remote machine, pair with:");
+    println!(
+        "  curl -s {url}/a2a/pair -H 'content-type: application/json' \\\n       -d '{{\"code\":\"{code}\",\"label\":\"{label}\"}}'"
+    );
+    println!();
+    println!("The response carries {{\"token\":\"ocpair_…\"}}; call the gateway with:");
+    println!(
+        "  curl -s {url}/a2a/v1 -H 'authorization: Bearer <token>' \\\n       -H 'content-type: application/json' \\\n       -d '{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tasks/get\",\"params\":{{\"id\":\"<task-id>\"}}}}'"
+    );
+    println!();
+    println!(
+        "Manage:  opencrabs connect --status | --stop | --list-sessions | --revoke <id|label>"
+    );
+    println!("Log:     {}", state_dir.join("tunnel.log").display());
+    Ok(())
+}
+
+/// The word a route kind prints as, the same one the wire carries.
+fn route_kind(kind: RouteKind) -> &'static str {
+    match kind {
+        RouteKind::Tailnet => "tailnet",
+        RouteKind::Lan => "lan",
+        RouteKind::Tunnel => "tunnel",
+    }
+}
+
+fn print_direct(routes: &[AnnouncedRoute]) {
+    for r in routes {
+        println!("  {:<8} {}", route_kind(r.kind), r.url);
+    }
+}
+
+fn print_code(code: &str, scope_list: &[String], ttl: Option<&str>, session_ttl: u64) {
     println!("Pairing code (single use, 5 min):  {code}");
     println!("Scopes granted: {}", scope_list.join(" "));
     // An elevated scope is one the operator typed on purpose; say what it
@@ -220,22 +277,6 @@ pub fn cmd_connect(
             human_ttl(GUEST_TTL_SECS)
         ),
     }
-    println!();
-    println!("From the remote machine, pair with:");
-    println!(
-        "  curl -s {url}/a2a/pair -H 'content-type: application/json' \\\n       -d '{{\"code\":\"{code}\",\"label\":\"{label}\"}}'"
-    );
-    println!();
-    println!("The response carries {{\"token\":\"ocpair_…\"}}; call the gateway with:");
-    println!(
-        "  curl -s {url}/a2a/v1 -H 'authorization: Bearer <token>' \\\n       -H 'content-type: application/json' \\\n       -d '{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tasks/get\",\"params\":{{\"id\":\"<task-id>\"}}}}'"
-    );
-    println!();
-    println!(
-        "Manage:  opencrabs connect --status | --stop | --list-sessions | --revoke <id|label>"
-    );
-    println!("Log:     {}", state_dir.join("tunnel.log").display());
-    Ok(())
 }
 
 fn truncate(s: &str, max: usize) -> String {

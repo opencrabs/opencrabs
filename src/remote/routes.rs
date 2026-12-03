@@ -122,6 +122,16 @@ fn is_tailnet_iface(name: &str) -> bool {
     name.starts_with("utun") || name.starts_with("tailscale")
 }
 
+/// This host's tailnet address, if it has one. The first tailnet interface
+/// holding a tailnet IP wins, the same pair [`select_advertised_routes`]
+/// accepts as a `tailnet` route.
+pub fn tailnet_ipv4(ifaces: &[Iface]) -> Option<Ipv4Addr> {
+    ifaces
+        .iter()
+        .find(|i| is_tailnet_iface(&i.name) && is_tailnet_ip(&i.ipv4))
+        .map(|i| i.ipv4)
+}
+
 /// Pure selection: which interfaces become announced routes. Dedup by URL;
 /// `lan` before `tailnet` before `tunnel` (fastest/most-local first).
 pub fn select_advertised_routes(
@@ -151,6 +161,56 @@ pub fn select_advertised_routes(
         push(u.trim_end_matches('/').to_string(), RouteKind::Tunnel);
     }
     routes
+}
+
+/// Keep only the interfaces a gateway bound to `bind` actually listens on.
+///
+/// Announcing an address the socket is not bound to sends clients to a door
+/// that refuses them: a gateway on `127.0.0.1` announced its LAN address,
+/// and a client recovering a dead tunnel URL dialled it and got nothing.
+///
+/// - unspecified (`0.0.0.0`, `::`) or empty: every interface listens.
+/// - loopback: no interface is reachable from another machine.
+/// - one concrete IPv4: only the interface holding that address.
+/// - anything that is not a bare IP (a hostname): unknown, so nothing is
+///   filtered, which is the behaviour before this filter existed.
+pub fn reachable_through_bind(ifaces: &[Iface], bind: &str) -> Vec<Iface> {
+    let bind = bind.trim();
+    if bind.is_empty() {
+        return ifaces.to_vec();
+    }
+    let Ok(ip) = bind.parse::<std::net::IpAddr>() else {
+        return ifaces.to_vec();
+    };
+    if ip.is_unspecified() {
+        return ifaces.to_vec();
+    }
+    if ip.is_loopback() {
+        return Vec::new();
+    }
+    match ip {
+        std::net::IpAddr::V4(v4) => ifaces.iter().filter(|i| i.ipv4 == v4).cloned().collect(),
+        // Only IPv4 interfaces are enumerated, so a concrete IPv6 bind
+        // matches none of them.
+        std::net::IpAddr::V6(_) => Vec::new(),
+    }
+}
+
+/// The direct addresses a pairing should name, in the order to try them:
+/// tailnet first, then LAN, and only those a gateway bound to `bind` on
+/// `port` answers at. Empty for a loopback gateway.
+///
+/// Tailnet leads because it does not move when the machine changes network
+/// and only the owner's own machines see it; a LAN address is right until
+/// the laptop leaves the house. A quick tunnel is never here: its hostname
+/// changes on every restart, so it is the last resort, offered apart.
+pub fn direct_routes(ifaces: &[Iface], bind: &str, port: u16) -> Vec<AnnouncedRoute> {
+    let routes = select_advertised_routes(&reachable_through_bind(ifaces, bind), port, None);
+    let (mut first, rest): (Vec<_>, Vec<_>) = routes
+        .into_iter()
+        .partition(|r| r.kind == RouteKind::Tailnet);
+    first.extend(rest);
+    first
 }
 
 /// Stable per-machine identifier so clients can correlate sightings of the
