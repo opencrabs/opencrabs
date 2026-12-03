@@ -19,12 +19,22 @@ pub use crate::ui_core::rate::StreamingTpsTracker;
 use crate::ui_core::text_field::TextField;
 use crate::utils::prompt_analyzer::PromptAnalyzer;
 use anyhow::Result;
+use ratatui::layout::Rect;
 use ratatui::text::Line;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc;
+
+/// Which clickable composer-footer (status bar) element a hit range opens.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum StatusFooterHit {
+    /// The provider/model span opens what bare `/models` opens.
+    Models,
+    /// The working-directory span opens what bare `/cd` opens.
+    Directory,
+}
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -894,6 +904,18 @@ pub struct App {
     /// scrolls once the buffer is taller than the visible rows, so click to
     /// place the caret and drag to copy have to add it to the screen row.
     pub input_scroll_y: u16,
+
+    /// Composer footer (status bar) rect as last rendered. Clickable
+    /// elements inside it are hit-tested against `status_bar_hits`.
+    /// Zero when the bar is not drawn (split mode collapses it).
+    pub status_bar_area: Rect,
+    /// Clickable ranges in the bar's single row as
+    /// `(start_col, end_col_exclusive, target)`, recomputed from the
+    /// spans actually laid out on every frame.
+    pub status_bar_hits: Vec<(u16, u16, StatusFooterHit)>,
+    /// Footer target grabbed on mouse-down; resolved on mouse-up with
+    /// no drag in between (#726: down starts, up decides).
+    pub pending_status_click: Option<StatusFooterHit>,
     /// Input drag selection state
     pub input_drag_anchor: Option<(u16, u16)>,
     pub input_drag_current: Option<(u16, u16)>,
@@ -1292,6 +1314,9 @@ impl App {
             input_area_width: 0,
             input_area_height: 0,
             input_scroll_y: 0,
+            status_bar_area: Rect::default(),
+            status_bar_hits: Vec::new(),
+            pending_status_click: None,
             input_drag_anchor: None,
             input_drag_current: None,
             input_drag_selecting: false,
@@ -2416,29 +2441,37 @@ impl App {
             }
             TuiEvent::MouseClick(col, row) => {
                 if self.mode == AppMode::Chat {
-                    // A click inside the input box puts the caret under the
-                    // pointer. It owns the whole press, including the drag
-                    // anchor, and returns false when the click landed outside
-                    // the box so the chat gesture handling still runs.
-                    if !self.handle_input_mouse_click(col, row) {
-                        // Clear input drag selection if clicking outside input
-                        if row < self.input_area_y
-                            || row >= self.input_area_y + self.input_area_height
-                        {
-                            self.input_drag_selecting = false;
-                            self.input_drag_anchor = None;
-                            self.input_drag_current = None;
+                    // A press on a clickable composer-footer element owns the
+                    // whole gesture: no caret move, no chat drag anchor. It
+                    // resolves on mouse-up with no drag in between (#726).
+                    if let Some(hit) = self.status_footer_hit_at(col, row) {
+                        self.pending_status_click = Some(hit);
+                    } else {
+                        self.pending_status_click = None;
+                        // A click inside the input box puts the caret under the
+                        // pointer. It owns the whole press, including the drag
+                        // anchor, and returns false when the click landed outside
+                        // the box so the chat gesture handling still runs.
+                        if !self.handle_input_mouse_click(col, row) {
+                            // Clear input drag selection if clicking outside input
+                            if row < self.input_area_y
+                                || row >= self.input_area_y + self.input_area_height
+                            {
+                                self.input_drag_selecting = false;
+                                self.input_drag_anchor = None;
+                                self.input_drag_current = None;
+                            }
+                            // Mouse-DOWN only STARTS a gesture (#726). Do NOT toggle
+                            // expand/select here: that fired the expand before a drag
+                            // could begin, so a click-drag over a collapsible block
+                            // expanded it instead of selecting text to copy. The
+                            // click-vs-drag decision happens on mouse-up: handle_mouse_up
+                            // click-selects (expand) when no drag occurred and
+                            // extracts+copies when a drag did. Reset the drag anchor so
+                            // this gesture starts clean.
+                            self.drag_anchor = None;
+                            self.drag_current = None;
                         }
-                        // Mouse-DOWN only STARTS a gesture (#726). Do NOT toggle
-                        // expand/select here: that fired the expand before a drag
-                        // could begin, so a click-drag over a collapsible block
-                        // expanded it instead of selecting text to copy. The
-                        // click-vs-drag decision happens on mouse-up: handle_mouse_up
-                        // click-selects (expand) when no drag occurred and
-                        // extracts+copies when a drag did. Reset the drag anchor so
-                        // this gesture starts clean.
-                        self.drag_anchor = None;
-                        self.drag_current = None;
                     }
                 }
             }
@@ -2448,7 +2481,11 @@ impl App {
                 }
             }
             TuiEvent::MouseDrag(col, row) => {
-                if self.mode == AppMode::Chat {
+                // A drag that started on a clickable footer element is not a
+                // click: consume the pending target and skip gesture work. A
+                // footer press never started a selection anchor, so there is
+                // nothing left to resolve.
+                if self.mode == AppMode::Chat && self.pending_status_click.take().is_none() {
                     // Check input area first
                     if self.input_drag_selecting
                         || (row >= self.input_area_y
@@ -2462,8 +2499,19 @@ impl App {
             }
             TuiEvent::MouseUp(col, row) => {
                 if self.mode == AppMode::Chat {
-                    // Check input area first
-                    if self.input_drag_selecting
+                    // Resolve a pending footer press: the release must land
+                    // back on the same target with no drag in between
+                    // (#726: down starts, up decides). Dispatch runs the
+                    // exact path typing the bare command runs.
+                    if let Some(hit) = self.pending_status_click.take() {
+                        if self.status_footer_hit_at(col, row) == Some(hit) {
+                            let cmd = match hit {
+                                StatusFooterHit::Models => "/models",
+                                StatusFooterHit::Directory => "/cd",
+                            };
+                            self.handle_slash_command(cmd).await;
+                        }
+                    } else if self.input_drag_selecting
                         || (row >= self.input_area_y
                             && row < self.input_area_y + self.input_area_height)
                     {
@@ -5579,6 +5627,26 @@ impl App {
         // reload alongside user commands so the autocomplete reflects edits
         // without restart.
         self.skills = crate::brain::skills::load_all_skills();
+    }
+
+    /// The clickable composer-footer target under a cell, if any.
+    ///
+    /// Fires only while the bar is actually on screen: non-zero area plus
+    /// the cell inside a stored hit range. In Chat mode nothing draws over
+    /// the bar (dropdowns open above the input, dialogs leave Chat mode),
+    /// so the mode gate in the mouse handlers is the visibility guard.
+    pub(crate) fn status_footer_hit_at(&self, col: u16, row: u16) -> Option<StatusFooterHit> {
+        let area = self.status_bar_area;
+        if area.width == 0 || area.height == 0 {
+            return None;
+        }
+        if row < area.y || row >= area.y + area.height {
+            return None;
+        }
+        self.status_bar_hits
+            .iter()
+            .find(|(start, end, _)| col >= *start && col < *end)
+            .map(|(_, _, hit)| *hit)
     }
 
     /// Update emoji picker based on the text behind the cursor.

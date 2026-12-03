@@ -2,7 +2,7 @@
 //!
 //! Text input area with cursor and slash command autocomplete dropdown.
 
-use super::super::app::App;
+use super::super::app::{App, StatusFooterHit};
 use super::theme::{self, Role};
 use super::utils::format_token_count_raw;
 use crate::tui::input_layout;
@@ -981,9 +981,13 @@ pub(super) fn render_emoji_picker(f: &mut Frame, app: &App, input_area: Rect) {
 /// Render the single-line status bar below the input box.
 ///
 /// Layout:  provider / model  ·  [policy]          ⠙ OpenCrabs is thinking... (3s)
-pub(super) fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
+pub(super) fn render_status_bar(
+    f: &mut Frame,
+    app: &App,
+    area: Rect,
+) -> Vec<(u16, u16, StatusFooterHit)> {
     if area.height == 0 || area.width == 0 {
-        return;
+        return Vec::new();
     }
 
     let orange = theme::role(Role::Accent);
@@ -1135,9 +1139,21 @@ pub(super) fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
         ));
     }
 
+    // Clickable ranges are computed from the spans actually laid out: the
+    // dir is the post-`fit_tail` string, widths are display widths, so a
+    // click maps to what is on screen, not the raw path.
+    let hits = footer_hit_ranges(
+        area.x,
+        area.x.saturating_add(area.width),
+        &session_text,
+        &provider_model_text,
+        &short_dir,
+    );
+
     let line = Line::from(spans);
     let para = Paragraph::new(line).alignment(Alignment::Left);
     f.render_widget(para, area);
+    hits
 }
 
 /// Keep the tail of `s`, prefixed with `...` when it must be shortened.
@@ -1156,6 +1172,44 @@ fn fit_tail(s: &str, max: usize) -> String {
     }
     let start = chars.len() - (max - 3);
     format!("...{}", chars[start..].iter().collect::<String>())
+}
+
+/// Clickable column ranges for the two composer-footer targets.
+///
+/// Column math runs on display widths, never bytes or chars: the bar
+/// renders wide glyphs too, and a char-counted start column would put the
+/// hit zone under the wrong cells. The dir text is whatever was actually
+/// rendered (post-`fit_tail`), so the range matches the screen. A range
+/// that is empty or falls entirely past the bar is dropped.
+fn footer_hit_ranges(
+    origin_x: u16,
+    right_x: u16,
+    session_text: &str,
+    provider_model_text: &str,
+    short_dir: &str,
+) -> Vec<(u16, u16, StatusFooterHit)> {
+    use unicode_width::UnicodeWidthStr;
+
+    let mut col = origin_x;
+    col = col.saturating_add(UnicodeWidthStr::width(session_text) as u16);
+    let models_start = col;
+    col = col.saturating_add(UnicodeWidthStr::width(provider_model_text) as u16);
+    let models_end = col;
+    let dir_start = col;
+    col = col.saturating_add(UnicodeWidthStr::width(short_dir) as u16);
+    let dir_end = col;
+
+    let clamp = |start: u16, end: u16, hit: StatusFooterHit| {
+        let end = end.min(right_x);
+        (start < end).then_some((start, end, hit))
+    };
+    [
+        clamp(models_start, models_end, StatusFooterHit::Models),
+        clamp(dir_start, dir_end, StatusFooterHit::Directory),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Provider and model for a status line, from one coherent source.
@@ -1318,4 +1372,108 @@ fn pane_working_span(
             theme::role(Role::GrayDim)
         }),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Plain ASCII: each range covers exactly its span's display width and
+    /// the dir range starts right after the provider/model range.
+    #[test]
+    fn hit_ranges_plain_ascii() {
+        let hits = footer_hit_ranges(
+            0,
+            120,
+            " Chat",
+            "  ·  zai / glm-5.4  ·  ",
+            "~/srv/rs/opencrabs",
+        );
+        assert_eq!(hits.len(), 2);
+        let (m0, m1, hit) = hits[0];
+        assert_eq!(hit, StatusFooterHit::Models);
+        assert_eq!((m0, m1), (5, 28));
+        let (d0, d1, hit) = hits[1];
+        assert_eq!(hit, StatusFooterHit::Directory);
+        assert_eq!((d0, d1), (28, 46));
+    }
+
+    /// Wide glyphs shift columns by display width, not char count: the
+    /// CJK session title is 4 chars but 7 columns.
+    #[test]
+    fn hit_ranges_use_display_width() {
+        let hits = footer_hit_ranges(0, 120, " 日本語", "  ·  zai / glm  ·  ", "~/x");
+        let (m0, _, _) = hits[0];
+        assert_eq!(m0, 7, "1 + 3 wide glyphs = 7 columns, not 4 chars");
+    }
+
+    /// The dir text arrives already truncated by `fit_tail`; the range
+    /// must cover exactly what renders, prefix dots included.
+    #[test]
+    fn hit_ranges_cover_truncated_dir() {
+        let truncated = fit_tail("~/srv/rs/opencrabs", 12);
+        assert_eq!(truncated, "...opencrabs");
+        let hits = footer_hit_ranges(2, 120, " Chat", "  ·  a / b  ·  ", &truncated);
+        let (d0, d1, hit) = hits[1];
+        assert_eq!(hit, StatusFooterHit::Directory);
+        assert_eq!(d1 - d0, 12);
+        assert_eq!(d0, 2 + 5 + 15);
+    }
+
+    /// A zero-width dir span, or one clamped entirely past the bar, is not
+    /// clickable.
+    #[test]
+    fn hit_ranges_drop_empty_and_out_of_bar() {
+        let hits = footer_hit_ranges(0, 10, " Chat", "  ·  a / b  ·  ", "");
+        assert_eq!(hits.len(), 1, "empty dir span must not produce a range");
+        let hits = footer_hit_ranges(0, 10, " Chat", "  ·  a / b  ·  ", "~/x");
+        assert_eq!(hits.len(), 1, "dir range past the right edge must be dropped");
+    }
+
+    /// The stored ranges must match the cells the bar actually renders:
+    /// boundaries land on the first/last glyph of each span, verified
+    /// against a real TestBackend buffer (chrome.rs inspection pattern).
+    #[test]
+    fn stored_ranges_match_rendered_columns() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let session_text = " 日本語";
+        let provider_model_text = "  ·  zai / glm  ·  ";
+        let short_dir = "~/srv/rs";
+        let hits = footer_hit_ranges(0, 40, session_text, provider_model_text, short_dir);
+
+        let mut terminal = Terminal::new(TestBackend::new(40, 3)).unwrap();
+        terminal
+            .draw(|f| {
+                let area = Rect::new(0, 2, 40, 1);
+                let line = Line::from(vec![
+                    Span::styled(session_text, Style::default()),
+                    Span::styled(provider_model_text, Style::default()),
+                    Span::styled(short_dir, Style::default()),
+                ]);
+                f.render_widget(Paragraph::new(line), area);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+
+        let (m0, m1, hit) = hits[0];
+        assert_eq!(hit, StatusFooterHit::Models);
+        assert_eq!(m0, 7, "session renders 7 display columns");
+        assert_eq!(buffer[(m0 + 2, 2)].symbol(), "·");
+        assert_eq!(
+            buffer[(m1, 2)].symbol(),
+            "~",
+            "dir span starts where the models range ends"
+        );
+        let (d0, d1, hit) = hits[1];
+        assert_eq!(hit, StatusFooterHit::Directory);
+        assert_eq!(d0, m1);
+        assert_eq!(
+            buffer[(d1 - 1, 2)].symbol(),
+            "s",
+            "last dir cell is the span's last glyph"
+        );
+        assert_eq!(buffer[(d1, 2)].symbol(), " ", "range ends exactly after the span");
+    }
 }

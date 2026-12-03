@@ -428,7 +428,11 @@ fn render_chat_surface(
     // click and drag map the row the user sees, not the row the buffer
     // starts at.
     app.input_scroll_y = scroll_y;
-    render_status_bar(f, app, chunks[5]);
+    // Footer click targets ride the same store-at-render-time pattern as
+    // the input box rects. Storing the (possibly empty) result every frame
+    // also wipes stale ranges when the bar collapses in split mode.
+    app.status_bar_area = chunks[5];
+    app.status_bar_hits = render_status_bar(f, app, chunks[5]);
     input_rect
 }
 
