@@ -619,6 +619,11 @@ pub fn parse_sse_line(line: &str) -> Option<crate::remote::events::Event> {
     serde_json::from_str(data.trim_start()).ok()
 }
 
+/// Whether an SSE line carries data, decodable or not.
+pub fn is_sse_data(line: &str) -> bool {
+    line.trim_start().starts_with("data:")
+}
+
 async fn pump_events(
     base_url: String,
     token: Option<String>,
@@ -676,6 +681,13 @@ async fn pump_socket(
                 }
             }
             Ok(Message::Close(_)) | Err(_) => break,
+            // The crab writes every event as a text frame; a binary one is
+            // not an event this client can read, and it says so (#3251).
+            Ok(Message::Binary(bytes)) => tracing::warn!(
+                "gui/events/ws: a {}-byte binary frame is not an event; not shown",
+                bytes.len()
+            ),
+            // Ping, pong and raw frames are the socket's own keep-alive.
             Ok(_) => {}
         }
     }
@@ -710,10 +722,20 @@ async fn pump_sse(
         pending.extend_from_slice(&chunk?);
         while let Some(end) = pending.iter().position(|b| *b == b'\n') {
             let line: Vec<u8> = pending.drain(..=end).collect();
-            if let Some(event) = parse_sse_line(&String::from_utf8_lossy(&line))
-                && tx.send(event).is_err()
-            {
-                return Ok(());
+            let line = String::from_utf8_lossy(&line);
+            match parse_sse_line(&line) {
+                Some(event) => {
+                    if tx.send(event).is_err() {
+                        return Ok(());
+                    }
+                }
+                // A keep-alive comment or a blank separator carries nothing;
+                // a data line that does not decode is an event lost, and the
+                // log says so instead of the panel going quiet (#3251).
+                None if is_sse_data(&line) => {
+                    tracing::warn!("gui/events: a data line did not decode as an event; not shown")
+                }
+                None => {}
             }
         }
     }
