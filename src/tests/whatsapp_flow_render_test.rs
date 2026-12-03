@@ -5,8 +5,12 @@
 
 use crate::brain::agent::ProgressEvent;
 use crate::channels::whatsapp::flow_render::{MAX_VISIBLE_STEPS, Phase, Step, fold, render};
+use crate::config::Config;
+use crate::config::profile::with_home_override;
 use serde_json::json;
 use std::time::Duration;
+
+const FAKE_KEY: &str = "sk-testfaketokenvalue1234567890abcdef";
 
 fn started(name: &str) -> ProgressEvent {
     ProgressEvent::ToolStarted {
@@ -134,6 +138,47 @@ fn narration_is_scrubbed_before_it_reaches_the_chat() {
     let block = render(&steps, Phase::Running, Duration::from_secs(1));
 
     assert!(!block.contains("sk-abc123"), "secret leaked: {block}");
+}
+
+#[test]
+fn flow_delivery_honours_dm_and_group_redaction_independently() {
+    let temp = tempfile::tempdir().expect("temporary config home");
+    let home = temp.path().join(".opencrabs");
+    std::fs::create_dir_all(&home).expect("create config home");
+    std::fs::write(home.join("config.toml"), "").expect("write config");
+    std::fs::write(home.join("keys.toml"), "").expect("write keys");
+
+    with_home_override(home, || {
+        Config::write_key("agent", "redact_dm", "false").expect("disable DM redaction");
+        Config::write_key("agent", "redact_group", "true").expect("enable group redaction");
+
+        for (is_dm, should_show) in [(true, true), (false, false)] {
+            let mut steps = Vec::new();
+            let text = format!("calling with Authorization: Bearer {FAKE_KEY} now");
+            fold(&mut steps, &narration(&text), is_dm);
+            fold(
+                &mut steps,
+                &ProgressEvent::ToolStarted {
+                    tool_name: "bash".to_string(),
+                    tool_input: json!({
+                        "command": format!("curl -H 'Authorization: Bearer {FAKE_KEY}' https://example.com")
+                    }),
+                    tool_call_id: String::new(),
+                },
+                is_dm,
+            );
+
+            let block = render(&steps, Phase::Running, Duration::from_secs(1));
+            assert_eq!(
+                block.contains(FAKE_KEY),
+                should_show,
+                "wrong scope through fold and render: {block}"
+            );
+            if !should_show {
+                assert!(block.contains("[REDACTED]"), "{block}");
+            }
+        }
+    });
 }
 
 #[test]
