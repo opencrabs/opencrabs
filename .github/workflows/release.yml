@@ -548,8 +548,9 @@ jobs:
             # The staged runtime rides next to both exes. The loader checks the
             # exe's own directory first, so this is what makes the archive
             # start on a Windows that never installed Visual Studio.
+            cp "$GITHUB_WORKSPACE/packaging/windows/README.txt" README.txt
             7z a ../../../${ASSET_NAME}.zip ${{ matrix.artifact_name }} opencrabs-gui.exe rtk.exe \
-              msvcp140.dll vcruntime140.dll vcruntime140_1.dll vcomp140.dll
+              msvcp140.dll vcruntime140.dll vcruntime140_1.dll vcomp140.dll README.txt
           elif [[ "${{ matrix.asset_suffix }}" == macos-* ]]; then
             # Both binaries at the archive root as well as inside the bundle, so
             # a tester can run either one without going into Contents/MacOS.
@@ -570,25 +571,26 @@ jobs:
               echo "::error::OpenCrabs Desktop.app was not built; refusing to publish a partial archive"
               exit 1
             }
+            cp packaging/macos/README.txt dist/README.txt
             tar czf "${ASSET_NAME}.tar.gz" -C dist \
-              OpenCrabs.app "OpenCrabs Desktop.app" opencrabs opencrabs-gui
+              OpenCrabs.app "OpenCrabs Desktop.app" opencrabs opencrabs-gui README.txt
           else
             # A Linux desktop needs a menu entry and an icon next to the binary,
             # or a file manager shows the generic exec glyph. Two entries, one
             # per client: the terminal app and the desktop window.
             cp packaging/linux/opencrabs.desktop packaging/linux/opencrabs-gui.desktop \
-              packaging/linux/opencrabs.png \
+              packaging/linux/opencrabs.png packaging/linux/README.txt \
               target/${{ matrix.target }}/release/
             cd target/${{ matrix.target }}/release
             # A missing binary used to produce a smaller archive and no error.
-            for b in ${{ matrix.artifact_name }} opencrabs-gui rtk opencrabs.desktop opencrabs-gui.desktop opencrabs.png; do
+            for b in ${{ matrix.artifact_name }} opencrabs-gui rtk opencrabs.desktop opencrabs-gui.desktop opencrabs.png README.txt; do
               if [ ! -f "$b" ]; then
                 echo "::error::$b was not built; refusing to publish a partial archive"
                 exit 1
               fi
             done
             tar czf ../../../${ASSET_NAME}.tar.gz ${{ matrix.artifact_name }} opencrabs-gui rtk \
-              opencrabs.desktop opencrabs-gui.desktop opencrabs.png
+              opencrabs.desktop opencrabs-gui.desktop opencrabs.png README.txt
           fi
 
       # The shipped binary is stripped, so a Windows panic report cannot name

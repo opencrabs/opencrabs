@@ -41,6 +41,53 @@ fn the_release_workflow_bundles_the_macos_app() {
 }
 
 #[test]
+fn every_release_archive_contains_its_operating_systems_readme() {
+    let workflow = read(".github/workflows/release.yml");
+    let archive = workflow
+        .split("- name: Create archive")
+        .nth(1)
+        .and_then(|s| s.split("\n      - name:").next())
+        .expect("the archive step exists");
+
+    for platform in ["macos", "windows", "linux"] {
+        let path = format!("packaging/{platform}/README.txt");
+        let guide = read(&path);
+        for required in [
+            "opencrabs",
+            "opencrabs-gui",
+            "https://docs.opencrabs.com",
+        ] {
+            assert!(guide.contains(required), "{path}: missing {required}");
+        }
+        assert!(
+            archive.contains(&path) || archive.contains(&format!("packaging/{platform}/README.txt")),
+            "the release archive does not copy {path}"
+        );
+    }
+    assert_eq!(archive.matches("README.txt").count(), 9);
+}
+
+#[test]
+fn the_macos_readme_covers_quarantine_and_full_disk_access() {
+    let guide = read("packaging/macos/README.txt");
+    for required in [
+        "/Applications/OpenCrabs.app",
+        "/Applications/OpenCrabs Desktop.app",
+        "xattr -dr com.apple.quarantine",
+        "System Settings > Privacy & Security > Full Disk Access",
+    ] {
+        assert!(guide.contains(required), "macOS guide is missing {required}");
+    }
+}
+
+#[test]
+fn the_prerelease_archive_contains_the_linux_readme() {
+    let workflow = read(".github/workflows/prerelease.yml");
+    assert!(workflow.contains("packaging/linux/README.txt"));
+    assert!(workflow.contains("opencrabs-gui.desktop opencrabs.png README.txt"));
+}
+
+#[test]
 fn the_release_workflow_ships_the_linux_desktop_files() {
     let workflow = read(".github/workflows/release.yml");
 
