@@ -6,8 +6,8 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::config::profile::with_home_override;
 use crate::config::Config;
+use crate::config::profile::with_home_override;
 use crate::tui::onboarding::{
     OnboardingStep, OnboardingWizard, SttProvider, TtsProvider, VoiceField, WizardAction,
 };

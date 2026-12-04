@@ -1102,7 +1102,10 @@ impl OnboardingWizard {
             // or the list shows no dot over the voice disk holds (#3283).
             // Only when a local engine is the active pick: the OpenAI arm
             // above owns this field otherwise.
-            if matches!(wizard.tts_provider, TtsProvider::Local | TtsProvider::Kokoro) {
+            if matches!(
+                wizard.tts_provider,
+                TtsProvider::Local | TtsProvider::Kokoro
+            ) {
                 wizard.tts_api_voice = vc.local_tts_voice.clone();
             }
         }
