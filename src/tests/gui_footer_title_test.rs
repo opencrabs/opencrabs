@@ -27,8 +27,14 @@ fn the_footer_identity_starts_with_the_session_name() {
         GUI_MAIN.contains("self.session_title().unwrap_or_else(|| \"chat\".to_string()),"),
         "the identity row puts the session name first"
     );
+    // The identity is the `footer_parts` call now, no longer a format
+    // string: the session title is the first argument and the model the
+    // second, so the row keeps name-then-status (#3290). The provider keeps
+    // its paint in /models, where the full pair lives.
     assert!(
-        GUI_MAIN.contains("\"{} · {}\","),
+        GUI_MAIN.contains(
+            "footer_parts(\n                            &self.session_title().unwrap_or_else(|| \"chat\".to_string()),\n                            &model,"
+        ),
         "the identity keeps name-then-status"
     );
 }
