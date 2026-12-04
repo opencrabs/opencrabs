@@ -39,8 +39,9 @@ use crate::editor;
 use crate::middle_scroll;
 use crate::palette;
 use crate::pane_chrome::{
-    CONVERSATION_FLOOR, UNFOCUSED_PANE_OPACITY, drop_indicator, focus_ring_color,
-    pane_composer_dim, pane_footer, pane_header, witness_conversation_height,
+    CONVERSATION_FLOOR, UNFOCUSED_PANE_OPACITY, PaneFooterPart, drop_indicator,
+    focus_ring_color, pane_composer_dim, pane_footer, pane_header,
+    witness_conversation_height,
 };
 use crate::plan_strip;
 use crate::transcript::{self, ClickHandler, CopyDrag, TranscriptState};
@@ -814,7 +815,7 @@ impl Render for PaneView {
                 interactive: true,
                 topics,
                 chrome: Some(chrome),
-                footer: Some(footer),
+                footer,
                 body,
                 landing,
                 window: self.window.clone(),
@@ -866,7 +867,7 @@ pub(crate) struct LeafBox {
     pub(crate) interactive: bool,
     pub(crate) topics: Option<AnyElement>,
     pub(crate) chrome: Option<AnyElement>,
-    pub(crate) footer: Option<SharedString>,
+    pub(crate) footer: Vec<PaneFooterPart>,
     pub(crate) body: AnyElement,
     /// The half of this leaf a dragged pane would land on, when this leaf is
     /// the one under the pointer (#2683). The caller reads it from the window,

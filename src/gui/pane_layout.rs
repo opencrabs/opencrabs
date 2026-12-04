@@ -26,7 +26,7 @@ use std::rc::Rc;
 use uuid::Uuid;
 
 use crate::Dashboard;
-use crate::pane_chrome::split_divider;
+use crate::pane_chrome::{PaneFooterPart, split_divider};
 use crate::pane_view::{LeafBox, PaneView, leaf_box, pane_root_style};
 
 /// Everything the pane walk needs to draw one leaf or one split: the chat
@@ -48,8 +48,8 @@ pub(crate) struct PanesCtx<'a> {
     pub(crate) interactive: bool,
     /// The chat leaf's compact status row (#2593), precomputed before the walk
     /// so a draw pass never reads the bridge or the plan file. A split pane
-    /// writes its own from the same text (#2805).
-    pub(crate) footers: &'a HashMap<Uuid, SharedString>,
+    /// builds its own parts from the same reads (#2805, #3290).
+    pub(crate) footers: &'a HashMap<Uuid, Vec<PaneFooterPart>>,
     /// The chat leaf's own plan strip, queue and composer (#2530). A split
     /// pane builds its own column in its own render (#2805); the chat leaf's
     /// state is the window's own, so the window builds it here. An unsplit
@@ -122,7 +122,7 @@ pub(crate) fn pane_element(
                 interactive: ctx.interactive,
                 topics: ctx.tops.remove(session),
                 chrome: ctx.chrome.remove(session),
-                footer: ctx.footers.get(session).cloned(),
+                footer: ctx.footers.get(session).cloned().unwrap_or_default(),
                 body: ctx.chat.take().unwrap_or_else(|| div().into_any_element()),
                 landing: ctx
                     .drop

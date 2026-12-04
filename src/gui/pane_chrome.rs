@@ -167,7 +167,9 @@ pub(crate) fn pane_footer(
                             })
                             .child(SharedString::from(part.text)),
                         // Partitioned to the right edge above; never here.
-                        PaneFooterPartKind::Seek => div(),
+                        // The id keeps the arm's type the Stateful<Div> the
+                        // reachable arms return.
+                        PaneFooterPartKind::Seek => div().id(("pane-footer-part", index)),
                     };
                     gap.into_iter().chain(std::iter::once(cell))
                 })),
