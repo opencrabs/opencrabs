@@ -124,8 +124,16 @@ pub(crate) fn pane_footer(
                 .gap_2()
                 .children(left.into_iter().enumerate().flat_map(|(index, part)| {
                     // The separator is its own plain run, so a click never
-                    // lands on the gap between two chips.
-                    let gap = (index > 0).then(|| div().flex_none().child(SharedString::from("·")));
+                    // lands on the gap between two chips. Its id keeps it
+                    // Stateful<Div> like every other run in the row: the
+                    // chain below needs one item type, and the window
+                    // footer's gap carries the same id for the same reason.
+                    let gap = (index > 0).then(|| {
+                        div()
+                            .id(("pane-footer-gap", index))
+                            .flex_none()
+                            .child(SharedString::from("·"))
+                    });
                     let cell = match part.kind {
                         PaneFooterPartKind::Plain => div()
                             .id(("pane-footer-part", index))
