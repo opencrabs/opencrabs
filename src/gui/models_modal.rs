@@ -98,6 +98,32 @@ impl Dashboard {
                     cx.notify();
                 })));
         }
+        // The + New Custom Provider action row. The catalogue lists saved
+        // custom instances, but creating one had no door here: the empty
+        // sentinel owns no model rows, so rows_for_picker skips it on
+        // purpose (#3294). The wizard owns the create form, so this row is
+        // an action, not a catalogue entry: it jumps the wizard onto the
+        // provider step, the same screen the terminal's bare /models deep
+        // link opens. Painted after the loop so no filter ever hides it.
+        let new_custom = div()
+            .id("models-provider-new-custom")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .rounded(px(concentric_radius(12.0)))
+            .border_1()
+            .border_color(rgb(shown.track))
+            .bg(rgb(shown.bg))
+            .cursor_pointer()
+            .hover(|d| d.bg(rgb(shown.panel_hi)).border_color(rgb(shown.track)))
+            .child(text("+ New Custom Provider", Size::Sm, shown.text_muted))
+            .on_click(cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+                this.open_onboard_step(onboard::OnboardingStep::ProviderAuth, cx);
+            }));
+        provider_list = provider_list.child(new_custom);
         let model_rows = self.visible_model_rows();
         let picker = model_picker::render(
             cx,

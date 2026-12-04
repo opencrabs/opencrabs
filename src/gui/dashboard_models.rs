@@ -874,6 +874,32 @@ impl Dashboard {
         if let Some(channel) = arg.as_deref() {
             wizard.open_channel(channel);
         }
+        self.install_onboard_wizard(wizard, step, cx);
+    }
+
+    /// Open the wizard straight onto one step with no command word: the
+    /// models picker's "+ New Custom Provider" row lands here (#3294). Same
+    /// quick-jump contract as the step commands: `open_at`, so finishing it
+    /// never marks the full run complete (#2060).
+    pub(crate) fn open_onboard_step(
+        &mut self,
+        step: onboard::OnboardingStep,
+        cx: &mut Context<Self>,
+    ) {
+        let wizard = onboard::Onboard::open_at(step);
+        self.install_onboard_wizard(wizard, step, cx);
+    }
+
+    /// Put a built wizard on screen: seed the provider step with the pair the
+    /// session answers on (#2060), focus the first field on the provider
+    /// step, swap off the picker and refresh discovery. Both doors share
+    /// this tail so the two entries cannot drift.
+    fn install_onboard_wizard(
+        &mut self,
+        mut wizard: onboard::Onboard,
+        step: onboard::OnboardingStep,
+        cx: &mut Context<Self>,
+    ) {
         // On a machine that already answers, the provider step starts on the
         // pair the session is using instead of the first row of the catalogue
         // (#2060). A first run keeps the built-in preselection from `open_at`.
