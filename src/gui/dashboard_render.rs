@@ -1234,7 +1234,6 @@ impl Render for Dashboard {
                 }
                 Some(ob) => {
                     let shown = palette::current();
-                    let mut model_footer = None;
                     // The mirror seeds for whatever field the keyboard moved
                     // to since the last frame, so a click or a Tab always
                     // paints the caret on the field's own text, never a stale
@@ -2610,18 +2609,6 @@ impl Render for Dashboard {
                                 .when(!horizontal_hints, |d| d.w_full())
                                 .child("tab \u{b7} next field \u{b7} arrows \u{b7} walk"),
                         );
-                    let footer = if let Some(model_footer) = model_footer {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .w_full()
-                            .min_w_0()
-                            .child(model_footer)
-                            .child(footer)
-                    } else {
-                        footer
-                    };
                     // The wizard wears the window's modal card: the shared
                     // radius, the ink ring and the glass fill, with the header
                     // and the footer ruled off the body the way the `/models`
