@@ -82,7 +82,7 @@ fn plain_backspace_deletes_single_char() {
 fn backtab_custom_provider_full_reverse_chain() {
     let mut w = clean_wizard();
     w.step = OnboardingStep::ProviderAuth;
-    w.ps.selected_provider = 6; // Custom OpenAI-Compatible
+    w.ps.selected_provider = 6; // Custom
     w.auth_field = AuthField::CustomContextWindow;
 
     w.handle_key(key(KeyCode::BackTab));

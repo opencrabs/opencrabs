@@ -498,7 +498,7 @@ fn test_brain_setup_defaults() {
 fn test_openrouter_provider_index() {
     // OpenRouter is index 4, Custom is last
     assert_eq!(PROVIDERS[4].name, "OpenRouter");
-    assert_eq!(PROVIDERS.last().unwrap().name, "Custom OpenAI-Compatible");
+    assert_eq!(PROVIDERS.last().unwrap().name, "Custom");
 }
 
 #[test]

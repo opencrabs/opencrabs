@@ -209,7 +209,7 @@ pub const PROVIDERS: &[ProviderInfo] = &[
     },
     ProviderInfo {
         id: "", // dynamic - custom providers use runtime names
-        name: "Custom OpenAI-Compatible",
+        name: "Custom",
         models: &[],
         key_label: "API Key",
         help_lines: &["Enter your own API endpoint"],
@@ -218,7 +218,7 @@ pub const PROVIDERS: &[ProviderInfo] = &[
 
 pub struct ProviderInfo {
     /// Canonical provider id matching `KNOWN_PROVIDERS` (e.g. "anthropic", "claude-cli")
-    /// Empty string for "Custom OpenAI-Compatible" (last entry) which is dynamic.
+    /// Empty string for "Custom" (last entry) which is dynamic.
     pub id: &'static str,
     pub name: &'static str,
     pub models: &'static [&'static str],

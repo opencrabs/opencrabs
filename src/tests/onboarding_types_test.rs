@@ -80,7 +80,7 @@ fn anthropic_is_first_provider() {
 #[test]
 fn custom_provider_is_last() {
     let last = PROVIDERS.last().expect("PROVIDERS must not be empty");
-    assert_eq!(last.name, "Custom OpenAI-Compatible");
+    assert_eq!(last.name, "Custom");
 }
 
 #[test]
