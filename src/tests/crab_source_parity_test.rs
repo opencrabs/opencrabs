@@ -1,0 +1,537 @@
+//! The switch between this machine's crab and a paired one answers the same
+//! for the same ledger (#3245, part of #3210).
+//!
+//! `ui_core::crab_source::CrabSource` is the one door the window asks
+//! through: `Local` delegates to `services` over a database path, `Remote`
+//! to `remote::instance_client` over the A2A gateway. Both hand back
+//! `db::models` rows, so a remote session is painted by the local painter.
+//! What that costs is the risk of the two arms drifting: a remote read that
+//! drops a column, or a remote write that leaves the ledger in another state
+//! than the local one.
+//!
+//! These tests serve one file-backed ledger through the real router on a
+//! loopback socket and read it through both arms. Reads compare the rows
+//! field by field; writes run once per arm on two ledgers seeded alike and
+//! compare what the ledger holds afterwards.
+
+use std::time::Duration;
+
+use tempfile::TempDir;
+use uuid::Uuid;
+
+use crate::a2a::handler::{self, gui_stream};
+use crate::a2a::pairing_http::new_pair_hits;
+use crate::a2a::server::{A2aState, build_router};
+use crate::a2a::test_helpers::helpers;
+use crate::brain::agent::ProgressEvent;
+use crate::db::Database;
+use crate::db::models::{Message, Session, TitleSource};
+use crate::db::repository::SessionRepository;
+use crate::remote::events::Event;
+use crate::remote::instance_client::{
+    Failure, RemoteMessage, RemoteSession, events_url, failure_of, parse_sse_line, websocket_base,
+};
+use crate::remote::pairing::PairingStore;
+use crate::services::{MessageService, ServiceContext, SessionService};
+use crate::ui_core::crab_source::{CrabSource, message_from_remote, session_from_remote};
+
+/// The gateway's api key. It grants every scope, `a2a:manage` included, so
+/// the write arm is not refused before it reaches the service.
+const KEY: &str = "crab-source-parity-key";
+
+/// One ledger, served, and both doors onto it.
+struct Crab {
+    _dir: TempDir,
+    ctx: ServiceContext,
+    url: String,
+    local: CrabSource,
+    remote: CrabSource,
+}
+
+async fn crab() -> Crab {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("crab.db");
+    let db = Database::connect(&db_path).await.expect("connect");
+    db.run_migrations().await.expect("migrate");
+    let ctx = ServiceContext::new(db.pool().clone());
+    let state = A2aState {
+        task_store: handler::new_task_store(),
+        cancel_store: handler::new_cancel_store(),
+        host: "127.0.0.1".to_string(),
+        port: 18790,
+        agent_service: helpers::placeholder_agent_service().await,
+        service_context: ctx.clone(),
+        api_key: Some(KEY.to_string()),
+        pairing: PairingStore::new(dir.path().join("pairing.json")),
+        pair_hits: new_pair_hits(),
+        remote_state_dir: dir.path().to_path_buf(),
+    };
+    let app = build_router(state, &[]);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    Crab {
+        _dir: dir,
+        ctx,
+        url: format!("http://{addr}"),
+        local: CrabSource::local(db_path),
+        remote: CrabSource::remote(
+            "parity-host".to_string(),
+            format!("http://{addr}"),
+            Some(KEY.to_string()),
+        ),
+    }
+}
+
+/// A session with a plain user row, an assistant row that measured
+/// everything a settled turn measures, and a continuation row, so every
+/// optional column is non-empty and a column one arm drops shows up as a
+/// mismatch rather than as two `None`s.
+async fn seeded(ctx: &ServiceContext, title: &str) -> Uuid {
+    let sessions = SessionService::new(ctx.clone());
+    let session = sessions
+        .create_session(Some(title.to_string()))
+        .await
+        .expect("session");
+    let messages = MessageService::new(ctx.clone());
+    messages
+        .create_message(session.id, "user".to_string(), "olá 🦀".to_string())
+        .await
+        .expect("user row");
+    let mut answer = messages
+        .create_message(session.id, "assistant".to_string(), String::new())
+        .await
+        .expect("assistant row");
+    answer.content = "resposta".to_string();
+    answer.thinking = Some("pensei".to_string());
+    answer.input_tokens = Some(1234);
+    answer.duration_secs = Some(7);
+    answer.ctx_window = Some(200_000);
+    answer.tokens_per_sec = Some(42.5);
+    answer.tool_calls = Some(3);
+    messages.update_message(&answer).await.expect("settle");
+    messages
+        .create_continuation_message(session.id, "user".to_string(), "e mais".to_string())
+        .await
+        .expect("continuation row");
+    session.id
+}
+
+/// What the rail reads off a session row. The wire carries only these, so
+/// these are what both arms must agree on; stamps at the second, the wire's
+/// resolution.
+fn rail_view(s: &Session) -> (Uuid, Option<String>, Option<String>, i64, i64) {
+    (
+        s.id,
+        s.title.clone(),
+        s.model.clone(),
+        s.created_at.timestamp(),
+        s.updated_at.timestamp(),
+    )
+}
+
+/// What the transcript painter reads off a row, destructured from the wire
+/// type so a field added to `RemoteMessage` does not compile here until
+/// someone states what it must equal on the local row.
+fn assert_row_matches(remote: &Message, local: &Message) {
+    // Exhaustive on purpose: a field added to the wire row does not compile
+    // here until it is compared below.
+    let RemoteMessage {
+        id: _,
+        role: _,
+        content: _,
+        created_at: _,
+        thinking: _,
+        tool_calls: _,
+        duration_secs: _,
+        ctx_window: _,
+        tokens_per_sec: _,
+        input_tokens: _,
+        continuation: _,
+    } = RemoteMessage::default();
+    assert_eq!(remote.id, local.id);
+    assert_eq!(remote.session_id, local.session_id);
+    assert_eq!(remote.role, local.role);
+    assert_eq!(remote.content, local.content);
+    assert_eq!(remote.created_at.timestamp(), local.created_at.timestamp());
+    assert_eq!(remote.thinking, local.thinking);
+    assert_eq!(remote.tool_calls, local.tool_calls);
+    assert_eq!(remote.duration_secs, local.duration_secs);
+    assert_eq!(remote.ctx_window, local.ctx_window);
+    assert_eq!(remote.tokens_per_sec, local.tokens_per_sec);
+    assert_eq!(remote.input_tokens, local.input_tokens);
+    assert_eq!(remote.continuation, local.continuation);
+}
+
+// ── reads ──────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn crab_source_lists_the_same_sessions_local_and_remote() {
+    let crab = crab().await;
+    seeded(&crab.ctx, "primeira, ação").await;
+    seeded(&crab.ctx, "segunda").await;
+
+    let local = crab.local.list_sessions(50).await.expect("local list");
+    let remote = crab.remote.list_sessions(50).await.expect("remote list");
+
+    assert_eq!(local.len(), 2, "two sessions seeded, two listed");
+    let local: Vec<_> = local.iter().map(rail_view).collect();
+    let remote: Vec<_> = remote.iter().map(rail_view).collect();
+    assert_eq!(remote, local, "same rows, same order");
+}
+
+#[tokio::test]
+async fn crab_source_reads_the_same_transcript_local_and_remote() {
+    let crab = crab().await;
+    let id = seeded(&crab.ctx, "conversa").await;
+
+    let local = crab.local.transcript(id, 40).await.expect("local read");
+    let remote = crab.remote.transcript(id, 40).await.expect("remote read");
+
+    assert_eq!(local.title.as_deref(), Some("conversa"));
+    assert_eq!(remote.title, local.title);
+    assert_eq!(remote.context_id, local.context_id);
+    assert_eq!(local.messages.len(), 3, "the seed wrote three rows");
+    assert_eq!(remote.messages.len(), local.messages.len());
+    for (r, l) in remote.messages.iter().zip(&local.messages) {
+        assert_row_matches(r, l);
+    }
+    // The seed only guards the emitter if it really measured something.
+    assert!(remote.messages[1].thinking.is_some());
+    assert!(remote.messages[2].continuation);
+}
+
+#[tokio::test]
+async fn crab_source_pages_keep_the_newest_rows_on_both_arms() {
+    let crab = crab().await;
+    let id = seeded(&crab.ctx, "página").await;
+
+    let local = crab.local.transcript(id, 2).await.expect("local page");
+    let remote = crab.remote.transcript(id, 2).await.expect("remote page");
+
+    assert_eq!(local.messages.len(), 2);
+    assert_eq!(remote.messages.len(), 2);
+    for (r, l) in remote.messages.iter().zip(&local.messages) {
+        assert_row_matches(r, l);
+    }
+    assert_eq!(
+        local.messages[1].content, "e mais",
+        "the newest row is kept"
+    );
+}
+
+#[tokio::test]
+async fn crab_source_refuses_a_missing_session_on_both_arms() {
+    let crab = crab().await;
+    let missing = Uuid::new_v4();
+    assert!(crab.local.transcript(missing, 40).await.is_err());
+    assert!(crab.remote.transcript(missing, 40).await.is_err());
+}
+
+// ── writes ─────────────────────────────────────────────────────────────────
+
+/// Everything a write may change in the ledger, per session, keyed by title
+/// so two ledgers seeded alike compare without their ids.
+#[derive(Debug, PartialEq)]
+struct Row {
+    title: Option<String>,
+    title_source: TitleSource,
+    archived: bool,
+    parent_title: Option<String>,
+    topics_enabled: bool,
+}
+
+async fn ledger(ctx: &ServiceContext) -> Vec<Row> {
+    let repo = SessionRepository::new(ctx.pool());
+    let all = SessionService::new(ctx.clone())
+        .list_sessions(crate::db::repository::SessionListOptions {
+            include_archived: true,
+            ..Default::default()
+        })
+        .await
+        .expect("list");
+    let parents = repo.topic_parents().await.expect("parents");
+    let enabled = repo.topic_enabled_ids().await.expect("topics flag");
+    let title_of = |id: Uuid| {
+        all.iter()
+            .find(|s| s.id == id)
+            .and_then(|s| s.title.clone())
+    };
+    let mut rows: Vec<Row> = all
+        .iter()
+        .map(|s| Row {
+            title: s.title.clone(),
+            title_source: s.title_source,
+            archived: s.archived_at.is_some(),
+            parent_title: parents
+                .iter()
+                .find(|(child, _)| *child == s.id)
+                .and_then(|(_, parent)| title_of(*parent)),
+            topics_enabled: enabled.contains(&s.id),
+        })
+        .collect();
+    rows.sort_by(|a, b| a.title.cmp(&b.title));
+    rows
+}
+
+/// Run the same writes through one arm: rename, open a topic, attach a
+/// session as a topic, switch topics on and off, fold, and delete.
+async fn writes(source: &CrabSource, ctx: &ServiceContext) -> usize {
+    let parent = seeded(ctx, "pai").await;
+    let child = seeded(ctx, "filho").await;
+    let doomed = seeded(ctx, "apagar").await;
+
+    source
+        .rename_session(parent, "pai renomeado")
+        .await
+        .expect("rename");
+    let topic = source
+        .create_topic(parent, "tópico")
+        .await
+        .expect("create topic");
+    assert_ne!(topic, parent);
+    source.attach_topic(child, parent).await.expect("attach");
+    source
+        .set_topics_enabled(doomed, true)
+        .await
+        .expect("topics on");
+    let folded = source.merge_topics(parent).await.expect("fold");
+    source.delete_session(doomed).await.expect("delete");
+    folded
+}
+
+#[tokio::test]
+async fn crab_source_writes_leave_the_same_ledger_local_and_remote() {
+    let by_local = crab().await;
+    let by_remote = crab().await;
+
+    let local_folded = writes(&by_local.local, &by_local.ctx).await;
+    let remote_folded = writes(&by_remote.remote, &by_remote.ctx).await;
+
+    assert_eq!(
+        remote_folded, local_folded,
+        "the fold brought the same home"
+    );
+    assert_eq!(local_folded, 2, "the topic and the attached session");
+    let local = ledger(&by_local.ctx).await;
+    assert_eq!(ledger(&by_remote.ctx).await, local);
+    let renamed = local
+        .iter()
+        .find(|r| r.title.as_deref() == Some("pai renomeado"))
+        .expect("the rename landed");
+    assert_eq!(
+        renamed.title_source,
+        TitleSource::Manual,
+        "the name is the human's"
+    );
+}
+
+#[tokio::test]
+async fn crab_source_reports_a_refused_attach_on_both_arms() {
+    let crab = crab().await;
+    let id = seeded(&crab.ctx, "sozinho").await;
+    assert!(crab.local.attach_topic(id, id).await.is_err());
+    assert!(crab.remote.attach_topic(id, id).await.is_err());
+}
+
+/// A pairing minted without `a2a:manage` is refused a write by the gateway's
+/// scope gate, and the switch names that as the pairing's refusal, not as a
+/// transport error. The gate answers HTTP 200 with `INSUFFICIENT_SCOPE`, so a
+/// client that only looks for 401/403 would call it `Other`.
+#[tokio::test]
+async fn crab_source_names_a_write_without_manage_as_a_refusal() {
+    let crab = crab().await;
+    let id = seeded(&crab.ctx, "só leitura").await;
+    let store = PairingStore::new(crab._dir.path().join("pairing.json"));
+    let scopes = vec!["a2a:read".to_string(), "a2a:send".to_string()];
+    let code = store.mint_code(&scopes).expect("mint");
+    let (token, _) = store.verify_code(&code, "read-only").expect("redeem");
+    let read_only = CrabSource::remote("read-only".to_string(), crab.url.clone(), Some(token));
+
+    let refused = read_only
+        .rename_session(id, "não deve pegar")
+        .await
+        .expect_err("a read-only pairing may not write");
+    assert_eq!(failure_of(&refused), Some(Failure::Unauthorized));
+}
+
+// ── the remote-only side: turns and live events ────────────────────────────
+
+/// A stop for a task the gateway never ran reaches `tasks/cancel` and is
+/// refused there, not for want of the method.
+#[tokio::test]
+async fn crab_source_stop_reaches_tasks_cancel() {
+    let crab = crab().await;
+    let remote = crab.remote.require_remote().expect("remote arm");
+    let err = remote
+        .stop_turn("no-such-task")
+        .await
+        .expect_err("an unknown task cannot be stopped");
+    assert_ne!(failure_of(&err), Some(Failure::MethodNotFound));
+    assert!(
+        crab.local.require_remote().is_err(),
+        "the local arm has no turns"
+    );
+}
+
+#[tokio::test]
+async fn crab_source_watch_delivers_a_session_event() {
+    let crab = crab().await;
+    let session = Uuid::new_v4();
+    let watch = crab
+        .remote
+        .require_remote()
+        .expect("remote arm")
+        .watch(session);
+    assert_eq!(watch.session_id(), session);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !gui_stream::hub().is_watched(session) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the watch never subscribed"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let event = Event::Turn {
+        session_id: session,
+        progress: ProgressEvent::StreamingChunk {
+            text: "olá".into()
+        },
+    };
+    assert_eq!(gui_stream::publish(&event), 1);
+
+    let mut got = Vec::new();
+    while got.is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the event never arrived"
+        );
+        let (events, open) = watch.drain();
+        assert!(open, "the stream stays open while the watch lives");
+        got.extend(events);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(got, vec![event]);
+}
+
+/// Dropping the watch closes the socket, and the host's subscription goes
+/// with it. Only the WebSocket path notices a quiet close; SSE learns it on
+/// its next write.
+#[cfg(feature = "slack")]
+#[tokio::test]
+async fn crab_source_watch_closes_when_dropped() {
+    let crab = crab().await;
+    let session = Uuid::new_v4();
+    let watch = crab
+        .remote
+        .require_remote()
+        .expect("remote arm")
+        .watch(session);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !gui_stream::hub().is_watched(session) {
+        assert!(tokio::time::Instant::now() < deadline, "never subscribed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(watch);
+    while gui_stream::hub().is_watched(session) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the host still holds the subscription"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+// ── the conversions, without a socket ──────────────────────────────────────
+
+#[test]
+fn a_remote_session_row_keeps_what_the_rail_reads() {
+    let id = Uuid::new_v4();
+    let row = session_from_remote(&RemoteSession {
+        id: id.to_string(),
+        title: "plano".to_string(),
+        updated_at: 1_795_183_391,
+        created_at: 1_795_176_000,
+        model: Some("m".to_string()),
+    })
+    .expect("a UUID id converts");
+    assert_eq!(row.id, id);
+    assert_eq!(row.title.as_deref(), Some("plano"));
+    assert_eq!(row.model.as_deref(), Some("m"));
+    assert_eq!(row.updated_at.timestamp(), 1_795_183_391);
+    assert_eq!(row.created_at.timestamp(), 1_795_176_000);
+
+    let untitled = session_from_remote(&RemoteSession {
+        id: id.to_string(),
+        title: String::new(),
+        updated_at: 0,
+        created_at: 0,
+        model: None,
+    })
+    .expect("converts");
+    assert_eq!(untitled.title, None, "an empty title is no title");
+
+    assert!(
+        session_from_remote(&RemoteSession {
+            id: "not-a-uuid".to_string(),
+            title: "x".to_string(),
+            updated_at: 0,
+            created_at: 0,
+            model: None,
+        })
+        .is_none(),
+        "a row the rail cannot key is dropped"
+    );
+}
+
+#[test]
+fn remote_rows_without_a_uuid_still_get_distinct_ids() {
+    let session = Uuid::new_v4();
+    let row = |content: &str| RemoteMessage {
+        id: "not-a-uuid".to_string(),
+        role: "user".to_string(),
+        content: content.to_string(),
+        ..Default::default()
+    };
+    let a = message_from_remote(session, 0, &row("um"));
+    let b = message_from_remote(session, 1, &row("dois"));
+    assert_ne!(a.id, b.id);
+    assert_eq!(a.session_id, session);
+}
+
+#[test]
+fn a_remote_crab_does_not_print_its_token() {
+    let crab = CrabSource::remote(
+        "h".to_string(),
+        "http://h:1".to_string(),
+        Some("ocpair_secret".to_string()),
+    );
+    let printed = format!("{crab:?}");
+    assert!(!printed.contains("ocpair_secret"), "{printed}");
+    assert_eq!(crab.host_id(), Some("h"));
+    assert_eq!(CrabSource::local("/tmp/x.db".into()).host_id(), None);
+}
+
+#[test]
+fn the_event_routes_and_their_sse_lines() {
+    let session = Uuid::from_u128(7);
+    assert_eq!(websocket_base("https://a.example"), "wss://a.example");
+    assert_eq!(websocket_base("http://10.0.0.2:8080"), "ws://10.0.0.2:8080");
+    assert_eq!(
+        events_url("http://h:1/", "/gui/events", session),
+        format!("http://h:1/gui/events?session={session}")
+    );
+    let event = Event::TurnDone {
+        session_id: session,
+    };
+    let line = format!(
+        "data: {}\r\n",
+        serde_json::to_string(&event).expect("encodes")
+    );
+    assert_eq!(parse_sse_line(&line), Some(event));
+    assert_eq!(parse_sse_line(": keep-alive\n"), None);
+    assert_eq!(parse_sse_line("\n"), None);
+}

@@ -25,6 +25,7 @@ use opencrabs::brain::tools::suggest_options::SuggestionItem;
 use opencrabs::config::Config;
 use opencrabs::db::Database;
 use opencrabs::services::ServiceContext;
+use opencrabs::ui_core::crab_source::CrabSource;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -1098,21 +1099,26 @@ pub async fn load_files(db_path: PathBuf, session_id: Uuid) -> Result<Vec<Sessio
     }
 }
 
-pub fn spawn_delete_session(db_path: std::path::PathBuf, session_id: Uuid, sink: EventSink) {
+/// Delete a session on the crab the window holds, through the switch
+/// (#3245): `SessionService::delete_session` here, `session/delete` on a
+/// paired crab.
+pub fn spawn_delete_session(crab: CrabSource, session_id: Uuid, sink: EventSink) {
     let thread_sink = sink.clone();
     let spawned = spawn_worker("gui-session-delete", move |runtime| {
         let sink = thread_sink;
-        let result = runtime.block_on(async move {
-            let db = Database::connect(&db_path)
-                .await
-                .map_err(|e| db_failure_notice(&e, &db_path))?;
-            let service =
-                opencrabs::services::SessionService::new(ServiceContext::new(db.pool().clone()));
-            service
-                .delete_session(session_id)
-                .await
-                .map_err(|e| format!("delete session: {e}"))
-        });
+        let call = crab.delete_session(session_id);
+        // This machine's ledger runs on the worker's runtime, as it always
+        // did, and a failure keeps the classified notice (#3271); a paired
+        // crab's call runs on the remote client's shared runtime, which owns
+        // the connection pool.
+        let result = match &crab {
+            CrabSource::Local(local) => runtime
+                .block_on(call)
+                .map_err(|e| db_failure_notice(&e, &local.db_path)),
+            CrabSource::Remote(_) => crab
+                .block_on(call)
+                .map_err(|e| format!("delete session: {e:#}")),
+        };
         match result {
             Ok(()) => {
                 let _ = sink.send(TurnEvent::SessionDeleted(session_id));

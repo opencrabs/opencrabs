@@ -276,10 +276,13 @@ pub async fn call(
             .unwrap_or("remote error");
         // -32601 is JSON-RPC MethodNotFound; the gateway's own table agrees
         // (`error_codes::METHOD_NOT_FOUND`).
-        let failure = if code == -32601 {
-            Failure::MethodNotFound
-        } else {
-            Failure::Other
+        // -32004 is `error_codes::INSUFFICIENT_SCOPE`: the gateway answers a
+        // credential without the method's scope with HTTP 200 and this code,
+        // not with a 403, so it is the pairing's refusal too.
+        let failure = match code {
+            -32601 => Failure::MethodNotFound,
+            -32004 => Failure::Unauthorized,
+            _ => Failure::Other,
         };
         return Err(call_error(failure, message.to_string()));
     }
@@ -389,6 +392,302 @@ fn send_params(text: &str, context_id: Option<&str>) -> serde_json::Value {
 pub async fn task(target: &Target<'_>, task_id: &str) -> Result<TaskSnapshot> {
     let result = call(target, "tasks/get", serde_json::json!({ "id": task_id })).await?;
     Ok(parse_task(&result))
+}
+
+/// Stop a task the remote is running: `tasks/cancel`.
+///
+/// The turn unwinds on the far side and the task settles as `canceled`; the
+/// session keeps whatever the turn had written before the stop.
+pub async fn cancel_task(target: &Target<'_>, task_id: &str) -> Result<()> {
+    call(target, "tasks/cancel", serde_json::json!({ "id": task_id })).await?;
+    Ok(())
+}
+
+// ─── Session writes, all `a2a:manage` on the far side ────────────────────
+//
+// The host serves these in `a2a::handler::session_writes` with camelCase
+// params. A token without `manage` is refused with `INSUFFICIENT_SCOPE` (-32004), which `call` turns
+// into `Failure::Unauthorized`, so a caller can say "this pairing may only
+// read" instead of showing a transport error.
+
+/// `session/create`: a new conversation on the remote, titled `title` or the
+/// host's default. Answers the new session's id.
+pub async fn create_session(target: &Target<'_>, title: Option<&str>) -> Result<String> {
+    let params = match title {
+        Some(title) => serde_json::json!({ "title": title }),
+        None => serde_json::json!({}),
+    };
+    let result = call(target, "session/create", params).await?;
+    session_id_of(&result, "session/create")
+}
+
+/// `session/rename`: name a remote session as the human typed it.
+pub async fn rename_session(target: &Target<'_>, session_id: &str, title: &str) -> Result<()> {
+    call(
+        target,
+        "session/rename",
+        serde_json::json!({ "sessionId": session_id, "title": title }),
+    )
+    .await?;
+    Ok(())
+}
+
+/// `session/delete`: delete a remote session.
+pub async fn delete_session(target: &Target<'_>, session_id: &str) -> Result<()> {
+    call(
+        target,
+        "session/delete",
+        serde_json::json!({ "sessionId": session_id }),
+    )
+    .await?;
+    Ok(())
+}
+
+/// `session/topic-create`: open a topic under `parent_id`. Answers its id.
+pub async fn create_topic(target: &Target<'_>, parent_id: &str, title: &str) -> Result<String> {
+    let result = call(
+        target,
+        "session/topic-create",
+        serde_json::json!({ "parentId": parent_id, "title": title }),
+    )
+    .await?;
+    session_id_of(&result, "session/topic-create")
+}
+
+/// `session/topic-attach`: make `session_id` a topic of `parent_id`.
+pub async fn attach_topic(target: &Target<'_>, session_id: &str, parent_id: &str) -> Result<()> {
+    call(
+        target,
+        "session/topic-attach",
+        serde_json::json!({ "sessionId": session_id, "parentId": parent_id }),
+    )
+    .await?;
+    Ok(())
+}
+
+/// `session/topics-set`: switch topics on or off for one session.
+pub async fn set_topics(target: &Target<'_>, session_id: &str, enabled: bool) -> Result<()> {
+    call(
+        target,
+        "session/topics-set",
+        serde_json::json!({ "sessionId": session_id, "enabled": enabled }),
+    )
+    .await?;
+    Ok(())
+}
+
+/// `session/topics-merge`: fold every topic of `session_id` back into it.
+/// Answers how many came home.
+pub async fn merge_topics(target: &Target<'_>, session_id: &str) -> Result<usize> {
+    let result = call(
+        target,
+        "session/topics-merge",
+        serde_json::json!({ "sessionId": session_id }),
+    )
+    .await?;
+    let merged = result
+        .get("merged")
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| call_error(Failure::Other, "session/topics-merge carried no count"))?;
+    Ok(usize::try_from(merged).unwrap_or(usize::MAX))
+}
+
+/// The `sessionId` a write answered with.
+fn session_id_of(result: &serde_json::Value, method: &str) -> Result<String> {
+    result
+        .get("sessionId")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| call_error(Failure::Other, format!("{method} carried no sessionId")))
+}
+
+// ─── Live events: `GET /gui/events/ws`, falling back to SSE ──────────────
+
+/// One session's live events, read off the remote while this value lives.
+///
+/// The reader runs on the shared runtime and hands every [`Event`] over a
+/// plain channel, so a window drains it from its own thread without a
+/// reactor. Dropping the watch closes the connection: the stop sender goes
+/// with it and the reader's select ends on that.
+///
+/// The WebSocket route is tried first because a Cloudflare quick tunnel
+/// buffers an SSE body until the response ends, which is a stream that
+/// shows nothing until the turn is over. SSE is the fallback for a host
+/// whose socket handshake fails (an older build, a proxy that strips the
+/// upgrade).
+pub struct EventWatch {
+    session_id: uuid::Uuid,
+    events: std::sync::mpsc::Receiver<crate::remote::events::Event>,
+    _stop: tokio::sync::oneshot::Sender<()>,
+}
+
+impl EventWatch {
+    /// The session this watch reads.
+    pub fn session_id(&self) -> uuid::Uuid {
+        self.session_id
+    }
+
+    /// Every event that arrived since the last drain, oldest first, and
+    /// whether the stream is still open. A closed stream stays closed: the
+    /// caller opens a new watch when it still wants the session.
+    pub fn drain(&self) -> (Vec<crate::remote::events::Event>, bool) {
+        let mut out = Vec::new();
+        loop {
+            match self.events.try_recv() {
+                Ok(event) => out.push(event),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return (out, true),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return (out, false),
+            }
+        }
+    }
+}
+
+/// Open a watch on one remote session's live events.
+pub fn watch_events(base_url: &str, token: Option<&str>, session_id: uuid::Uuid) -> EventWatch {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let base_url = base_url.trim_end_matches('/').to_string();
+    let token = token.map(str::to_string);
+    runtime().spawn(async move {
+        tokio::select! {
+            _ = stopped => {}
+            _ = pump_events(base_url, token, session_id, tx) => {}
+        }
+    });
+    EventWatch {
+        session_id,
+        events: rx,
+        _stop: stop,
+    }
+}
+
+/// The events route for one session, on `base_url`.
+pub fn events_url(base_url: &str, route: &str, session_id: uuid::Uuid) -> String {
+    format!(
+        "{}/{}?session={session_id}",
+        base_url.trim_end_matches('/'),
+        route.trim_start_matches('/')
+    )
+}
+
+/// `http(s)://` as `ws(s)://`. Anything else is left as it is and fails the
+/// handshake, which sends the watch to SSE.
+pub fn websocket_base(base_url: &str) -> String {
+    if let Some(rest) = base_url.strip_prefix("https://") {
+        format!("wss://{rest}")
+    } else if let Some(rest) = base_url.strip_prefix("http://") {
+        format!("ws://{rest}")
+    } else {
+        base_url.to_string()
+    }
+}
+
+/// One SSE line as an event: `data: {json}` and nothing else. Keep-alive
+/// comments, blank separators and `event:` lines answer `None`.
+pub fn parse_sse_line(line: &str) -> Option<crate::remote::events::Event> {
+    let data = line.trim_end_matches(['\r', '\n']).strip_prefix("data:")?;
+    serde_json::from_str(data.trim_start()).ok()
+}
+
+async fn pump_events(
+    base_url: String,
+    token: Option<String>,
+    session_id: uuid::Uuid,
+    tx: std::sync::mpsc::Sender<crate::remote::events::Event>,
+) {
+    // The socket client is the crate the Slack connector already brings, and
+    // the TLS provider the window installs is gated on the same feature; a
+    // build without it reads the SSE route only.
+    #[cfg(feature = "slack")]
+    match pump_socket(&base_url, token.as_deref(), session_id, &tx).await {
+        // The socket opened; whatever ended it, SSE would not do better.
+        Ok(()) => return,
+        Err(e) => tracing::debug!("gui/events/ws: {e:#}; falling back to SSE"),
+    }
+    if let Err(e) = pump_sse(&base_url, token.as_deref(), session_id, &tx).await {
+        tracing::info!("gui/events: {e:#}");
+    }
+}
+
+/// Read the WebSocket route until it closes. `Err` only when the handshake
+/// itself failed, which is the one case the SSE fallback is for.
+#[cfg(feature = "slack")]
+async fn pump_socket(
+    base_url: &str,
+    token: Option<&str>,
+    session_id: uuid::Uuid,
+    tx: &std::sync::mpsc::Sender<crate::remote::events::Event>,
+) -> Result<()> {
+    use futures::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+    let url = events_url(&websocket_base(base_url), "gui/events/ws", session_id);
+    let mut request = url.into_client_request()?;
+    if let Some(token) = token {
+        request.headers_mut().insert(
+            "Authorization",
+            HeaderValue::from_str(&format!("Bearer {token}"))?,
+        );
+    }
+    let (mut socket, _) =
+        tokio::time::timeout(CALL_TIMEOUT, tokio_tungstenite::connect_async(request)).await??;
+    while let Some(frame) = socket.next().await {
+        match frame {
+            Ok(Message::Text(text)) => {
+                match serde_json::from_str::<crate::remote::events::Event>(text.as_str()) {
+                    Ok(event) => {
+                        if tx.send(event).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => tracing::warn!("gui/events/ws: a frame did not decode: {e}"),
+                }
+            }
+            Ok(Message::Close(_)) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// Read the SSE route until it ends.
+async fn pump_sse(
+    base_url: &str,
+    token: Option<&str>,
+    session_id: uuid::Uuid,
+    tx: &std::sync::mpsc::Sender<crate::remote::events::Event>,
+) -> Result<()> {
+    use futures::StreamExt;
+
+    let client = crate::utils::http::shared();
+    let mut req = client
+        .get(events_url(base_url, "gui/events", session_id))
+        .header("Accept", "text/event-stream");
+    if let Some(token) = token {
+        req = req.bearer_auth(token);
+    }
+    let resp = req.send().await?;
+    if !resp.status().is_success() {
+        anyhow::bail!("events answered HTTP {}", resp.status());
+    }
+    let mut body = resp.bytes_stream();
+    // Bytes, not text, until a line is whole: a chunk can end inside a
+    // multi-byte character, and decoding it there would mangle the event.
+    let mut pending: Vec<u8> = Vec::new();
+    while let Some(chunk) = body.next().await {
+        pending.extend_from_slice(&chunk?);
+        while let Some(end) = pending.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = pending.drain(..=end).collect();
+            if let Some(event) = parse_sse_line(&String::from_utf8_lossy(&line))
+                && tx.send(event).is_err()
+            {
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
 }
 
 // ─── Pure parsers: the wire shapes, tested without a socket ──────────────

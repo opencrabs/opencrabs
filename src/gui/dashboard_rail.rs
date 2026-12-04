@@ -159,17 +159,16 @@ impl Dashboard {
             .and_then(|remote| match &remote.state {
                 dashboard_instances::RemoteState::Ready(sessions) => sessions
                     .iter()
-                    .find(|s| s.id == session_id)
-                    .map(|s| s.title.clone())
+                    .find(|s| s.id == id)
+                    .and_then(|s| s.title.clone())
                     .filter(|t| !t.is_empty()),
                 _ => None,
             })
             .unwrap_or_else(|| session_id.clone());
-        let open_id = session_id.clone();
         let open = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
             cx.stop_propagation();
             this.sessions.rail_menu = None;
-            this.open_remote_session(open_id.clone(), title.clone(), cx);
+            this.open_remote_session(id, title.clone(), cx);
         });
         let copy_id = session_id.clone();
         let copy = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
@@ -315,8 +314,9 @@ impl Dashboard {
     /// would draw a row in the wrong slot until the next pin click.
     pub(crate) fn refresh_rail(&mut self, cx: &mut Context<Self>) {
         let db_path = self.db_path.clone();
+        let crab = self.crab();
         cx.spawn(async move |this, cx| {
-            let result = sessions::load_sessions(db_path.clone()).await;
+            let result = sessions::load_sessions(crab).await;
             // One batched lookup per refresh pass, never per row per frame
             // (#2490): the topic store outranks the stored session name and a
             // rename has to reach the rail without a restart.
@@ -999,12 +999,12 @@ impl Dashboard {
                 .and_then(|r| match &r.state {
                     dashboard_instances::RemoteState::Ready(list) => list
                         .iter()
-                        .find(|s| uuid::Uuid::parse_str(&s.id).ok() == Some(id))
-                        .map(|s| s.title.clone()),
+                        .find(|s| s.id == id)
+                        .and_then(|s| s.title.clone()),
                     _ => None,
                 })
                 .unwrap_or_default();
-            self.open_remote_session(id.to_string(), title, cx);
+            self.open_remote_session(id, title, cx);
             return;
         }
         // The pane holding the caret takes the pick (#2819).

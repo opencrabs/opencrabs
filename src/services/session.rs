@@ -432,6 +432,16 @@ impl SessionService {
         Ok(())
     }
 
+    /// Rename a session or topic in place, as the window's rename prompt
+    /// does: the title is the human's (`title_source = manual`) and
+    /// `updated_at` stays where it was, so the row keeps its place on the
+    /// rail. Only the two columns move, so a turn writing the same row's
+    /// usage at the same moment is not overwritten by a stale copy.
+    pub async fn rename_session(&self, id: Uuid, title: &str) -> Result<()> {
+        let repo = SessionRepository::new(self.context.pool());
+        repo.rename(id, title).await
+    }
+
     /// Delete a session permanently
     pub async fn delete_session(&self, id: Uuid) -> Result<()> {
         let repo = SessionRepository::new(self.context.pool());
