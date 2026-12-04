@@ -406,6 +406,7 @@ pub mod gui_middle_scroll_test;
 pub mod gui_modal_shell_test;
 pub mod gui_models_custom_door_3294_test;
 pub mod gui_models_modal_layout_test;
+pub mod gui_onboard_provider_modal_3294_test;
 pub mod gui_overlay_layer_test;
 pub mod gui_panes_follow_test;
 pub mod gui_projects_screen_test;
