@@ -10,19 +10,40 @@
 
 /// What one run of the footer identity row does when clicked.
 ///
-/// The row is live state, and two of its fields have a screen behind them:
-/// the provider/model pair is `/models`, the directory is `/cd`. The
-/// terminal's footer answers a click on those same two fields, so the
-/// window's does too (#3276).
+/// The row is live state, and three of its fields have a screen behind them:
+/// the session is the rail where switching happens, the model is `/models`,
+/// the place is `/cd`. The terminal's footer answers a click on the same
+/// fields, so the window's does too (#3276), and every door carries the same
+/// dropdown arrow so the row says what opens before it is pressed (#3290).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum FooterPartKind {
-    /// Live state with no screen behind it: the conversation's name, the
-    /// branch.
-    Plain,
+    /// Opens the sessions rail, where switching happens (#3290).
+    Sessions,
     /// Opens what bare `/models` opens.
     Models,
     /// Opens what bare `/cd` opens.
     Directory,
+}
+
+/// The arrow a clickable chip carries, so the affordance is visible before a
+/// first click has to teach it (#3290). The same glyph the rail's own rows
+/// use, so the row borrows a shape the window already speaks.
+pub(crate) const DOWN_ARROW: &str = "▾";
+
+/// The place chip: the project's own name and the branch it is on, in the
+/// shape the row was asked to carry (#3290): `📁 opencrabs (main)`. The bar
+/// names the project, not the address; the full path stays where `/cd`
+/// shows it. No repo, no parens: `📁 ~`.
+pub(crate) fn place_chip(cwd: &str, branch: &str) -> String {
+    let dir = std::path::Path::new(cwd)
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| cwd.to_string());
+    match branch {
+        "" | "-" => format!("📁 {dir}"),
+        branch => format!("📁 {dir} ({branch})"),
+    }
 }
 
 /// One run of the footer identity row.
@@ -34,31 +55,30 @@ pub(crate) struct FooterPart {
 
 /// The footer identity row, split into the runs it is painted from.
 ///
-/// Session, provider/model, directory and branch, in that order: the fields
-/// the terminal's footer carries. Every field is read live; a field with no
-/// value prints a dash instead of a guess.
+/// Session, model and place, in that order: the fields the terminal's footer
+/// carries, folded to what a chip can name (#3290). Every field is read
+/// live; a field with no value prints a dash instead of a guess.
 ///
-/// The provider/model pair travels as ONE run, so a click cannot land between
-/// the two halves of a single choice, and the directory is its own run, so
-/// `/cd` has a target. Session and branch stay plain: nothing behind them is
-/// a screen.
+/// Each of the three is ONE run with a door and an arrow: the session opens
+/// the rail, the model opens `/models`, and the place chip opens `/cd`. A
+/// click cannot land between the halves of a single choice.
 ///
 /// No streaming rate here (#3143). A number that moves several times a second
 /// while an answer is written is a per-turn measurement, not an identity: it
 /// says nothing about who is answering or from where.
-pub(crate) fn footer_parts(
-    session: &str,
-    provider: &str,
-    model: &str,
-    cwd: &str,
-    branch: &str,
-) -> Vec<FooterPart> {
+pub(crate) fn footer_parts(session: &str, model: &str, cwd: &str, branch: &str) -> Vec<FooterPart> {
     let run = |text: String, kind| FooterPart { text, kind };
+    // The provider keeps its paint in /models where the full pair lives; the
+    // chip names the model, because the model is the thing a click changes
+    // (#3290).
+    let model_only = model.rsplit('/').next().unwrap_or(model);
     vec![
-        run(session.to_string(), FooterPartKind::Plain),
-        run(format!("{provider} · {model}"), FooterPartKind::Models),
-        run(cwd.to_string(), FooterPartKind::Directory),
-        run(branch.to_string(), FooterPartKind::Plain),
+        run(format!("{session} {DOWN_ARROW}"), FooterPartKind::Sessions),
+        run(format!("{model_only} {DOWN_ARROW}"), FooterPartKind::Models),
+        run(
+            format!("{} {DOWN_ARROW}", place_chip(cwd, branch)),
+            FooterPartKind::Directory,
+        ),
     ]
 }
 

@@ -1,12 +1,11 @@
-//! The footer identity row's runs, and what each one opens.
+//! The footer identity row's chips, and what each one opens.
 //!
-//! The row is split so the provider/model pair and the directory can open
-//! `/models` and `/cd`, the same two fields the terminal's footer answers a
-//! click on (#3276). The split lives in `status.rs` as pure data, so these
-//! tests need no window: the parts are what the row paints, in the order the
-//! row paints them, and the two doors ride the right runs.
+//! The row is split so the session can open the rail, the model `/models` and
+//! the place `/cd` (#3276, #3290). The split lives in `status.rs` as pure
+//! data, so these tests need no window: the parts are what the row paints, in
+//! the order the row paints them, and the doors ride the right runs.
 
-use crate::status::{FooterPart, FooterPartKind, footer_parts};
+use crate::status::{DOWN_ARROW, FooterPart, FooterPartKind, footer_parts, place_chip};
 
 fn kinds(parts: &[FooterPart]) -> Vec<FooterPartKind> {
     parts.iter().map(|p| p.kind).collect()
@@ -16,53 +15,79 @@ fn texts(parts: &[FooterPart]) -> Vec<&str> {
     parts.iter().map(|p| p.text.as_str()).collect()
 }
 
-/// Four runs in the order the row paints them: session, provider/model,
-/// directory, branch.
+/// Three chips in the order the row paints them: session, model, place.
 #[test]
-fn the_row_is_four_runs_in_paint_order() {
-    let parts = footer_parts("chat", "zai", "glm-5.4", "~/srv/rs/opencrabs", "main");
+fn the_row_is_three_chips_in_paint_order() {
+    let parts = footer_parts("chat", "zai/glm-5.4", "~/srv/rs/opencrabs", "main");
     assert_eq!(
         texts(&parts),
-        vec!["chat", "zai · glm-5.4", "~/srv/rs/opencrabs", "main"],
-        "session, pair, directory, branch — the fields the terminal carries"
+        vec!["chat ▾", "glm-5.4 ▾", "📁 opencrabs (main) ▾"],
+        "session, model, place — each one a chip with its arrow"
     );
     assert_eq!(
         kinds(&parts),
         vec![
-            FooterPartKind::Plain,
+            FooterPartKind::Sessions,
             FooterPartKind::Models,
             FooterPartKind::Directory,
-            FooterPartKind::Plain,
         ],
-        "the pair opens /models and the directory opens /cd; session and \
-         branch are live state with no screen behind them"
+        "the session opens the rail, the model opens /models and the place \
+         opens /cd; nothing on the row is inert any more (#3290)"
     );
+    // Every door says it is a door: the arrow rides each clickable run.
+    for part in &parts {
+        assert!(
+            part.text.ends_with(DOWN_ARROW),
+            "chip {:?} carries no dropdown arrow (#3290)",
+            part.text
+        );
+    }
 }
 
-/// The provider/model pair travels as ONE run. Two separate runs would leave
-/// a click target between the two halves of a single choice, and the ` · `
-/// inside the run is the paint of one decision, not a boundary.
+/// The chip names the model, not the pair. The provider stays in /models
+/// where the full pair lives, and the model is the thing a click changes
+/// (#3290). A namespaced model collapses to its leaf name.
 #[test]
-fn the_provider_model_pair_is_one_run() {
-    let parts = footer_parts("chat", "zai", "glm-5.4", "~/srv/rs/opencrabs", "main");
-    let pair = &parts[1];
-    assert_eq!(pair.text, "zai · glm-5.4");
-    assert_eq!(pair.kind, FooterPartKind::Models);
-    let split = footer_parts("chat", "zai", "glm-5.4", "~", "main");
+fn the_model_chip_names_only_the_model() {
+    let parts = footer_parts("chat", "zai/glm-5.4", "~/srv/rs/opencrabs", "main");
+    assert_eq!(texts(&parts)[1], "glm-5.4 ▾");
+    assert_eq!(parts[1].kind, FooterPartKind::Models);
+    // An already-short name passes through untouched.
+    let short = footer_parts("chat", "glm-5.4", "~", "main");
+    assert_eq!(texts(&short)[1], "glm-5.4 ▾");
+}
+
+/// The place chip names the project and its branch, one run, so `/cd` has a
+/// target and the bar says which checkout the branch belongs to (#3290).
+#[test]
+fn the_place_chip_is_the_project_and_its_branch() {
     assert_eq!(
-        texts(&split)[1..3],
-        ["zai · glm-5.4", "~"],
-        "the directory never merges into the pair run"
+        place_chip("~/srv/rs/opencrabs", "main"),
+        "📁 opencrabs (main)"
     );
+    // No repo, no parens: a dash is the caller's no-branch answer (#2817
+    // follow-up: footer_place prints `-` before it ever reaches here).
+    assert_eq!(place_chip("~", "-"), "📁 ~");
+    // A path with nothing nameable at its end keeps the whole address rather
+    // than an empty chip.
+    assert_eq!(place_chip("/", "main"), "📁 / (main)");
 }
 
-/// A field with no value prints a dash instead of a guess. The runs carry
-/// whatever the caller resolved; an empty branch would silently shrink the
-/// row rather than leave a hole, so the dash rule stays the caller's (#2817
-/// follow-up: `footer_place` prints `-` before it ever reaches here).
+/// The three chips are wired in the paint (#3290). Read as source text:
+/// the paint is a GUI-binary surface a unit test cannot build a window for.
 #[test]
-fn a_missing_branch_is_a_dash_not_a_hole() {
-    let parts = footer_parts("chat", "zai", "glm-5.4", "~", "-");
-    assert_eq!(texts(&parts)[3], "-");
-    assert_eq!(parts[3].kind, FooterPartKind::Plain);
+fn the_window_footer_chips_are_wired_to_their_doors() {
+    let render = include_str!("../dashboard_render.rs");
+    assert!(
+        render.contains("FooterPartKind::Sessions => div()"),
+        "the session chip has a paint arm of its own"
+    );
+    assert!(
+        render.contains("this.set_rail_open(true, cx)"),
+        "the session chip opens the rail (#3290)"
+    );
+    assert!(
+        render.contains("crate::status::DOWN_ARROW"),
+        "the Seeker pill carries the same dropdown arrow"
+    );
 }

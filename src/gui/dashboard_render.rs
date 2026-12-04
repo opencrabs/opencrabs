@@ -804,24 +804,23 @@ impl Render for Dashboard {
                         // carries: read twice, on every turn (#2631).
                         // Who is answering, from where and on what branch: the
                         // same fields the TUI's footer carries. Session,
-                        // provider, model and directory all read from the left
-                        // edge; the Seeker pill takes the right (#3143).
-                        // The open conversation's own pair, not the window's
+                        // model and place all read from the left edge; the
+                        // Seeker pill takes the right (#3143).
+                        // The open conversation's own pick, not the window's
                         // bootstrap provider: a pick pins the model per
                         // session, so the global slot never moves and this row
-                        // kept naming the pair it started with (#2634).
-                        let (provider, model) = match agent_bridge::bridge() {
+                        // kept naming the pair it started with (#2634). The
+                        // raw model travels; the chip shortens it to the name
+                        // a click changes (#3290).
+                        let model = match agent_bridge::bridge() {
                             Some(b) => match self.chat_session {
                                 Some(sid) => {
-                                    let (provider, model) =
-                                        b.service.provider_pair_for_session(sid);
-                                    let label =
-                                        model.rsplit('/').next().unwrap_or(&model).to_string();
-                                    (provider, label)
+                                    let (_, model) = b.service.provider_pair_for_session(sid);
+                                    model
                                 }
-                                None => (b.service.provider_name(), b.service.provider_model()),
+                                None => b.service.provider_model(),
                             },
-                            None => ("-".to_string(), "-".to_string()),
+                            None => "-".to_string(),
                         };
                         // The session name leads, as in the TUI footer. The row
                         // across the top that used to carry it was removed
@@ -842,7 +841,6 @@ impl Render for Dashboard {
                         // terminal's footer answers a click on (#3276).
                         let identity_parts = footer_parts(
                             &self.session_title().unwrap_or_else(|| "chat".to_string()),
-                            &provider,
                             &model,
                             &cwd,
                             &branch,
@@ -917,9 +915,29 @@ impl Render for Dashboard {
                                             // to the first erase call, so this
                                             // closure erases nothing.
                                             let cell = match part.kind {
-                                                FooterPartKind::Plain => div()
+                                                // The session name is the rail's
+                                                // door (#3290): switching lives
+                                                // there, so the chip opens it
+                                                // rather than only the chord. It
+                                                // OPENS, never toggles: the ask
+                                                // was a door to the switcher, not
+                                                // a second close button.
+                                                FooterPartKind::Sessions => div()
                                                     .id(("footer-part", index))
                                                     .flex_none()
+                                                    .rounded_sm()
+                                                    .cursor_pointer()
+                                                    .hover(|d| {
+                                                        d.bg(rgb(palette::current().panel_hi))
+                                                    })
+                                                    .on_click(cx.listener(
+                                                        |this,
+                                                         _ev: &gpui::ClickEvent,
+                                                         _window,
+                                                         cx| {
+                                                            this.set_rail_open(true, cx);
+                                                        },
+                                                    ))
                                                     .child(label),
                                                 FooterPartKind::Models => div()
                                                     .id(("footer-part", index))
@@ -978,14 +996,12 @@ impl Render for Dashboard {
                             // It closes the row on the right edge now, so the
                             // identity keeps the left one (#3143).
                             //
-                            // No sidebar chord label on this row (#3143).
-                            // It carries live state and the one door that has
-                            // no other mouse path, the Seeker pill. The chord
-                            // is taught by the hint line, and the rail already
-                            // has two click doors of its own, so a permanent
-                            // label here bought nothing. The Usage and Files
-                            // footers keep their labels: neither has a Seeker
-                            // pill or a rail of its own to click.
+                            // #3143 kept a rail chord LABEL off this row,
+                            // and that still holds: labels are advice, and
+                            // the rail has doors of its own. The difference
+                            // now (#3290) is that the session chip IS a rail
+                            // door, so the row carries the door without
+                            // carrying the advice.
                             //
                             // The pill rests on the row's own ink, not the
                             // brighter muted token (#3146). It shares this row
@@ -1015,7 +1031,11 @@ impl Render for Dashboard {
                                     .child(SharedString::from(
                                         opencrabs::ui_core::palette::seeker_chord_label(),
                                     ))
-                                    .child("· seek"),
+                                    .child("· seek")
+                                    // The same dropdown arrow as every other
+                                    // chip on the row (#3290): the pill is a
+                                    // door, so it says so.
+                                    .child(SharedString::from(crate::status::DOWN_ARROW)),
                             )
                             .into_any_element()
                     },
