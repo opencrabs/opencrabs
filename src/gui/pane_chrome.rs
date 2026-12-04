@@ -159,13 +159,16 @@ pub(crate) fn pane_composer_dim(
 /// One pane's header: the session's name and the × that closes that pane
 /// (#2474). Every pane carries one, so a split reads as two sessions rather
 /// than a session beside a nameless strip, and the pane holding the caret
-/// wears the accent so Tab's move is visible.
+/// wears the accent so Tab's move is visible. The name is the rail's door
+/// (#3290): in a split the window footer stands down, so the switcher has to
+/// open from the pane itself, and the name is where the session lives.
 pub(crate) fn pane_header(
     id: SharedString,
     title: SharedString,
     focused: bool,
     draggable: bool,
     session: Uuid,
+    open_sessions: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let title_color = if focused {
@@ -223,16 +226,28 @@ pub(crate) fn pane_header(
             )
         })
         .child(
+            // The name is a door, the same shape the × is: a stateful child
+            // of the grip, so a plain click opens the rail while a
+            // press-and-move still lifts the pane by its header (#3290). The
+            // arrow is display only; the drag ghost carries the plain name.
             div()
+                .id(SharedString::from(format!("pane-title-{id}")))
                 .flex_1()
                 .min_w_0()
                 .truncate()
+                .rounded_sm()
+                .cursor_pointer()
+                .hover(|d| d.bg(rgb(palette::current().panel_hi)))
                 .text_xs()
                 // The title is the pane's name, so it carries the weight of a
                 // heading instead of reading as one more line of body text.
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(rgb(title_color))
-                .child(title),
+                .on_click(open_sessions)
+                .child(SharedString::from(format!(
+                    "{title} {}",
+                    crate::status::DOWN_ARROW
+                ))),
         )
         .child(
             div()

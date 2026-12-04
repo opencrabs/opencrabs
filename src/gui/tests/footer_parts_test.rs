@@ -91,3 +91,25 @@ fn the_window_footer_chips_are_wired_to_their_doors() {
         "the Seeker pill carries the same dropdown arrow"
     );
 }
+
+/// The pane's own name is the rail's door too (#3290): in a split the window
+/// footer stands down and the session lives in the header, so the header
+/// carries the same open the window footer's session chip does. Read as
+/// source text, same reason as the window footer test above.
+#[test]
+fn the_pane_header_name_opens_the_rail() {
+    let chrome = include_str!("../pane_chrome.rs");
+    assert!(
+        chrome.contains("pane-title-"),
+        "the title child is stateful, so it can carry an on_click"
+    );
+    assert!(
+        chrome.contains(".on_click(open_sessions)"),
+        "the name opens the rail, not nothing"
+    );
+    let view = include_str!("../pane_view.rs");
+    assert!(
+        view.contains("this.set_rail_open(true, cx)"),
+        "the header door is the same set_rail_open the footer chip uses"
+    );
+}

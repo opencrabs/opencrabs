@@ -899,6 +899,13 @@ pub(crate) fn leaf_box(leaf: LeafBox) -> AnyElement {
     let close = move |_ev: &ClickEvent, _window: &mut Window, cx: &mut App| {
         let _ = close_weak.update(cx, |this, cx| this.close_pane(session, cx));
     };
+    // The name is the rail's door (#3290): the same set_rail_open the
+    // session chip in the window footer uses, so both spellings of the
+    // session open the same switcher.
+    let rail_weak = window.clone();
+    let open_sessions = move |_ev: &ClickEvent, _window: &mut Window, cx: &mut App| {
+        let _ = rail_weak.update(cx, |this, cx| this.set_rail_open(true, cx));
+    };
     // Clicking anywhere in a pane takes the keyboard, not only the dim
     // composer (#2610). The pane under the pointer is the pane the next
     // keystroke belongs to, and a click that only highlighted a row left the
@@ -1032,6 +1039,7 @@ pub(crate) fn leaf_box(leaf: LeafBox) -> AnyElement {
             focused,
             interactive,
             session,
+            open_sessions,
             close,
         ))
         // The pane's topics sit inside its box, under its name (#2687): a
