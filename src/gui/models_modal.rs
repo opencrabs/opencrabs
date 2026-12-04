@@ -379,11 +379,7 @@ impl Dashboard {
                 .rounded(px(concentric_radius(12.0)))
                 .bg(rgb(if focused { shown.panel_hi } else { shown.panel }))
                 .border_1()
-                .border_color(rgb(if focused {
-                    shown.focus
-                } else {
-                    shown.track
-                }));
+                .border_color(rgb(if focused { shown.focus } else { shown.track }));
             if focused {
                 let (before, selected, after) = input.render_spans();
                 row = row
@@ -425,14 +421,12 @@ impl Dashboard {
                     .flex_col()
                     .gap_1()
                     .child(text(label, Size::Xs, shown.text_faint))
-                    .child(row.on_click(cx.listener(
-                        move |this, _ev, _window, cx| {
-                            if let Some(dialog) = this.models_add_custom.as_mut() {
-                                dialog.field = field;
-                            }
-                            cx.notify();
-                        },
-                    ))),
+                    .child(row.on_click(cx.listener(move |this, _ev, _window, cx| {
+                        if let Some(dialog) = this.models_add_custom.as_mut() {
+                            dialog.field = field;
+                        }
+                        cx.notify();
+                    }))),
             );
         }
         if let Some(error) = dialog.error.clone() {

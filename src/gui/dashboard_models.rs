@@ -973,7 +973,10 @@ impl Dashboard {
         wizard.wizard.ps.api_key_input = api_key;
         wizard.wizard.ps.base_url = base_url;
         wizard.wizard.ps.custom_model = model;
-        if let Err(e) = wizard.wizard.apply_step_config(onboard::OnboardingStep::ProviderAuth) {
+        if let Err(e) = wizard
+            .wizard
+            .apply_step_config(onboard::OnboardingStep::ProviderAuth)
+        {
             if let Some(dialog) = self.models_add_custom.as_mut() {
                 dialog.error = Some(e);
             }
@@ -982,8 +985,8 @@ impl Dashboard {
         }
         self.models_add_custom = None;
         self.reload_agent(cx, Some(&format!("{name} saved")));
-        let current = agent_bridge::bridge().map(|bridge| {
-            match self.models_session.or(self.chat_session) {
+        let current =
+            agent_bridge::bridge().map(|bridge| match self.models_session.or(self.chat_session) {
                 Some(sid) => (
                     bridge.service.provider_name_for_session(sid),
                     bridge.service.provider_model_for_session(sid),
@@ -992,8 +995,7 @@ impl Dashboard {
                     bridge.service.provider_name(),
                     bridge.service.provider_model(),
                 ),
-            }
-        });
+            });
         self.reset_model_picker(current, None);
         self.models_provider = Some(name);
         self.models_index = 0;

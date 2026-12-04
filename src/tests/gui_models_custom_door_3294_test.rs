@@ -28,7 +28,9 @@ fn the_action_row_clicks_as_a_stateful_element() {
     let (_, row) = before_row
         .rsplit_once("let new_custom = div()")
         .expect("the action row is built in models_modal.rs");
-    let (chain, _) = row.split_once(".on_click(").expect("the action row answers clicks");
+    let (chain, _) = row
+        .split_once(".on_click(")
+        .expect("the action row answers clicks");
     assert!(
         chain.contains(".id(\"models-provider-new-custom\")"),
         "a clickable row needs an id: on_click lives on the stateful \
