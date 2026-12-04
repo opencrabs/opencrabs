@@ -1,20 +1,22 @@
 //! The models picker could list saved custom providers but had no door to
-//! CREATE one: the empty "new custom" sentinel owns no model rows, so the
-//! catalogue skips it on purpose, and after first run the wizard's provider
-//! form was unreachable from the window except by walking the whole
-//! `/onboard` run (#3294). The fix is one action row in the picker that
-//! jumps the wizard onto the provider step, the terminal's bare `/models`
-//! deep link. The window has no headless harness, so the route is held in
-//! the render source, the same shape as the layout pins (#2918, #3035).
+//! CREATE one (#3294). The first fix jumped into the wizard screen, which the
+//! owner rejected: a modal must not swap to a different layout for a short
+//! form. The door is now a dialog inside the picker's own card: name, api
+//! key (optional), base url, model (optional), saved through the wizard's
+//! custom write path, then the endpoint's model list is fetched live. The
+//! window has no headless harness, so the route is held in the render and
+//! key source, the same shape as the layout pins (#2918, #3035).
 
 const MODAL: &str = include_str!("../gui/models_modal.rs");
 const MODELS: &str = include_str!("../gui/dashboard_models.rs");
+const KEYS: &str = include_str!("../gui/dashboard_keys.rs");
+const DIALOG: &str = include_str!("../gui/models.rs");
 
 #[test]
-fn the_picker_paints_the_new_custom_action_row() {
+fn the_picker_paints_the_custom_action_row() {
     assert!(
-        MODAL.contains("text(\"+ New Custom Provider\""),
-        "the picker must offer the same create door the TUI wizard does"
+        MODAL.contains("text(\"+ custom\","),
+        "the picker must offer the create door with the owner's own label"
     );
 }
 
@@ -35,49 +37,148 @@ fn the_action_row_clicks_as_a_stateful_element() {
 }
 
 #[test]
-fn the_action_row_opens_the_wizard_on_the_provider_step() {
+fn the_action_row_opens_the_dialog_in_place() {
     assert!(
-        MODAL.contains("this.open_onboard_step(onboard::OnboardingStep::ProviderAuth, cx);"),
-        "the row must land the wizard on the provider step, the terminal's \
-         bare `/models` deep link"
+        MODAL.contains("this.open_add_custom(cx);"),
+        "the row opens the dialog inside the picker, no screen swap"
+    );
+    assert!(
+        !MODAL.contains("open_onboard_step"),
+        "the rejected wizard jump must not survive anywhere in the modal"
+    );
+    assert!(
+        !MODAL.contains("OnboardingStep::ProviderAuth"),
+        "the modal must not reach into onboarding step routing at all"
     );
 }
 
 #[test]
-fn the_step_door_is_a_quick_jump_never_the_full_run() {
+fn the_dialog_owns_the_field_set_the_owner_named() {
     assert!(
-        MODELS.contains("pub(crate) fn open_onboard_step("),
-        "the picker door is a step jump, not a slash command"
+        MODAL.contains("fn add_custom_modal("),
+        "the dialog paints in the picker's own card"
     );
-    let (_, after_door) = MODELS
-        .rsplit_once("pub(crate) fn open_onboard_step(")
-        .expect("the step door exists");
-    let (door_body, _) = after_door
-        .split_once("fn install_onboard_wizard")
-        .expect("the shared tail follows the door");
+    for label in ["api key (optional)", "base url", "model (optional)"] {
+        assert!(
+            MODAL.contains(label),
+            "the dialog must carry the owner's field: {label}"
+        );
+    }
     assert!(
-        door_body.contains("Onboard::open_at(step)"),
-        "a step jump opens with open_at so finishing it never marks the \
-         run complete (#2060)"
-    );
-    assert!(
-        !door_body.contains("Onboard::open()"),
-        "the step door must never start the full onboarding run"
+        DIALOG.contains("pub(crate) struct AddCustomDialog"),
+        "the dialog state is its own struct, not wizard fields on Dashboard"
     );
 }
 
 #[test]
-fn both_doors_install_the_wizard_through_one_tail() {
+fn the_dialog_takes_the_keys_before_the_picker() {
+    let (_, arm) = KEYS
+        .rsplit_once("if self.screen == Screen::Models {")
+        .expect("the picker's key arm exists");
+    let (arm_body, _) = arm
+        .split_once("cx.notify();")
+        .expect("the arm ends with a repaint");
     assert!(
-        MODELS.matches("self.install_onboard_wizard(wizard, step, cx);").count() >= 2,
-        "the command door and the step door must share the install tail so \
-         they cannot drift"
+        arm_body.contains("self.add_custom_key(ev, cx);"),
+        "an open dialog takes every key the picker would take"
     );
-    let (_, tail) = MODELS
-        .rsplit_once("fn install_onboard_wizard")
-        .expect("the shared wizard tail exists as a definition");
     assert!(
-        tail.contains("self.screen = Screen::Onboard;"),
-        "landing the wizard swaps off the picker screen, so the modal closes"
+        arm_body.contains("self.shared_models_key(ev, false, cx);"),
+        "with the dialog closed the picker keeps its own keys"
+    );
+}
+
+#[test]
+fn the_dialog_edits_through_the_text_field_engine() {
+    let (_, after) = MODELS
+        .split_once("pub(crate) fn add_custom_key(")
+        .expect("the dialog key handler exists");
+    let (body, _) = after
+        .split_once("pub(crate) fn save_add_custom(")
+        .expect("the save handler follows the key handler");
+    assert!(
+        body.contains("text_field::editing_chord("),
+        "alt+backspace, ctrl+w, ctrl+u and copy/cut/paste answer the dialog \
+         fields like every other field (#3186)"
+    );
+    assert!(
+        body.contains("field.type_char(ch);"),
+        "plain characters land through the same engine as the search field"
+    );
+}
+
+#[test]
+fn validation_requires_name_and_base_url() {
+    let (_, validate) = DIALOG
+        .rsplit_once("pub(crate) fn validate(&mut self)")
+        .expect("the dialog validates before saving");
+    let (body, _) = validate
+        .split_once("Ok((name, api_key, base_url, model))")
+        .expect("the validate tail returns the trimmed fields");
+    assert!(
+        body.contains("name is required"),
+        "a custom provider needs a name"
+    );
+    assert!(
+        body.contains("base url is required"),
+        "a custom provider needs an endpoint"
+    );
+}
+
+#[test]
+fn the_dialog_saves_through_the_wizard_write_path() {
+    let (_, after) = MODELS
+        .split_once("pub(crate) fn save_add_custom(")
+        .expect("the save handler exists");
+    let (body, _) = after
+        .split_once("/// Put a built wizard on screen")
+        .expect("the shared install tail follows the save handler");
+    assert!(
+        body.contains("Onboard::open_at(onboard::OnboardingStep::ProviderAuth)"),
+        "a quick jump carries the config on disk and never marks the run \
+         complete (#2060)"
+    );
+    assert!(
+        body.contains("opencrabs::ui_core::model_selector::CUSTOM_PROVIDER_IDX"),
+        "the dialog writes the custom sentinel, not a built-in provider"
+    );
+    assert!(
+        body.contains("apply_step_config(onboard::OnboardingStep::ProviderAuth)"),
+        "the write goes through the wizard's own save step, so config, \
+         endpoint, default model and the secrets file stay one path"
+    );
+    assert!(
+        body.contains("self.reload_agent(cx,"),
+        "the stack reloads on the new config, the wizard's own post-save rule"
+    );
+}
+
+#[test]
+fn the_dialog_refetches_live_models_after_saving() {
+    let (_, after) = MODELS
+        .split_once("pub(crate) fn save_add_custom(")
+        .expect("the save handler exists");
+    let (body, _) = after
+        .split_once("/// Put a built wizard on screen")
+        .expect("the shared install tail follows the save handler");
+    assert!(
+        body.contains("self.reset_model_picker(current, None);"),
+        "the catalogue rebuilds so the saved provider becomes a tile"
+    );
+    assert!(
+        body.contains("self.start_models_fetch();"),
+        "the endpoint's model list is fetched live right after the save"
+    );
+    assert!(
+        body.contains("self.models_provider = Some(name);"),
+        "the picker marks the provider it just saved"
+    );
+}
+
+#[test]
+fn the_old_wizard_door_is_gone() {
+    assert!(
+        !MODELS.contains("fn open_onboard_step("),
+        "the dead door was removed, not masked: unused code is deleted"
     );
 }

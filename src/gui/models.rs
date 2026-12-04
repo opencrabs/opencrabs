@@ -14,6 +14,7 @@ use opencrabs::ui_core::model_selector::{
     CUSTOM_PROVIDER_IDX, ProviderSelectorState, normalize_filter_query, single_model_choice,
     sort_newest_first,
 };
+use opencrabs::ui_core::text_field::TextField;
 
 /// One selectable pair.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -711,5 +712,82 @@ mod tests {
         assert!(find(&all, &target.model).is_some());
         assert!(find(&all, "no-such-model").is_none());
         assert!(find(&all, "   ").is_none());
+    }
+}
+
+/// The add-custom dialog the models picker opens in place of the old wizard
+/// jump (#3294). The terminal's own field set for any provider that is not
+/// built in, edited through the same [`TextField`] engine as the picker's
+/// search field.
+pub(crate) struct AddCustomDialog {
+    pub(crate) name: TextField,
+    pub(crate) base_url: TextField,
+    pub(crate) api_key: TextField,
+    pub(crate) model: TextField,
+    pub(crate) field: AddCustomField,
+    pub(crate) error: Option<String>,
+}
+
+/// The dialog's rows, in paint order: name, key, endpoint, default model.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AddCustomField {
+    Name,
+    ApiKey,
+    BaseUrl,
+    Model,
+}
+
+impl AddCustomDialog {
+    pub(crate) fn new() -> Self {
+        Self {
+            name: TextField::new(),
+            base_url: TextField::new(),
+            api_key: TextField::new(),
+            model: TextField::new(),
+            field: AddCustomField::Name,
+            error: None,
+        }
+    }
+
+    /// The field the keyboard stands on, the one that takes the chords.
+    pub(crate) fn focused_mut(&mut self) -> &mut TextField {
+        match self.field {
+            AddCustomField::Name => &mut self.name,
+            AddCustomField::ApiKey => &mut self.api_key,
+            AddCustomField::BaseUrl => &mut self.base_url,
+            AddCustomField::Model => &mut self.model,
+        }
+    }
+
+    /// Tab walks the fields in paint order and wraps.
+    pub(crate) fn advance_field(&mut self) {
+        self.field = match self.field {
+            AddCustomField::Name => AddCustomField::ApiKey,
+            AddCustomField::ApiKey => AddCustomField::BaseUrl,
+            AddCustomField::BaseUrl => AddCustomField::Model,
+            AddCustomField::Model => AddCustomField::Name,
+        };
+    }
+
+    /// The save contract: a name and an endpoint are required, the rest is
+    /// optional. The error names the first field that failed and moves the
+    /// caret onto it, so the fix is one Tab away from where the eye already
+    /// is.
+    pub(crate) fn validate(&mut self) -> Result<(String, String, String, String), ()> {
+        let name = self.name.text().trim().to_string();
+        let api_key = self.api_key.text().trim().to_string();
+        let base_url = self.base_url.text().trim().to_string();
+        let model = self.model.text().trim().to_string();
+        if name.is_empty() {
+            self.field = AddCustomField::Name;
+            self.error = Some("name is required".to_string());
+            return Err(());
+        }
+        if base_url.is_empty() {
+            self.field = AddCustomField::BaseUrl;
+            self.error = Some("base url is required".to_string());
+            return Err(());
+        }
+        Ok((name, api_key, base_url, model))
     }
 }

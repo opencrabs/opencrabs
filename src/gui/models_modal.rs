@@ -5,6 +5,12 @@ use opencrabs::ui_core::card::concentric_radius;
 
 impl Dashboard {
     pub(crate) fn models_modal(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        // The add-custom dialog owns the card while it is open (#3294): the
+        // picker behind waits, the same way the wizard's quick jumps own
+        // their screen.
+        if self.models_add_custom.is_some() {
+            return self.add_custom_modal(cx);
+        }
         let shown = palette::current();
         let visible = models::filtered_rows(&self.models_rows, self.models_query.text());
         // The selected provider keeps its tile while the filter runs (#3183):
@@ -98,13 +104,13 @@ impl Dashboard {
                     cx.notify();
                 })));
         }
-        // The + New Custom Provider action row. The catalogue lists saved
-        // custom instances, but creating one had no door here: the empty
+        // The custom action row. The catalogue lists saved custom
+        // instances, but creating one had no door here: the empty
         // sentinel owns no model rows, so rows_for_picker skips it on
-        // purpose (#3294). The wizard owns the create form, so this row is
-        // an action, not a catalogue entry: it jumps the wizard onto the
-        // provider step, the same screen the terminal's bare /models deep
-        // link opens. Painted after the loop so no filter ever hides it.
+        // purpose (#3294). The row is an action, not a catalogue entry:
+        // it opens the add-custom dialog inside this card, which saves
+        // through the wizard's write path without ever leaving the
+        // picker. Painted after the loop so no filter ever hides it.
         let new_custom = div()
             .id("models-provider-new-custom")
             .flex()
@@ -119,9 +125,9 @@ impl Dashboard {
             .bg(rgb(shown.bg))
             .cursor_pointer()
             .hover(|d| d.bg(rgb(shown.panel_hi)).border_color(rgb(shown.track)))
-            .child(text("+ New Custom Provider", Size::Sm, shown.text_muted))
+            .child(text("+ custom", Size::Sm, shown.text_muted))
             .on_click(cx.listener(|this, _ev: &ClickEvent, _window, cx| {
-                this.open_onboard_step(onboard::OnboardingStep::ProviderAuth, cx);
+                this.open_add_custom(cx);
             }));
         provider_list = provider_list.child(new_custom);
         let model_rows = self.visible_model_rows();
@@ -316,6 +322,148 @@ impl Dashboard {
                 footer: Some(footer.into_any_element()),
                 width: 880.0,
                 max_height: 620.0,
+            },
+            dismiss,
+        )
+        .into_any_element()
+    }
+}
+
+impl Dashboard {
+    /// The add-custom dialog, painted in the picker's own card while it is
+    /// open (#3294). The field rows carry the wizard's own styling: a
+    /// focused row paints the mirror text field, caret and selection
+    /// included, an unfocused one paints its value or a placeholder. Enter
+    /// saves through the wizard's write path, Esc closes, Tab walks.
+    fn add_custom_modal(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let shown = palette::current();
+        let Some(dialog) = self.models_add_custom.as_ref() else {
+            return div().into_any_element();
+        };
+        let fields = [
+            (
+                models::AddCustomField::Name,
+                "name",
+                "my provider",
+                &dialog.name,
+            ),
+            (
+                models::AddCustomField::ApiKey,
+                "api key (optional)",
+                "empty for local endpoints",
+                &dialog.api_key,
+            ),
+            (
+                models::AddCustomField::BaseUrl,
+                "base url",
+                "http://localhost:1234/v1",
+                &dialog.base_url,
+            ),
+            (
+                models::AddCustomField::Model,
+                "model (optional)",
+                "default model id",
+                &dialog.model,
+            ),
+        ];
+        let mut form = div().flex().flex_col().gap_3().w_full();
+        for (field, label, placeholder, input) in fields {
+            let focused = dialog.field == field;
+            let mut row = div()
+                .id(SharedString::from(format!("models-add-custom-{}", label)))
+                .flex()
+                .flex_row()
+                .items_center()
+                .px_3()
+                .py_2()
+                .rounded(px(concentric_radius(12.0)))
+                .bg(rgb(if focused { shown.panel_hi } else { shown.panel }))
+                .border_1()
+                .border_color(rgb(if focused {
+                    shown.focus
+                } else {
+                    shown.track
+                }));
+            if focused {
+                let (before, selected, after) = input.render_spans();
+                row = row
+                    .child(SharedString::from(before.to_string()))
+                    .when(!selected.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .bg(rgb(shown.selection))
+                                .child(SharedString::from(selected.to_string())),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(1.5))
+                            .h(rems(1.1))
+                            .bg(rgb(shown.accent)),
+                    )
+                    .child(SharedString::from(after.to_string()));
+            } else {
+                let empty = input.is_empty();
+                row = row.child(text(
+                    if empty {
+                        placeholder.to_string()
+                    } else {
+                        input.text().to_string()
+                    },
+                    Size::Sm,
+                    if empty {
+                        shown.text_faint
+                    } else {
+                        shown.text_normal
+                    },
+                ));
+            }
+            form = form.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(text(label, Size::Xs, shown.text_faint))
+                    .child(row.on_click(cx.listener(
+                        move |this, _ev, _window, cx| {
+                            if let Some(dialog) = this.models_add_custom.as_mut() {
+                                dialog.field = field;
+                            }
+                            cx.notify();
+                        },
+                    ))),
+            );
+        }
+        if let Some(error) = dialog.error.clone() {
+            form = form.child(text(error, Size::Sm, shown.amber));
+        }
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w_full()
+            .child(text(
+                "saving fetches the endpoint's model list live",
+                Size::Xs,
+                shown.text_faint,
+            ))
+            .child(form);
+        let dismiss = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+            this.models_add_custom = None;
+            cx.notify();
+        });
+        modal_shell::render(
+            modal_shell::ModalView {
+                id: "models-add-custom",
+                title: "Add custom provider".to_string(),
+                subtitle: "your own endpoint, local or remote".to_string(),
+                actions: None,
+                header_close: true,
+                body: body.into_any_element(),
+                footer: None,
+                width: 560.0,
+                max_height: 520.0,
             },
             dismiss,
         )

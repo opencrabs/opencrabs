@@ -1164,7 +1164,13 @@ impl Dashboard {
         // models (never its provider headers) and Enter switches. Esc clears
         // a filter first, then leaves, as the terminal's picker does.
         if self.screen == Screen::Models {
-            self.shared_models_key(ev, false, cx);
+            // The add-custom dialog takes the keys first (#3294): its
+            // Enter/Esc/Tab mean save/close/next field, not the picker's.
+            if self.models_add_custom.is_some() {
+                self.add_custom_key(ev, cx);
+            } else {
+                self.shared_models_key(ev, false, cx);
+            }
             cx.notify();
             return;
         }

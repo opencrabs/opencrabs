@@ -654,6 +654,10 @@ pub(crate) struct Dashboard {
     /// against the module's stamp and repaints when it moved.
     pub(crate) mermaid_stamp: u64,
     pub(crate) models_fetch_error: Option<String>,
+    /// The add-custom dialog the picker opens in place of the old wizard
+    /// jump (#3294). None = closed; the dialog owns its own fields and
+    /// saves through the wizard's custom-provider write path.
+    pub(crate) models_add_custom: Option<models::AddCustomDialog>,
     /// The skills screen's rows, read from the terminal's own loader when the
     /// screen opens so the list can never drift from `/skills` in the TUI,
     /// and the row the arrows stand on.

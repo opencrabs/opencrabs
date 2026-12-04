@@ -877,17 +877,128 @@ impl Dashboard {
         self.install_onboard_wizard(wizard, step, cx);
     }
 
-    /// Open the wizard straight onto one step with no command word: the
-    /// models picker's "+ New Custom Provider" row lands here (#3294). Same
-    /// quick-jump contract as the step commands: `open_at`, so finishing it
-    /// never marks the full run complete (#2060).
-    pub(crate) fn open_onboard_step(
-        &mut self,
-        step: onboard::OnboardingStep,
-        cx: &mut Context<Self>,
-    ) {
-        let wizard = onboard::Onboard::open_at(step);
-        self.install_onboard_wizard(wizard, step, cx);
+    /// Open the add-custom dialog in the picker itself (#3294). The old door
+    /// jumped into the wizard screen, a different layout for a short form;
+    /// the dialog keeps the reader in the picker and saves through the same
+    /// write path the wizard uses.
+    pub(crate) fn open_add_custom(&mut self, cx: &mut Context<Self>) {
+        self.models_add_custom = Some(models::AddCustomDialog::new());
+        cx.notify();
+    }
+
+    /// Keys inside the add-custom dialog: Enter saves, Esc closes without
+    /// writing, Tab walks the fields, and everything else edits the focused
+    /// field through the same chords the picker's search answers (#3186).
+    pub(crate) fn add_custom_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let key = ev.keystroke.key.as_str();
+        if key == "enter" {
+            self.save_add_custom(cx);
+            return;
+        }
+        if key == "escape" {
+            self.models_add_custom = None;
+            cx.notify();
+            return;
+        }
+        let Some(dialog) = self.models_add_custom.as_mut() else {
+            return;
+        };
+        if key == "tab" {
+            dialog.advance_field();
+            cx.notify();
+            return;
+        }
+        let field = dialog.focused_mut();
+        if let Some(edit) = text_field::editing_chord(
+            key,
+            ev.keystroke.modifiers.control,
+            ev.keystroke.modifiers.platform,
+            ev.keystroke.modifiers.alt,
+            ev.keystroke.modifiers.shift,
+        ) {
+            match text_field::apply(field, edit) {
+                Some(text_field::ClipboardRequest::Write(text)) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+                Some(text_field::ClipboardRequest::Read) => {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                        // One line only: a pasted newline is invisible in the
+                        // field and can never be part of an id.
+                        let flat: String = text
+                            .chars()
+                            .map(|ch| if ch.is_control() { ' ' } else { ch })
+                            .collect();
+                        field.insert_text(flat.trim());
+                    }
+                }
+                None => {}
+            }
+        } else if !ev.keystroke.modifiers.control
+            && !ev.keystroke.modifiers.alt
+            && !ev.keystroke.modifiers.platform
+            && let Some(ch) = ev
+                .keystroke
+                .key_char
+                .as_ref()
+                .and_then(|s| s.chars().next())
+                .filter(|ch| !ch.is_control())
+        {
+            field.type_char(ch);
+        }
+        cx.notify();
+    }
+
+    /// Write the dialog through the wizard's own custom-provider save path
+    /// (#3294). A quick-jump wizard pre-fills from the config on disk, the
+    /// dialog's fields overwrite the provider ones, and the wizard's write
+    /// step does the rest: provider section, endpoint, default model when
+    /// one was typed, and the key into the secrets file when one was pasted.
+    /// After a save the stack reloads on the new config and the picker
+    /// refetches the endpoint's live model list.
+    pub(crate) fn save_add_custom(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = self.models_add_custom.as_mut() else {
+            return;
+        };
+        let (name, api_key, base_url, model) = match dialog.validate() {
+            Ok(fields) => fields,
+            Err(()) => {
+                cx.notify();
+                return;
+            }
+        };
+        let mut wizard = onboard::Onboard::open_at(onboard::OnboardingStep::ProviderAuth);
+        wizard.wizard.ps.selected_provider =
+            opencrabs::ui_core::model_selector::CUSTOM_PROVIDER_IDX;
+        wizard.wizard.ps.custom_name = name.clone();
+        wizard.wizard.ps.api_key_input = api_key;
+        wizard.wizard.ps.base_url = base_url;
+        wizard.wizard.ps.custom_model = model;
+        if let Err(e) = wizard.wizard.apply_step_config(onboard::OnboardingStep::ProviderAuth) {
+            if let Some(dialog) = self.models_add_custom.as_mut() {
+                dialog.error = Some(e);
+            }
+            cx.notify();
+            return;
+        }
+        self.models_add_custom = None;
+        self.reload_agent(cx, Some(&format!("{name} saved")));
+        let current = agent_bridge::bridge().map(|bridge| {
+            match self.models_session.or(self.chat_session) {
+                Some(sid) => (
+                    bridge.service.provider_name_for_session(sid),
+                    bridge.service.provider_model_for_session(sid),
+                ),
+                None => (
+                    bridge.service.provider_name(),
+                    bridge.service.provider_model(),
+                ),
+            }
+        });
+        self.reset_model_picker(current, None);
+        self.models_provider = Some(name);
+        self.models_index = 0;
+        self.start_models_fetch();
+        cx.notify();
     }
 
     /// Put a built wizard on screen: seed the provider step with the pair the
