@@ -85,6 +85,7 @@ mod model_picker;
 mod models;
 mod models_modal;
 mod onboard;
+mod onboard_modal;
 mod overlays;
 mod palette;
 mod pane_chrome;

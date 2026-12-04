@@ -1222,6 +1222,16 @@ impl Render for Dashboard {
                         div().into_any_element(),
                     )
                 }
+                // The provider step moved into its own modal (#3294):
+                // the wizard screen painted fourteen provider rows, a
+                // key field and three custom fields in one column, so
+                // on a Custom provider the fields sat below the fold of
+                // a scrolling card. The step now paints at root the way
+                // /models does, in a two-panel card whose panels scroll
+                // on their own.
+                Some(ob) if ob.step() == onboard::OnboardingStep::ProviderAuth => {
+                    (div().flex_1().into_any_element(), div().into_any_element())
+                }
                 Some(ob) => {
                     let shown = palette::current();
                     let mut model_footer = None;
@@ -1302,283 +1312,7 @@ impl Render for Dashboard {
                         })
                         .child(text(ob.title(), Size::Xl, shown.text_title));
 
-                    if ob.step() == onboard::OnboardingStep::ProviderAuth {
-                        // The pair this step is pointed at, above the list: the
-                        // one line that answers "what will this window answer
-                        // with" without reading two lists.
-                        column = column.child(text(
-                            format!("{} · {}", ob.provider_id(), ob.model()),
-                            Size::Xs,
-                            shown.text_faint,
-                        ));
-                        // The provider list, the help the terminal shows under
-                        // it, then the fields that provider needs. Every row is
-                        // a real click: nothing here is a label pretending.
-                        // A window over the list, not the whole list. The
-                        // terminal windows this exact list (`visible_window`)
-                        // because every provider painted pushed the fields
-                        // below it off screen. The arrows walk all of them and
-                        // the counts say what is out of view.
-                        let selected = ob.wizard.ps.selected_provider;
-                        let (provider_rows, hidden_above, hidden_below) = ob.provider_rows(14);
-                        let mut list = div().flex().flex_col().gap_1().w_full();
-                        if hidden_above > 0 {
-                            list = list.child(text(
-                                format!("\u{2191} {hidden_above} more"),
-                                Size::Xs,
-                                shown.text_faint,
-                            ));
-                        }
-                        for (index, provider_name) in provider_rows {
-                            let here = index == selected;
-                            let mut row = div()
-                                .id(SharedString::from(format!("onboard-provider-{index}")))
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .px_3()
-                                .py_2()
-                                .rounded(px(6.0))
-                                .child(text(
-                                    if here { "\u{25cf}" } else { " " },
-                                    Size::Sm,
-                                    if here { shown.amber } else { shown.text_muted },
-                                ))
-                                .child(text(
-                                    provider_name,
-                                    Size::Sm,
-                                    if here { shown.text_strong } else { shown.text },
-                                ));
-                            if here {
-                                row = row.bg(rgb(shown.panel_hi));
-                            }
-                            list = list.child(row.on_click(cx.listener(
-                                move |this, _ev, _window, cx| {
-                                    if let Some(ob) = this.onboard.as_mut() {
-                                        ob.select_provider(index);
-                                        ob.wizard.ps.model_filter.clear();
-                                    }
-                                    this.models_query.clear();
-                                    this.models_index = 0;
-                                    this.refresh_onboard_models();
-                                    cx.notify();
-                                },
-                            )));
-                        }
-                        column = column.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(text("provider", Size::Xs, shown.text_faint))
-                                .child(div().id("onboard-providers").w_full().child(list).child(
-                                    if hidden_below > 0 {
-                                        text(
-                                            format!("\u{2193} {hidden_below} more below"),
-                                            Size::Xs,
-                                            shown.text_faint,
-                                        )
-                                    } else {
-                                        text("", Size::Xs, shown.text_faint)
-                                    },
-                                )),
-                        );
-
-                        let mut help = div().flex().flex_col().gap_1();
-                        for line in ob.help_lines() {
-                            help = help.child(text(*line, Size::Xs, shown.text_muted));
-                        }
-                        column = column.child(help);
-
-                        if let Some(key_field) = ob.key_field() {
-                            let focused = ob.field == key_field;
-                            let saved = ob.wizard.ps.api_key_input
-                                == opencrabs::tui::onboarding::EXISTING_KEY_SENTINEL;
-                            let value = if ob.wizard.ps.api_key_input.is_empty() {
-                                "paste the key".to_string()
-                            } else if saved {
-                                "a key is already saved \u{2014} type to replace it".to_string()
-                            } else {
-                                ob.wizard.ps.api_key_input.clone()
-                            };
-                            // The focused row paints the mirror field: a real
-                            // caret and a selection wash (#2892), not a block
-                            // welded to the end of the string.
-                            let mut row = div()
-                                .id("onboard-key")
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .px_3()
-                                .py_2()
-                                .rounded(px(6.0))
-                                .bg(rgb(if focused { shown.panel_hi } else { shown.panel }))
-                                .border_1()
-                                .border_color(rgb(if focused { shown.focus } else { shown.track }));
-                            if focused && !saved {
-                                let (before, selected, after) = ob.mirror.render_spans();
-                                row = row
-                                    .child(SharedString::from(before.to_string()))
-                                    .when(!selected.is_empty(), |d| {
-                                        d.child(
-                                            div()
-                                                .bg(rgb(shown.selection))
-                                                .child(SharedString::from(selected.to_string())),
-                                        )
-                                    })
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .w(px(1.5))
-                                            .h(rems(1.1))
-                                            .bg(rgb(shown.accent)),
-                                    )
-                                    .child(SharedString::from(after.to_string()));
-                            } else {
-                                row = row
-                                    .child(text(
-                                        value,
-                                        Size::Sm,
-                                        if ob.wizard.ps.api_key_input.is_empty() || saved {
-                                            shown.text_faint
-                                        } else {
-                                            shown.text
-                                        },
-                                    ))
-                                    .child(text(
-                                        if focused { "\u{258f}" } else { "" },
-                                        Size::Sm,
-                                        shown.amber,
-                                    ));
-                            }
-                            column = column.child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .child(text(
-                                        ob.key_label().to_string(),
-                                        Size::Xs,
-                                        shown.text_faint,
-                                    ))
-                                    .child(row.on_click(cx.listener(
-                                        move |this, _ev, _window, cx| {
-                                            if let Some(ob) = this.onboard.as_mut() {
-                                                ob.field = key_field;
-                                            }
-                                            cx.notify();
-                                        },
-                                    ))),
-                            );
-                        }
-
-                        if ob.wizard.ps.is_custom() {
-                            let base = 2 + usize::from(ob.key_needed());
-                            let fields = [
-                                ("name", ob.wizard.ps.custom_name.clone(), base),
-                                ("base url", ob.wizard.ps.base_url.clone(), base + 1),
-                                ("model", ob.wizard.ps.custom_model.clone(), base + 2),
-                            ];
-                            for (label, value, field) in fields {
-                                let focused = ob.field == field;
-                                // The focused custom row paints the mirror
-                                // field, caret and selection included (#2892).
-                                let mut row = div()
-                                    .id(SharedString::from(format!("onboard-custom-{field}")))
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .px_3()
-                                    .py_2()
-                                    .rounded(px(6.0))
-                                    .bg(rgb(if focused { shown.panel_hi } else { shown.panel }))
-                                    .border_1()
-                                    .border_color(rgb(if focused {
-                                        shown.focus
-                                    } else {
-                                        shown.track
-                                    }));
-                                if focused {
-                                    let (before, selected, after) = ob.mirror.render_spans();
-                                    row =
-                                        row.child(SharedString::from(before.to_string()))
-                                            .when(!selected.is_empty(), |d| {
-                                                d.child(div().bg(rgb(shown.selection)).child(
-                                                    SharedString::from(selected.to_string()),
-                                                ))
-                                            })
-                                            .child(
-                                                div()
-                                                    .flex_none()
-                                                    .w(px(1.5))
-                                                    .h(rems(1.1))
-                                                    .bg(rgb(shown.accent)),
-                                            )
-                                            .child(SharedString::from(after.to_string()));
-                                } else {
-                                    row = row
-                                        .child(text(
-                                            if value.is_empty() {
-                                                "\u{2014}".to_string()
-                                            } else {
-                                                value
-                                            },
-                                            Size::Sm,
-                                            shown.text_normal,
-                                        ))
-                                        .child(text(
-                                            if focused { "\u{258f}" } else { "" },
-                                            Size::Sm,
-                                            shown.amber,
-                                        ));
-                                }
-                                column = column.child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1()
-                                        .child(text(label, Size::Xs, shown.text_faint))
-                                        .child(row.on_click(cx.listener(
-                                            move |this, _ev, _window, cx| {
-                                                if let Some(ob) = this.onboard.as_mut() {
-                                                    ob.field = field;
-                                                }
-                                                cx.notify();
-                                            },
-                                        ))),
-                                );
-                            }
-                        }
-
-                        let active_provider = if ob.wizard.ps.is_custom() {
-                            ob.wizard.ps.custom_name.clone()
-                        } else {
-                            ob.provider_id().to_string()
-                        };
-                        let rendered = model_picker::render(
-                            cx,
-                            model_picker::ModelPickerView {
-                                rows: &self.models_rows,
-                                query: self.models_query.text(),
-                                field: (ob.field == ob.search_field())
-                                    .then_some(&self.models_query),
-                                selected: self.models_index,
-                                fetching: self.models_fetching,
-                                pending: self.models_pending.len(),
-                                error: self.models_fetch_error.as_deref(),
-                                active_provider: &active_provider,
-                                onboarding: true,
-                                search_focused: ob.field == ob.search_field(),
-                                max_models: 14,
-                                row_layout: picker_layout.model_row,
-                                provider_label_width: picker_layout.provider_label_width,
-                                show_provider_labels: true,
-                            },
-                        );
-                        model_footer = Some(rendered.footer);
-                        column = column.child(rendered.body);
-                    } else if ob.step() == onboard::OnboardingStep::ModeSelect {
+                    if ob.step() == onboard::OnboardingStep::ModeSelect {
                         // The first choice the terminal asks: how much of the
                         // flow to walk. Same two options, same step counts, so
                         // the promise here matches the progress counter.
@@ -4537,6 +4271,16 @@ impl Render for Dashboard {
         }
         if self.screen == Screen::Models {
             root = root.child(self.models_modal(cx));
+        }
+        // The wizard's provider step rides the same window-level card
+        // layer as the picker (#3294).
+        if self.screen == Screen::Onboard
+            && self
+                .onboard
+                .as_ref()
+                .is_some_and(|ob| ob.step() == onboard::OnboardingStep::ProviderAuth)
+        {
+            root = root.child(self.onboard_provider_modal(cx));
         }
         if self.screen == Screen::Projects {
             root = root.child(self.projects_modal(cx));

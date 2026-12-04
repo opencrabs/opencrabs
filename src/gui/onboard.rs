@@ -418,23 +418,6 @@ impl Onboard {
         self.wizard.ps.selected_model_name().to_string()
     }
 
-    /// The slice of the provider list the window paints, with the counts it
-    /// has to hide above and below. The terminal windows this list the same
-    /// way (`visible_window`), so a short window keeps the fields under it
-    /// reachable instead of pushing them off screen, and the arrows can still
-    /// walk every provider.
-    pub fn provider_rows(&self, list_rows: usize) -> (Vec<(usize, String)>, usize, usize) {
-        let all = self.providers();
-        let total = all.len();
-        let selected = all
-            .iter()
-            .position(|(index, _)| *index == self.wizard.ps.selected_provider)
-            .unwrap_or(0);
-        let (start, end) =
-            opencrabs::tui::onboarding_render::visible_window(total, selected, list_rows);
-        (all[start..end].to_vec(), start, total.saturating_sub(end))
-    }
-
     /// How many rows the keyboard can stand on for this step. On the provider
     /// step field 0 is the provider list and the rest are text rows; on every
     /// other step it is one row per choice switch, then one per text field, in
@@ -2701,43 +2684,6 @@ mod tests {
             assert!(
                 !opencrabs::tui::onboarding::is_first_time(),
                 "a finished run stops looking like a first run"
-            );
-        });
-    }
-
-    #[test]
-    fn the_provider_window_follows_the_selection_through_the_whole_list() {
-        let dir = home();
-        with_home_override(dir.path().to_path_buf(), || {
-            let mut onboard = Onboard::open();
-            onboard.wizard.step = OnboardingStep::ProviderAuth;
-            onboard.wizard.mode = WizardMode::Advanced;
-            let all = onboard.providers();
-            assert!(
-                all.len() > 6,
-                "the catalogue is longer than one window: {}",
-                all.len()
-            );
-
-            // Standing on the first row: the window starts there and reports
-            // the rest below it. The window used to be a fixed pixel height, so
-            // five rows showed and the rest were simply invisible.
-            let (rows, above, below) = onboard.provider_rows(6);
-            assert_eq!(above, 0, "nothing is hidden above the first row");
-            assert_eq!(below, all.len() - 6, "the rest is reported below");
-            assert_eq!(rows.first().map(|(i, _)| *i), Some(all[0].0));
-
-            // Standing on the last row: the window has to move with it, or the
-            // amber dot walks off the painted rows and the list looks frozen.
-            let last = all.last().expect("a provider").0;
-            onboard.select_provider(last);
-            let (rows, above, below) = onboard.provider_rows(6);
-            assert_eq!(below, 0, "nothing is hidden below the last row");
-            assert_eq!(above, all.len() - 6, "the rest is reported above");
-            assert_eq!(
-                rows.last().map(|(i, _)| *i),
-                Some(last),
-                "the row the keyboard stands on is painted"
             );
         });
     }
