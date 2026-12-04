@@ -268,7 +268,12 @@ pub(crate) struct Dashboard {
     /// used to resolve its own twice: once in the stamp the walk builds and
     /// again in its own draw. Resolved once per frame, for every leaf, before
     /// either of them reads it.
-    pub(crate) frame_footers: HashMap<Uuid, SharedString>,
+    pub(crate) frame_footers: HashMap<Uuid, Vec<crate::pane_chrome::PaneFooterPart>>,
+    /// The branch each pane's directory is on, cached per directory (#3290).
+    /// `git` is a subprocess, so a directory is read when first seen and the
+    /// pane's place chip keeps the answer, the same rule the window footer's
+    /// own cache runs.
+    pub(crate) pane_branches: HashMap<std::path::PathBuf, Option<String>>,
     /// The detached-command line per leaf for this frame (#2899). Same reason:
     /// the label takes the background manager's lock and formats a string.
     pub(crate) frame_tasks: HashMap<Uuid, SharedString>,

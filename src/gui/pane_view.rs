@@ -462,11 +462,7 @@ impl Render for PaneView {
             // The footer is built once per frame for every leaf (#2899), so
             // the pane reads the one the walk already resolved instead of
             // taking the bridge lock again on its own draw.
-            let footer = win
-                .frame_footers
-                .get(&session)
-                .cloned()
-                .unwrap_or_else(|| SharedString::from(""));
+            let footer = win.frame_footers.get(&session).cloned().unwrap_or_default();
             (
                 win.split_focus() == Some(session),
                 footer,
@@ -1115,8 +1111,10 @@ pub(crate) fn leaf_box(leaf: LeafBox) -> AnyElement {
     }
     node.child(pane_footer(
         SharedString::from(format!("pane-footer-{session}")),
+        session,
         footer,
         focused,
+        window.clone(),
     ))
     // Painted last, so the landing band covers the pane's own rows instead of
     // hiding under its transcript (#2683).

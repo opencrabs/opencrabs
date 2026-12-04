@@ -6,6 +6,7 @@
 //! `main.rs` so a rail change and an onboarding change stop sharing a file.
 
 use super::*;
+use crate::pane_chrome::PaneFooterPart;
 use crate::status::{git_branch, tilde_path};
 
 /// How often a leaf's detached-command line is rebuilt (#2805). The label
@@ -129,6 +130,22 @@ impl Dashboard {
     /// took it (#2474).
     pub(crate) fn focused_pane(&self) -> Option<Uuid> {
         self.pane_focus.or(self.chat_session)
+    }
+
+    /// The pane a chip was pressed on takes the keyboard before its door
+    /// opens (#3290): a click means THAT pane, so `/models` and `/cd` must
+    /// resolve to it, not to whoever held the caret. The same handover the
+    /// dim composer performs when a click pulls the keyboard to a pane
+    /// (#2675).
+    pub(crate) fn focus_pane(&mut self, session: Uuid, cx: &mut Context<Self>) {
+        self.pane_focus = if self.chat_session == Some(session) {
+            None
+        } else {
+            Some(session)
+        };
+        self.persist_layout();
+        self.refocus_screen();
+        cx.notify();
     }
 
     /// The leaf a split door grows from (#2757).
@@ -1012,33 +1029,68 @@ impl Dashboard {
         (tilde_path(&dir), branch)
     }
 
-    /// One pane's footer text (#2593): pane index, whether that session is
-    /// mid-turn, where it works, who is answering it, and its plan progress.
-    /// The detached commands ride the strip above the composer instead, so the
-    /// one-line footer never grows past the pane. Resolved here, once per
-    /// frame, because it reads the bridge and the plan state, neither of which
-    /// belongs in a draw pass per pane.
-    pub(crate) fn pane_footer_text(&self, session: Uuid, index: usize, count: usize) -> String {
-        let mut parts: Vec<String> = Vec::new();
+    /// One pane's status row (#2593): pane index, whether that session is
+    /// mid-turn, where it works, who is answering it, and its plan progress
+    /// — the same fields the window footer carries, as chips with doors
+    /// (#3290): the place opens `/cd`, the model opens `/models`, and the
+    /// Seeker opens from the right edge. The detached commands ride the
+    /// strip above the composer instead (#2617), so the one-line row never
+    /// grows past the pane. Resolved once per frame, because it reads the
+    /// bridge and the plan state, neither of which belongs in a draw pass
+    /// per pane.
+    ///
+    /// Each pane names the directory its own conversation works in, so a
+    /// `/cd` in one leaf never reads as a move of its neighbour (#3036).
+    /// The branch rides the place chip now (#3290), where the window footer
+    /// used to be the only namer: in a split that footer stands down
+    /// (#2641), so the pane names it or nobody does. It comes from a
+    /// per-directory cache, so `git` is a subprocess when a directory is
+    /// first seen, never per frame.
+    pub(crate) fn pane_footer_parts(
+        &mut self,
+        session: Uuid,
+        index: usize,
+        count: usize,
+    ) -> Vec<PaneFooterPart> {
+        use crate::pane_chrome::PaneFooterPartKind;
+        let chip = |text: String, kind| PaneFooterPart { text, kind };
+        let mut parts: Vec<PaneFooterPart> = Vec::new();
         if count > 1 {
-            parts.push(format!("[{index}/{count}]"));
+            parts.push(chip(
+                format!("[{index}/{count}]"),
+                PaneFooterPartKind::Plain,
+            ));
         }
         if self.turn.busy && self.chat_session == Some(session) {
             // The GUI runs one conversation at a time, so the only pane that
             // can be mid-turn is the open one.
-            parts.push("⠙ working".to_string());
+            parts.push(chip("⠙ working".to_string(), PaneFooterPartKind::Plain));
         }
         if let Some(bridge) = agent_bridge::bridge() {
-            // Each pane names the directory its own conversation works in, so
-            // a `/cd` in one leaf never reads as a move of its neighbour
-            // (#3036). Only the directory: the branch would run `git` per pane
-            // per frame, and the window footer above already names it.
             let dir = bridge.service.get_working_directory_for_session(session);
-            parts.push(tilde_path(&dir));
-            let (provider, model) = bridge.service.provider_pair_for_session(session);
+            let branch = match self.pane_branches.entry(dir.clone()) {
+                std::collections::hash_map::Entry::Occupied(entered) => entered.get().clone(),
+                std::collections::hash_map::Entry::Vacant(entered) => {
+                    let read = git_branch(&dir);
+                    entered.insert(read.clone());
+                    read
+                }
+            };
+            let place = crate::status::place_chip(
+                &tilde_path(&dir),
+                branch.as_deref().unwrap_or("-"),
+            );
+            parts.push(chip(
+                format!("{place} {}", crate::status::DOWN_ARROW),
+                PaneFooterPartKind::Directory,
+            ));
+            let (_, model) = bridge.service.provider_pair_for_session(session);
             if !model.is_empty() {
                 let label = model.rsplit('/').next().unwrap_or(&model).to_string();
-                parts.push(format!("{provider} / {label}"));
+                parts.push(chip(
+                    format!("{label} {}", crate::status::DOWN_ARROW),
+                    PaneFooterPartKind::Models,
+                ));
             }
         }
         // The detached commands are NOT repeated here: each pane prints its
@@ -1048,9 +1100,19 @@ impl Dashboard {
         if self.plan_for == Some(session)
             && let Some(progress) = self.plan.progress_label()
         {
-            parts.push(progress);
+            parts.push(chip(progress, PaneFooterPartKind::Plain));
         }
-        parts.join("  ·  ")
+        // The Seeker closes the row on the right, the same pill the window
+        // footer closes with (#3143, #3290).
+        parts.push(chip(
+            format!(
+                "{} · seek {}",
+                opencrabs::ui_core::palette::seeker_chord_label(),
+                crate::status::DOWN_ARROW
+            ),
+            PaneFooterPartKind::Seek,
+        ));
+        parts
     }
 
     /// The pane body for the chat screen and the themes preview: the chat
@@ -1106,12 +1168,9 @@ impl Dashboard {
         // One owner for the keyboard, resolved the same way the drop handler
         // and the caret resolve it (#2620).
         let focus = self.split_focus();
-        let mut footers: HashMap<Uuid, SharedString> = HashMap::new();
+        let mut footers: HashMap<Uuid, Vec<PaneFooterPart>> = HashMap::new();
         for (ix, session) in leaves.iter().enumerate() {
-            footers.insert(
-                *session,
-                SharedString::from(self.pane_footer_text(*session, ix + 1, count)),
-            );
+            footers.insert(*session, self.pane_footer_parts(*session, ix + 1, count));
         }
         self.frame_footers = footers.clone();
         // The detached-command line is rebuilt at most once a second (#2805).

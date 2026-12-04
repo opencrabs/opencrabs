@@ -39,19 +39,53 @@ pub(crate) fn window_footer_yields(pane_count: usize) -> bool {
 /// panes draw it muted and the focused one in the accent, so feedback stays
 /// visible on every panel while the pane holding the keyboard stays the only
 /// one at full strength.
+/// What one chip of a pane's status row does when clicked (#3290).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum PaneFooterPartKind {
+    /// Live state with no door: the pane index, the working spinner, the
+    /// plan progress.
+    Plain,
+    /// Opens `/models` for the pane's own session.
+    Models,
+    /// Opens `/cd` for the pane's own session.
+    Directory,
+    /// Opens the Seeker, from the right edge of the row.
+    Seek,
+}
+
+/// One chip of a pane's status row (#3290).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct PaneFooterPart {
+    pub(crate) text: String,
+    pub(crate) kind: PaneFooterPartKind,
+}
+
+/// A pane's status row at its bottom edge (#2593): the chips the window
+/// footer carries, scoped to the pane's own session. Unfocused panes draw it
+/// muted and the focused one in the accent, so feedback stays visible on
+/// every panel while the pane holding the keyboard stays the only one at
+/// full strength. A chip click means THAT pane: the click hands it the
+/// keyboard and then opens its door, so `/models` and `/cd` resolve to the
+/// pane under the pointer and never to whoever held the caret before
+/// (#3290).
 pub(crate) fn pane_footer(
     id: SharedString,
-    text: Option<SharedString>,
+    session: Uuid,
+    parts: Vec<PaneFooterPart>,
     focused: bool,
+    entity: gpui::WeakEntity<Dashboard>,
 ) -> AnyElement {
-    let Some(text) = text else {
+    if parts.is_empty() {
         return div().into_any_element();
-    };
+    }
     let color = if focused {
         palette::current().accent
     } else {
         palette::current().text_muted
     };
+    let (left, seek): (Vec<PaneFooterPart>, Vec<PaneFooterPart>) = parts
+        .into_iter()
+        .partition(|part| part.kind != PaneFooterPartKind::Seek);
     div()
         .id(id)
         .flex()
@@ -76,7 +110,86 @@ pub(crate) fn pane_footer(
         .text_color(rgb(color))
         .border_t_1()
         .border_color(rgb(split_rule_color()))
-        .child(div().min_w_0().overflow_hidden().truncate().child(text))
+        // Live state and the two session chips lead from the left edge; the
+        // Seeker chip closes the row on the right, the way the window
+        // footer's pill does (#3143, #3290).
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .gap_2()
+                .children(left.into_iter().enumerate().flat_map(|(index, part)| {
+                    // The separator is its own plain run, so a click never
+                    // lands on the gap between two chips.
+                    let gap = (index > 0).then(|| div().flex_none().child(SharedString::from("·")));
+                    let cell = match part.kind {
+                        PaneFooterPartKind::Plain => div()
+                            .id(("pane-footer-part", index))
+                            .flex_none()
+                            .min_w_0()
+                            .child(SharedString::from(part.text)),
+                        PaneFooterPartKind::Models => div()
+                            .id(("pane-footer-part", index))
+                            .flex_none()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .hover(|d| d.bg(rgb(palette::current().panel_hi)))
+                            .on_click({
+                                let entity = entity.clone();
+                                move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                                    let _ = entity.update(cx, |this, cx| {
+                                        this.focus_pane(session, cx);
+                                        this.open_models(None, Some(session), cx);
+                                    });
+                                }
+                            })
+                            .child(SharedString::from(part.text)),
+                        PaneFooterPartKind::Directory => div()
+                            .id(("pane-footer-part", index))
+                            .flex_none()
+                            .min_w_0()
+                            .truncate()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .hover(|d| d.bg(rgb(palette::current().panel_hi)))
+                            .on_click({
+                                let entity = entity.clone();
+                                move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                                    let _ = entity.update(cx, |this, cx| {
+                                        this.focus_pane(session, cx);
+                                        this.open_cd_picker(cx);
+                                    });
+                                }
+                            })
+                            .child(SharedString::from(part.text)),
+                        // Partitioned to the right edge above; never here.
+                        PaneFooterPartKind::Seek => div(),
+                    };
+                    gap.into_iter().chain(std::iter::once(cell))
+                })),
+        )
+        .children(seek.into_iter().map(|part| {
+            div()
+                .id("pane-footer-seek")
+                .flex_none()
+                .rounded_sm()
+                .cursor_pointer()
+                .hover(|d| d.bg(rgb(palette::current().panel_hi)))
+                .on_click({
+                    let entity = entity.clone();
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        let _ = entity.update(cx, |this, cx| {
+                            this.focus_pane(session, cx);
+                            this.open_finder(cx);
+                        });
+                    }
+                })
+                .child(SharedString::from(part.text))
+        }))
         .into_any_element()
 }
 

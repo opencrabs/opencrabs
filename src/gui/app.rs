@@ -555,6 +555,7 @@ pub(crate) fn run() {
                         rail_anim_live: false,
                         chime_last: None,
                         frame_footers: HashMap::new(),
+                        pane_branches: HashMap::new(),
                         frame_tasks: HashMap::new(),
                         frame_tasks_at: None,
                         update_available: None,

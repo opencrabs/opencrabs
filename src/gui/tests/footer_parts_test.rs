@@ -113,3 +113,28 @@ fn the_pane_header_name_opens_the_rail() {
         "the header door is the same set_rail_open the footer chip uses"
     );
 }
+
+/// The split pane's status row carries the same chips as the window footer
+/// (#3290): model, place and Seeker are doors scoped to the pane's own
+/// session, and a click hands the pane the keyboard before its door opens.
+/// Read as source text, same reason as the tests above.
+#[test]
+fn the_pane_footer_chips_are_wired_to_their_doors() {
+    let chrome = include_str!("../pane_chrome.rs");
+    assert!(chrome.contains("enum PaneFooterPartKind"));
+    assert!(
+        chrome.contains("this.focus_pane(session, cx)"),
+        "a chip click means THAT pane, not the old keyboard owner"
+    );
+    assert!(chrome.contains("this.open_models(None, Some(session), cx)"));
+    assert!(chrome.contains("this.open_cd_picker(cx)"));
+    assert!(chrome.contains("this.open_finder(cx)"));
+
+    let panes = include_str!("../dashboard_panes.rs");
+    assert!(panes.contains("pub(crate) fn pane_footer_parts("));
+    assert!(panes.contains("pub(crate) fn focus_pane("));
+    assert!(
+        panes.contains("pane_branches"),
+        "the per-pane branch comes from a cache, not a per-frame git call"
+    );
+}

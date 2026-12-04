@@ -2643,10 +2643,10 @@ fn the_pane_footer_never_repeats_the_running_task_strip() {
     // pane's edge and over its neighbour.
     let src = DASHBOARD;
     let footer = src
-        .split("fn pane_footer_text(")
+        .split("fn pane_footer_parts(")
         .nth(1)
         .and_then(|rest| rest.split("\n    pub(crate) fn ").next())
-        .expect("pane footer text");
+        .expect("pane footer parts");
     assert!(
         !footer.contains('\u{23f3}') && !footer.contains('\u{231b}'),
         "the footer carries no task strip"
