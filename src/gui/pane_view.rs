@@ -39,9 +39,8 @@ use crate::editor;
 use crate::middle_scroll;
 use crate::palette;
 use crate::pane_chrome::{
-    CONVERSATION_FLOOR, UNFOCUSED_PANE_OPACITY, PaneFooterPart, drop_indicator,
-    focus_ring_color, pane_composer_dim, pane_footer, pane_header,
-    witness_conversation_height,
+    CONVERSATION_FLOOR, PaneFooterPart, UNFOCUSED_PANE_OPACITY, drop_indicator, focus_ring_color,
+    pane_composer_dim, pane_footer, pane_header, witness_conversation_height,
 };
 use crate::plan_strip;
 use crate::transcript::{self, ClickHandler, CopyDrag, TranscriptState};

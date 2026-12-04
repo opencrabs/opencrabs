@@ -12,11 +12,7 @@ pub(crate) struct DirectoryCardBox {
     pub(crate) max_height: f32,
 }
 
-pub(crate) fn directory_card_box(
-    rem: f32,
-    viewport_w: f32,
-    viewport_h: f32,
-) -> DirectoryCardBox {
+pub(crate) fn directory_card_box(rem: f32, viewport_w: f32, viewport_h: f32) -> DirectoryCardBox {
     let margin = 3.0 * rem;
     let width = (42.0 * rem).min((viewport_w - margin).max(0.0));
     let max_height = (36.0 * rem).min((viewport_h - margin).max(0.0));
@@ -99,11 +95,11 @@ impl Dashboard {
             list = list.child(row);
         }
         if self.cd_entries.is_empty() {
-            list = list.child(
-                div()
-                    .p_3()
-                    .child(text("no subdirectories", Size::Sm, shown.text_muted)),
-            );
+            list = list.child(div().p_3().child(text(
+                "no subdirectories",
+                Size::Sm,
+                shown.text_muted,
+            )));
         }
 
         let path_header = div()

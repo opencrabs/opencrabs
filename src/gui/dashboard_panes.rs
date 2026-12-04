@@ -1076,10 +1076,8 @@ impl Dashboard {
                     read
                 }
             };
-            let place = crate::status::place_chip(
-                &tilde_path(&dir),
-                branch.as_deref().unwrap_or("-"),
-            );
+            let place =
+                crate::status::place_chip(&tilde_path(&dir), branch.as_deref().unwrap_or("-"));
             parts.push(chip(
                 format!("{place} {}", crate::status::DOWN_ARROW),
                 PaneFooterPartKind::Directory,
