@@ -1,6 +1,7 @@
 use crate::composer_view::{composer_hint_for, queue_rows};
 use crate::dashboard_messages::{MSG_MENU_TTL, msg_menu_expiry_due};
 use crate::dashboard_source::{DASHBOARD, production_half};
+use crate::directory_modal::directory_card_box;
 use crate::launch::{Launch, launch_intent, pick_initial_session, remember_open_session};
 use crate::overlays::cd_entries_for;
 use crate::pane_chrome::CHAT_MEASURE_PX;
@@ -3473,6 +3474,62 @@ fn a_session_past_the_window_still_settles() {
     assert!(
         settle_landed(None, 0),
         "a reload with nothing to wait for is never short"
+    );
+}
+
+/// The picker is compact on a desktop and measured from the live window on
+/// smaller screens (#3288). The scrim's 3rem total margin is included in the
+/// assertions, so fitting means the whole card, not only its nominal width.
+#[test]
+fn cd_card_is_compact_on_desktop_and_fits_smaller_windows() {
+    let desktop = directory_card_box(16.0, 1920.0, 1080.0);
+    assert_eq!(desktop.width, 42.0 * 16.0);
+    assert_eq!(desktop.max_height, 36.0 * 16.0);
+    assert_eq!(desktop.body_height, 24.0 * 16.0);
+
+    for (width, height) in [(980.0, 760.0), (700.0, 360.0), (480.0, 320.0)] {
+        let card = directory_card_box(16.0, width, height);
+        assert!(
+            card.width + 48.0 <= width,
+            "card and scrim exceed a {width}px window"
+        );
+        assert!(
+            card.max_height + 48.0 <= height,
+            "card and scrim exceed a {height}px window"
+        );
+        assert!(card.body_height >= 0.0);
+        assert!(card.body_height + 192.0 <= card.max_height);
+    }
+}
+
+/// The old screen stretched a full-width, flex-growing panel and parked its
+/// footer at the window's bottom corners. The picker now shares Models' modal
+/// shell, measures the viewport, wraps its key hints and keeps the existing
+/// row and dismissal actions (#3288).
+#[test]
+fn cd_picker_is_one_compact_responsive_modal() {
+    let src = production_half();
+    assert!(
+        src.contains("self.directory_modal(window, cx)"),
+        "the window attaches the picker above its chrome"
+    );
+    let (_, modal) = src
+        .split_once("pub(crate) fn directory_modal(")
+        .expect("the directory modal exists");
+    for needle in [
+        "window.viewport_size()",
+        "directory_card_box(",
+        "modal_shell::render(",
+        ".flex_wrap()",
+        ".truncate()",
+        "this.cd_descend(index, cx);",
+        "this.close_cd_picker(cx);",
+    ] {
+        assert!(modal.contains(needle), "picker modal is missing {needle}");
+    }
+    assert!(
+        !src.contains(".id(\"cd-panel\")"),
+        "the old full-screen panel is gone"
     );
 }
 

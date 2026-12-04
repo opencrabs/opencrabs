@@ -58,6 +58,7 @@ mod dashboard_source;
 mod dashboard_state;
 mod dashboard_topics;
 mod dashboard_turns;
+mod directory_modal;
 mod editor;
 // The built-in editor the bang operator opens (#3163).
 mod editor_dialog;

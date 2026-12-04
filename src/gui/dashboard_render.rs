@@ -1021,107 +1021,9 @@ impl Render for Dashboard {
                     },
                 )
             }
+            // The shared modal paints /cd once, above the window chrome (#3288).
             Screen::DirectoryPicker => {
-                // The terminal's /cd dialog, as a screen (#2527): the path on
-                // top, the rows under it, one footer line naming the keys.
-                // Flat surfaces, the same styling law the rest of the window
-                // follows (#2528).
-                let shown = palette::current();
-                let last = self.cd_entries.len().saturating_sub(1);
-                let current = self.cd_selected.min(last);
-                let mut list = div().flex().flex_col().gap_1();
-                for (index, path) in self.cd_entries.iter().enumerate() {
-                    let name = if path.ends_with("..") {
-                        "..".to_string()
-                    } else {
-                        path.file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("?")
-                            .to_string()
-                    };
-                    let selected = index == current;
-                    let mut row = div()
-                        .id(SharedString::from(format!("cd-row-{index}")))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .px_2()
-                        .py_1();
-                    if selected {
-                        row = row.bg(rgb(shown.panel_hi));
-                    }
-                    let row = row
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _ev, _window, cx| {
-                            this.cd_selected = index;
-                            this.cd_descend(index, cx);
-                        }))
-                        .child(text(name, Size::Sm, shown.text))
-                        .child(text(
-                            if path.ends_with("..") { "up" } else { "open" },
-                            Size::Xs,
-                            shown.text_muted,
-                        ));
-                    list = list.child(row);
-                }
-                let scroller = div()
-                    .id("cd-body")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(list);
-                let header = div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .w_full()
-                    .child(text(
-                        SharedString::from(self.cd_dir.display().to_string()),
-                        Size::Sm,
-                        shown.text,
-                    ))
-                    .child(text(
-                        if self.cd_show_hidden {
-                            "hidden on"
-                        } else {
-                            "hidden off"
-                        },
-                        Size::Xs,
-                        shown.text_muted,
-                    ));
-                let mut panel = div()
-                    .id("cd-panel")
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_3()
-                    .rounded(px(CARD_RADIUS))
-                    .border_1()
-                    .border_color(rgb(shown.panel_hi))
-                    .bg(glass_fill(shown.panel))
-                    .child(header)
-                    .child(scroller);
-                if self.cd_entries.is_empty() {
-                    panel = panel.child(text("no subdirectories", Size::Sm, shown.text_muted));
-                }
-                let footer = div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .w_full()
-                    .child(div().text_xs().text_color(rgb(shown.text_muted)).child(
-                        format!("{}/{}", current + 1, self.cd_entries.len()),
-                    ))
-                    .child(div().text_xs().text_color(rgb(shown.text_muted)).child(
-                        "up/down \u{b7} walk \u{b7} enter \u{b7} open \u{b7} . \u{b7} hidden \u{b7} tab/space \u{b7} select here \u{b7} esc \u{b7} back",
-                    ));
-                (panel.into_any_element(), footer.into_any_element())
+                (div().flex_1().into_any_element(), div().into_any_element())
             }
             Screen::Usage => {
                 let body: Div = if self.dash.cache_detail_open {
@@ -4610,6 +4512,9 @@ impl Render for Dashboard {
         }
         // These window-level cards share Theme's scrim and pointer ownership.
         // Their screen state remains the compatibility keyboard owner.
+        if self.screen == Screen::DirectoryPicker {
+            root = root.child(self.directory_modal(window, cx));
+        }
         if self.screen == Screen::Models {
             root = root.child(self.models_modal(cx));
         }
