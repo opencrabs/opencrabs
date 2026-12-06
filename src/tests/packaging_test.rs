@@ -62,7 +62,11 @@ fn every_release_archive_contains_its_operating_systems_readme() {
         );
     }
     assert_eq!(archive.matches("README.txt").count(), 9);
-    for payload in ["OpenCrabs Desktop.app", "opencrabs-gui", "opencrabs-gui.exe"] {
+    for payload in [
+        "OpenCrabs Desktop.app",
+        "opencrabs-gui",
+        "opencrabs-gui.exe",
+    ] {
         assert!(
             archive.contains(payload) && archive.contains("refusing to publish a partial archive"),
             "archive preflight must reject a missing {payload} before packing"

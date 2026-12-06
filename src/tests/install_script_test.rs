@@ -186,17 +186,26 @@ fn a_missing_desktop_payload_aborts_before_any_binary_is_installed() {
     let desktop = unix
         .find("Nothing was installed. The first desktop release is v0.6.0; pass --version v0.6.0.")
         .expect("desktop preflight");
-    let rtk = unix.find(r#"install -m 755 "${TMPDIR}/rtk""#).expect("rtk install");
+    let rtk = unix
+        .find(r#"install -m 755 "${TMPDIR}/rtk""#)
+        .expect("rtk install");
     assert!(readme < desktop && desktop < rtk);
     for payload in ["OpenCrabs Desktop.app", "opencrabs-gui"] {
-        assert!(unix.contains(payload), "missing Unix payload check: {payload}");
+        assert!(
+            unix.contains(payload),
+            "missing Unix payload check: {payload}"
+        );
     }
     assert!(!unix.contains("only the terminal client is available"));
     assert!(unix.contains(r#"[ "$CLIENT" != "terminal" ]; then"#));
 
     let windows = fs::read_to_string("src/scripts/install.ps1").expect("install.ps1 readable");
-    let readme = windows.find("'README.txt'").expect("Windows README preflight");
-    let desktop = windows.find("pass -Version v0.6.0").expect("Windows desktop preflight");
+    let readme = windows
+        .find("'README.txt'")
+        .expect("Windows README preflight");
+    let desktop = windows
+        .find("pass -Version v0.6.0")
+        .expect("Windows desktop preflight");
     let rtk = windows
         .find(r#"Join-Path $Dir "$RtkName.exe""#)
         .expect("Windows rtk check");
