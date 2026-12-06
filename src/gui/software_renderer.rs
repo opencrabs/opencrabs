@@ -22,7 +22,10 @@ pub(crate) fn default_workers(adapters: &[AdapterKind]) -> Option<&'static str> 
 
 /// Explicit configuration and probe failures both decline the default.
 #[cfg(any(target_os = "linux", test))]
-fn workers_for_probe(explicit: bool, adapters: Option<&[AdapterKind]>) -> Option<&'static str> {
+pub(crate) fn workers_for_probe(
+    explicit: bool,
+    adapters: Option<&[AdapterKind]>,
+) -> Option<&'static str> {
     if explicit {
         None
     } else {
