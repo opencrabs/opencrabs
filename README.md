@@ -6004,6 +6004,20 @@ unset MallocStackLogging MallocStackLoggingNoCompact
 
 If it persists, check the parent process environment (launchd job, debugger session).
 
+### macOS: Voice Recording Captures Silence in the Desktop App
+
+**Symptom:** the waveform stays flat while you talk, then the composer gets a short hallucinated phrase like "Thank you." The device opens fine and the take has the right length, so recording looks like it worked. Any microphone behaves the same, AirPods included.
+
+**Cause:** the `.app` bundle ships without `NSMicrophoneUsageDescription` in its Info.plist, so macOS refuses microphone access without ever showing a prompt and hands the app a silent audio stream (#3297).
+
+**Fix:** quit the app, then start the binary straight from a terminal:
+
+```bash
+"/Applications/OpenCrabs Desktop.app/Contents/MacOS/opencrabs-gui"
+```
+
+macOS attributes the microphone request to your terminal app instead of the bundle. Allow the terminal under **System Settings → Privacy & Security → Microphone** if prompted, then record as usual. The bundle fix itself is tracked in #3297.
+
 ---
 
 ## 🧩 Companion Tools
