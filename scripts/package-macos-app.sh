@@ -125,6 +125,8 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>OpenCrabs uses the microphone for voice input in the chat composer.</string>
 </dict>
 </plist>
 PLIST
@@ -183,6 +185,8 @@ if [ -n "$GUI" ]; then
     <string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>OpenCrabs uses the microphone for voice input in the chat composer.</string>
 </dict>
 </plist>
 PLIST
