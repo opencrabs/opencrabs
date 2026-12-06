@@ -2,11 +2,23 @@
 //!
 //! Adapted from RKeelan/trello-cli (Apache 2.0) — converted from blocking to async reqwest.
 
+use std::time::Duration;
+
 use super::models::*;
 use anyhow::{Context, Result, bail};
 use reqwest::Client;
 
 const TRELLO_API_BASE: &str = "https://api.trello.com/1";
+
+/// Total ceiling per API request. `shared()` sets only a connect timeout on
+/// purpose and leaves the total to callers, so the Trello calls name theirs
+/// here (#3300): a connection that opens and then stalls must fail fast
+/// instead of hanging whatever poll loop is awaiting it.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Card uploads carry file bodies and can be slow on purpose, so they get a
+/// wider ceiling than the JSON calls.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Async Trello REST API client.
 pub struct TrelloClient {
@@ -44,6 +56,7 @@ impl TrelloClient {
         self.http
             .get(Self::api_url(path))
             .query(&self.auth_params())
+            .timeout(REQUEST_TIMEOUT)
     }
 
     /// Authenticated POST against the Trello API.
@@ -51,6 +64,7 @@ impl TrelloClient {
         self.http
             .post(Self::api_url(path))
             .query(&self.auth_params())
+            .timeout(REQUEST_TIMEOUT)
     }
 
     /// Authenticated PUT against the Trello API.
@@ -58,6 +72,7 @@ impl TrelloClient {
         self.http
             .put(Self::api_url(path))
             .query(&self.auth_params())
+            .timeout(REQUEST_TIMEOUT)
     }
 
     /// Authenticated DELETE against the Trello API.
@@ -65,11 +80,15 @@ impl TrelloClient {
         self.http
             .delete(Self::api_url(path))
             .query(&self.auth_params())
+            .timeout(REQUEST_TIMEOUT)
     }
 
     /// Authenticated GET for an arbitrary (non-API-base) URL (e.g. attachment downloads).
     fn authed_get_url(&self, url: &str) -> reqwest::RequestBuilder {
-        self.http.get(url).query(&self.auth_params())
+        self.http
+            .get(url)
+            .query(&self.auth_params())
+            .timeout(REQUEST_TIMEOUT)
     }
 
     // ── Public API ─────────────────────────────────────────────────────
@@ -197,7 +216,12 @@ impl TrelloClient {
             .mime_str(mime_type)
             .context("invalid mime type")?;
         let form = reqwest::multipart::Form::new().part("file", part);
-        let resp = self.authed_post(&path).multipart(form).send().await?;
+        let resp = self
+            .authed_post(&path)
+            .timeout(UPLOAD_TIMEOUT)
+            .multipart(form)
+            .send()
+            .await?;
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
