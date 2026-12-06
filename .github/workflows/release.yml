@@ -549,6 +549,12 @@ jobs:
             # exe's own directory first, so this is what makes the archive
             # start on a Windows that never installed Visual Studio.
             cp "$GITHUB_WORKSPACE/packaging/windows/README.txt" README.txt
+            for b in ${{ matrix.artifact_name }} opencrabs-gui.exe rtk.exe README.txt; do
+              if [ ! -f "$b" ]; then
+                echo "::error::$b was not built; refusing to publish a partial archive"
+                exit 1
+              fi
+            done
             7z a ../../../${ASSET_NAME}.zip ${{ matrix.artifact_name }} opencrabs-gui.exe rtk.exe \
               msvcp140.dll vcruntime140.dll vcruntime140_1.dll vcomp140.dll README.txt
           elif [[ "${{ matrix.asset_suffix }}" == macos-* ]]; then

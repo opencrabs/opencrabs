@@ -283,6 +283,23 @@ fi
 info "Extracting..."
 tar xzf "${TMPDIR}/${FILENAME}" -C "$TMPDIR"
 
+[ -f "${TMPDIR}/README.txt" ] ||
+  error "${FILENAME} has no README.txt with its install and permission steps.
+   Refusing a partial archive. For the first desktop release, pass --version v0.6.0."
+if [ "$CLIENT" != "desktop" ] && [ ! -d "${TMPDIR}/OpenCrabs.app" ] && [ ! -f "${TMPDIR}/opencrabs" ]; then
+  error "${FILENAME} has no terminal client.
+   Nothing was installed. Choose an archive with opencrabs or OpenCrabs.app."
+fi
+if [ "$CLIENT" != "terminal" ]; then
+  if [ "$OS" = "macos" ] && [ ! -d "${TMPDIR}/OpenCrabs Desktop.app" ]; then
+    error "${FILENAME} has no OpenCrabs Desktop.app.
+   Nothing was installed. The first desktop release is v0.6.0; pass --version v0.6.0."
+  elif [ "$OS" = "linux" ] && [ ! -f "${TMPDIR}/opencrabs-gui" ]; then
+    error "${FILENAME} has no opencrabs-gui desktop client.
+   Nothing was installed. The first desktop release is v0.6.0; pass --version v0.6.0."
+  fi
+fi
+
 as_root mkdir -p "$INSTALL_DIR"
 
 if [ -d "${TMPDIR}/OpenCrabs.app" ]; then
@@ -298,20 +315,14 @@ if [ -d "${TMPDIR}/OpenCrabs.app" ]; then
     info "Installed OpenCrabs.app in ${APP_DIR}, CLI linked into ${INSTALL_DIR}"
   fi
 
-  # The window's own bundle, when the archive carries one. OpenCrabs.app has to
-  # keep the CLI's executable name for /evolve, so double-clicking it opens the
-  # terminal client; this is the entry that opens the window. cp -R follows the
-  # archive's hard link and writes a real file, so the installed copy does not
-  # depend on the other bundle staying put.
+  # The preflight proves this bundle exists before any binary is installed.
+  # cp -R follows the archive's hard link and writes a real file, so the
+  # installed copy does not depend on the other bundle staying put.
   if [ "$CLIENT" != "terminal" ]; then
-    if [ -d "${TMPDIR}/OpenCrabs Desktop.app" ]; then
-      as_root mkdir -p "$APP_DIR"
-      as_root rm -rf "${APP_DIR}/OpenCrabs Desktop.app"
-      as_root cp -R "${TMPDIR}/OpenCrabs Desktop.app" "${APP_DIR}/OpenCrabs Desktop.app"
-      info "Installed OpenCrabs Desktop.app in ${APP_DIR}"
-    else
-      warn "This release ships no OpenCrabs Desktop.app, so only the terminal client is available."
-    fi
+    as_root mkdir -p "$APP_DIR"
+    as_root rm -rf "${APP_DIR}/OpenCrabs Desktop.app"
+    as_root cp -R "${TMPDIR}/OpenCrabs Desktop.app" "${APP_DIR}/OpenCrabs Desktop.app"
+    info "Installed OpenCrabs Desktop.app in ${APP_DIR}"
   fi
 else
   # Loose-binary layout, which is Linux and macOS before v0.5.12. Both clients
@@ -323,12 +334,8 @@ else
     info "OpenCrabs ${TAG} installed to ${INSTALL_DIR}/opencrabs"
   fi
   if [ "$CLIENT" != "terminal" ]; then
-    if [ -f "${TMPDIR}/opencrabs-gui" ]; then
-      as_root install -m 755 "${TMPDIR}/opencrabs-gui" "${INSTALL_DIR}/opencrabs-gui"
-      info "OpenCrabs Desktop ${TAG} installed to ${INSTALL_DIR}/opencrabs-gui"
-    else
-      warn "This release ships no opencrabs-gui, so only the terminal client is available."
-    fi
+    as_root install -m 755 "${TMPDIR}/opencrabs-gui" "${INSTALL_DIR}/opencrabs-gui"
+    info "OpenCrabs Desktop ${TAG} installed to ${INSTALL_DIR}/opencrabs-gui"
   fi
 fi
 

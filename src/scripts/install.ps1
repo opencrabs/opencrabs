@@ -298,9 +298,15 @@ try {
     $extractDir = Join-Path $workDir 'extract'
     Expand-Archive -LiteralPath $archivePath -DestinationPath $extractDir -Force
 
+    if (-not (Test-Path -LiteralPath (Join-Path $extractDir 'README.txt'))) {
+        Die "$asset has no README.txt with its install and permission steps. Refusing a partial archive. For the first desktop release, pass -Version v0.6.0."
+    }
     $binSource = Join-Path $extractDir "$BinName.exe"
-    if (-not (Test-Path -LiteralPath $binSource)) {
-        Die "$asset does not contain $BinName.exe"
+    if ($Client -ne 'desktop' -and -not (Test-Path -LiteralPath $binSource)) {
+        Die "$asset does not contain $BinName.exe. Nothing was installed; choose an archive with the terminal client."
+    }
+    if ($Client -ne 'terminal' -and -not (Test-Path -LiteralPath (Join-Path $extractDir 'opencrabs-gui.exe'))) {
+        Die "$asset has no opencrabs-gui.exe desktop client. Nothing was installed. The first desktop release is v0.6.0; pass -Version v0.6.0."
     }
 
     # Everything the archive ships, not a hand-picked subset. The MSVC runtime

@@ -180,6 +180,31 @@ fn the_installer_verifies_the_download_before_unpacking() {
 }
 
 #[test]
+fn a_missing_desktop_payload_aborts_before_any_binary_is_installed() {
+    let unix = script();
+    let readme = unix.find("${TMPDIR}/README.txt").expect("README preflight");
+    let desktop = unix
+        .find("Nothing was installed. The first desktop release is v0.6.0; pass --version v0.6.0.")
+        .expect("desktop preflight");
+    let rtk = unix.find(r#"install -m 755 "${TMPDIR}/rtk""#).expect("rtk install");
+    assert!(readme < desktop && desktop < rtk);
+    for payload in ["OpenCrabs Desktop.app", "opencrabs-gui"] {
+        assert!(unix.contains(payload), "missing Unix payload check: {payload}");
+    }
+    assert!(!unix.contains("only the terminal client is available"));
+    assert!(unix.contains(r#"[ "$CLIENT" != "terminal" ]; then"#));
+
+    let windows = fs::read_to_string("src/scripts/install.ps1").expect("install.ps1 readable");
+    let readme = windows.find("'README.txt'").expect("Windows README preflight");
+    let desktop = windows.find("pass -Version v0.6.0").expect("Windows desktop preflight");
+    let rtk = windows.find('Join-Path $Dir "$RtkName.exe"').expect("Windows rtk check");
+    let copy = windows.find("Copy-Item").expect("Windows copy");
+    assert!(readme < desktop && desktop < copy && copy < rtk);
+    assert!(windows.contains("$Client -ne 'desktop' -and -not"));
+    assert!(windows.contains("$Client -ne 'terminal' -and -not"));
+}
+
+#[test]
 fn the_installer_installs_the_helper_binary_beside_the_agent() {
     // Every archive ships rtk next to opencrabs. Installing only the agent
     // leaves a feature flag promising a helper that is not on disk.
