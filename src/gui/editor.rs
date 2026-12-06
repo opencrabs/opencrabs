@@ -1088,7 +1088,14 @@ impl Editor {
                     // its words never exist to be previewed or sent.
                     let cancelled = std::mem::take(&mut self.voice_cancel_on_land);
                     match answer {
-                        Ok(_) if cancelled => {}
+                        Ok(_) if cancelled => {
+                            // A deliberate discard, but a quiet trail reads
+                            // like a crash between capture and nothing
+                            // (#3299): one line says the take died on purpose.
+                            logging::info(
+                                "voice capture: take cancelled, the recording is discarded",
+                            );
+                        }
                         Ok(recording) => {
                             self.voice_transcription =
                                 Some(voice_input::Transcription::start(recording, self.session));
