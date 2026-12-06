@@ -61,7 +61,7 @@ fn every_release_archive_contains_its_operating_systems_readme() {
             "the release archive does not copy {path}"
         );
     }
-    assert_eq!(archive.matches("README.txt").count(), 9);
+    assert_eq!(archive.matches("README.txt").count(), 10);
     for payload in [
         "OpenCrabs Desktop.app",
         "opencrabs-gui",
