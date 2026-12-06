@@ -330,6 +330,9 @@ gpui = { version = "0.2.2", default-features = false, features = ["runtime_shade
 # renderer and the wayland/x11/xkbcommon stack, so Cargo.lock gains those
 # crates on the next resolve.
 [target.'cfg(target_os = "linux")'.dependencies]
+# Same Vulkan API version as the pinned blade renderer. Used only to inspect
+# adapter types before GPUI starts; no second rendering stack (#3289).
+ash = { version = "0.38", optional = true }
 gpui = { version = "0.2.2", default-features = false, features = ["runtime_shaders", "font-kit", "wayland", "x11"], optional = true }
 
 # Windows keeps the historical feature set unchanged: gpui's Windows platform
@@ -381,6 +384,7 @@ code-graph = ["tree-sitter", "tree-sitter-rust"]
 # build with those features pays nothing extra.
 gui = [
     "dep:gpui",
+    "dep:ash",
     # The sharing card prints a QR of the pairing link, so the crab next to you
     # can be paired from a phone or a second machine without typing a URL.
     "dep:qrcode",

@@ -116,6 +116,7 @@ mod settings_view;
 #[cfg(test)]
 mod settings_view_test;
 mod skills_view;
+mod software_renderer;
 mod status;
 mod task_detail;
 mod task_list;
