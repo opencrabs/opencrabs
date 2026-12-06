@@ -56,12 +56,12 @@ fn probe() -> Option<Vec<AdapterKind>> {
         let adapters = instance.enumerate_physical_devices().ok().map(|devices| {
             devices
                 .into_iter()
-                .map(|device| {
-                    match instance.get_physical_device_properties(device).device_type {
+                .map(
+                    |device| match instance.get_physical_device_properties(device).device_type {
                         vk::PhysicalDeviceType::CPU => AdapterKind::Software,
                         _ => AdapterKind::Hardware,
-                    }
-                })
+                    },
+                )
                 .collect::<Vec<_>>()
         });
         instance.destroy_instance(None);
