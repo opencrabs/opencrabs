@@ -544,9 +544,20 @@ fn a_cancelled_take_is_never_transcribed_or_previewed() {
         poll.contains("let cancelled = std::mem::take(&mut self.voice_cancel_on_land)"),
         "the abandonment is spent when the recording comes back"
     );
+    let cancel_arm = poll
+        .split("Ok(_) if cancelled => {")
+        .nth(1)
+        .expect("the abandoned arm exists")
+        .split("Ok(recording) =>")
+        .next()
+        .expect("the abandoned arm ends where the live take lands");
     assert!(
-        poll.contains("Ok(_) if cancelled => {}"),
+        !cancel_arm.contains("Transcription::start"),
         "a cancelled recording is dropped instead of being transcribed"
+    );
+    assert!(
+        cancel_arm.contains("the recording is discarded"),
+        "the discard leaves one trail line (#3299), a quiet cancel reads like a crash"
     );
     assert!(
         poll.contains("if std::mem::take(&mut self.voice_cancel_on_land) {"),
