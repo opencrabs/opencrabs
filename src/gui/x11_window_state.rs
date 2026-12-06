@@ -50,9 +50,7 @@ mod platform {
     use super::{state_is_maximized, x11_session};
     use std::time::{Duration, Instant};
     use x11rb::connection::Connection;
-    use x11rb::protocol::xproto::{
-        Atom, AtomEnum, ConnectionExt as _, GetPropertyReply, Window,
-    };
+    use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, GetPropertyReply, Window};
     use x11rb::rust_connection::RustConnection;
 
     const PROPERTY_POLL: Duration = Duration::from_millis(100);
@@ -152,8 +150,7 @@ mod platform {
                 self.atoms.client_list,
                 AtomEnum::WINDOW,
                 u32::MAX,
-            )
-                && let Some(windows) = reply.value32()
+            ) && let Some(windows) = reply.value32()
             {
                 let windows = windows.collect::<Vec<_>>();
                 if !windows.is_empty() {
@@ -185,12 +182,7 @@ mod platform {
         }
 
         fn maximized(&self, window: Window) -> Option<bool> {
-            let reply = self.property(
-                window,
-                self.atoms.state,
-                AtomEnum::ATOM,
-                u32::MAX,
-            )?;
+            let reply = self.property(window, self.atoms.state, AtomEnum::ATOM, u32::MAX)?;
             let atoms = reply.value32()?.collect::<Vec<_>>();
             Some(state_is_maximized(
                 &atoms,

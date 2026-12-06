@@ -8,8 +8,18 @@ const HIDDEN: u32 = 13;
 
 #[test]
 fn vertical_only_maximization_is_a_real_maximized_state() {
-    assert!(state_is_maximized(&[VERTICAL], VERTICAL, HORIZONTAL, HIDDEN));
-    assert!(state_is_maximized(&[HORIZONTAL], VERTICAL, HORIZONTAL, HIDDEN));
+    assert!(state_is_maximized(
+        &[VERTICAL],
+        VERTICAL,
+        HORIZONTAL,
+        HIDDEN
+    ));
+    assert!(state_is_maximized(
+        &[HORIZONTAL],
+        VERTICAL,
+        HORIZONTAL,
+        HIDDEN
+    ));
     assert!(state_is_maximized(
         &[VERTICAL, HORIZONTAL],
         VERTICAL,
@@ -41,9 +51,10 @@ fn only_an_x11_backend_uses_the_native_probe() {
 #[test]
 fn the_observer_combines_gpui_with_the_native_state() {
     let source = include_str!("../dashboard_panes.rs");
-    assert!(source.contains(
-        "let maximized = crate::x11_window_state::maximized(window.is_maximized());"
-    ));
+    assert!(
+        source
+            .contains("let maximized = crate::x11_window_state::maximized(window.is_maximized());")
+    );
     assert!(source.contains("crate::window_geometry::observed_frame("));
 
     let native = include_str!("../x11_window_state.rs");

@@ -234,11 +234,8 @@ impl Dashboard {
         // native EWMH state as well so vertical-only maximization survives a
         // restart; Wayland and every other platform keep GPUI's answer (#3296).
         let maximized = crate::x11_window_state::maximized(window.is_maximized());
-        let frame = crate::window_geometry::observed_frame(
-            self.window_frame,
-            window.bounds(),
-            maximized,
-        );
+        let frame =
+            crate::window_geometry::observed_frame(self.window_frame, window.bounds(), maximized);
         if self.window_frame != Some(frame) {
             self.window_frame = Some(frame);
         }
