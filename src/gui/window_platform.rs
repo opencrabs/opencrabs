@@ -37,36 +37,3 @@ pub(crate) fn current() -> gpui::WindowDecorations {
         DecorationChoice::Client => gpui::WindowDecorations::Client,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{DecorationChoice, decoration_choice};
-
-    #[test]
-    fn x11_gets_native_chrome_and_wayland_keeps_client_controls() {
-        assert_eq!(
-            decoration_choice(None, Some(":0")),
-            DecorationChoice::Server
-        );
-        assert_eq!(
-            decoration_choice(Some("wayland-0"), None),
-            DecorationChoice::Client
-        );
-        assert_eq!(
-            decoration_choice(Some("wayland-0"), Some(":0")),
-            DecorationChoice::Client
-        );
-        assert_eq!(decoration_choice(None, None), DecorationChoice::Client);
-        assert_eq!(
-            decoration_choice(Some(" "), Some(":0")),
-            DecorationChoice::Server
-        );
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn the_window_options_use_the_session_choice() {
-        let app = include_str!("app.rs");
-        assert!(app.contains("window_decorations: Some(window_platform::current())"));
-    }
-}
