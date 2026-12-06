@@ -7,9 +7,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
+## [0.6.2] - 2026-12-06
 
-- `feat(voice): add Kokoro-82M as a local TTS engine beside Piper (#3057)` — 54 voices across nine languages on-device, CPU only via ONNX Runtime. `[providers.tts.local]` gains `engine` (`"kokoro"`, empty/Piper default); venv + model (~142 MB int8) download under `models/kokoro/`; no system `espeak-ng` needed. TUI/GUI voice pickers list both engines.
+205 commits since v0.6.1, 6 contributors. 211 files changed, +22,462 / -2,887 lines.
+
+This release wires crabs to crabs end to end: the desktop app switches between the local crab and a paired one, streams a session's live events over WebSocket and SSE, writes sessions remotely behind `a2a:manage`, and answers remote tool approvals on a card above the composer. Custom providers join the GUI models picker, the composer footer grows clickable chips, documents paint mermaid diagrams, and Kokoro-82M finishes the local voice wizard. Linux desktop installs get native decorations and maximized geometry back, installers refuse partial archives, and two RustSec advisories are bumped away.
+
+### ✨ Features
+
+- `c7351862f` **One switch between this machine's crab and a paired one (#3245, #3250)**: the GUI holds the crab it talks to and a swap rereads every store, crabs unfold under the rail's logo and in the Seeker, a paired crab's card moves it to a new address, and an open remote conversation follows its turn live
+- `f7ed71168` **A session's live events have a wire shape and a stream (#3247)**: WebSocket with SSE fallback, remote turns publish their progress and outcome, and message/send runs its turn through the shared remote path
+- `120bd0351` **Session writes over A2A behind `a2a:manage` (#3248)**: `connect --scopes` names manage with the default unchanged, topic writes land on SessionService, and elevated writes are refused without the scope
+- `5037c8ee1` **Remote tool approval, with replay (#3249, #3251)**: ApprovalRequested rides the wire, a waiting approval is held and replayed, the GUI answers on a card above the composer, the share card lays out wide and owns its tunnel, and the pairing card keeps a pasted address on one line
+- `3706d5e35` **Custom providers join the GUI models picker (#3294)**: a dialog adds one, the wizard provider step becomes its own card, and the dead footer shell is gone
+- `2f764fc66` **The composer footer grows chips (#3276, #3277, #3290)**: `/models` and `/cd` open from the footer on both surfaces, a split pane's status row carries the same chips, and a pane's own name opens the rail
+- `9738cd426` **Kokoro-82M as a local TTS engine beside Piper (#3057, #3244, #3261, #3283, #3284)**: download and preview run on a worker lane, the voice step rebuilds one section at a time, voices nest under their provider with scroll paging, and a saved engine reloads as kokoro
+- `e44d280d1` **Mermaid diagrams render in GUI documents (#3266)**: the markdown parser keeps fences as Diagram blocks, a shared render module serves every non-Telegram surface, and the poll tick paints the open document
+- `cc816f3ca` **Keenable as an optional web_search engine (#3047)**
+- `721a8d7c6` **A first-run welcome turn from the desktop app (#3269, #3270)**
+
+### 🔧 Fixes
+
+- `1496ab569` **Telegram channel posts are never delivered, so the bot is deaf in channels (#3255)**
+- `05e7e2c72` **Delivery-path redaction is scoped to the chat scope (#3228)**, resumed WhatsApp answers included
+- `cf23f577d` **A 413 input_too_large refusal routes to emergency compaction (#3231)**: the provider-reported anchor carries across context rebuilds and the fallback walk ships a compacted payload
+- `bcb4d6c25` **Compaction notices render on GUI, TUI and CLI (#3240, #3241)**, and tool ledgers survive around compaction banners (#3274)
+- `ed6089625` **`/cd` moves only the conversation it was typed in (#3243)** and persists the canonical path
+- `ce48e2739` **`/cd` and rename stop reordering the session rail (#3232)**
+- `6f7c9a156` **Native X11 decorations return on Linux (#3295)**: X11-only sessions request server decorations, Wayland keeps client
+- `beb095a2c` **Vertical-only maximized geometry survives a restart (#3296)**: the desktop app reads EWMH state directly because GPUI reports only both-axes maximized
+- `85b01a51f` **The software-only Vulkan renderer caps its workers (#3289)** and the default applies before bootstrap
+- `c6b63e823` **Desktop-only installs skip the CLI gate (#3291, #3292)**; `2e32f50a8` installers preflight their payloads and refuse partial archives (#3293)
+- `bdd83642a` **curve25519-dalek 5.1.0 (RUSTSEC-2026-0620)**; `f692a8632` calamine 0.39.0 (RUSTSEC-2026-0628, #3281)
+- `855307eba` **A stopped task stays Canceled after its turn unwinds (#3247)**; `3b4a399a9` an unreadable event frame is logged, not dropped in silence; `559ccb4ea` a refused scope is the pairing's refusal (#3245)
+- `e347fcae3` **Onboarding binds the local TTS config before reading the engine (#3283, #3284)**, and Enter on the picked voice row finishes the step
+- `74b1c76e1` **Provisioning stops burning the one-shot onboarding flag (#3268)**; `8dd6782f0` the bootstrap db failure is classified, not printed bare (#3271)
+- `304962938` **Plan card marks, bar on title line and spacing (#3204)**; `118f4b189` attachments keep their conversation draft (#3233)
+
+### 📖 Documentation
+
+- `baabf46dc` install: platform launch permissions (#3275)
+- `3cc82ad5b` release: per-platform install guides (#3275)
+- `84b714aad` remote: tool approval and its replay (#3249)
+- `343c71c35` remote: the a2a:manage session writes (#3248)
+- `a6f637458` README: OpenCrabs Desktop.app in the macOS permission row (#3272)
+
+### 🧹 Miscellaneous
+
+- The GUI's regression suites moved beside the modules they exercise (renderer, decorations, geometry, X11 state, footer parts, share address, voice flows), the installer and packaging preflight batch carries structural tests, and the style and refactor tail keeps rustfmt and the byte-slice ratchet honest
+
+### 👥 Contributors
+
+6 contributors this release:
+
+- @adolfousier (Adolfo Usier)
+- @loonix (Daniel Carneiro)
+- @KGKallasmaa (Karl-Gustav Kallasmaa)
+- @adi805 (Syafriadi)
+- @moneyacademyKE (Moe)
+- @RDru (Dru)
+
+### 📊 Stats
+
+- 205 commits since v0.6.1
+- 211 files changed, +22,462 / -2,887 lines
+- 14,441 tests (14,441 passed, 0 failed, 39 ignored)
 
 
 ## [0.6.1] - 2026-11-27
@@ -10076,3 +10138,4 @@ fixes.
 [0.5.15]: https://github.com/opencrabs/opencrabs/compare/v0.5.14...v0.5.15
 [0.6.0]: https://github.com/opencrabs/opencrabs/compare/v0.5.15...v0.6.0
 [0.6.1]: https://github.com/opencrabs/opencrabs/compare/v0.6.0...v0.6.1
+[0.6.2]: https://github.com/opencrabs/opencrabs/compare/v0.6.1...v0.6.2
