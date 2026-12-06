@@ -300,6 +300,11 @@ fn the_installer_verifies_the_command_resolves_before_reporting_success() {
         "the resolution check must run before the success line, otherwise a \
          broken PATH still reports a finished install"
     );
+    assert!(
+        src.contains(r#"if [ "$CLIENT" != "desktop" ] && [ "$WITH_PATH_ENTRY" -eq 1 ]; then"#),
+        "desktop-only installs have no CLI to resolve; the command gate must \
+         apply only when the terminal client was requested (#3291/#3292)"
+    );
 }
 
 // #2203: on a fresh Mac `/usr/local/bin` does not exist (it is listed in

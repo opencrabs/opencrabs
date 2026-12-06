@@ -429,10 +429,10 @@ case ":${PATH}:" in
     ;;
 esac
 
-# Report success only when the command a user will type actually resolves.
-# A caller that asked for --no-path manages PATH itself, so a missing entry
-# there is the requested outcome, not a failure.
-if [ "$WITH_PATH_ENTRY" -eq 1 ]; then
+# Report success only when a terminal client was installed and its command
+# resolves. A desktop-only install deliberately has no CLI. A caller that
+# asked for --no-path manages PATH itself, so a missing entry is not a failure.
+if [ "$CLIENT" != "desktop" ] && [ "$WITH_PATH_ENTRY" -eq 1 ]; then
   command -v opencrabs >/dev/null 2>&1 ||
     error "opencrabs was installed but is not callable.
    Add this line to your shell startup file and open a new terminal:
