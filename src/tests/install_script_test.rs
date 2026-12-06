@@ -197,7 +197,9 @@ fn a_missing_desktop_payload_aborts_before_any_binary_is_installed() {
     let windows = fs::read_to_string("src/scripts/install.ps1").expect("install.ps1 readable");
     let readme = windows.find("'README.txt'").expect("Windows README preflight");
     let desktop = windows.find("pass -Version v0.6.0").expect("Windows desktop preflight");
-    let rtk = windows.find('Join-Path $Dir "$RtkName.exe"').expect("Windows rtk check");
+    let rtk = windows
+        .find(r#"Join-Path $Dir "$RtkName.exe""#)
+        .expect("Windows rtk check");
     let copy = windows.find("Copy-Item").expect("Windows copy");
     assert!(readme < desktop && desktop < copy && copy < rtk);
     assert!(windows.contains("$Client -ne 'desktop' -and -not"));
