@@ -288,15 +288,12 @@ pub(crate) fn run() {
                 } else {
                     WindowBackgroundAppearance::Opaque
                 },
-                // A Wayland compositor that does not implement
-                // `zxdg_decoration_manager_v1` (mutter is one) never answers a
-                // decoration request, so asking for server-side decorations
-                // yields a window with no chrome at all: no title bar and no
-                // minimise, maximise or close button (#2813). Client-side is
-                // the only request that guarantees the controls exist, and the
-                // window draws them itself in `window_controls`.
+                // X11's window manager owns the native frame (#3295). Wayland
+                // keeps the client-side controls required when its decoration
+                // protocol is absent (#2813); the session choice is tested in
+                // `window_platform` and applies before the window is created.
                 #[cfg(target_os = "linux")]
-                window_decorations: Some(WindowDecorations::Client),
+                window_decorations: Some(window_platform::current()),
                 #[cfg(not(target_os = "linux"))]
                 window_decorations: None,
                 ..Default::default()

@@ -9,10 +9,11 @@
 //! opens with no chrome at all. No title bar, no minimise, maximise or close
 //! button, and no way out but a keyboard shortcut or killing the process.
 //!
-//! The window therefore asks for client-side decorations on Linux and paints
-//! the three controls itself. The drawing needs a window, so it lives in the
-//! GUI binary (`src/gui/window_controls.rs`); the decision lives here, where
-//! the suite can execute it.
+//! The window therefore asks for client-side decorations on Wayland and paints
+//! the three controls itself. X11 uses its window manager's native frame
+//! (#3295); that choice lives in `src/gui/window_platform.rs`. The drawing
+//! needs a window, so it lives in `src/gui/window_controls.rs`; the decision
+//! lives here, where the suite can execute it.
 //!
 //! Windows arrives at the same place from the other side, and the answer
 //! changed once a live window was measured (#2966, #3083). gpui creates every

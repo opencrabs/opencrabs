@@ -22,6 +22,7 @@ pub const DASHBOARD: &str = concat!(
     include_str!("turn_swap.rs"),
     include_str!("usage_load.rs"),
     include_str!("window_input.rs"),
+    include_str!("window_platform.rs"),
     include_str!("dashboard_commands.rs"),
     include_str!("dashboard_config.rs"),
     include_str!("dashboard_finder.rs"),

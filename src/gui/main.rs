@@ -141,6 +141,7 @@ mod voice_preview;
 mod window_controls;
 mod window_geometry;
 mod window_input;
+mod window_platform;
 
 use crate::composer_view::{command_popup_view, emoji_popup_view, options_strip, queue_strip};
 use crate::dashboard_panes::{DividerDrag, PaneDrag, PaneGhost, splitter};
@@ -237,10 +238,6 @@ use gpui::{
     WindowBackgroundAppearance, WindowOptions, div, point, prelude::*, px, relative, rems, rgb,
     rgba,
 };
-// The decoration request is Linux-only (#2813): every other platform keeps the
-// server-side decorations its window manager already draws.
-#[cfg(target_os = "linux")]
-use gpui::WindowDecorations;
 use opencrabs::brain::agent::ProgressEvent;
 use opencrabs::brain::tools::suggest_options::SuggestionItem;
 use opencrabs::utils::drop_landing::human_size;
