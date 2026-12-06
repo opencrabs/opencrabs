@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.6.2] - 2026-12-06
 
-205 commits since v0.6.1, 6 contributors. 211 files changed, +22,462 / -2,887 lines.
+222 commits since v0.6.1, 6 contributors. 215 files changed, +22,613 / -2,899 lines.
 
-This release wires crabs to crabs end to end: the desktop app switches between the local crab and a paired one, streams a session's live events over WebSocket and SSE, writes sessions remotely behind `a2a:manage`, and answers remote tool approvals on a card above the composer. Custom providers join the GUI models picker, the composer footer grows clickable chips, documents paint mermaid diagrams, and Kokoro-82M finishes the local voice wizard. Linux desktop installs get native decorations and maximized geometry back, installers refuse partial archives, and two RustSec advisories are bumped away.
+This release wires crabs to crabs end to end: the desktop app switches between the local crab and a paired one, streams a session's live events over WebSocket and SSE, writes sessions remotely behind `a2a:manage`, and answers remote tool approvals on a card above the composer. Custom providers join the GUI models picker, the composer footer grows clickable chips, documents paint mermaid diagrams, and Kokoro-82M finishes the local voice wizard. Linux desktop installs get native decorations and maximized geometry back, installers refuse partial archives, and two RustSec advisories are bumped away. The macOS desktop bundle declares its microphone use so recording gets a permission prompt instead of a silent stream, all-zero takes are refused instead of transcribed into hallucinations, cancelled takes leave a trail line, and Trello requests carry a timeout so a stalled connection cannot park the poll agent.
 
 ### ✨ Features
 
@@ -41,6 +41,10 @@ This release wires crabs to crabs end to end: the desktop app switches between t
 - `bdd83642a` **curve25519-dalek 5.1.0 (RUSTSEC-2026-0620)**; `f692a8632` calamine 0.39.0 (RUSTSEC-2026-0628, #3281)
 - `855307eba` **A stopped task stays Canceled after its turn unwinds (#3247)**; `3b4a399a9` an unreadable event frame is logged, not dropped in silence; `559ccb4ea` a refused scope is the pairing's refusal (#3245)
 - `e347fcae3` **Onboarding binds the local TTS config before reading the engine (#3283, #3284)**, and Enter on the picked voice row finishes the step
+- `e7d1dced3` **The macOS bundle declares its microphone use (#3297)**: without `NSMicrophoneUsageDescription` in the plist tccd refused every request without ever showing a prompt, and CoreAudio answered with a live silent stream
+- `7632c03ca` **An all-silence take is refused instead of transcribed (#3298)**: the zeros came back as hallucinated text and the composer sent it, the refusal names System Settings
+- `83d1d9199` **A cancelled take leaves a line in the trail (#3299)** instead of vanishing between capture and transcription
+- `ceb8b4eea` **Trello requests carry a total timeout (#3300)**: the 30 second cap lives in the five request builders every call shares, attachment uploads get 120 seconds, and a stalled connection no longer parks the poll agent
 - `74b1c76e1` **Provisioning stops burning the one-shot onboarding flag (#3268)**; `8dd6782f0` the bootstrap db failure is classified, not printed bare (#3271)
 - `304962938` **Plan card marks, bar on title line and spacing (#3204)**; `118f4b189` attachments keep their conversation draft (#3233)
 
@@ -51,6 +55,7 @@ This release wires crabs to crabs end to end: the desktop app switches between t
 - `84b714aad` remote: tool approval and its replay (#3249)
 - `343c71c35` remote: the a2a:manage session writes (#3248)
 - `a6f637458` README: OpenCrabs Desktop.app in the macOS permission row (#3272)
+- `1fcb2cf35` README: the terminal launch workaround for a silent microphone on macOS (#3297)
 
 ### 🧹 Miscellaneous
 
@@ -69,8 +74,8 @@ This release wires crabs to crabs end to end: the desktop app switches between t
 
 ### 📊 Stats
 
-- 205 commits since v0.6.1
-- 211 files changed, +22,462 / -2,887 lines
+- 222 commits since v0.6.1
+- 215 files changed, +22,613 / -2,899 lines
 - 14,441 tests (14,441 passed, 0 failed, 39 ignored)
 
 
