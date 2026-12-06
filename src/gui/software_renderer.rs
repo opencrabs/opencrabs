@@ -5,6 +5,7 @@
 //! pool based on the host CPU, which can spend a whole core on a modest live
 //! repaint (#3289). The probe runs before GPUI creates its renderer.
 
+#[cfg(any(target_os = "linux", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AdapterKind {
     Software,
@@ -13,12 +14,14 @@ pub(crate) enum AdapterKind {
 
 /// Only a nonempty, wholly software adapter list earns the default. A loader
 /// error, an empty list or unknown devices must leave Mesa's own choice alone.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn default_workers(adapters: &[AdapterKind]) -> Option<&'static str> {
     (!adapters.is_empty() && adapters.iter().all(|kind| *kind == AdapterKind::Software))
         .then_some("2")
 }
 
 /// Explicit configuration and probe failures both decline the default.
+#[cfg(any(target_os = "linux", test))]
 fn workers_for_probe(explicit: bool, adapters: Option<&[AdapterKind]>) -> Option<&'static str> {
     if explicit {
         None
