@@ -4,12 +4,14 @@
 //! honour `WindowDecorations::Server`. Wayland still needs the client-side
 //! controls from #2813 when its decoration protocol is unavailable.
 
+#[cfg(any(target_os = "linux", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DecorationChoice {
     Server,
     Client,
 }
 
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn decoration_choice(
     wayland_display: Option<&str>,
     display: Option<&str>,
