@@ -18,14 +18,22 @@ pub(crate) fn default_workers(adapters: &[AdapterKind]) -> Option<&'static str> 
         .then_some("2")
 }
 
+/// Explicit configuration and probe failures both decline the default.
+fn workers_for_probe(explicit: bool, adapters: Option<&[AdapterKind]>) -> Option<&'static str> {
+    if explicit {
+        None
+    } else {
+        adapters.and_then(default_workers)
+    }
+}
+
 /// Mesa reads LP_NUM_THREADS when its rasterizer starts. An explicit user
 /// value wins, including an unusual one; this is a default, not a limit.
 #[cfg(target_os = "linux")]
 pub(crate) fn cap_software_workers() {
-    if std::env::var_os("LP_NUM_THREADS").is_some() {
-        return;
-    }
-    if let Some(workers) = probe().as_deref().and_then(default_workers) {
+    let explicit = std::env::var_os("LP_NUM_THREADS").is_some();
+    let adapters = if explicit { None } else { probe() };
+    if let Some(workers) = workers_for_probe(explicit, adapters.as_deref()) {
         // This runs on the main thread before GPUI creates its renderer. The
         // agent bootstrap starts after this call, so no other thread exists
         // that could read the environment concurrently.
@@ -66,7 +74,7 @@ pub(crate) fn cap_software_workers() {}
 
 #[cfg(test)]
 mod tests {
-    use super::{AdapterKind, default_workers};
+    use super::{AdapterKind, default_workers, workers_for_probe};
 
     #[test]
     fn only_an_all_software_set_gets_the_two_worker_default() {
@@ -84,7 +92,14 @@ mod tests {
     }
 
     #[test]
-    fn the_default_is_applied_before_gpui_starts_and_user_values_win() {
+    fn explicit_values_and_probe_failures_leave_mesa_untouched() {
+        let software = [AdapterKind::Software];
+        assert_eq!(workers_for_probe(true, Some(&software)), None);
+        assert_eq!(workers_for_probe(false, None), None);
+    }
+
+    #[test]
+    fn the_default_is_applied_before_gpui_starts() {
         let app = include_str!("app.rs");
         let cap = app
             .find("software_renderer::cap_software_workers();")
@@ -99,7 +114,8 @@ mod tests {
             .and_then(|rest| rest.split("#[cfg(target_os = \"linux\")]").next())
             .expect("worker function");
         assert!(function.contains("var_os(\"LP_NUM_THREADS\").is_some()"));
-        assert!(function.contains("return;"));
+        assert!(function.contains("if explicit { None } else { probe() }"));
+        assert!(function.contains("workers_for_probe(explicit, adapters.as_deref())"));
         assert!(function.contains("set_var(\"LP_NUM_THREADS\", workers)"));
         assert!(!source.contains("busy_repaint_due"));
     }
