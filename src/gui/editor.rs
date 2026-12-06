@@ -1092,7 +1092,7 @@ impl Editor {
                             // A deliberate discard, but a quiet trail reads
                             // like a crash between capture and nothing
                             // (#3299): one line says the take died on purpose.
-                            logging::info(
+                            crate::logging::info(
                                 "voice capture: take cancelled, the recording is discarded",
                             );
                         }
