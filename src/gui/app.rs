@@ -31,6 +31,11 @@ pub(crate) fn run() {
         Launch::Window => {}
     }
 
+    // Set Mesa's software worker default before the agent bootstrap or GPUI
+    // starts threads that could read the environment. Hardware, unavailable
+    // Vulkan and explicit user settings pass through unchanged (#3289).
+    software_renderer::cap_software_workers();
+
     // The terminal binary installs the rustls provider before anything opens a
     // TLS connection (`src/main.rs`), and the window serves the same channels,
     // so it installs it too. Without it the Slack connector panics while it
@@ -234,10 +239,6 @@ pub(crate) fn run() {
             })
             .into_iter()
             .collect();
-    // Set Mesa's software worker default before GPUI creates blade's Vulkan
-    // device. Hardware, unavailable Vulkan and explicit user settings pass
-    // through unchanged; streaming repaint policy stays untouched (#3289).
-    software_renderer::cap_software_workers();
     let initial_session = saved_layout
         .as_ref()
         .and_then(|saved| layout_store::boot_session(saved, &known))
