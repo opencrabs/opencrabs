@@ -47,6 +47,31 @@ pub fn boot_window_bounds(saved: Option<&layout_store::WindowState>, cx: &App) -
     }
 }
 
+/// Merge one live frame into the saved state. Maximized bounds are the WM's
+/// current allocation, not the frame the user chose, so a maximized transition
+/// changes only the flag and keeps the normal restore rectangle (#3296).
+pub(crate) fn observed_frame(
+    saved: Option<layout_store::WindowState>,
+    bounds: Bounds<Pixels>,
+    maximized: bool,
+) -> layout_store::WindowState {
+    let mut frame = saved.unwrap_or(layout_store::WindowState {
+        x: f32::from(bounds.origin.x),
+        y: f32::from(bounds.origin.y),
+        width: f32::from(bounds.size.width),
+        height: f32::from(bounds.size.height),
+        maximized,
+    });
+    if !maximized {
+        frame.x = f32::from(bounds.origin.x);
+        frame.y = f32::from(bounds.origin.y);
+        frame.width = f32::from(bounds.size.width);
+        frame.height = f32::from(bounds.size.height);
+    }
+    frame.maximized = maximized;
+    frame
+}
+
 /// The frame a previous run left, if it belongs on the screen this run opens
 /// on (#3082).
 ///

@@ -7406,6 +7406,7 @@ dependencies = [
  "whatsapp-rust-ureq-http-client",
  "which 8.0.6",
  "winresource",
+ "x11rb",
  "zeroize",
  "zip 9.9.0",
 ]

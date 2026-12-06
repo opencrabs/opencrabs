@@ -230,22 +230,15 @@ impl Dashboard {
     /// frame moves the numbers: the size kept is the one the window restores
     /// to, and un-maximizing must not land on the full screen.
     pub(crate) fn observe_window(&mut self, window: &Window) {
-        let bounds = window.bounds();
-        let maximized = window.is_maximized();
-        let mut frame = self.window_frame.unwrap_or(layout_store::WindowState {
-            x: f32::from(bounds.origin.x),
-            y: f32::from(bounds.origin.y),
-            width: f32::from(bounds.size.width),
-            height: f32::from(bounds.size.height),
+        // GPUI's X11 implementation requires both maximize axes. Read the
+        // native EWMH state as well so vertical-only maximization survives a
+        // restart; Wayland and every other platform keep GPUI's answer (#3296).
+        let maximized = crate::x11_window_state::maximized(window.is_maximized());
+        let frame = crate::window_geometry::observed_frame(
+            self.window_frame,
+            window.bounds(),
             maximized,
-        });
-        if !maximized {
-            frame.x = f32::from(bounds.origin.x);
-            frame.y = f32::from(bounds.origin.y);
-            frame.width = f32::from(bounds.size.width);
-            frame.height = f32::from(bounds.size.height);
-        }
-        frame.maximized = maximized;
+        );
         if self.window_frame != Some(frame) {
             self.window_frame = Some(frame);
         }

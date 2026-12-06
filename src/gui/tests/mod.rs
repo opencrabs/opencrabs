@@ -29,5 +29,7 @@ mod share_address_test;
 mod sidebar_action_test;
 mod software_renderer_test;
 mod voice_note_row_test;
+mod window_geometry_test;
 mod window_platform_test;
 mod window_test;
+mod x11_window_state_test;

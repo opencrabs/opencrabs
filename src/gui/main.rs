@@ -143,6 +143,7 @@ mod window_controls;
 mod window_geometry;
 mod window_input;
 mod window_platform;
+mod x11_window_state;
 
 use crate::composer_view::{command_popup_view, emoji_popup_view, options_strip, queue_strip};
 use crate::dashboard_panes::{DividerDrag, PaneDrag, PaneGhost, splitter};

@@ -334,6 +334,9 @@ gpui = { version = "0.2.2", default-features = false, features = ["runtime_shade
 # adapter types before GPUI starts; no second rendering stack (#3289).
 ash = { version = "0.38", optional = true }
 gpui = { version = "0.2.2", default-features = false, features = ["runtime_shaders", "font-kit", "wayland", "x11"], optional = true }
+# The same x11rb GPUI already uses. Read EWMH maximize atoms directly because
+# GPUI 0.2.2 exposes only the both-axes maximized state on X11 (#3296).
+x11rb = { version = "0.13.2", optional = true }
 
 # Windows keeps the historical feature set unchanged: gpui's Windows platform
 # is not behind wayland/x11, so the old all-target declaration already built
@@ -385,6 +388,7 @@ code-graph = ["tree-sitter", "tree-sitter-rust"]
 gui = [
     "dep:gpui",
     "dep:ash",
+    "dep:x11rb",
     # The sharing card prints a QR of the pairing link, so the crab next to you
     # can be paired from a phone or a second machine without typing a URL.
     "dep:qrcode",
