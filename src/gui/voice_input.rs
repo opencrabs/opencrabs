@@ -580,6 +580,16 @@ fn record(
                 .to_string(),
         );
     }
+    // macOS serves an all-zero stream, not an error, when it refuses mic
+    // access (#3297): the take has correct duration and a flat waveform, and
+    // transcribing it only hallucinates a polite sentence (#3298). Refuse it
+    // here, before any transcription, and point at the setting that fixes it.
+    if mono.iter().all(|&s| s == 0.0) {
+        return Err(
+            "the microphone delivered pure silence, which is what macOS serves when it refuses mic access: allow the app under System Settings, Privacy & Security, Microphone"
+                .to_string(),
+        );
+    }
     let at_target = resample(&mono, rate, TARGET_RATE);
     let pcm = pcm16(&at_target);
     let wav = wav_bytes_from_pcm(&pcm, TARGET_RATE);
