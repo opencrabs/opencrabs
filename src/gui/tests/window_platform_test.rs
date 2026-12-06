@@ -35,5 +35,9 @@ fn the_window_options_use_the_session_choice() {
         })
         .expect("Linux decoration choice");
     assert!(linux.contains("window_decorations:"));
-    assert!(app.contains("#[cfg(not(target_os = \"linux\"))]\n                window_decorations: None,"));
+    assert!(
+        app.contains(
+            "#[cfg(not(target_os = \"linux\"))]\n                window_decorations: None,"
+        )
+    );
 }
