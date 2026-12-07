@@ -13,7 +13,6 @@
 //! refuse the swap.
 
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 /// Hosts a release asset may legitimately be served from. GitHub browser
@@ -145,9 +144,10 @@ fn sha256sums_url(release: &Value) -> Option<String> {
     })
 }
 
-/// Lowercase hex SHA-256 of `bytes`.
-fn hex_sha256(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
+/// Lowercase hex of a raw SHA-256 digest. The streaming download in
+/// `via_binary_download` hashes the asset incrementally and hands the final
+/// digest here, so the archive never sits whole in RAM (#3301).
+pub(super) fn hex_from_digest(digest: [u8; 32]) -> String {
     let mut out = String::with_capacity(64);
     for b in digest {
         use std::fmt::Write;
@@ -171,15 +171,16 @@ pub(crate) fn expected_digest(sums_text: &str, asset_name: &str) -> Option<Strin
     None
 }
 
-/// Verify `archive_bytes` against the release's SHA256SUMS entry for
-/// `asset_name`. Fails closed on every uncertainty.
+/// Verify the streamed asset's precomputed SHA-256 digest against the
+/// release's SHA256SUMS entry for `asset_name`. Fails closed on every
+/// uncertainty.
 pub(super) async fn verify_asset_checksum(
     client: &reqwest::Client,
     release: &Value,
     asset_name: &str,
-    archive_bytes: &[u8],
+    archive_digest: &str,
 ) -> Result<(), VerifyFailure> {
-    verify_asset_checksum_with_hosts(client, release, asset_name, archive_bytes, ALLOWED_HOSTS)
+    verify_asset_checksum_with_hosts(client, release, asset_name, archive_digest, ALLOWED_HOSTS)
         .await
 }
 
@@ -189,7 +190,7 @@ pub(crate) async fn verify_asset_checksum_with_hosts(
     client: &reqwest::Client,
     release: &Value,
     asset_name: &str,
-    archive_bytes: &[u8],
+    archive_digest: &str,
     allowed_hosts: &[&str],
 ) -> Result<(), VerifyFailure> {
     let sums_url = sha256sums_url(release).ok_or_else(|| {
@@ -222,7 +223,7 @@ pub(crate) async fn verify_asset_checksum_with_hosts(
         ))
     })?;
 
-    let actual = hex_sha256(archive_bytes);
+    let actual = archive_digest;
     if actual == expected {
         Ok(())
     } else {

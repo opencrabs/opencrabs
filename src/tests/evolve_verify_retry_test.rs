@@ -101,7 +101,7 @@ async fn a_dropped_checksum_connection_is_retried_and_verification_still_passes(
         &reqwest::Client::new(),
         &release_pointing_at(&url),
         ASSET,
-        archive,
+        &sha256_hex(archive),
         LOOPBACK,
     )
     .await;
@@ -167,7 +167,7 @@ async fn a_digest_mismatch_refuses_on_the_first_attempt_with_no_retry() {
         &reqwest::Client::new(),
         &release_pointing_at(&url),
         ASSET,
-        b"bytes that do not match",
+        &sha256_hex(b"bytes that do not match"),
         LOOPBACK,
     )
     .await
@@ -201,7 +201,7 @@ async fn an_off_list_host_is_refused_before_any_request_is_made() {
         &reqwest::Client::new(),
         &release_pointing_at(&url),
         ASSET,
-        b"bytes",
+        &sha256_hex(b"bytes"),
         &["objects.githubusercontent.com"],
     )
     .await

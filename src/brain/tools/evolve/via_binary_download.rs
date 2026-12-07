@@ -5,16 +5,19 @@
 use super::super::error::Result;
 use super::super::r#trait::ToolResult;
 use super::EvolveTool;
-use super::archive::{extract_from_tar_gz, extract_from_zip};
+use super::archive::{extract_file_from_tar_gz, extract_file_from_zip};
 use super::binary_health::{get_binary_migration_count, health_check_binary};
 use super::restart_status::RestartStatus;
 use super::systemd::{
     EVOLVE_UNIT_PREFIX, RestartPlan, build_systemd_restart_command, select_restart_targets,
     sweep_stale_evolve_units,
 };
+use super::verify::hex_from_digest;
 use crate::brain::agent::ProgressEvent;
 use crate::utils::install::{binary_name, platform_suffix};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::io::Write;
 
 impl EvolveTool {
     /// Update by downloading a pre-built binary from GitHub releases.
@@ -135,11 +138,75 @@ impl EvolveTool {
             session_id = %sid,
             "evolve: downloading release asset"
         );
-        let archive_bytes = match super::verify::get_with_retry(client, &download_url).await {
-            Ok(resp) if resp.status().is_success() => {
-                let content_length = resp.content_length();
-                match resp.bytes().await {
-                    Ok(b) if b.is_empty() => {
+        // Stream the asset straight to a temp file while hashing it, so the
+        // archive never sits whole in RAM (#3301). Buffering both the archive
+        // and the extracted binary pushed a memory-capped unit over its
+        // ceiling mid-update and the release silently never landed.
+        let (archive_tmp, archive_digest, archive_bytes_len) =
+            match super::verify::get_with_retry(client, &download_url).await {
+                Ok(mut resp) if resp.status().is_success() => {
+                    let content_length = resp.content_length();
+                    let tmp = match tempfile::NamedTempFile::new() {
+                        Ok(tmp) => tmp,
+                        Err(e) => {
+                            tracing::warn!(
+                                target: "evolve",
+                                error = %e,
+                                session_id = %sid,
+                                "evolve: failed to create the temp file for the archive"
+                            );
+                            return Ok(ToolResult::error(format!(
+                                "Failed to create a temp file for the download: {e}"
+                            )));
+                        }
+                    };
+                    let mut hasher = Sha256::new();
+                    let mut total: u64 = 0;
+                    let mut writer = tmp.as_file();
+                    loop {
+                        match resp.chunk().await {
+                            Ok(Some(chunk)) => {
+                                if let Err(e) = writer.write_all(&chunk) {
+                                    tracing::warn!(
+                                        target: "evolve",
+                                        error = %e,
+                                        session_id = %sid,
+                                        "evolve: failed to write the archive stream to disk"
+                                    );
+                                    return Ok(ToolResult::error(format!(
+                                        "Download from {download_url} failed mid-stream: {e}"
+                                    )));
+                                }
+                                hasher.update(&chunk);
+                                total += chunk.len() as u64;
+                            }
+                            Ok(None) => break,
+                            Err(e) => {
+                                tracing::warn!(
+                                    target: "evolve",
+                                    url = %download_url,
+                                    error = %e,
+                                    session_id = %sid,
+                                    "evolve: download body read failed"
+                                );
+                                return Ok(ToolResult::error(format!(
+                                    "Download from {download_url} failed mid-stream: {e}"
+                                )));
+                            }
+                        }
+                    }
+                    if let Err(e) = writer.flush() {
+                        tracing::warn!(
+                            target: "evolve",
+                            error = %e,
+                            session_id = %sid,
+                            "evolve: failed to flush the archive temp file"
+                        );
+                        return Ok(ToolResult::error(format!(
+                            "Download from {download_url} failed mid-stream: {e}"
+                        )));
+                    }
+                    if total == 0 {
                         tracing::warn!(
                             target: "evolve",
                             url = %download_url,
@@ -153,21 +220,9 @@ impl EvolveTool {
                              may still be uploading — try again in a few minutes."
                         )));
                     }
-                    Ok(b) => b,
-                    Err(e) => {
-                        tracing::warn!(
-                            target: "evolve",
-                            url = %download_url,
-                            error = %e,
-                            session_id = %sid,
-                            "evolve: download body read failed"
-                        );
-                        return Ok(ToolResult::error(format!(
-                            "Download from {download_url} failed mid-stream: {e}"
-                        )));
-                    }
+                    let digest = hex_from_digest(hasher.finalize().into());
+                    (tmp, digest, total)
                 }
-            }
             Ok(resp) => {
                 let status = resp.status();
                 let body = resp.text().await.unwrap_or_default();
@@ -207,7 +262,7 @@ impl EvolveTool {
         tracing::info!(
             target: "evolve",
             asset = %expected_asset,
-            bytes = archive_bytes.len(),
+            bytes = archive_bytes_len,
             session_id = %sid,
             "evolve: download complete"
         );
@@ -229,7 +284,8 @@ impl EvolveTool {
             );
         }
         if let Err(failure) =
-            super::verify::verify_asset_checksum(client, release, &sums_asset, &archive_bytes).await
+            super::verify::verify_asset_checksum(client, release, &sums_asset, &archive_digest)
+                .await
         {
             let message = super::verify::failure_message(&failure);
             tracing::error!(
@@ -248,14 +304,6 @@ impl EvolveTool {
             session_id = %sid,
             "evolve: checksum verified against SHA256SUMS"
         );
-
-        // Extract
-        let bin_name = binary_name();
-        let binary_data = if is_windows {
-            extract_from_zip(&archive_bytes, bin_name)?
-        } else {
-            extract_from_tar_gz(&archive_bytes, bin_name)?
-        };
 
         // Locate current executable. Use running_binary_path() (not raw
         // current_exe()) so a retry after a previous in-place swap doesn't
@@ -282,18 +330,15 @@ impl EvolveTool {
         // exec the same file — that collision produced the ETXTBSY/ENOENT
         // health-check failures.
         let tmp_path = exe_path.with_extension(format!("evolve_tmp.{}", std::process::id()));
-        if let Err(e) = tokio::fs::write(&tmp_path, &binary_data).await {
-            tracing::warn!(
-                target: "evolve",
-                tmp_path = %tmp_path.display(),
-                error = %e,
-                session_id = %sid,
-                "evolve: failed to write temp binary"
-            );
-            return Ok(ToolResult::error(format!(
-                "Failed to write new binary to {}: {e}",
-                tmp_path.display()
-            )));
+
+        // Extract the new binary straight from the on-disk archive into the
+        // temp file, one stream at a time (#3301). A missing member is a hard
+        // failure, same as before.
+        let bin_name = binary_name();
+        if is_windows {
+            extract_file_from_zip(archive_tmp.path(), bin_name, &tmp_path)?;
+        } else {
+            extract_file_from_tar_gz(archive_tmp.path(), bin_name, &tmp_path)?;
         }
 
         #[cfg(unix)]
@@ -610,49 +655,37 @@ impl EvolveTool {
         // release asset. This is best-effort: older releases without RTK
         // or extraction failures should not block the evolve.
         let rtk_bin_name = if is_windows { "rtk.exe" } else { "rtk" };
+        let rtk_path = exe_path
+            .parent()
+            .unwrap_or(std::path::Path::new("."))
+            .join(rtk_bin_name);
         let rtk_result = if is_windows {
-            extract_from_zip(&archive_bytes, rtk_bin_name)
+            extract_file_from_zip(archive_tmp.path(), rtk_bin_name, &rtk_path)
         } else {
-            extract_from_tar_gz(&archive_bytes, rtk_bin_name)
+            extract_file_from_tar_gz(archive_tmp.path(), rtk_bin_name, &rtk_path)
         };
         match rtk_result {
-            Ok(rtk_data) => {
-                let rtk_path = exe_path
-                    .parent()
-                    .unwrap_or(std::path::Path::new("."))
-                    .join(rtk_bin_name);
-                match tokio::fs::write(&rtk_path, &rtk_data).await {
-                    Ok(()) => {
-                        #[cfg(unix)]
-                        {
-                            use std::os::unix::fs::PermissionsExt;
-                            let perms = std::fs::Permissions::from_mode(0o755);
-                            if let Err(e) = std::fs::set_permissions(&rtk_path, perms) {
-                                tracing::warn!(
-                                    target: "evolve",
-                                    rtk_path = %rtk_path.display(),
-                                    error = %e,
-                                    "evolve: extracted RTK but failed to set executable permissions"
-                                );
-                            }
-                        }
-                        tracing::info!(
-                            target: "evolve",
-                            rtk_path = %rtk_path.display(),
-                            bytes = rtk_data.len(),
-                            session_id = %sid,
-                            "evolve: extracted and installed bundled RTK binary"
-                        );
-                    }
-                    Err(e) => {
+            Ok(rtk_bytes) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let perms = std::fs::Permissions::from_mode(0o755);
+                    if let Err(e) = std::fs::set_permissions(&rtk_path, perms) {
                         tracing::warn!(
                             target: "evolve",
                             rtk_path = %rtk_path.display(),
                             error = %e,
-                            "evolve: extracted RTK data but failed to write binary to disk"
+                            "evolve: extracted RTK but failed to set executable permissions"
                         );
                     }
                 }
+                tracing::info!(
+                    target: "evolve",
+                    rtk_path = %rtk_path.display(),
+                    bytes = rtk_bytes,
+                    session_id = %sid,
+                    "evolve: extracted and installed bundled RTK binary"
+                );
             }
             Err(e) => {
                 // Older releases may not bundle RTK — not a failure
@@ -670,7 +703,11 @@ impl EvolveTool {
         // running the previous release forever. Best effort like RTK above: a
         // TUI-only archive has nothing to extract and must not fail the
         // upgrade.
-        install_desktop_client(&archive_bytes, &exe_path, is_windows, sid).await;
+        install_desktop_client(archive_tmp.path(), &exe_path, is_windows, sid).await;
+
+        // The on-disk archive has served every extraction; the temp file
+        // self-deletes here so nothing large lingers past the swap.
+        drop(archive_tmp);
 
         // Schedule a delayed daemon restart for systemd-managed services.
         // This runs 3 seconds after the tool returns, giving the current
@@ -800,7 +837,7 @@ impl EvolveTool {
 /// The rename also breaks the hard link the macOS packaging shares between
 /// the two bundles, so the second bundle is written separately when present.
 async fn install_desktop_client(
-    archive_bytes: &[u8],
+    archive_path: &std::path::Path,
     exe_path: &std::path::Path,
     is_windows: bool,
     sid: uuid::Uuid,
@@ -811,14 +848,20 @@ async fn install_desktop_client(
         "opencrabs-gui"
     };
 
-    let extracted = if is_windows {
-        extract_from_zip(archive_bytes, gui_name)
+    let dir = exe_path.parent().unwrap_or(std::path::Path::new("."));
+
+    // Extract once to a staging file, then copy per target below: the archive
+    // is read straight off disk and the client binary never sits whole in RAM
+    // (#3301).
+    let staged = dir.join(format!("{gui_name}.evolve-stage-{}", std::process::id()));
+    let staged_bytes = if is_windows {
+        extract_file_from_zip(archive_path, gui_name, &staged)
     } else {
-        extract_from_tar_gz(archive_bytes, gui_name)
+        extract_file_from_tar_gz(archive_path, gui_name, &staged)
     };
 
-    let data = match extracted {
-        Ok(data) => data,
+    let staged_bytes = match staged_bytes {
+        Ok(bytes) => bytes,
         Err(e) => {
             tracing::debug!(
                 target: "evolve",
@@ -830,10 +873,12 @@ async fn install_desktop_client(
         }
     };
 
-    // A tar link entry carries no payload. Writing zero bytes over a working
-    // client would leave a window that cannot start, so an empty extraction
-    // counts as "not shipped" rather than as a client of length zero.
-    if data.is_empty() {
+    // A tar link entry carries no payload. Installing zero bytes over a
+    // working client would leave a window that cannot start, so an empty
+    // extraction counts as "not shipped" rather than as a client of length
+    // zero.
+    if staged_bytes == 0 {
+        let _ = std::fs::remove_file(&staged);
         tracing::warn!(
             target: "evolve",
             session_id = %sid,
@@ -841,8 +886,6 @@ async fn install_desktop_client(
         );
         return;
     }
-
-    let dir = exe_path.parent().unwrap_or(std::path::Path::new("."));
 
     #[cfg(target_os = "macos")]
     let targets = {
@@ -863,7 +906,7 @@ async fn install_desktop_client(
 
     for path in targets {
         let tmp = path.with_extension(format!("evolve-tmp-{}", std::process::id()));
-        if let Err(e) = tokio::fs::write(&tmp, &data).await {
+        if let Err(e) = std::fs::copy(&staged, &tmp) {
             tracing::warn!(
                 target: "evolve",
                 path = %tmp.display(),
@@ -892,7 +935,7 @@ async fn install_desktop_client(
                 tracing::info!(
                     target: "evolve",
                     path = %path.display(),
-                    bytes = data.len(),
+                    bytes = staged_bytes,
                     session_id = %sid,
                     "evolve: installed bundled desktop client"
                 );
@@ -909,6 +952,8 @@ async fn install_desktop_client(
             }
         }
     }
+
+    let _ = std::fs::remove_file(&staged);
 }
 
 #[cfg(test)]
@@ -955,9 +1000,10 @@ mod tests {
         exe_path: &std::path::Path,
         entries: &[(&str, &[u8])],
     ) {
-        let archive = tar_gz(entries);
+        let archive_path = home.path().join("release-asset.tar.gz");
+        std::fs::write(&archive_path, tar_gz(entries)).expect("write archive fixture");
         crate::config::profile::with_home_override_async(home.path().to_path_buf(), async {
-            install_desktop_client(&archive, exe_path, false, uuid::Uuid::nil()).await;
+            install_desktop_client(&archive_path, exe_path, false, uuid::Uuid::nil()).await;
         })
         .await;
     }
@@ -999,7 +1045,7 @@ mod tests {
             .expect("read bin")
             .filter_map(|entry| entry.ok())
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.contains("evolve-tmp"))
+            .filter(|name| name.contains("evolve-tmp") || name.contains("evolve-stage"))
             .collect();
         assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
     }
