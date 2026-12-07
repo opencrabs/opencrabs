@@ -107,7 +107,7 @@ pub(crate) fn git_branch(dir: &std::path::Path) -> Option<String> {
     // directory stalled the frame on a cold page cache and put a process on the
     // critical path of a paint. Same function the terminal uses, one answer for
     // both surfaces.
-    crate::utils::git_branch::current_branch(dir)
+    opencrabs::utils::git_branch::current_branch(dir)
 }
 
 /// The key reference, painted over everything else (#2320).
