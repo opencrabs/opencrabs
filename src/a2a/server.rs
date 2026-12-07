@@ -16,7 +16,7 @@ use crate::remote::scopes::{ALL_SCOPES, BASE_SCOPES, allows, scope_for_method};
 use crate::services::ServiceContext;
 use axum::{
     Extension, Router,
-    extract::State,
+    extract::{DefaultBodyLimit, State},
     http::StatusCode,
     middleware,
     response::{IntoResponse, Json, Sse, sse},
@@ -162,6 +162,14 @@ pub fn build_router(state: A2aState, allowed_origins: &[String]) -> Router {
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_bearer,
+        ))
+        // An upload carries a file, base64'd, so this route needs more than
+        // axum's 2 MB default. The ceiling is the sender's own constant
+        // (`ui_core::attachments`), and it is applied to the AUTHENTICATED
+        // router only: pairing stays on the default, and so does every public
+        // endpoint (#3319).
+        .layer(DefaultBodyLimit::max(
+            crate::ui_core::attachments::MAX_UPLOAD_BODY_BYTES,
         ));
 
     // Public endpoints (discovery + health + pairing). Pairing is

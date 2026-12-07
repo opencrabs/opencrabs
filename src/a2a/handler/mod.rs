@@ -15,6 +15,8 @@
 //!   window (#3316)
 //! - `session/approval-answer` → answer a remote turn's tool approval
 //!   request, behind `a2a:manage`
+//! - `blob/upload`    → keep a peer's attachment on this host and answer its
+//!   path, behind `a2a:manage` (#3319)
 //!
 //! [`gui_stream`] serves one session's live events on `GET /gui/events`
 //! (SSE) and `GET /gui/events/ws` (WebSocket).
@@ -24,6 +26,7 @@
 //! definitions live here (CONTRIBUTING.md).
 
 mod approvals;
+pub(crate) mod blob;
 pub(crate) mod channel;
 mod config;
 mod cwd;

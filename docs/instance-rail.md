@@ -47,6 +47,7 @@ the composer.
 | `session/topics` | none | `{ topics: [id], parents: [{ topic, parent }], closed: [id], icons: [{ sessionId, icon }], images: [{ stored, dataBase64 }] }` |
 | `config/get` | none | `{ config: { section: { key: value } } }`, the settings table's keys only |
 | `channel/status` | none | `{ channels: ["Telegram"], ownership: "running" }`, the host's own chip |
+| `blob/upload` | `name`, `contentBase64` | `{ path }`, where THIS host wrote the file (`channel_attachments/a2a/`), behind `a2a:manage` |
 | `models/list` | optional `sessionId` | `{ provider, model, rows: [{ provider, providerName, model, current }] }` |
 | `models/discover` | optional `sessionId` | the same rows after refreshing from the host's own providers, plus `discovered: [{ provider, providerName, models, error }]` |
 | `cwd/list` | optional `dir`, `sessionId`, `showHidden` | `{ dir, parent, entries: [{ name, path }] }`, the host's directories |
@@ -179,6 +180,34 @@ the store is refused on the host, never shipped, and the image set as a whole
 is capped, so a rail with hundreds of custom icons answers a bounded payload
 instead of one the window's frame has to hold.
 
+### An attachment travels as bytes
+
+A composer appends its attachments to the message as `<<IMG:/path>>` markers, and
+the marker is what the agent reads. When the session lives on another box, that
+path was this machine's: the host's agent resolved a file it never had, so a
+screenshot arrived as a line of text and a voice note as a dead string. The
+window had the bytes all along; it drew the thumbnail from them (#3319).
+
+So the bytes travel first. Each marker's file is read, refused above
+`ui_core::attachments::MAX_UPLOAD_BYTES` (20 MiB), posted to `blob/upload`
+(`a2a:manage`), and the answer, the path the HOST wrote, replaces the marker
+before `message/send` goes out. The host keeps the file under
+`channel_attachments/a2a/<millis>-<name>`, through the same writer the chat
+channels use: one store the agent already looks in, the same collision-free
+prefix, and the same name sanitiser, so a peer cannot steer a write out of its
+subdir. Nothing is overwritten and nothing is echoed back.
+
+A file that cannot travel (over the ceiling, unreadable, refused by the host)
+has its marker DROPPED and is named to the human in the panel's notice: a
+marker left naming this machine's disk burns the host's turn on a file it can
+never open. On the wire, an upload needs more than axum's 2 MB default body
+limit, which is why `/a2a/v1` raises it to
+`ui_core::attachments::MAX_UPLOAD_BODY_BYTES` and no other route moves.
+
+The marker scan itself moved out of the window's editor into
+`ui_core::attachments`, because the sender, the transcript and the transfer all
+have to agree on which markers are attachments; the editor re-exports it.
+
 ### The chip and the panel across a swap
 
 The chip at the foot of the window explains silence: which channels are
@@ -204,7 +233,7 @@ ledger cannot answer them. That method is tracked in #3335.
 `src/remote/instance_client.rs` is the wire: `Target` (url + optional token),
 `probe`, `call`, `list_sessions`, `transcript`, `list_tasks`, `send`, `task`,
 `facts`, `config_get`, `config_set`, `config_remove`, `cwd_list`, `cwd_set`,
-`topic_state`, `channel_status`.
+`topic_state`, `channel_status`, `upload_blob`.
 Every parser is pure and tested against a fixture, so a wire change fails a
 test instead of a window.
 

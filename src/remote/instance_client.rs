@@ -29,6 +29,11 @@ pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a data call waits. Listing sessions is a SQLite read on the other
 /// side; a few seconds is generous and still bounded.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long an upload waits. The cost is the peer's bandwidth for a file the
+/// sender already refused above 20 MiB, not the host's work, so the clock is
+/// generous on purpose: a slow tailnet link must not drop a screenshot that
+/// would have arrived in another few seconds (#3319).
+pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Where one remote instance lives and how to authenticate to it.
 #[derive(Debug, Clone)]
@@ -251,10 +256,24 @@ pub async fn call(
     method: &str,
     params: serde_json::Value,
 ) -> Result<serde_json::Value> {
+    call_with_timeout(target, method, params, CALL_TIMEOUT).await
+}
+
+/// [`call`] with the clock named by the caller.
+///
+/// [`CALL_TIMEOUT`] is eight seconds: right for a question whose answer is a
+/// list, wrong for one that carries a file, where the time spent is the peer's
+/// upload bandwidth rather than the host's thinking (#3319).
+pub async fn call_with_timeout(
+    target: &Target<'_>,
+    method: &str,
+    params: serde_json::Value,
+    timeout: Duration,
+) -> Result<serde_json::Value> {
     let client = crate::utils::http::shared();
     let mut req = client
         .post(target.url("/a2a/v1"))
-        .timeout(CALL_TIMEOUT)
+        .timeout(timeout)
         .json(&rpc_body(method, params));
     if let Some(token) = target.token {
         req = req.bearer_auth(token);
@@ -959,6 +978,38 @@ impl RemoteChannelStatus {
 pub async fn channel_status(target: &Target<'_>) -> Result<RemoteChannelStatus> {
     let result = call(target, "channel/status", serde_json::json!({})).await?;
     parse_channel_status(&result)
+}
+
+/// Hand one file to the host and get back the path IT wrote.
+///
+/// The sender reads the bytes (it has them: the marker came from its own disk),
+/// base64s them, and gets the host's path back so the marker can be rewritten
+/// before the message travels. A file over the ceiling is refused here, before
+/// the encode, with the size named (#3319).
+pub async fn upload_blob(
+    target: &Target<'_>,
+    name: &str,
+    bytes: &[u8],
+) -> Result<std::path::PathBuf> {
+    use base64::Engine as _;
+    if bytes.len() > crate::ui_core::attachments::MAX_UPLOAD_BYTES {
+        anyhow::bail!(
+            "{} is {} bytes; the wire carries {}",
+            name,
+            bytes.len(),
+            crate::ui_core::attachments::MAX_UPLOAD_BYTES
+        );
+    }
+    let params = serde_json::json!({
+        "name": name,
+        "contentBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
+    });
+    let result = call_with_timeout(target, "blob/upload", params, UPLOAD_TIMEOUT).await?;
+    let path = result
+        .get("path")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| call_error(Failure::Other, "blob/upload answered no path".to_string()))?;
+    Ok(std::path::PathBuf::from(path))
 }
 
 /// A host that answers without the fields is a host with nothing configured,
