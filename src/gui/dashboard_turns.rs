@@ -489,7 +489,7 @@ impl Dashboard {
                     // The turn this leaf's card was watching has landed, so it
                     // takes the numbers it showed in flight before the rows are
                     // drawn (#2632).
-                    let turns = this.claim_pane_metrics(session, turns);
+                    let mut turns = this.claim_pane_metrics(session, turns);
                     if let Some(pane) = this.pane_view(session) {
                         pane.update(cx, |pane, cx| {
                             // A read that worked ends the last failure (#2981):
