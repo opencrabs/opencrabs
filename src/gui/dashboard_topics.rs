@@ -759,11 +759,12 @@ impl Dashboard {
         }
         let epoch = self.crab_epoch;
         let db_path = self.db_path.clone();
+        let crab = self.crab();
         cx.spawn(async move |this, cx| {
             let parents = sessions::load_topic_parents(db_path.clone()).await;
             let closed = sessions::load_closed(db_path.clone()).await;
             let icons = sessions::load_topic_icons(db_path.clone()).await;
-            let topics = sessions::load_topics(db_path).await;
+            let topics = sessions::load_topics(crab).await;
             this.update(cx, |this, cx| {
                 // Read for a crab the window has since left: dropped.
                 if this.crab_epoch != epoch {
