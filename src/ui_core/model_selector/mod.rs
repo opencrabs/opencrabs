@@ -6,7 +6,7 @@ mod fetch;
 mod order;
 mod state;
 
-pub use catalogue::load_default_models;
+pub use catalogue::{CatalogueRow, catalogue_rows, load_default_models, selector_rows};
 pub use discovery::discovery_requests;
 pub use fetch::{fetch, fetch_provider_models};
 #[cfg(test)]

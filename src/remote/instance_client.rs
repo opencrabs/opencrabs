@@ -917,6 +917,171 @@ pub async fn config_remove(
         .unwrap_or(serde_json::Value::Null))
 }
 
+/// One row of a peer's model catalogue (#3311). Shaped like the local
+/// picker's row, so the window paints both from the same fields.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteModelRow {
+    pub provider: String,
+    pub provider_name: String,
+    pub model: String,
+    pub current: bool,
+}
+
+/// A peer's catalogue plus the pair answering the session it was asked for
+/// (#3311).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteModels {
+    pub provider: String,
+    pub model: String,
+    pub rows: Vec<RemoteModelRow>,
+}
+
+/// Read the host's catalogue. `session_id` only decides which row is marked
+/// current; the list is the host's own.
+pub async fn models_list(target: &Target<'_>, session_id: Option<&str>) -> Result<RemoteModels> {
+    let params = match session_id {
+        Some(session_id) => serde_json::json!({ "sessionId": session_id }),
+        None => serde_json::json!({}),
+    };
+    let result = call(target, "models/list", params).await?;
+    parse_models_list(&result)
+}
+
+pub fn parse_models_list(value: &serde_json::Value) -> Result<RemoteModels> {
+    let list = value
+        .get("rows")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| call_error(Failure::Other, "models/list carried no rows array"))?;
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    Ok(RemoteModels {
+        provider: text("provider"),
+        model: text("model"),
+        rows: list
+            .iter()
+            .map(|row| RemoteModelRow {
+                provider: row
+                    .get("provider")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                provider_name: row
+                    .get("providerName")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                model: row
+                    .get("model")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                current: row
+                    .get("current")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+            })
+            .collect(),
+    })
+}
+
+/// Switch the host's session to one pair and answer what it reports now
+/// (#3311). `all` is the picker's explicit all-sessions scope.
+pub async fn models_switch(
+    target: &Target<'_>,
+    session_id: &str,
+    provider: &str,
+    model: &str,
+    all: bool,
+) -> Result<RemoteModels> {
+    let result = call(
+        target,
+        "models/switch",
+        serde_json::json!({
+            "sessionId": session_id,
+            "provider": provider,
+            "model": model,
+            "all": all,
+        }),
+    )
+    .await?;
+    Ok(RemoteModels {
+        provider: result
+            .get("provider")
+            .and_then(|v| v.as_str())
+            .unwrap_or(provider)
+            .to_string(),
+        model: result
+            .get("model")
+            .and_then(|v| v.as_str())
+            .unwrap_or(model)
+            .to_string(),
+        rows: Vec::new(),
+    })
+}
+
+/// One provider's freshly fetched models, as the host answered them (#3311).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct RemoteDiscovery {
+    pub provider: String,
+    pub provider_name: String,
+    pub models: Vec<String>,
+    pub error: Option<String>,
+}
+
+/// Ask the host to refresh its catalogue from its own providers, and answer
+/// the rows plus what each provider said (#3311).
+pub async fn models_discover(
+    target: &Target<'_>,
+    session_id: Option<&str>,
+) -> Result<(RemoteModels, Vec<RemoteDiscovery>)> {
+    let params = match session_id {
+        Some(session_id) => serde_json::json!({ "sessionId": session_id }),
+        None => serde_json::json!({}),
+    };
+    let result = call(target, "models/discover", params).await?;
+    let models = parse_models_list(&result)?;
+    let discovered = result
+        .get("discovered")
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .map(|entry| RemoteDiscovery {
+                    provider: entry
+                        .get("provider")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    provider_name: entry
+                        .get("providerName")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    models: entry
+                        .get("models")
+                        .and_then(|v| v.as_array())
+                        .map(|models| {
+                            models
+                                .iter()
+                                .filter_map(|m| m.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    error: entry
+                        .get("error")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok((models, discovered))
+}
+
 pub fn parse_sessions(value: &serde_json::Value) -> Result<Vec<RemoteSession>> {
     let list = value
         .get("sessions")
