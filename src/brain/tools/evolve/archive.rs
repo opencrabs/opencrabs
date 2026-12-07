@@ -103,8 +103,6 @@ mod tests {
     /// Build a .tar.gz fixture on disk from `(name, bytes)` pairs, the shape
     /// the release asset uses on unix.
     fn fixture_tar_gz(path: &Path, entries: &[(&str, &[u8])]) {
-        use std::io::Write;
-
         let file = std::fs::File::create(path).expect("create tar.gz fixture");
         let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
         let mut builder = tar::Builder::new(encoder);
