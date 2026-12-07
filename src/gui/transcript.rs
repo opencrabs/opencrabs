@@ -1918,9 +1918,11 @@ pub fn stopped_snapshot(
     });
     // The calls the reader watched in flight floor the summary (#2632): the
     // rows' tool ledger can still be behind the card at stop time.
-    let mut summary = TurnSummary::default();
-    summary.stopped = true;
-    summary.tool_calls = live.tools.len();
+    let mut summary = TurnSummary {
+        stopped: true,
+        tool_calls: live.tools.len(),
+        ..Default::default()
+    };
     if let (Some(started), Some(stopped_at)) = (live.started, live.stopped_at) {
         summary.duration_secs = stopped_at.duration_since(started).as_secs() as i64;
     }
