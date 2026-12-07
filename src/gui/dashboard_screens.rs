@@ -1139,7 +1139,7 @@ impl Dashboard {
             // uses, so the notice strip paints both surfaces' answers with the
             // one rule it already has (#2469).
             let text = match &applied {
-                Ok(working_directory) => text_commands::cd_reply(&working_directory),
+                Ok(working_directory) => text_commands::cd_reply(working_directory),
                 Err(e) => format!("/cd {}: {e}", shown.display()),
             };
             let _ = sink.send(crate::agent_bridge::TurnEvent::CommandReply {

@@ -1371,7 +1371,15 @@ impl Dashboard {
                     // Stale lookups (user switched conversations while the
                     // DB read ran) are dropped, not painted. A pane's own
                     // lookup lands on that pane's strip (#2530).
-                    if self.plan_for == Some(session) {
+                    //
+                    // A local path never lands on a strip that is drawing the
+                    // host's plan: this answer came from THIS machine's DB
+                    // and names a file that lives HERE, while the strip shows
+                    // a conversation that lives THERE (#3321). The guard is
+                    // `plan.is_remote()` rather than "a remote crab is open"
+                    // because the strip's own state is what decides who owns
+                    // the plan it draws.
+                    if self.plan_for == Some(session) && !self.plan.is_remote() {
                         self.plan.set_path(path);
                         cx.notify();
                     } else if let Some(pane) = self.pane_view(session) {
