@@ -162,14 +162,16 @@ pub async fn handle_voice_speak(
     // is served from its own cache, so a second marker would only stack
     // players under one answer.
     let marker = format!("\n\n<<AUD:{}>>", path.display());
-    if !row.content.contains("<<AUD:") {
-        if let Err(e) = service.append_content(row.id, &marker).await {
-            return JsonRpcResponse::error(
-                id,
-                error_codes::INTERNAL_ERROR,
-                format!("could not attach the clip to the answer: {e}"),
-            );
-        }
+    // One `if` with a let-chain, which is what clippy's collapsible_if asks for
+    // and what the rest of this handler already reads like (#3322).
+    if !row.content.contains("<<AUD:")
+        && let Err(e) = service.append_content(row.id, &marker).await
+    {
+        return JsonRpcResponse::error(
+            id,
+            error_codes::INTERNAL_ERROR,
+            format!("could not attach the clip to the answer: {e}"),
+        );
     }
 
     JsonRpcResponse::success(
