@@ -5127,6 +5127,7 @@ fn live_block(
     content_width: f32,
     row_cap: f32,
     handlers: &HashMap<String, ClickHandler>,
+    remote: bool,
 ) -> Option<AnyElement> {
     let text = block_text(block);
     let d = drag.filter(|_| !text.trim().is_empty())?;
@@ -5249,7 +5250,7 @@ fn live_row_body(
     // text has to copy like any other: while the transcript is short of a
     // finished turn the live card is the only copy of the answer the user can
     // see, so it is the only copy there is to drag.
-    match live_block(drag, block, content_width, row_cap, handlers) {
+    match live_block(drag, block, content_width, row_cap, handlers, remote) {
         Some(row) => row,
         None => block_view(
             block,
@@ -5476,7 +5477,7 @@ fn live_view(
             forward: None,
         };
         col = col.child(
-            match live_block(drag, &block, content_width, row_cap, handlers) {
+            match live_block(drag, &block, content_width, row_cap, handlers, remote) {
                 Some(row) => row,
                 None => block_view(
                     &block,

@@ -692,10 +692,10 @@ impl Dashboard {
             let facts = crab
                 .clone()
                 .run("remote-facts", move |crab| async move {
-                    crab.facts(session_id).await.ok()
+                    crab.facts(session_id).await
                 })
                 .await
-                .unwrap_or(None);
+                .ok();
             // #3321: the plan strip follows the conversation on screen, and
             // over a paired crab that conversation's plan file sits in a path
             // only the host can derive. The document travels instead, read by
@@ -802,10 +802,10 @@ impl Dashboard {
             let facts = crab
                 .clone()
                 .run("remote-facts", move |crab| async move {
-                    crab.facts(session_id).await.ok()
+                    crab.facts(session_id).await
                 })
                 .await
-                .unwrap_or(None);
+                .ok();
             // #3321: a plan the host just rewrote redraws on the next tail
             // read, the same way a local rewrite redraws on the next frame's
             // mtime check. The document arrives already parsed by the host's
