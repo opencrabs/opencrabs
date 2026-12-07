@@ -64,6 +64,12 @@ pub enum TurnEvent {
         /// The editor invocation: program, file, line, read-only.
         command: opencrabs::ui_core::bang::EditorCommand,
     },
+    /// Boot re-applied the persisted `/cd` rows of the sessions it opened
+    /// (#3305). The tool loop used to be their only reader, so between boot
+    /// and each conversation's first turn the footer and the directory
+    /// pickers fell back to the process launch directory. The handles are
+    /// set now; the window repaints so they show it.
+    CwdRestored,
     /// ctrl+k cleared this session's messages; the transcript empties (#2430).
     MessagesCleared(Uuid),
     /// ctrl+k could not clear the session: the reason, for the notices.
@@ -2290,6 +2296,32 @@ pub fn spawn_apply_operator_cd(
             session: Some(session_id),
             text: format!("/cd: {e}"),
         });
+    }
+}
+
+/// Re-apply the persisted `/cd` rows of the sessions a boot just opened
+/// (#3305).
+///
+/// The rows are written the moment an operator `/cd` lands, but their only
+/// eager reader is the top of the tool loop, so the footer, the directory
+/// picker and every other boot-time reader fell back to the process launch
+/// directory until the conversation ran its first turn. A killed desktop
+/// therefore booted every pane back onto the launch tree no matter how many
+/// times `/cd` was applied. The read needs a reactor (`deadpool_sqlite`
+/// again), so it rides the same worker shape as the operator cd; the apply
+/// itself is guarded by `session_working_dir_unset`, so a pane this run has
+/// already moved keeps its move and a pane restored twice pays one extra
+/// row read.
+pub fn spawn_restore_boot_cwd(service: Arc<AgentService>, sessions: Vec<Uuid>, sink: EventSink) {
+    let done_sink = sink;
+    let spawned = spawn_worker("gui-restore-boot-cwd", move |runtime| {
+        for session_id in &sessions {
+            runtime.block_on(service.restore_persisted_working_directory(*session_id));
+        }
+        let _ = done_sink.send(TurnEvent::CwdRestored);
+    });
+    if let Err(e) = spawned {
+        crate::logging::error(&format!("boot cwd restore thread: {e}"));
     }
 }
 

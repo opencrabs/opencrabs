@@ -1227,6 +1227,12 @@ impl Dashboard {
                 agent_bridge::TurnEvent::SessionCreateFailed(e) => {
                     self.turn.live.notices.push(format!("new session: {e}"));
                 }
+                agent_bridge::TurnEvent::CwdRestored => {
+                    // The persisted `/cd` rows landed (#3305): the footer and
+                    // the pickers read the handles now. Repaint; the chat
+                    // itself has nothing new to show.
+                    cx.notify();
+                }
                 agent_bridge::TurnEvent::UpdateAvailable(version) => {
                     self.update_available = Some(version);
                     cx.notify();

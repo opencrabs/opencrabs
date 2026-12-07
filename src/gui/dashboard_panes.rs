@@ -302,6 +302,17 @@ impl Dashboard {
         self.sync_composer_session(cx);
         // The pruned tree is what this run holds now, so the file matches it.
         self.persist_layout();
+        // Every pane's persisted `/cd` row has a say again this run (#3305).
+        // The tool loop used to be its only reader, so a pane came back on
+        // the launch directory until its first turn. A pane this run already
+        // moved keeps its move: the restore only fills the gap.
+        if let Some(bridge) = agent_bridge::bridge() {
+            agent_bridge::spawn_restore_boot_cwd(
+                bridge.service.clone(),
+                leaves.clone(),
+                self.sink.clone(),
+            );
+        }
         logging::info(&format!(
             "gui layout: restored {} panes, caret {:?}",
             leaves.len(),

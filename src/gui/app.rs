@@ -846,7 +846,22 @@ pub(crate) fn run() {
                 // is the default). The fetch runs off the UI thread, like
                 // every other DB read in this window.
                 if let Some(id) = initial_session {
-                    view.update(cx, |this, cx| this.open_session(id, cx));
+                    view.update(cx, |this, cx| {
+                        this.open_session(id, cx);
+                        // The conversation's persisted `/cd` row now has a
+                        // say before its first turn (#3305): the tool loop
+                        // used to be its only reader, so a plain boot, with
+                        // no layout file at all, showed the launch directory
+                        // until the first message. A repeat for a session
+                        // this run already moved is a no-op.
+                        if let Some(bridge) = agent_bridge::bridge() {
+                            agent_bridge::spawn_restore_boot_cwd(
+                                bridge.service.clone(),
+                                vec![id],
+                                this.sink.clone(),
+                            );
+                        }
+                    });
                 }
                 // The crabs this window knows, read once here on the UI
                 // thread, and the probe loop that keeps their dots honest. A
