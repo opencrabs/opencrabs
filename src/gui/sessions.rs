@@ -2980,8 +2980,10 @@ mod tests {
         rt.block_on(async {
             let db = Database::connect(&setup).await.expect("connect temp db");
             db.run_migrations().await.expect("migrate temp db");
-            let sessions = crate::services::SessionService::new(
-                crate::services::ServiceContext::new(db.pool().clone()),
+            // `src/gui` is the desktop bin, a second crate: the lib's services
+            // only reach it by name, never through `crate::`.
+            let sessions = opencrabs::services::SessionService::new(
+                opencrabs::services::ServiceContext::new(db.pool().clone()),
             );
             let parent = sessions
                 .create_session(Some("parent".to_string()))
