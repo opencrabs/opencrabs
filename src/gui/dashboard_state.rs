@@ -612,6 +612,18 @@ pub(crate) struct Dashboard {
     pub(crate) cd_entries: Vec<std::path::PathBuf>,
     pub(crate) cd_selected: usize,
     pub(crate) cd_show_hidden: bool,
+    /// The paired crab whose tree the open picker is browsing (#3312), and
+    /// the two states a wire read adds to a listing that used to be a
+    /// synchronous `read_dir`: one frame paints "reading" instead of an empty
+    /// list, and one paints the host's refusal instead of "no subdirectories".
+    /// `None` in `cd_host` means this machine's disk, which is read in place.
+    pub(crate) cd_host: Option<String>,
+    pub(crate) cd_loading: bool,
+    pub(crate) cd_error: Option<String>,
+    /// True when the host says a level above the shown directory exists, so
+    /// the `..` row is a row and the climb is one `parent()` rather than a
+    /// path with dots in it sent back over the wire.
+    pub(crate) cd_parent: bool,
     /// The session the open picker is about. Pinned when the screen opens,
     /// because a split window's caret leaf is not the chat leaf: reading
     /// `chat_session` at either end sent the change to the conversation the

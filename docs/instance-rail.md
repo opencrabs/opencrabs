@@ -36,7 +36,7 @@ following the pick.
 
 ## Protocol
 
-Three read methods, all under `a2a:read`, plus the existing `message/send` for
+The read methods, all under `a2a:read`, plus the existing `message/send` for
 the composer.
 
 | Method | Params | Answer |
@@ -47,6 +47,7 @@ the composer.
 | `config/get` | none | `{ config: { section: { key: value } } }`, the settings table's keys only |
 | `models/list` | optional `sessionId` | `{ provider, model, rows: [{ provider, providerName, model, current }] }` |
 | `models/discover` | optional `sessionId` | the same rows after refreshing from the host's own providers, plus `discovered: [{ provider, providerName, models, error }]` |
+| `cwd/list` | optional `dir`, `sessionId`, `showHidden` | `{ dir, parent, entries: [{ name, path }] }`, the host's directories |
 | `tasks/list` | `limit`, optional `contextId` | `{ tasks: [...] }`, newest first |
 | `message/send` | A2A message | the task id, as before |
 
@@ -68,6 +69,7 @@ calls for the same action, so the ledger ends up the same either way.
 | `session/topic-attach` | `sessionId`, `parentId` | `{ sessionId, parentId }` |
 | `session/topics-set` | `sessionId`, `enabled` | `{ sessionId, enabled }` |
 | `session/topics-merge` | `sessionId` | `{ sessionId, merged }` |
+| `cwd/set` | `sessionId`, `path` | `{ workingDirectory }`, the path the host settled on |
 
 A missing session answers `-32001`, a blank title or a refused attach
 `-32602`, and a credential without `a2a:manage` `-32004`.
@@ -140,6 +142,22 @@ own `SPECS` table: a row added to the table without its wire entry fails CI
 rather than painting a local value beside a remote crab. Provider credentials
 never cross the wire; the modal says so instead of pretending to offer them.
 
+### Folders over the wire
+
+The `/cd` picker browses the crab on screen (#3312), not the machine running
+the window. `cwd/list` (`a2a:read`) answers the host's directories, built by
+the same `ui_core::directory_list::list_directories` the host's own picker
+uses, so a peer's tree and the host's tree cannot drift. `cwd/set`
+(`a2a:manage`) moves one session into a directory through the host's own
+`apply_operator_cd`, the applier the terminal's `/cd` and the window's text
+command already share, so the per-session isolation ruling from #2007 survives
+the trip and the host answers with the path it settled on.
+
+A path is resolved on the host, not by the caller: `~` is the host's home, and
+a peer has no way to know it. The listing names directories and never files,
+so a peer can walk a tree without reading what is inside it, and it never
+follows a path out of the directory it was asked about.
+
 A crab whose build predates these methods answers `-32601`. The rail then falls
 back to `tasks/list` and says so; it does not paint an empty list and pretend
 the crab has no sessions.
@@ -148,7 +166,7 @@ the crab has no sessions.
 
 `src/remote/instance_client.rs` is the wire: `Target` (url + optional token),
 `probe`, `call`, `list_sessions`, `transcript`, `list_tasks`, `send`, `task`,
-`facts`, `config_get`, `config_set`, `config_remove`.
+`facts`, `config_get`, `config_set`, `config_remove`, `cwd_list`, `cwd_set`.
 Every parser is pure and tested against a fixture, so a wire change fails a
 test instead of a window.
 
@@ -170,7 +188,7 @@ it, so hashing it would only make the file unreadable to its owner. The file is
 | `src/gui/dashboard_instances.rs` | the wiring: load the store, the probe loop, the pick, the pairing form, the mark's menu, the sharing card, the remote panel frame |
 | `src/gui/remote_panel.rs` | the panel column: banner, read-only transcript, composer |
 | `src/gui/dashboard_rail.rs` | `remote_rail_rows()` swaps the rail's rows while a remote is open |
-| `src/a2a/handler/{sessions,config}.rs` | the session and config server methods |
+| `src/a2a/handler/{sessions,config,models,cwd}.rs` | the session, config, model and directory server methods |
 
 Two rules the paint follows:
 

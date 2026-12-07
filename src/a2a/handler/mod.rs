@@ -23,6 +23,7 @@
 
 mod approvals;
 mod config;
+mod cwd;
 mod dispatch;
 pub mod gui_stream;
 mod models;

@@ -35,6 +35,7 @@ use crate::remote::instance_client::{
     self, EventWatch, RemoteMessage, RemoteSession, SentTask, Target, TaskSnapshot,
 };
 use crate::services::{MessageService, ServiceContext, SessionService};
+use crate::ui_core::directory_list;
 
 /// The largest page either arm returns. `session/list` and
 /// `session/transcript` clamp to the same bound on the host
@@ -454,6 +455,82 @@ impl CrabSource {
                 instance_client::models_discover(
                     &remote.target(),
                     session.map(|id| id.to_string()).as_deref(),
+                )
+                .await
+            }
+        }
+    }
+
+    /// Read one directory of the crab on screen (#3312).
+    ///
+    /// The same question the `/cd` picker has always asked, asked of the
+    /// machine that can answer it. The local arm runs the shared listing
+    /// directly, with no wire and no await, because this machine's disk is
+    /// right here; the remote arm asks the host through `cwd/list`. Both answer
+    /// the same shape, so one picker paints both and a peer cannot be shown a
+    /// tree this window would not build.
+    ///
+    /// An empty `dir` seeds from `session`, exactly as the picker seeds from
+    /// the focused pane: the seed is resolved on the host, where the session's
+    /// working directory actually lives.
+    pub async fn cwd_list(
+        &self,
+        dir: Option<&std::path::Path>,
+        show_hidden: bool,
+        session: Option<Uuid>,
+    ) -> Result<instance_client::RemoteDirectory> {
+        match self {
+            Self::Local(_) => {
+                let seed = match dir {
+                    Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+                    _ => std::env::current_dir().unwrap_or_default(),
+                };
+                let listing =
+                    directory_list::list_directories(&seed, show_hidden).ok_or_else(|| {
+                        anyhow!("Not a directory on this machine: {}", seed.display())
+                    })?;
+                Ok(instance_client::RemoteDirectory {
+                    dir: listing.dir.to_string_lossy().to_string(),
+                    parent: listing.parent,
+                    entries: listing
+                        .entries
+                        .into_iter()
+                        .map(|(name, path)| instance_client::RemoteDirEntry {
+                            name,
+                            path: path.to_string_lossy().to_string(),
+                        })
+                        .collect(),
+                })
+            }
+            Self::Remote(remote) => {
+                instance_client::cwd_list(
+                    &remote.target(),
+                    dir.map(|dir| dir.to_string_lossy().to_string()).as_deref(),
+                    show_hidden,
+                    session.map(|id| id.to_string()).as_deref(),
+                )
+                .await
+            }
+        }
+    }
+
+    /// Move a session's working directory on the crab on screen (#3312), and
+    /// answer the path it settled on.
+    ///
+    /// The local arm refuses for the same reason [`Self::models_switch`] does:
+    /// this machine's `/cd` runs through the window's agent bridge, whose
+    /// applier also owns the notice and the frame that follows the move. A
+    /// second path here would apply the change twice or not at all.
+    pub async fn cwd_set(&self, session: Uuid, path: &std::path::Path) -> Result<String> {
+        match self {
+            Self::Local(_) => Err(anyhow!(
+                "a local /cd runs through the window's agent bridge, which applies it and repaints"
+            )),
+            Self::Remote(remote) => {
+                instance_client::cwd_set(
+                    &remote.target(),
+                    &session.to_string(),
+                    &path.to_string_lossy(),
                 )
                 .await
             }

@@ -1082,6 +1082,93 @@ pub async fn models_discover(
     Ok((models, discovered))
 }
 
+/// One subdirectory of a peer's tree (#3312). `path` is the host's spelling:
+/// it is carried as text and never resolved on this side, because the two
+/// machines may not agree on what a path looks like.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteDirEntry {
+    pub name: String,
+    pub path: String,
+}
+
+/// A directory read on the host, plus whether it has a level above it
+/// (#3312). The picker paints its `..` row from `parent` rather than from a
+/// path suffix: how a host spells its own parent is the host's business.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RemoteDirectory {
+    pub dir: String,
+    pub parent: bool,
+    pub entries: Vec<RemoteDirEntry>,
+}
+
+/// Read a directory on the host. `dir` empty means "seed from the session",
+/// which is what the picker does when it opens on a conversation.
+pub async fn cwd_list(
+    target: &Target<'_>,
+    dir: Option<&str>,
+    show_hidden: bool,
+    session_id: Option<&str>,
+) -> Result<RemoteDirectory> {
+    let mut params = serde_json::json!({ "showHidden": show_hidden });
+    if let Some(dir) = dir.filter(|dir| !dir.is_empty()) {
+        params["dir"] = serde_json::json!(dir);
+    }
+    if let Some(session_id) = session_id {
+        params["sessionId"] = serde_json::json!(session_id);
+    }
+    let result = call(target, "cwd/list", params).await?;
+    parse_cwd_list(&result)
+}
+
+pub fn parse_cwd_list(value: &serde_json::Value) -> Result<RemoteDirectory> {
+    let list = value
+        .get("entries")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| call_error(Failure::Other, "cwd/list carried no entries array"))?;
+    Ok(RemoteDirectory {
+        dir: value
+            .get("dir")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        parent: value
+            .get("parent")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        entries: list
+            .iter()
+            .map(|entry| RemoteDirEntry {
+                name: entry
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                path: entry
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            })
+            .collect(),
+    })
+}
+
+/// Move one session's working directory on the host, and answer the path the
+/// host settled on (#3312).
+pub async fn cwd_set(target: &Target<'_>, session_id: &str, path: &str) -> Result<String> {
+    let result = call(
+        target,
+        "cwd/set",
+        serde_json::json!({ "sessionId": session_id, "path": path }),
+    )
+    .await?;
+    Ok(result
+        .get("workingDirectory")
+        .and_then(|v| v.as_str())
+        .unwrap_or(path)
+        .to_string())
+}
+
 pub fn parse_sessions(value: &serde_json::Value) -> Result<Vec<RemoteSession>> {
     let list = value
         .get("sessions")

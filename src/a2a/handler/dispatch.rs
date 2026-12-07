@@ -2,7 +2,7 @@
 //! `METHOD_NOT_FOUND`.
 
 use super::stores::{CancelStore, TaskStore};
-use super::{approvals, config, models, notify, send, session_writes, sessions, tasks};
+use super::{approvals, config, cwd, models, notify, send, session_writes, sessions, tasks};
 use crate::a2a::types::*;
 use crate::brain::agent::service::AgentService;
 use crate::services::ServiceContext;
@@ -54,6 +54,11 @@ pub async fn dispatch(
         // Model catalogue and switch for a paired peer's `/models` (#3311).
         // The list is `a2a:read`; the switch is `a2a:manage` (gated in
         // `a2a::server`) and goes through the host's own switch path.
+        // Directory browse and apply for a paired peer's /cd (#3312). The
+        // listing is `a2a:read`, the apply is `a2a:manage` (gated in
+        // `a2a::server`) and runs the host's own operator-cd applier.
+        "cwd/list" => cwd::handle_cwd_list(req.id, req.params, agent_service.clone()),
+        "cwd/set" => cwd::handle_cwd_set(req.id, req.params, agent_service.clone()).await,
         "models/list" => models::handle_models_list(req.id, req.params, agent_service),
         "models/switch" => models::handle_models_switch(req.id, req.params, agent_service).await,
         "models/discover" => {

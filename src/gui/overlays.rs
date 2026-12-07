@@ -767,29 +767,22 @@ pub(crate) fn confirm_disable_topics_overlay(
 /// sorted by name. A free function so the tests can exercise the real
 /// listing without a live window, the same shape the terminal's dialog
 /// builds in `open_directory_picker`.
+///
+/// The listing itself moved to `opencrabs::ui_core::directory_list` in #3312,
+/// because a paired peer needs the SAME rows from the host over `cwd/list` and
+/// only the shared core is reachable from both sides. This stays the window's
+/// shape of that answer: a `..`-terminated path for the parent, which is what
+/// the painter keys its "up" label on.
 pub(crate) fn cd_entries_for(dir: &std::path::Path, show_hidden: bool) -> Vec<std::path::PathBuf> {
+    let Some(listing) = opencrabs::ui_core::directory_list::list_directories(dir, show_hidden)
+    else {
+        return Vec::new();
+    };
     let mut files = Vec::new();
-    if dir.parent().is_some() {
+    if listing.parent {
         files.push(dir.join(".."));
     }
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-            let hidden = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(|n| n.starts_with('.'))
-                .unwrap_or(false);
-            if hidden && !show_hidden {
-                continue;
-            }
-            files.push(path);
-        }
-    }
-    files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    files.extend(listing.entries.into_iter().map(|(_, path)| path));
     files
 }
 
