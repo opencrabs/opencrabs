@@ -22,6 +22,7 @@
 //! definitions live here (CONTRIBUTING.md).
 
 mod approvals;
+mod config;
 mod dispatch;
 pub mod gui_stream;
 pub(crate) mod notify;

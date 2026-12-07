@@ -281,6 +281,77 @@ impl CrabSource {
         }
     }
 
+    /// The settings table's values for the crab on screen (#3310).
+    ///
+    /// Both arms answer the same flat `{section: {key: value}}` shape, limited
+    /// to the keys the desktop table draws: the local arm serialises the
+    /// loaded config, the remote arm asks the host, so the modal paints one
+    /// shape whatever crab it is showing.
+    pub async fn settings(&self) -> Result<serde_json::Map<String, serde_json::Value>> {
+        match self {
+            Self::Local(_) => {
+                let visible = crate::config::Config::load()?.remote_visible();
+                visible
+                    .as_object()
+                    .cloned()
+                    .ok_or_else(|| anyhow!("the visible config is not a JSON object"))
+            }
+            Self::Remote(remote) => instance_client::config_get(&remote.target()).await,
+        }
+    }
+
+    /// Write one visible setting on the crab on screen, and answer the value
+    /// its file now holds (#3310).
+    ///
+    /// The local arm is the same locked, revalidating write the modal has
+    /// always made; the remote arm is the same method the host serves to any
+    /// paired peer, scope-gated there. `string_mode` forces a TOML string for
+    /// choice rows, where an unquoted value like `2026` would land as a
+    /// number and stop deserialising.
+    pub async fn settings_set(
+        &self,
+        section: &str,
+        key: &str,
+        value: &str,
+        string_mode: bool,
+    ) -> Result<serde_json::Value> {
+        match self {
+            Self::Local(_) => {
+                if !crate::config::Config::remote_settable(section, key) {
+                    anyhow::bail!("{section}.{key} is not a setting the desktop table owns");
+                }
+                if string_mode {
+                    crate::config::Config::write_key_string(section, key, value)?;
+                } else {
+                    crate::config::Config::write_key(section, key, value)?;
+                }
+                Ok(crate::config::Config::read_visible_key(section, key)
+                    .unwrap_or(serde_json::Value::Null))
+            }
+            Self::Remote(remote) => {
+                instance_client::config_set(&remote.target(), section, key, value, string_mode)
+                    .await
+            }
+        }
+    }
+
+    /// Drop one visible setting so its default returns, on the crab on
+    /// screen (#3310). Answers the value the file now holds (`null`).
+    pub async fn settings_remove(&self, section: &str, key: &str) -> Result<serde_json::Value> {
+        match self {
+            Self::Local(_) => {
+                if !crate::config::Config::remote_settable(section, key) {
+                    anyhow::bail!("{section}.{key} is not a setting the desktop table owns");
+                }
+                crate::config::Config::remove_key(section, key)?;
+                Ok(serde_json::Value::Null)
+            }
+            Self::Remote(remote) => {
+                instance_client::config_remove(&remote.target(), section, key).await
+            }
+        }
+    }
+
     /// Name a session or topic as the human typed it.
     pub async fn rename_session(&self, id: Uuid, title: &str) -> Result<()> {
         match self {

@@ -599,6 +599,12 @@ pub(crate) struct Dashboard {
     pub(crate) settings_scroll: ScrollHandle,
     pub(crate) settings_status: Option<String>,
     pub(crate) settings_secret: Option<(usize, String)>,
+    /// The remote crab whose settings the modal is showing (#3310). `None`
+    /// means this machine's own config, which is the only case that also
+    /// writes keys.toml; a paired crab answers through `config/get` and
+    /// `config/set`, and its credentials section stays out of reach on
+    /// purpose (no key ever crosses the wire).
+    pub(crate) settings_crab: Option<opencrabs::ui_core::crab_source::CrabSource>,
     /// The /cd picker's browse state (#2527): the directory on screen, its
     /// subdirectories read at open and on every descend, the row the
     /// keyboard stands on, and whether dotfile directories are listed.

@@ -90,7 +90,11 @@ impl Dashboard {
         // A hand edit or an agent write while the modal is open: re-read the
         // rows. The cursor, the open section and any credential being typed are
         // left alone, so a reload never moves the reader's place.
-        if self.settings_open {
+        //
+        // #3310: only when the modal is showing THIS machine's config. A
+        // paired crab's rows come from that crab, and a local reload would
+        // paint this machine's values over the remote ones.
+        if self.settings_open && self.settings_crab.is_none() {
             self.settings_values = settings_view::current_values(config);
             self.settings_creds = settings_view::credential_rows(config);
         }

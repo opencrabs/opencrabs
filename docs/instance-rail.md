@@ -43,6 +43,8 @@ the composer.
 |---|---|---|
 | `session/list` | `limit` | `{ sessions: [{ id, title, updatedAt, createdAt, model, cost, preview }] }` |
 | `session/transcript` | `sessionId`, `limit` | `{ sessionId, title, messages: [{ id, role, content, createdAt }] }` |
+| `session/facts` | `sessionId` | `{ sessionId, workingDirectory, branch, contextWindow, provider, model, tokenCount }` |
+| `config/get` | none | `{ config: { section: { key: value } } }`, the settings table's keys only |
 | `tasks/list` | `limit`, optional `contextId` | `{ tasks: [...] }`, newest first |
 | `message/send` | A2A message | the task id, as before |
 
@@ -101,6 +103,19 @@ out (at once, the denial an A2A turn always got), when nobody answers within
 keep their own approval and never ask a remote surface. `message/stream`
 turns are not covered yet.
 
+### Settings over the wire
+
+The settings modal (`ctrl+,`) shows the crab on screen (#3310), not the machine
+running the window. `config/get` answers the same keys the desktop table paints,
+and `config/set` / `config/remove` (`a2a:manage`) write one of them and answer
+the read-back, so a row shows what the host's file holds instead of what the
+window guessed.
+
+That key list is `Config::REMOTE_VISIBLE_KEYS`, and a test pins it to the GUI's
+own `SPECS` table: a row added to the table without its wire entry fails CI
+rather than painting a local value beside a remote crab. Provider credentials
+never cross the wire; the modal says so instead of pretending to offer them.
+
 A crab whose build predates these methods answers `-32601`. The rail then falls
 back to `tasks/list` and says so; it does not paint an empty list and pretend
 the crab has no sessions.
@@ -108,7 +123,8 @@ the crab has no sessions.
 ## Client
 
 `src/remote/instance_client.rs` is the wire: `Target` (url + optional token),
-`probe`, `call`, `list_sessions`, `transcript`, `list_tasks`, `send`, `task`.
+`probe`, `call`, `list_sessions`, `transcript`, `list_tasks`, `send`, `task`,
+`facts`, `config_get`, `config_set`, `config_remove`.
 Every parser is pure and tested against a fixture, so a wire change fails a
 test instead of a window.
 
@@ -130,7 +146,7 @@ it, so hashing it would only make the file unreadable to its owner. The file is
 | `src/gui/dashboard_instances.rs` | the wiring: load the store, the probe loop, the pick, the pairing form, the mark's menu, the sharing card, the remote panel frame |
 | `src/gui/remote_panel.rs` | the panel column: banner, read-only transcript, composer |
 | `src/gui/dashboard_rail.rs` | `remote_rail_rows()` swaps the rail's rows while a remote is open |
-| `src/a2a/handler/sessions.rs` | the three server methods |
+| `src/a2a/handler/{sessions,config}.rs` | the session and config server methods |
 
 Two rules the paint follows:
 

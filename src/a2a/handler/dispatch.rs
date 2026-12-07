@@ -2,7 +2,7 @@
 //! `METHOD_NOT_FOUND`.
 
 use super::stores::{CancelStore, TaskStore};
-use super::{approvals, notify, send, session_writes, sessions, tasks};
+use super::{approvals, config, notify, send, session_writes, sessions, tasks};
 use crate::a2a::types::*;
 use crate::brain::agent::service::AgentService;
 use crate::services::ServiceContext;
@@ -44,6 +44,13 @@ pub async fn dispatch(
         "session/facts" => {
             sessions::handle_session_facts(req.id, req.params, agent_service, service_context).await
         }
+        // Config read/write for a paired peer's settings table (#3310).
+        // Read is `a2a:read`; both writes are `a2a:manage` (gated in
+        // `a2a::server`), and every key is checked against the table's own
+        // visible set inside the handler.
+        "config/get" => config::handle_config_get(req.id).await,
+        "config/set" => config::handle_config_set(req.id, req.params).await,
+        "config/remove" => config::handle_config_remove(req.id, req.params).await,
         // Session writes, all `a2a:manage` (gated in `a2a::server`).
         "session/create" => {
             session_writes::handle_create(req.id, req.params, &agent_service, service_context).await
