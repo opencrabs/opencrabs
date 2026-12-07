@@ -36,19 +36,28 @@ following the pick.
 
 ## Protocol
 
-Three read methods, all under `a2a:read`, plus the existing `message/send` for
+Four read methods, all under `a2a:read`, plus the existing `message/send` for
 the composer.
 
 | Method | Params | Answer |
 |---|---|---|
 | `session/list` | `limit` | `{ sessions: [{ id, title, updatedAt, createdAt, model, cost, preview }] }` |
 | `session/transcript` | `sessionId`, `limit` | `{ sessionId, title, messages: [{ id, role, content, createdAt }] }` |
+| `session/topics` | none | `{ topics: [id], parents: [{ child, parent }] }` |
 | `tasks/list` | `limit`, optional `contextId` | `{ tasks: [...] }`, newest first |
 | `message/send` | A2A message | the task id, as before |
 
-`session/list` and `session/transcript` read the same repositories the local
-window reads (`SessionRepository::list`, `MessageRepository::find_by_session`),
-so a remote crab lists exactly what it would list on its own screen.
+`session/list`, `session/transcript` and `session/topics` read the same
+repositories the local window reads (`SessionRepository::list`,
+`MessageRepository::find_by_session`, `SessionRepository::topic_enabled_ids` and
+`topic_parents`), so a remote crab lists exactly what it would list on its own
+screen.
+
+`session/topics` answers the rail's tree in one call: which sessions have topics
+switched on, and which parent each topic belongs to. The window reads it back
+from the crab after `session/topics-set`, never from its own database: a local
+read there reports the wrong host's flags, and a prompt that waits on the flag
+never sees it (#3317).
 
 Session writes sit behind `a2a:manage`, an elevated scope a pairing code
 carries only when the operator asked for it (`opencrabs connect --scopes

@@ -7,6 +7,8 @@
 //! - `tasks/cancel`   → cancel a running task
 //! - `session/list`   → list this host's sessions (instance rail)
 //! - `session/transcript` → one session's messages, read-only
+//! - `session/topics` → which sessions have topics on and which parent each
+//!   topic belongs to, read-only (the rail's tree, #3317)
 //! - `tasks/list`     → list A2A tasks, newest first
 //! - `session/create`, `session/rename`, `session/delete`,
 //!   `session/topic-create`, `session/topic-attach`, `session/topics-set`,

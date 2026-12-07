@@ -338,6 +338,25 @@ pub async fn transcript(
     parse_transcript(&result)
 }
 
+/// The rail's topic state on a remote crab (#3317).
+///
+/// Ids stay strings here, as they arrive: the window parses them into `Uuid`
+/// on the way in, so one malformed row costs a row and not the whole tree.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoteTopics {
+    /// Sessions with topics switched on.
+    pub topics: Vec<String>,
+    /// (topic, parent) pairs, the same shape the local rail groups by.
+    pub parents: Vec<(String, String)>,
+}
+
+/// `session/topics`: which sessions on the host have topics on, and which
+/// session each topic belongs to.
+pub async fn topics(target: &Target<'_>) -> Result<RemoteTopics> {
+    let result = call(target, "session/topics", serde_json::json!({})).await?;
+    parse_topics(&result)
+}
+
 /// The remote's A2A tasks: the level-1 view of a crab whose build has no
 /// `session/list`.
 pub async fn list_tasks(target: &Target<'_>, limit: usize) -> Result<Vec<RemoteTask>> {
@@ -812,6 +831,47 @@ pub fn parse_sessions(value: &serde_json::Value) -> Result<Vec<RemoteSession>> {
             model: s.get("model").and_then(|v| v.as_str()).map(str::to_string),
         })
         .collect())
+}
+
+/// The host's topic state, read from the reply's own shape.
+///
+/// A row with no id is dropped rather than defaulted: an empty string never
+/// becomes a `Uuid` on the way in, and a tree with a phantom topic is worse
+/// for the window than one row short.
+pub fn parse_topics(value: &serde_json::Value) -> Result<RemoteTopics> {
+    let read = |key: &str| {
+        value
+            .get(key)
+            .and_then(|v| v.as_array())
+            .cloned()
+            .ok_or_else(|| {
+                call_error(
+                    Failure::Other,
+                    format!("session/topics carried no {key} array"),
+                )
+            })
+    };
+    let topics = read("topics")?;
+    let parents = read("parents")?;
+    Ok(RemoteTopics {
+        topics: topics
+            .iter()
+            .filter_map(|v| v.as_str())
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .collect(),
+        parents: parents
+            .iter()
+            .filter_map(|row| {
+                let child = row.get("child").and_then(|v| v.as_str())?;
+                let parent = row.get("parent").and_then(|v| v.as_str())?;
+                if child.is_empty() || parent.is_empty() {
+                    return None;
+                }
+                Some((child.to_string(), parent.to_string()))
+            })
+            .collect(),
+    })
 }
 
 pub fn parse_transcript(value: &serde_json::Value) -> Result<RemoteTranscript> {
