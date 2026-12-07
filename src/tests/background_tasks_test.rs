@@ -1343,7 +1343,8 @@ fn cli_adoption_is_silent_when_nothing_is_marked() {
 #[cfg(target_os = "linux")]
 #[test]
 fn cli_adoption_ignores_processes_that_only_mention_the_marker() {
-    use crate::utils::proc_snapshot::ADOPT_ENV;
+    // No ADOPT_ENV import here: the fixtures below are raw byte strings, so the
+    // marker name is spelled literally and cannot interpolate a const (#3324).
     use crate::utils::proc_snapshot::environ_has;
 
     // Whole-variable match: the marker variable itself.

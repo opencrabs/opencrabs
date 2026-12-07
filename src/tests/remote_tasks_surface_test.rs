@@ -301,3 +301,34 @@ fn the_local_crab_is_not_answered_from_the_cache() {
         "the remote roster only answers while a paired crab holds the window"
     );
 }
+
+/// The client speaks both methods and never opens what the host names (#3323).
+///
+/// The roster and the tail travel as JSON-RPC through the one authenticated
+/// door every remote read already uses. The tail's path is the HOST's file: a
+/// local read would answer "no such file" about a log that exists on the other
+/// machine and is still being written, which is exactly the lie this issue is
+/// about.
+#[test]
+fn the_client_asks_and_never_opens() {
+    let running = body(CLIENT, "pub async fn running_tasks(");
+    assert!(
+        running.contains(r#""tasks/running""#) && running.contains("parse_running_tasks("),
+        "the roster call names the method the host routes and parses its answer"
+    );
+    let output = body(CLIENT, "pub async fn task_output(");
+    assert!(
+        output.contains(r#""tasks/output""#) && output.contains("parse_task_output("),
+        "the tail call carries the session and task pair the host needs"
+    );
+    for arm in [&running, &output] {
+        assert!(
+            !arm.contains("std::fs::") && !arm.contains("read_to_string"),
+            "the window may name a host path in the detail modal, never open it here"
+        );
+        assert!(
+            arm.contains("call("),
+            "both reads go through the one authenticated door, not a side channel"
+        );
+    }
+}
