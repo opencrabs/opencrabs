@@ -5,7 +5,7 @@
 //!
 //! | Scope        | Grants                                                  |
 //! |--------------|---------------------------------------------------------|
-//! | `a2a:read`   | `tasks/get`, `tasks/list`, `session/list`, `session/transcript`, `session/facts`, `session/topics`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list` |
+//! | `a2a:read`   | `tasks/get`, `tasks/list`, `session/list`, `session/transcript`, `session/facts`, `session/topics`, `channel/status`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list` |
 //! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify` |
 //! | `a2a:manage` | `session/create`, `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/approval-answer`, `config/set`, `config/remove`, `models/switch`, `cwd/set` |
 //!
@@ -57,6 +57,7 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         | "session/transcript"
         | "session/facts"
         | "session/topics"
+        | "channel/status"
         | "session/notify-status"
         | "config/get"
         | "models/list"

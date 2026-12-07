@@ -372,6 +372,15 @@ impl Dashboard {
     /// rail repaints on a shared clock, so asking per row there would be a
     /// query per card per frame.
     pub(crate) fn refresh_previews(&mut self, cx: &mut Context<Self>) {
+        // A paired crab's rows are the host's, and this read is this machine's
+        // ledger keyed by ids that live over there, so it can only come back
+        // empty (#3316). Preview text for a remote crab needs its own wire
+        // method (#3335); until then its rows draw without a line, which is
+        // blank, not the previous crab's, and `clear_crab_stores` has already
+        // dropped those.
+        if self.crab.as_remote().is_some() {
+            return;
+        }
         // One read at a time (#2817). A rail refetch and a streaming tick can
         // land in the same frame, and each one spawns a thread with its own
         // runtime and its own connection; on a busy ledger both waited long
@@ -391,6 +400,7 @@ impl Dashboard {
         let in_flight = self.previews_in_flight.clone();
         let dirty = self.previews_dirty.clone();
         let db_path = self.db_path.clone();
+        let epoch = self.crab_epoch;
         cx.spawn(async move |this, cx| {
             // Released on drop, so a task whose view went away still frees the
             // slot instead of wedging previews for the rest of the run.
@@ -398,6 +408,11 @@ impl Dashboard {
             match sessions::load_previews(db_path, ids).await {
                 Ok(pairs) => {
                     this.update(cx, |this, cx| {
+                        // Read for a crab the window has since left: dropped,
+                        // so it cannot paint the new crab's rows (#3316).
+                        if this.crab_epoch != epoch {
+                            return;
+                        }
                         this.sessions.previews = pairs;
                         // A request that arrived while this one ran is served
                         // now, from the same completion, never from a timer.

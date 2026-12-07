@@ -18,32 +18,11 @@ pub(crate) fn configured_channels() -> Vec<Channel> {
 
 /// The same answer for a config that is already loaded, so a hot reload can
 /// refresh the cached list without taking a second disk read.
-pub(crate) fn configured_channels_from(config: &Config) -> Vec<Channel> {
-    let channels = &config.channels;
-    let filled = |value: &Option<String>| value.as_deref().is_some_and(|text| !text.is_empty());
-    let mut live = Vec::new();
-    if channels.telegram.enabled && filled(&channels.telegram.token) {
-        live.push(Channel::Telegram);
-    }
-    if channels.discord.enabled && filled(&channels.discord.token) {
-        live.push(Channel::Discord);
-    }
-    if channels.slack.enabled && filled(&channels.slack.token) && filled(&channels.slack.app_token)
-    {
-        live.push(Channel::Slack);
-    }
-    // WhatsApp pairs by QR: being enabled is the whole credential.
-    if channels.whatsapp.enabled {
-        live.push(Channel::WhatsApp);
-    }
-    if channels.trello.enabled
-        && filled(&channels.trello.app_token)
-        && filled(&channels.trello.token)
-    {
-        live.push(Channel::Trello);
-    }
-    live
-}
+///
+/// The mapping lives in `ui_core::channel_status` (#3316): a host answering a
+/// paired window's `channel/status` reads the same one, so the chip on screen
+/// and the crab behind it cannot disagree about what is configured.
+pub(crate) use opencrabs::ui_core::channel_status::configured_channels_from;
 
 /// Who owns the channels right now (#2452): a token lock on disk says
 /// something claimed them, a live instance lock says that something is
@@ -51,21 +30,10 @@ pub(crate) fn configured_channels_from(config: &Config) -> Vec<Channel> {
 /// and never starts one on its own.
 pub(crate) fn channel_ownership() -> channel_status::Ownership {
     let locks = opencrabs::config::profile::base_opencrabs_dir().join("locks");
-    // Token locks are files named `{channel}_{hash}.lock`; the instance,
-    // paths and scheduler locks live in their own subdirectories, so the
-    // suffix test on files only sees the channel claims.
-    let lock_present = std::fs::read_dir(&locks)
-        .map(|entries| {
-            entries.filter_map(Result::ok).any(|e| {
-                let name = e.file_name();
-                let name = name.to_string_lossy();
-                e.path().is_file() && name.ends_with(".lock") && name.contains('_')
-            })
-        })
-        .unwrap_or(false);
     let profile = opencrabs::config::profile::active_profile().unwrap_or("default");
-    let live = opencrabs::config::profile::instance_running_in(&locks.join("instance"), profile);
-    channel_status::ownership(lock_present, live)
+    // The probes themselves live in the shared model (#3316): a host reports
+    // its own locks through the same two reads, so both sides classify alike.
+    channel_status::ownership_at(&locks, profile)
 }
 
 /// The chip line for the current config and lock state: `None` when every

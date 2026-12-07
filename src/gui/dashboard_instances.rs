@@ -178,6 +178,12 @@ impl Dashboard {
         self.refresh_rail(cx);
         self.refresh_topic_state(cx);
         self.reload_usage(cx);
+        // Only when its screen is up: the panels are read on entry, and a
+        // hidden screen reads again when the human opens it. What must not
+        // happen is the panel keeping the snapshot of the crab just left.
+        if self.screen == Screen::MissionControl {
+            self.fetch_mission_control(cx);
+        }
         logging::info(&format!(
             "instances: swapped to {}",
             self.crab.host_id().unwrap_or("this crab")
@@ -202,6 +208,15 @@ impl Dashboard {
         self.sessions.cursor = None;
         self.sessions.rail_menu = None;
         self.sessions.error = None;
+        // The chip and the mission-control snapshot describe a MACHINE, not a
+        // conversation: the old crab's line and its jobs stayed on screen
+        // after a swap (#3316). Read again below when their screen is up.
+        self.channel_chip = None;
+        self.mc = None;
+        self.mc_err = None;
+        self.mc_loading = false;
+        self.mc_notice = None;
+        self.mc_nav.clamp(None);
         self.refresh_icon_images();
     }
 

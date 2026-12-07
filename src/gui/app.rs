@@ -391,11 +391,18 @@ pub(crate) fn run() {
                         }
                     })
                     .detach();
-                    // The channel chip's slow probe (#2452): one lock-dir read
-                    // every few seconds, all of it off the UI thread. Exits
-                    // with the view like every other loop here. The names are
-                    // read from the config ONCE, here on the UI thread; the
-                    // worker never calls Config::load (SIGILL, 2026-11-03).
+                    // The channel chip's slow probe (#2452): one lock-dir
+                    // read every few seconds, all of it off the UI thread.
+                    // Exits with the view like every other loop here. The
+                    // names are read from the config ONCE, here on the UI
+                    // thread; the worker never calls Config::load (SIGILL,
+                    // 2026-11-03).
+                    //
+                    // With a paired crab on screen the chip is the HOST's
+                    // answer (#3316): asking this machine what it serves while
+                    // another crab holds the window was the bug. The epoch
+                    // rides along, so an answer for a crab the window has left
+                    // cannot paint the new one's chip.
                     let chip_names: Vec<String> = {
                         let names: Vec<String> = configured_channels()
                             .iter()
@@ -413,15 +420,49 @@ pub(crate) fn run() {
                             cx.background_executor()
                                 .timer(std::time::Duration::from_secs(5))
                                 .await;
-                            // Each tick's future owns a copy: spawned work
-                            // must be 'static and may outlive the tick.
-                            let names = probe_names.clone();
-                            let line = cx
-                                .background_executor()
-                                .spawn(async move { channel_chip_line_from(&names) })
-                                .await;
+                            // The crab on screen decides whose chip this is.
+                            let probe = this.update(cx, |this, _| {
+                                (this.crab_epoch, this.crab.as_remote().cloned())
+                            });
+                            let Ok((epoch, remote)) = probe else {
+                                break;
+                            };
+                            let line = match remote {
+                                None => {
+                                    // Each tick's future owns a copy: spawned
+                                    // work must be 'static.
+                                    let names = probe_names.clone();
+                                    cx.background_executor()
+                                        .spawn(async move { channel_chip_line_from(&names) })
+                                        .await
+                                }
+                                Some(remote) => {
+                                    let crab =
+                                        opencrabs::ui_core::crab_source::CrabSource::Remote(remote);
+                                    let answer = crab
+                                        .run("channel-status", move |crab| async move {
+                                            crab.channel_status().await
+                                        })
+                                        .await;
+                                    match answer {
+                                        Ok(status) => status.line().map(SharedString::from),
+                                        Err(e) => {
+                                            // The host went quiet: its last
+                                            // answer stands, never this
+                                            // machine's state under its name.
+                                            logging::error(&format!("channel chip: host: {e}"));
+                                            continue;
+                                        }
+                                    }
+                                }
+                            };
                             if this
                                 .update(cx, |this, cx| {
+                                    // Answer for a crab the window has since
+                                    // left: dropped, like every other read.
+                                    if this.crab_epoch != epoch {
+                                        return;
+                                    }
                                     if this.channel_chip != line {
                                         logging::info(&format!(
                                             "channel chip -> {}",

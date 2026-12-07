@@ -938,6 +938,52 @@ pub struct RemoteTopicState {
     pub images: Vec<RemoteIconImage>,
 }
 
+/// The host's channel chip answer (#3316): which channels carry credentials
+/// there, and who is serving them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteChannelStatus {
+    pub channels: Vec<String>,
+    pub ownership: crate::ui_core::channel_status::Ownership,
+}
+
+impl RemoteChannelStatus {
+    /// The line the chip draws for this host, through the shared model so a
+    /// paired crab's chip reads exactly like a local one.
+    pub fn line(&self) -> Option<String> {
+        let borrowed: Vec<&str> = self.channels.iter().map(String::as_str).collect();
+        crate::ui_core::channel_status::status_line(&borrowed, &self.ownership)
+    }
+}
+
+/// Read the host's channel chip state.
+pub async fn channel_status(target: &Target<'_>) -> Result<RemoteChannelStatus> {
+    let result = call(target, "channel/status", serde_json::json!({})).await?;
+    parse_channel_status(&result)
+}
+
+/// A host that answers without the fields is a host with nothing configured,
+/// which draws no chip: the honest fallback, not an error card.
+pub fn parse_channel_status(value: &serde_json::Value) -> Result<RemoteChannelStatus> {
+    let channels = value
+        .get("channels")
+        .and_then(|v| v.as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let ownership = value
+        .get("ownership")
+        .and_then(|v| v.as_str())
+        .map(crate::ui_core::channel_status::from_wire)
+        .unwrap_or(crate::ui_core::channel_status::Ownership::Unowned);
+    Ok(RemoteChannelStatus {
+        channels,
+        ownership,
+    })
+}
+
 /// Read the host's topic grouping, closed set and icons.
 pub async fn topic_state(target: &Target<'_>) -> Result<RemoteTopicState> {
     let result = call(target, "session/topics", serde_json::json!({})).await?;

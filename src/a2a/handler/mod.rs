@@ -11,6 +11,8 @@
 //! - `session/create`, `session/rename`, `session/delete`,
 //!   `session/topic-create`, `session/topic-attach`, `session/topics-set`,
 //!   `session/topics-merge` → session writes behind `a2a:manage`
+//! - `channel/status` → the host's channel chip answer for a paired
+//!   window (#3316)
 //! - `session/approval-answer` → answer a remote turn's tool approval
 //!   request, behind `a2a:manage`
 //!
@@ -22,6 +24,7 @@
 //! definitions live here (CONTRIBUTING.md).
 
 mod approvals;
+pub(crate) mod channel;
 mod config;
 mod cwd;
 mod dispatch;

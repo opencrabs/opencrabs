@@ -570,6 +570,34 @@ impl CrabSource {
         }
     }
 
+    /// Who serves the configured channels, as the machine on screen reports it
+    /// (#3316).
+    ///
+    /// The local arm reads this machine's locks; the remote arm asks the host,
+    /// because a chip that described this machine while another crab is on
+    /// screen was the bug.
+    pub async fn channel_status(&self) -> Result<instance_client::RemoteChannelStatus> {
+        match self {
+            Self::Local(_) => {
+                let locks = crate::config::profile::base_opencrabs_dir().join("locks");
+                let profile = crate::config::profile::active_profile()
+                    .unwrap_or_else(|| "default".to_string());
+                let config = crate::config::Config::current();
+                let channels: Vec<String> =
+                    crate::ui_core::channel_status::configured_channels_from(&config)
+                        .iter()
+                        .map(|channel| channel.name().to_string())
+                        .collect();
+                let ownership = crate::ui_core::channel_status::ownership_at(&locks, &profile);
+                Ok(instance_client::RemoteChannelStatus {
+                    channels,
+                    ownership,
+                })
+            }
+            Self::Remote(remote) => instance_client::channel_status(&remote.target()).await,
+        }
+    }
+
     /// Name a session or topic as the human typed it.
     pub async fn rename_session(&self, id: Uuid, title: &str) -> Result<()> {
         match self {

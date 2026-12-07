@@ -133,9 +133,16 @@ impl Dashboard {
         self.mc_err = None;
         let db_path = self.db_path.clone();
         let window = self.mc_window;
+        let epoch = self.crab_epoch;
         cx.spawn(async move |this, cx| {
             let result = mission_control::load(db_path, window).await;
             this.update(cx, |this, cx| {
+                // Read for a crab the window has since left: dropped, and the
+                // slot stays held by the read that crab started, so this
+                // answer cannot paint the new crab's panels (#3316).
+                if this.crab_epoch != epoch {
+                    return;
+                }
                 this.mc_loading = false;
                 if this.mc_window == window {
                     match result {

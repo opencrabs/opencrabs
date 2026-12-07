@@ -46,6 +46,7 @@ the composer.
 | `session/facts` | `sessionId` | `{ sessionId, workingDirectory, branch, contextWindow, provider, model, tokenCount }` |
 | `session/topics` | none | `{ topics: [id], parents: [{ topic, parent }], closed: [id], icons: [{ sessionId, icon }], images: [{ stored, dataBase64 }] }` |
 | `config/get` | none | `{ config: { section: { key: value } } }`, the settings table's keys only |
+| `channel/status` | none | `{ channels: ["Telegram"], ownership: "running" }`, the host's own chip |
 | `models/list` | optional `sessionId` | `{ provider, model, rows: [{ provider, providerName, model, current }] }` |
 | `models/discover` | optional `sessionId` | the same rows after refreshing from the host's own providers, plus `discovered: [{ provider, providerName, models, error }]` |
 | `cwd/list` | optional `dir`, `sessionId`, `showHidden` | `{ dir, parent, entries: [{ name, path }] }`, the host's directories |
@@ -178,12 +179,32 @@ the store is refused on the host, never shipped, and the image set as a whole
 is capped, so a rail with hundreds of custom icons answers a bounded payload
 instead of one the window's frame has to hold.
 
+### The chip and the panel across a swap
+
+The chip at the foot of the window explains silence: which channels are
+configured on the machine that carries their credentials, and who is serving
+them (#3316). Both facts belong to the host, so they travel: `channel/status`
+(`a2a:read`) answers the host's channel names and one ownership word
+(`running`, `stale`, `unowned`), classified by the same
+`ui_core::channel_status` model the host's own window uses. The window asks
+the crab on screen, not the machine it happens to run on, and drops an answer
+that arrives for a crab it has since left.
+
+A swap drops everything that described the crab left behind: the chip, the
+mission-control snapshot and the preview map. The panels are read again for
+the crab now on screen when the mission-control screen is the one on show,
+and a read that lands after the swap paints nothing.
+
+The preview map is the honest exception: a paired crab's rows draw without
+their line, because the ids belong to the host's sessions and this machine's
+ledger cannot answer them. That method is tracked in #3335.
+
 ## Client
 
 `src/remote/instance_client.rs` is the wire: `Target` (url + optional token),
 `probe`, `call`, `list_sessions`, `transcript`, `list_tasks`, `send`, `task`,
 `facts`, `config_get`, `config_set`, `config_remove`, `cwd_list`, `cwd_set`,
-`topic_state`.
+`topic_state`, `channel_status`.
 Every parser is pure and tested against a fixture, so a wire change fails a
 test instead of a window.
 
