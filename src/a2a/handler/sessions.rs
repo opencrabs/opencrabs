@@ -15,9 +15,48 @@ use crate::a2a::persistence;
 use crate::a2a::types::*;
 use crate::brain::agent::service::AgentService;
 use crate::db::repository::SessionListOptions;
+use crate::db::repository::{SessionListOptions, SessionRepository};
 use crate::services::{MessageService, ServiceContext, SessionService};
 use serde::Deserialize;
 use std::sync::Arc;
+
+/// `session/topics` — the topic state the rail groups by (#3317, #3315).
+///
+/// Two reads in one call because they answer one question: which sessions have
+/// topics switched on, and which session each topic belongs to. Both go
+/// through the same repository the local rail reads, so a paired window draws
+/// exactly the tree the host draws. `a2a:read`: a peer may look at the shape
+/// of another crab's work, the writes stay behind `a2a:manage`.
+pub async fn handle_topics(
+    id: serde_json::Value,
+    _params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let repo = SessionRepository::new(service_context.pool());
+    let topics = repo.topic_enabled_ids().await;
+    let parents = repo.topic_parents().await;
+    match (topics, parents) {
+        (Ok(topics), Ok(parents)) => {
+            let topics: Vec<String> = topics.iter().map(|id| id.to_string()).collect();
+            let parents: Vec<serde_json::Value> = parents
+                .iter()
+                .map(|(child, parent)| {
+                    serde_json::json!({
+                        "child": child.to_string(),
+                        "parent": parent.to_string(),
+                    })
+                })
+                .collect();
+            JsonRpcResponse::success(
+                id,
+                serde_json::json!({ "topics": topics, "parents": parents }),
+            )
+        }
+        (Err(e), _) | (_, Err(e)) => {
+            JsonRpcResponse::error(id, error_codes::INTERNAL_ERROR, format!("{e:#}"))
+        }
+    }
+}
 
 /// Sessions returned when the caller does not ask for a page size.
 const DEFAULT_SESSION_LIMIT: usize = 50;
