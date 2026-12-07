@@ -106,10 +106,16 @@ fn the_remote_images_fill_the_cache_refresh_does_not_refill_it() {
     let start = topics
         .find("fn refresh_topic_state")
         .expect("refresh_topic_state exists");
-    let end = topics
-        .find("fn refresh_icon_images")
-        .expect("refresh_icon_images follows");
-    let body = &topics[start..end];
+    // Slice only the REMOTE arm: the local arm opens with `let epoch` followed
+    // by its `db_path`, and it is the one allowed to refill from this disk.
+    let local_start = topics
+        .find("let epoch = self.crab_epoch;\n        let db_path")
+        .expect("the local arm still opens after the remote one");
+    let body = &topics[start..local_start];
+    assert!(
+        body.contains("as_remote()"),
+        "the slice must be the remote arm, not an empty prefix"
+    );
     assert!(
         body.contains("this.icon_images = images;"),
         "the remote branch fills the image cache from the wire"
