@@ -1062,6 +1062,79 @@ pub async fn session_plan(
     }
 }
 
+/// Ask the host to hear one take with its own chain (#3322).
+///
+/// The take is recorded on the window (the microphone is here) and the STT
+/// chain is there (the keys are there). The answer carries both halves the
+/// sender needs: the words, and the path the HOST wrote the clip to, so the
+/// marker in the message names a file the crab can open.
+pub async fn voice_transcribe(
+    target: &Target<'_>,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(std::path::PathBuf, String)> {
+    use base64::Engine as _;
+    if bytes.len() > crate::ui_core::attachments::MAX_UPLOAD_BYTES {
+        anyhow::bail!(
+            "{} is {} bytes; the wire carries {}",
+            name,
+            bytes.len(),
+            crate::ui_core::attachments::MAX_UPLOAD_BYTES
+        );
+    }
+    let params = serde_json::json!({
+        "name": name,
+        "contentBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
+    });
+    let result = call_with_timeout(target, "voice/transcribe", params, UPLOAD_TIMEOUT).await?;
+    let path = result.get("path").and_then(|v| v.as_str()).ok_or_else(|| {
+        call_error(
+            Failure::Other,
+            "voice/transcribe answered no path".to_string(),
+        )
+    })?;
+    let text = result.get("text").and_then(|v| v.as_str()).ok_or_else(|| {
+        call_error(
+            Failure::Other,
+            "voice/transcribe answered no words".to_string(),
+        )
+    })?;
+    Ok((std::path::PathBuf::from(path), text.to_string()))
+}
+
+/// Ask the host to read its own last answer aloud (#3322).
+///
+/// The host synthesizes with the voices it is configured with, appends the
+/// clip to its own row (so the transcript keeps a player across restarts) and
+/// hands the bytes back. The clip never travels as a path the window would
+/// have to fetch afterwards: one call, one set of bytes, no second permission
+/// question about a file the window just made the host create.
+pub async fn voice_speak(
+    target: &Target<'_>,
+    session: uuid::Uuid,
+) -> Result<(std::path::PathBuf, Vec<u8>)> {
+    use base64::Engine as _;
+    let params = serde_json::json!({ "session": session.to_string() });
+    let result = call_with_timeout(target, "voice/speak", params, UPLOAD_TIMEOUT).await?;
+    let path = result
+        .get("path")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| call_error(Failure::Other, "voice/speak answered no path".to_string()))?;
+    let encoded = result
+        .get("contentBase64")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| call_error(Failure::Other, "voice/speak answered no bytes".to_string()))?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|e| {
+            call_error(
+                Failure::Other,
+                format!("voice/speak sent broken base64: {e}"),
+            )
+        })?;
+    Ok((std::path::PathBuf::from(path), bytes))
+}
+
 /// A host that answers without the fields is a host with nothing configured,
 /// which draws no chip: the honest fallback, not an error card.
 pub fn parse_channel_status(value: &serde_json::Value) -> Result<RemoteChannelStatus> {

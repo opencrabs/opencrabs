@@ -19,6 +19,8 @@ const KNOWN_METHODS: &[&str] = &[
     "blob/upload",
     "blob/fetch",
     "session/plan",
+    "voice/transcribe",
+    "voice/speak",
     "config/get",
     "config/set",
     "config/remove",
@@ -52,6 +54,10 @@ const MANAGE_METHODS: &[&str] = &[
     "session/approval-answer",
     "blob/upload",
     "blob/fetch",
+    // #3322: both write this host (one its upload store, one its own answer
+    // row), so neither may ride a peer's read-only token.
+    "voice/transcribe",
+    "voice/speak",
     "config/set",
     "config/remove",
     "models/switch",

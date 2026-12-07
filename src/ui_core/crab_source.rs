@@ -641,6 +641,59 @@ impl CrabSource {
         }
     }
 
+    /// Hear one recorded take with the crab on screen (#3322).
+    ///
+    /// The microphone is on this machine and the STT chain is on the other
+    /// one: `providers.stt` and the key behind it belong to the host, and a
+    /// window that heard the take itself was transcribing with whichever
+    /// engine this box happened to have (nothing, on a laptop). The answer is
+    /// the words plus the path the HOST wrote the clip to, because a marker
+    /// naming this machine's `voice/` folder is a path the host cannot open.
+    ///
+    /// The local arm refuses: this machine's own transcription lives in
+    /// `voice_input`, which owns the microphone and the clip folder, and a
+    /// second path through the same engine would be two answers to one take.
+    pub async fn hear_take(&self, name: &str, wav: Vec<u8>) -> Result<(PathBuf, String)> {
+        match self {
+            Self::Local(_) => Err(anyhow!(
+                "this machine transcribes its own takes in the window, not through the crab"
+            )),
+            Self::Remote(remote) => {
+                instance_client::voice_transcribe(&remote.target(), name, &wav).await
+            }
+        }
+    }
+
+    /// Have the crab on screen read its own last answer aloud (#3322).
+    ///
+    /// The host synthesizes with the voices it is configured with, appends the
+    /// clip to its own row and answers the bytes; they are cached here under
+    /// `remote_cache/<host>/` so the player has a path it can open, exactly
+    /// like a fetched preview.
+    ///
+    /// The local arm refuses for the same reason the model switch does: this
+    /// machine's spoken reply runs in the window's agent bridge, which owns the
+    /// row and the card that says one is coming.
+    pub async fn speak_answer(&self, session: uuid::Uuid) -> Result<PathBuf> {
+        match self {
+            Self::Local(_) => Err(anyhow!(
+                "a local spoken reply runs through the window's agent bridge, which owns its row"
+            )),
+            Self::Remote(remote) => {
+                let (host_path, bytes) =
+                    instance_client::voice_speak(&remote.target(), session).await?;
+                let cached = crate::ui_core::remote_cache::store(
+                    &crate::config::opencrabs_home(),
+                    remote.target().base_url,
+                    &host_path,
+                    &bytes,
+                )
+                .with_context(|| format!("{} could not be cached here", host_path.display()))?;
+                Ok(cached)
+            }
+        }
+    }
+
     /// Who serves the configured channels, as the machine on screen reports it
     /// (#3316).
     ///

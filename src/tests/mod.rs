@@ -577,6 +577,8 @@ pub mod remote_chip_swap_test;
 pub mod remote_attachments_surface_test;
 // A paired crab's previews and plan strip come over the wire (#3321).
 pub mod remote_preview_plan_surface_test;
+// The microphone and the speaker of a paired window (#3322).
+pub mod remote_voice_surface_test;
 // A remote row's tile and link never read, decode or open this disk (#3320).
 pub mod remote_tiles_links_surface_test;
 // The local/remote crab switch answers the same for one ledger (#3245).

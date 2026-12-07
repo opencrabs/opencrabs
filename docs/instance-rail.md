@@ -75,6 +75,8 @@ calls for the same action, so the ledger ends up the same either way.
 | `session/topics-set` | `sessionId`, `enabled` | `{ sessionId, enabled }` |
 | `session/topics-merge` | `sessionId` | `{ sessionId, merged }` |
 | `cwd/set` | `sessionId`, `path` | `{ workingDirectory }`, the path the host settled on |
+| `voice/transcribe` | `name`, `contentBase64` | `{ path, text }`: the take this host stored under `channel_attachments/a2a/` and the words it heard |
+| `voice/speak` | `session` | `{ path, name, bytes, contentBase64 }`: this host's last answer spoken, the clip appended to that row |
 
 A missing session answers `-32001`, a blank title or a refused attach
 `-32602`, and a credential without `a2a:manage` `-32004`.
@@ -206,6 +208,34 @@ never open. On the wire, an upload needs more than axum's 2 MB default body
 limit, which is why `/a2a/v1` raises it to
 `ui_core::attachments::MAX_UPLOAD_BODY_BYTES` and no other route moves.
 
+### Voice over the wire
+
+The microphone is here and the chains are there (#3322). `providers.stt` and
+`providers.tts` and the keys behind them belong to the machine that owns them,
+so a take transcribed in the window was heard by whichever engine this box
+happened to have (none, on a laptop with no key), and a voice turn run by the
+host was never spoken back at all.
+
+Input: the finished take travels to `voice/transcribe` as bytes, is stored
+through the same writer an upload uses, and is heard by the host's own chain.
+The switch is read before the take is written, so a crab with speech
+recognition off never buffers 20 MiB to then say it has nothing to hear with.
+The answer carries the words and the path the HOST wrote; the marker in the
+message names that copy, because a marker naming this machine's `voice/` folder
+is a file the crab can never open. The local copy is still kept as the preview
+under the composer, drawn from the same peaks as the take itself.
+
+Output: a message that carried a take marks the answer as owed a voice. When
+the turn ends, the window asks `voice/speak`, the host speaks its own last
+answer with its own voices, appends one clip to its row (one per row, so a
+replay stacks no players) and hands the bytes back. Those land under
+`remote_cache/<host>/` and play from the copy, since the player needs a path
+this machine can open. Both sides refuse with a sentence rather than silence:
+speech recognition off, speech output off, no answer yet, synthesis failed.
+The local window treats a spoken reply as optional and stays quiet; a peer
+asked for one, so a take that got no voice back is something the reader is
+told.
+
 ### A preview is a copy, and a plan is the host's document
 
 Reading a row was not enough to make a document open (#3321). A tile is a
@@ -296,7 +326,8 @@ stopped working.
 `src/remote/instance_client.rs` is the wire: `Target` (url + optional token),
 `probe`, `call`, `list_sessions`, `transcript`, `list_tasks`, `send`, `task`,
 `facts`, `config_get`, `config_set`, `config_remove`, `cwd_list`, `cwd_set`,
-`topic_state`, `channel_status`, `upload_blob`, `fetch_blob`, `session_plan`.
+`topic_state`, `channel_status`, `upload_blob`, `fetch_blob`, `session_plan`,
+`voice_transcribe`, `voice_speak`.
 Every parser is pure and tested against a fixture, so a wire change fails a
 test instead of a window.
 

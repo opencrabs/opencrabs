@@ -112,6 +112,10 @@ pub(crate) struct RemotePanelFrame {
     /// hardcoded it; both numbers are the crab's own.
     pub(crate) ctx_max: u32,
     pub(crate) ctx_used: Option<u32>,
+    /// The crab is reading the answer aloud right now (#3322). The card says
+    /// it, because a spoken question that got a text answer is a thing the
+    /// reader has to be able to explain to themselves.
+    pub(crate) speaking: bool,
 }
 
 /// The hooks a read-only transcript needs.
@@ -130,6 +134,7 @@ fn read_only_hooks(
     following: bool,
     ctx_max: u32,
     ctx_used: Option<u32>,
+    speaking: bool,
 ) -> transcript::ViewHooks {
     transcript::ViewHooks {
         attachments: HashMap::new(),
@@ -152,7 +157,9 @@ fn read_only_hooks(
         copy,
         copied,
         edit_row: None,
-        voice_pending: false,
+        // #3322: was hardcoded off, which is why a take sent to a paired crab
+        // never showed the card that says its answer is being spoken.
+        voice_pending: speaking,
         // The reader's place on the transcript's own rule (#2685). A remote
         // follows its bottom exactly like a local one: the answer to a send
         // lands at the end of the conversation, which is where the reader is
@@ -306,6 +313,7 @@ pub(crate) fn view(
                 frame.following,
                 frame.ctx_max,
                 frame.ctx_used,
+                frame.speaking,
             ),
         )
         .into_any_element(),

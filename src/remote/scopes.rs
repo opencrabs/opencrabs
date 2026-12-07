@@ -7,7 +7,7 @@
 //! |--------------|---------------------------------------------------------|
 //! | `a2a:read`   | `tasks/get`, `tasks/list`, `session/list`, `session/transcript`, `session/facts`, `session/plan`, `session/topics`, `channel/status`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list` |
 //! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify` |
-//! | `a2a:manage` | `session/create`, `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/approval-answer`, `blob/upload`, `config/set`, `config/remove`, `models/switch`, `cwd/set` |
+//! | `a2a:manage` | `session/create`, `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/approval-answer`, `blob/upload`, `blob/fetch`, `voice/transcribe`, `voice/speak`, `config/set`, `config/remove`, `models/switch`, `cwd/set` |
 //!
 //! Rules:
 //! - Scopes only ever narrow: a pairing exchange picks a subset of
@@ -75,6 +75,12 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         | "session/approval-answer"
         | "blob/upload"
         | "blob/fetch"
+        // #3322: both write. A take lands in this host's attachment store and
+        // a spoken reply appends its clip to this host's own row, which is
+        // exactly the class `blob/upload` already sits in. They are services
+        // the host performs for a peer, not a peer's writes on its behalf.
+        | "voice/transcribe"
+        | "voice/speak"
         | "config/set"
         | "config/remove"
         | "models/switch"
