@@ -245,7 +245,8 @@ async fn session_topics_over_a2a_matches_the_local_repository() {
     // way round: the rail groups children under parents, never the reverse.
     assert_eq!(
         remote.parents,
-        vec![(child.id.to_string(), parent.id.to_string())]
+        // `create_topic` hands back the topic's uuid, not a session row.
+        vec![(child.to_string(), parent.id.to_string())]
     );
     let local_parents = repo.topic_parents().await.expect("local pairs");
     assert_eq!(local_parents.len(), remote.parents.len());
