@@ -781,6 +781,11 @@ pub(crate) struct Dashboard {
     /// The countdown second the approval card last painted, so the poll tick
     /// repaints once a second while a card waits and never otherwise.
     pub(crate) remote_approval_painted: Option<u64>,
+    /// A streamed step was folded into the remote live card and not painted
+    /// yet (#3308). The step paints on the next `busy_repaint_due` tick rather
+    /// than on the tick it arrived, so a token stream costs five window
+    /// repaints a second instead of twenty.
+    pub(crate) remote_paint_pending: bool,
     /// Whether the rail is on at all (#3178). Read once from the config when
     /// the window opens, because the mount and the probe loop are both decided
     /// there: the settings row therefore carries the restart chip.
