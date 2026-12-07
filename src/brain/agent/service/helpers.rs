@@ -1316,6 +1316,13 @@ impl AgentService {
                     }
                 }
                 StreamEvent::Error { error } => {
+                    // #3324: an errored stream still ended the turn, so the
+                    // sweep runs here too. Without it, a CLI turn that died
+                    // mid-stream would leave its detached work unadopted:
+                    // no row, no receipt, the exact hole this issue closes.
+                    if is_cli && let Some(mgr) = self.background_manager() {
+                        mgr.adopt_cli_survivors(session_id);
+                    }
                     crate::config::health::record_failure(
                         &failure_attribution_name(provider.as_ref()),
                         &error,
@@ -1337,6 +1344,21 @@ impl AgentService {
                     reasoning: None,
                 },
             );
+        }
+
+        // #3324: under a CLI provider the Bash tool runs inside the CLI's own
+        // process, so work its shells left running (nohup x &, setsid ...) is
+        // invisible to the bash tool's survivor adoption: this process never
+        // spawned the shell, there is no process group to sweep. The provider
+        // stamped the CLI's tree with the session marker instead, so the
+        // processes are findable by environment. The sweep runs HERE, once
+        // the turn is over, and never mid-stream: adopting early would
+        // deliver a completion into a live turn, and the mid-turn gate would
+        // drop it. Silent when nothing is marked, which is the ordinary case.
+        // Providers other than claude_cli do not stamp the marker, so for
+        // them this is a no-op scan.
+        if is_cli && let Some(mgr) = self.background_manager() {
+            mgr.adopt_cli_survivors(session_id);
         }
 
         // #3213: a stream that was cut before producing ANY chunk is a

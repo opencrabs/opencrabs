@@ -1322,3 +1322,98 @@ async fn a_cancelled_run_reports_the_cancel_in_its_receipt() {
         "the log is cleaned up like any finished run's"
     );
 }
+
+#[test]
+fn cli_adoption_is_silent_when_nothing_is_marked() {
+    // A fresh session uuid cannot be in any process's environment, so the
+    // sweep must find nothing, open no row and start no poller. This is the
+    // ordinary case: every CLI provider turn that left no work behind.
+    let sid = Uuid::new_v4();
+    let mgr = Arc::new(BackgroundTaskManager::new());
+    Arc::clone(&mgr).adopt_cli_survivors(sid);
+    assert_eq!(
+        mgr.running_for(sid),
+        0,
+        "no marked process, no row, not even an empty one"
+    );
+}
+
+/// The whole-variable marker match: a variable whose VALUE happens to contain
+/// the marker text must not adopt anything.
+#[cfg(target_os = "linux")]
+#[test]
+fn cli_adoption_ignores_processes_that_only_mention_the_marker() {
+    use crate::utils::proc_snapshot::ADOPT_ENV;
+    use crate::utils::proc_snapshot::environ_has;
+
+    // Whole-variable match: the marker variable itself.
+    let raw = b"PATH=/usr/bin\0HOME=/root\0OPENCRABS_ADOPT=abc-123\0";
+    assert!(environ_has(raw, "abc-123"));
+
+    // Same bytes, different marker: no match.
+    assert!(!environ_has(raw, "abc-124"));
+
+    // A variable whose value CONTAINS the marker text is not the marker.
+    let trap = b"PATH=/x:OPENCRABS_ADOPT=abc-123\0HOME=/root\0";
+    assert!(!environ_has(trap, "abc-123"));
+
+    // And a live process trap: this child carries the marker as a VALUE, not
+    // as its own variable, so the sweep must leave it alone.
+    let sid = Uuid::new_v4();
+    let mgr = Arc::new(BackgroundTaskManager::new());
+    let mut child = std::process::Command::new("sleep")
+        .arg("120")
+        .env("TRAP", format!("OPENCRABS_ADOPT={sid}"))
+        .spawn()
+        .expect("spawn marker-valued trap");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    Arc::clone(&mgr).adopt_cli_survivors(sid);
+    assert_eq!(
+        mgr.running_for(sid),
+        0,
+        "a variable whose value names the marker is not a marked process"
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// The #3324 path itself: a process detached from a claude_cli turn carries
+/// the session marker in its environment, and once the turn's stream ends the
+/// sweep gives it what any other leftover gets, a row while it runs.
+#[cfg(target_os = "linux")]
+#[test]
+fn cli_leftover_work_is_adopted_by_environment_marker() {
+    use crate::utils::proc_snapshot::ADOPT_ENV;
+
+    let sid = Uuid::new_v4();
+    let mgr = Arc::new(BackgroundTaskManager::new());
+    // The provider stamps the CLI child with the session id and every
+    // detached grandchild inherits it; this sleep stands in for a `nohup
+    // cargo build &` the CLI's bash left behind.
+    let mut child = std::process::Command::new("sleep")
+        .arg("120")
+        .env(ADOPT_ENV, sid.to_string())
+        .spawn()
+        .expect("spawn marked sleep");
+    // The snapshot is `ps`, so the process has to exist there first; a beat
+    // of slack keeps the test off the kernel's scheduling jitter.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    Arc::clone(&mgr).adopt_cli_survivors(sid);
+    assert_eq!(mgr.running_for(sid), 1, "the marked process got a row");
+    let rows = mgr.running_tasks(sid);
+    assert_eq!(rows[0].source.tag(), "survivor");
+    assert!(
+        rows[0].command.as_deref().unwrap_or("").contains("sleep"),
+        "the row names the work: {:?}",
+        rows[0].command
+    );
+    // A second sweep must not open a second row for the same process.
+    Arc::clone(&mgr).adopt_cli_survivors(sid);
+    assert_eq!(
+        mgr.running_for(sid),
+        1,
+        "the same process is never adopted twice"
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+}
