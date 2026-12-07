@@ -26,11 +26,13 @@ use crate::transcript;
 use gpui::ScrollHandle;
 use opencrabs::config::Config;
 use opencrabs::db::models::Session;
+use opencrabs::remote::blob_store;
 use opencrabs::remote::events::Event as RemoteEvent;
 use opencrabs::remote::instance_client::{self, Target};
 use opencrabs::remote::instance_store::{InstanceStore, KnownInstance, now};
 use opencrabs::remote::pairing::{CODE_TTL_SECS, PairingStore};
 use opencrabs::remote::tunnel;
+use opencrabs::ui_core::attachment_wire::{self, Upload};
 use opencrabs::ui_core::crab_source::CrabSource;
 use opencrabs::ui_core::palette::CrabPick;
 use opencrabs::ui_core::scroll::{Follow, scrolled_from_top};
@@ -1897,12 +1899,54 @@ impl Dashboard {
             let ctx = context_id.clone();
             let result = crab
                 .run("remote-send", move |crab| async move {
-                    crab.require_remote()?
-                        .send_turn(&body, ctx.as_deref())
-                        .await
+                    // The markers name files on THIS machine (#3319): a path
+                    // the host cannot open, and on a box that is not this one
+                    // maybe something else entirely. So the bytes travel
+                    // first, and each marker is rewritten to the copy the
+                    // host wrote. A file the host refused leaves no marker
+                    // behind, never a path that only exists here.
+                    let mut uploads: Vec<Upload> = Vec::new();
+                    for path in crate::editor::marker_paths(&body) {
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        // The host's own ceiling, checked before the file is
+                        // read into memory: a 4K clip that cannot travel
+                        // should fail here, not after a 200MB allocation.
+                        let fits = std::fs::metadata(&path)
+                            .is_ok_and(|m| blob_store::size_allowed(m.len()));
+                        if fits
+                            && let Ok(bytes) = std::fs::read(&path)
+                            && let Ok(host) = crab.upload_blob(&name, &bytes).await
+                        {
+                            uploads.push(Upload::Done { local: path, host });
+                            continue;
+                        }
+                        uploads.push(Upload::Refused { local: path });
+                    }
+                    let prepared = attachment_wire::prepare_payload(&body, &uploads);
+                    if prepared.payload.trim().is_empty() && prepared.sent.is_empty() {
+                        // Nothing words-wise is left and nothing arrived: an
+                        // empty turn would open a session on the host for
+                        // files that never went. The error restores the draft
+                        // and the notice names what did not follow.
+                        anyhow::bail!("the attachments did not reach the crab");
+                    }
+                    let refused = prepared.refused.clone();
+                    let sent = crab
+                        .require_remote()?
+                        .send_turn(&prepared.payload, ctx.as_deref())
+                        .await?;
+                    Ok((sent, refused))
                 })
                 .await;
-            let sent_task = result.as_ref().ok().map(|t| t.id.clone());
+            let sent_task = result.as_ref().ok().map(|(t, _)| t.id.clone());
+            let refused = result
+                .as_ref()
+                .ok()
+                .map(|(_, r)| r.clone())
+                .unwrap_or_default();
 
             let _ = this.update(cx, |this, cx| {
                 if let Some(transcript) = this.remote_transcript.as_mut() {
@@ -1913,14 +1957,29 @@ impl Dashboard {
                             // session that never spoke A2A opens one, and the
                             // next send has to reuse it or fork again.
                             if transcript.context_id.is_none() {
-                                transcript.context_id = task.context_id.clone();
+                                transcript.context_id = task.0.context_id.clone();
                             }
                             // The reply is not in this answer: A2A hands back
                             // a task id, and the words land in the host's own
                             // session a moment later. The follow loop below is
                             // what makes them visible.
-                            transcript.following = Some(task.id.clone());
-                            transcript.notice = None;
+                            transcript.following = Some(task.0.id.clone());
+                            // Files the host refused are named, not swept:
+                            // the human saw a clip on their side and has to
+                            // know the crab never got it.
+                            transcript.notice = if refused.is_empty() {
+                                None
+                            } else {
+                                let names: Vec<String> = refused
+                                    .iter()
+                                    .map(|p| {
+                                        p.file_name()
+                                            .map(|n| n.to_string_lossy().into_owned())
+                                            .unwrap_or_else(|| p.display().to_string())
+                                    })
+                                    .collect();
+                                Some(SharedString::from(format!("não foi: {}", names.join(", "))))
+                            };
                             // The question shows at once, the way a local
                             // send echoes it, and the stream fills the rest.
                             transcript.live = transcript::LiveTurn::default();

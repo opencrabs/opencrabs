@@ -679,7 +679,7 @@ This solves the core UX problem in mention-only groups: previously, tagging the 
 | **Live Settings** | Agent can read/write `config.toml` at runtime; Settings TUI screen (press `S`) shows current config; approval policy persists across restarts. Default: auto-approve (use `/approve` to change) |
 | **Web Search** | DuckDuckGo (built-in, no key needed) + EXA AI (neural, free via MCP) by default; Brave Search optional (key in `keys.toml`); Keenable optional (`[providers.web_search.keenable]`, key optional) |
 | **Debug Logging** | `--debug` flag or `debug_logs = true` in config enables file logging; config toggle hot-reloads live without restart; `DEBUG_LOGS_LOCATION` env var for custom log directory |
-| **Agent-to-Agent (A2A)** | HTTP gateway implementing A2A Protocol RC v1.0 — peer-to-peer agent communication via JSON-RPC 2.0. Supports `message/send`, `message/stream` (SSE), `tasks/get`, `tasks/cancel`, `session/list`, `session/transcript`, `tasks/list`. Built-in `a2a_send` tool lets the agent proactively call remote A2A agents. Optional Bearer token auth. Includes multi-agent debate (Bee Colony) with confidence-weighted consensus. Task persistence across restarts |
+| **Agent-to-Agent (A2A)** | HTTP gateway implementing A2A Protocol RC v1.0 — peer-to-peer agent communication via JSON-RPC 2.0. Supports `message/send`, `message/stream` (SSE), `tasks/get`, `tasks/cancel`, `session/list`, `session/transcript`, `tasks/list`. A turn's attachments travel on `POST /a2a/blob` (raw bytes behind the same bearer, so the host writes its own copy and the marker names that copy instead of a path on the other machine). Built-in `a2a_send` tool lets the agent proactively call remote A2A agents. Optional Bearer token auth. Includes multi-agent debate (Bee Colony) with confidence-weighted consensus. Task persistence across restarts |
 | **Profiles** | Run multiple isolated instances from the same installation. Each profile gets its own config, keys, memory, sessions, and database. Create with `opencrabs profile create <name>`, switch with `-p <name>`. Migrate config between profiles with `profile migrate`. Export/import for sharing. Token-lock isolation prevents two profiles from using the same bot credential |
 
 ### CLI
@@ -2122,6 +2122,7 @@ port = 18790          # Gateway port
 |----------|--------|-------------|
 | `/.well-known/agent.json` | GET | Agent Card — discover skills, capabilities, supported content types |
 | `/a2a/v1` | POST | JSON-RPC 2.0 — `message/send`, `message/stream` (SSE), `tasks/get`, `tasks/cancel`, `session/list`, `session/transcript`, `tasks/list`, and the session writes behind `a2a:manage` |
+| `/a2a/blob` | POST | Raw file upload for a turn's attachments, behind the bearer and `a2a:send` (#3319). Answers `{ path, bytes }` with the path the host wrote |
 | `/a2a/health` | GET | Health check |
 
 ### Authentication
@@ -2272,7 +2273,7 @@ curl -s https://<tunnel>.trycloudflare.com/a2a/pair \
 ```
 
 - `a2a:read` — `tasks/get`, `session/notify-status`
-- `a2a:send` — `message/send`, `message/stream`, `tasks/cancel`, `session/notify`
+- `a2a:send` — `message/send`, `message/stream`, `tasks/cancel`, `session/notify`, and `POST /a2a/blob` (a turn's attachments)
 - `a2a:manage`: `session/create`, `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/approval-answer`. Elevated: `connect` mints it only when named (`--scopes read,send,manage`), the default stays `read,send`, and a keyless loopback gateway never grants it.
 - The config `api_key` keeps full access; pairing codes carry a subset and can only narrow, never widen.
 - Codes and tokens are stored as SHA-256 only (`state/remote/pairing.json`, mode 0600). Codes are single-use; 10 consecutive misses lock pairing for 15 minutes; `/a2a/pair` is additionally rate-limited to 10 attempts/min per client IP.

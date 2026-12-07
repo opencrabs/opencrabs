@@ -3,6 +3,7 @@
 //! Serves:
 //! - `GET  /.well-known/agent.json` — Agent Card discovery
 //! - `POST /a2a/v1`                 — JSON-RPC 2.0 endpoint (scoped)
+//! - `POST /a2a/blob`                — raw file upload behind the bearer (#3319)
 //! - `POST /a2a/pair`               — One-time code → scoped session token
 //! - `GET  /a2a/health`             — Health check
 //! - `GET  /gui/events?session=<id>` — one session's live events, SSE (scoped)
@@ -16,7 +17,7 @@ use crate::remote::scopes::{ALL_SCOPES, BASE_SCOPES, allows, scope_for_method};
 use crate::services::ServiceContext;
 use axum::{
     Extension, Router,
-    extract::State,
+    extract::{DefaultBodyLimit, Query, State},
     http::StatusCode,
     middleware,
     response::{IntoResponse, Json, Sse, sse},
@@ -156,6 +157,17 @@ pub fn build_router(state: A2aState, allowed_origins: &[String]) -> Router {
     // Auth-protected JSON-RPC endpoint
     let protected = Router::new()
         .route("/a2a/v1", post(handle_jsonrpc))
+        // Attachments travel raw, not base64 over JSON-RPC: the default 2MB
+        // body limit axum applies to the JSON route would cap a clip, and the
+        // JSON envelope would inflate a 20MB video to 27MB of escaping. This
+        // route raises its own limit to the same ceiling the window checks
+        // before it reads the file (#3319).
+        .route(
+            "/a2a/blob",
+            post(handle_blob_upload).layer(DefaultBodyLimit::max(
+                crate::remote::blob_store::MAX_UPLOAD_BYTES as usize,
+            )),
+        )
         .route("/a2a/routes", get(routes_http::handle_routes))
         .route("/gui/events", get(handler::gui_stream::handle_events))
         .route("/gui/events/ws", get(handler::gui_stream::handle_events_ws))
@@ -334,6 +346,97 @@ async fn get_agent_card(State(state): State<A2aState>) -> Json<AgentCard> {
     let registry = state.agent_service.tool_registry();
     let card = agent_card::build_agent_card(&state.host, state.port, Some(registry));
     Json(card)
+}
+
+/// Accept one file a paired crab's turn carries (#3319) and answer where it
+/// landed on this host.
+///
+/// Auth is the same bearer as `/a2a/v1`, but the gate is `a2a:send`, not
+/// `a2a:read`: an upload is part of sending a turn. The reaper is told about
+/// the traffic like every authenticated route, or a slow upload over a quiet
+/// tunnel would be killed mid-transfer by its own gateway.
+///
+/// The filename arrives as a query param (a path can carry any bytes, a body
+/// that is already the file cannot carry another header). What is stored and
+/// where is entirely the blob store's business: sanitised name, fresh uuid,
+/// never a traversal.
+///
+/// The body is read here rather than by a `Bytes` extractor so the scope gate
+/// runs first: a credential without `a2a:send` must not make this host buffer
+/// 32MB of somebody's video to find out it may not store it.
+async fn handle_blob_upload(
+    State(state): State<A2aState>,
+    Extension(granted): Extension<GrantedScopes>,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+    request: axum::extract::Request,
+) -> axum::response::Response {
+    use crate::remote::blob_store;
+    use crate::remote::scopes::SCOPE_SEND;
+
+    crate::remote::tunnel::note_traffic(&state.remote_state_dir);
+
+    if !allows(&granted.0, SCOPE_SEND) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "error": "Forbidden: this credential does not carry a2a:send"
+            })),
+        )
+            .into_response();
+    }
+
+    let name = params.get("name").cloned().unwrap_or_default();
+    let bytes = match axum::body::to_bytes(
+        request.into_body(),
+        blob_store::MAX_UPLOAD_BYTES as usize,
+    )
+    .await
+    {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(serde_json::json!({
+                    "error": format!(
+                        "the upload could not be read, or is over the {}-byte ceiling",
+                        blob_store::MAX_UPLOAD_BYTES
+                    )
+                })),
+            )
+                .into_response();
+        }
+    };
+    if !blob_store::size_allowed(bytes.len() as u64) {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(serde_json::json!({
+                "error": format!(
+                    "{} bytes does not fit the {}-byte ceiling",
+                    bytes.len(),
+                    blob_store::MAX_UPLOAD_BYTES
+                )
+            })),
+        )
+            .into_response();
+    }
+
+    match blob_store::store_upload(&bytes, Some(&name)) {
+        Ok(path) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "path": path.display().to_string(),
+                "bytes": bytes.len(),
+            })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({
+                "error": format!("the upload could not be stored: {e:#}")
+            })),
+        )
+            .into_response(),
+    }
 }
 
 /// POST /a2a/v1 -- JSON-RPC 2.0 endpoint.

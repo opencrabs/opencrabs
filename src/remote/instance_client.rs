@@ -297,6 +297,66 @@ pub async fn call(
         .ok_or_else(|| call_error(Failure::Other, "response carried no result"))
 }
 
+/// How long an upload waits. A 30MB file over a phone-network tunnel is not
+/// an 8-second call, and a short deadline here would be read as a refusal.
+pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Upload one file to a paired crab and answer the path the host wrote (#3319).
+///
+/// The bytes travel raw, not base64: the other way a 20MB clip is a 27MB JSON
+/// string, and `/a2a/v1`'s body limit is not where attachments belong. The
+/// ceiling is checked here as well as on the host, so an oversized file is
+/// refused before a socket opens, and the refusal is a sentence the window can
+/// show rather than a stack of reqwest context.
+pub async fn blob_upload(target: &Target<'_>, name: &str, bytes: &[u8]) -> Result<String> {
+    use crate::remote::blob_store::{MAX_UPLOAD_BYTES, size_allowed};
+    if !size_allowed(bytes.len() as u64) {
+        anyhow::bail!(
+            "{name}: {} bytes does not fit the {MAX_UPLOAD_BYTES}-byte ceiling",
+            bytes.len()
+        );
+    }
+    let mut url = reqwest::Url::parse(&target.url("/a2a/blob"))
+        .map_err(|e| call_error(Failure::Other, format!("bad blob url: {e}")))?;
+    url.query_pairs_mut().append_pair("name", name);
+    let mut req = crate::utils::http::shared()
+        .post(url)
+        .timeout(UPLOAD_TIMEOUT)
+        .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+        .body(bytes.to_vec());
+    if let Some(token) = target.token {
+        req = req.bearer_auth(token);
+    }
+    let resp = req.send().await?;
+    let status = resp.status();
+    if status.as_u16() == 401 || status.as_u16() == 403 {
+        return Err(call_error(
+            Failure::Unauthorized,
+            format!("credential refused (HTTP {})", status.as_u16()),
+        ));
+    }
+    if status.as_u16() == 413 {
+        return Err(call_error(
+            Failure::Other,
+            format!("{name} is over the host's upload ceiling"),
+        ));
+    }
+    if !status.is_success() {
+        return Err(call_error(
+            Failure::Other,
+            format!("upload answered HTTP {}", status.as_u16()),
+        ));
+    }
+    let body: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| call_error(Failure::Other, format!("malformed upload answer: {e}")))?;
+    body.get("path")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .ok_or_else(|| call_error(Failure::Other, "upload answer carried no path".to_string()))
+}
+
 /// The remote's conversations, newest first, as it reports them.
 pub async fn list_sessions(target: &Target<'_>, limit: usize) -> Result<Vec<RemoteSession>> {
     let result = call(

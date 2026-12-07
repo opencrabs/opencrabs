@@ -6,6 +6,9 @@
 //! binary can link it as-is.
 
 pub mod actions;
+// What a turn carries to a paired crab when it has files: the bytes go,
+// the local path never does (#3319).
+pub mod attachment_wire;
 pub mod bang;
 // The arithmetic a query becomes when it is a calculation rather than a
 // search: pure, no toolkit, so both frontends answer the same keystrokes.

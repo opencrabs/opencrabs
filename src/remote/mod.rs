@@ -7,6 +7,7 @@
 //! without a broker in the middle. Design reference:
 //! `research/remote-phase1-plan.md` in the OpenCrabs home.
 
+pub mod blob_store;
 pub mod events;
 pub mod instance_client;
 pub mod instance_store;

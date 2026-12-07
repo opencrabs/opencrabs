@@ -45,6 +45,7 @@ the composer.
 | `session/transcript` | `sessionId`, `limit` | `{ sessionId, title, messages: [{ id, role, content, createdAt }] }` |
 | `tasks/list` | `limit`, optional `contextId` | `{ tasks: [...] }`, newest first |
 | `message/send` | A2A message | the task id, as before |
+| `POST /a2a/blob` | raw bytes, `?name=` | `{ path, bytes }`, the host's own copy of a file |
 
 `session/list` and `session/transcript` read the same repositories the local
 window reads (`SessionRepository::list`, `MessageRepository::find_by_session`),
@@ -105,10 +106,42 @@ A crab whose build predates these methods answers `-32601`. The rail then falls
 back to `tasks/list` and says so; it does not paint an empty list and pretend
 the crab has no sessions.
 
+### Files over the wire
+
+A turn that carries a file names it with a marker (`<<IMG:…>>`, `<<VID:…>>`,
+`<<AUD:…>>`), and a marker names a path on the machine that typed it (#3319).
+Sent to a paired crab unchanged, that path is meaningless there: the agent
+finds nothing, or something else that happens to live at the same path on the
+host. So the bytes travel first.
+
+`POST /a2a/blob` is a raw-body route, not a JSON-RPC method: base64 inside
+the JSON envelope would turn a 20MB clip into 27MB of escaping, and the
+`/a2a/v1` body limit is not where attachments belong. It sits behind the same
+bearer as everything else and gates on `a2a:send`, because an upload is part
+of sending a turn, and the gate runs before the body is read: a credential
+that may not send does not make the host buffer a video to find out. It
+answers `{ path, bytes }` with the path the host wrote.
+
+The host decides where it lands: `a2a-inbox/` under this host's OpenCrabs
+home, named with a fresh uuid, a sanitised stem and a known extension. A name
+from another machine is a hint, never a path: separators and `..` are dropped,
+the extension is checked against a list, and the uuid means an upload can
+never overwrite another. The ceiling is one number (32MB) that the window
+checks before it reads the file, the client checks before it opens a socket,
+and the route raises its body limit to the same number before anything is
+parsed.
+
+On the window's side the marker is rewritten to the host's copy, and a file
+that did not go leaves no marker behind at all: a turn that quietly points at
+this disk is worse than a turn that names what did not follow. The rewrite
+lives in `ui_core::attachment_wire` and is pure string surgery, so the editor
+stays the only parser that knows what a marker is.
+
 ## Client
 
 `src/remote/instance_client.rs` is the wire: `Target` (url + optional token),
-`probe`, `call`, `list_sessions`, `transcript`, `list_tasks`, `send`, `task`.
+`probe`, `call`, `list_sessions`, `transcript`, `list_tasks`, `send`, `task`,
+`blob_upload`.
 Every parser is pure and tested against a fixture, so a wire change fails a
 test instead of a window.
 

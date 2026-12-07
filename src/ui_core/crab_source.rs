@@ -241,6 +241,24 @@ impl CrabSource {
         }
     }
 
+    /// Put one attachment file on the crab on screen and answer the path the
+    /// host wrote for it (#3319).
+    ///
+    /// The local arm refuses, not because the file cannot be read here but
+    /// because a local turn already reads its own files: the marker was right
+    /// the first time, and an "upload" of a file to itself would double-store
+    /// it and hand the agent a path that forgets where it came from.
+    pub async fn upload_blob(&self, name: &str, bytes: &[u8]) -> Result<String> {
+        match self {
+            Self::Local(_) => Err(anyhow!(
+                "a local turn reads its own files; nothing to upload"
+            )),
+            Self::Remote(remote) => {
+                instance_client::blob_upload(&remote.target(), name, bytes).await
+            }
+        }
+    }
+
     /// Name a session or topic as the human typed it.
     pub async fn rename_session(&self, id: Uuid, title: &str) -> Result<()> {
         match self {
