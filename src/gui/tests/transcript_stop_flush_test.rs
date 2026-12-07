@@ -5,11 +5,7 @@
 //! the exchange until a reload proves the rows hold it.
 
 use crate::transcript::{
-    Block,
-    LiveTurn,
-    apply_pending_stopped,
-    stopped_exchange_landed,
-    stopped_snapshot,
+    Block, LiveTurn, apply_pending_stopped, stopped_exchange_landed, stopped_snapshot,
     turns_with_origins,
 };
 use opencrabs::services::message::Message;
