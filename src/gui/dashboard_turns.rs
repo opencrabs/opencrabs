@@ -2404,18 +2404,27 @@ impl Dashboard {
     /// The same roster for ANY session, not just the open conversation, so every
     /// pane prints its own detached commands above its composer (#2593).
     pub(crate) fn running_tasks_label_for(&self, session: Uuid) -> Option<String> {
-        let bridge = agent_bridge::bridge()?;
-        let mgr = bridge.service.background_manager()?;
-        let tasks: Vec<(String, u64)> = mgr
-            .running_tasks(session)
+        // One roster for every reader (#3323): the rows already carry the label
+        // and the seconds, and `task_rows` is the one place that decides whether
+        // they come from this machine's manager or the paired crab's. The strip
+        // used to read the manager itself, which is why it went blank under a
+        // remote while the card behind it could have known better.
+        let tasks: Vec<(String, u64)> = self
+            .task_rows(session)
             .into_iter()
-            .map(|t| (t.label, t.started.elapsed().as_secs()))
+            .map(|row| (row.label, row.secs))
             .collect();
         opencrabs::tui::render::format_background_tasks(&tasks, task_list::STRIP_LABEL_CHARS)
     }
 
     /// One session's running tasks as the card prints them, oldest first.
     pub(crate) fn task_rows(&self, session: Uuid) -> Vec<task_list::TaskRow> {
+        // A paired crab's roster first (#3323): the local manager knows nothing
+        // about work running on the other host, so reading it under a remote
+        // drew an empty strip beside a busy machine.
+        if let Some(rows) = self.remote_task_rows(session) {
+            return rows;
+        }
         let Some(mgr) = agent_bridge::bridge().and_then(|b| b.service.background_manager()) else {
             return Vec::new();
         };
@@ -2449,6 +2458,21 @@ impl Dashboard {
         let rows = self.task_rows(session);
         if rows.is_empty() {
             self.forget_tasks(session);
+            // A paired crab that stopped answering is named where its work would
+            // have been (#3323): an empty strip beside a crab that is down reads
+            // as "nothing running", which is a different fact from "no answer".
+            if self.crab.as_remote().is_some()
+                && let Some(err) = self.remote_tasks_error.clone()
+            {
+                return Some(
+                    task_strip(
+                        format!("n\u{e3}o consegui ler as tarefas do crab: {err}"),
+                        None,
+                        None,
+                    )
+                    .into_any_element(),
+                );
+            }
             return None;
         }
         if !self.tasks_open.contains(&session) {
@@ -2492,7 +2516,16 @@ impl Dashboard {
             }
             other => other,
         };
-        let tail = open.and_then(|task| self.task_tail(session, task));
+        // The card prints the open task's last lines (#3323): a remote session's
+        // output is read from the crab, because this machine's manager has no
+        // file to read and would hand back nothing.
+        let tail = match open {
+            Some(task) if self.crab.as_remote().is_some() => {
+                self.remote_task_tail(session, task, cx)
+            }
+            Some(task) => self.task_tail(session, task),
+            None => None,
+        };
         // The row a copy drag just took (#3209): lit while the flash is
         // fresh and the task is still on the roster.
         let copied = self
@@ -2682,7 +2715,7 @@ impl Dashboard {
         // The id, not the label: a label is a command or a description and
         // can carry whatever the user typed into it.
         logging::info(&format!("task detail: opened {task}"));
-        self.task_detail = Some(task_detail::TaskDetail::new(
+        let mut detail = task_detail::TaskDetail::new(
             session,
             task,
             row.label,
@@ -2690,12 +2723,20 @@ impl Dashboard {
             row.tag,
             row.ours,
             row.secs,
-        ));
+        );
+        // A task of the paired crab (#3323): its output is read over the wire,
+        // and the file the host named is printed as the host's path, never
+        // resolved here. `refresh_task_detail` would otherwise ask this
+        // machine's manager, find nothing and mark a live build ended.
+        if self.remote_task_rows(session).is_some() {
+            detail.remote = true;
+        }
+        self.task_detail = Some(detail);
         // A fresh handle: the last view's offset belongs to another output.
         self.task_detail_scroll = ScrollHandle::new();
         self.task_detail_generation = self.task_detail_generation.wrapping_add(1);
         let generation = self.task_detail_generation;
-        self.refresh_task_detail();
+        self.refresh_task_detail(cx);
         // The view repaints on its own beat while it is open: a new line and
         // the pin to the end must land even when nothing else in the window
         // changes. The loop ends with the view it was started for.
@@ -2735,16 +2776,46 @@ impl Dashboard {
 
     /// Look at the open task again, at most once a [`task_detail::READ_TICK`]:
     /// whether it still runs, where its output is, and what it wrote since.
-    fn refresh_task_detail(&mut self) {
+    fn refresh_task_detail(&mut self, cx: &mut Context<Self>) {
+        // The view is read for its shape first, so the remote arm below can call
+        // back into the window while the detail is not borrowed (#3323).
+        let Some((remote, session, task, read_at)) = self
+            .task_detail
+            .as_ref()
+            .map(|detail| (detail.remote, detail.session, detail.task, detail.read_at))
+        else {
+            return;
+        };
+        if read_at.is_some_and(|at| at.elapsed() < task_detail::READ_TICK) {
+            return;
+        }
+        // The output of a task on another crab is not in this process at all
+        // (#3323): the tail comes over the wire from the machine that owns the
+        // file, and the local manager is never asked, so it can never answer
+        // "ended" about somebody else's build. The host's roster is what says
+        // whether the task still runs, and the read is validated by generation
+        // and epoch inside `remote_task_tail`.
+        if remote {
+            let running = self.remote_task_running(task);
+            let tail = self.remote_task_tail(session, task, cx);
+            let path = self.remote_task_path(task);
+            let Some(detail) = self.task_detail.as_mut() else {
+                return;
+            };
+            detail.read_at = Some(std::time::Instant::now());
+            detail.remote_path = path;
+            if let Some(tail) = tail {
+                detail.absorb(tail.to_string());
+            }
+            if !running && detail.ended.is_none() {
+                detail.ended = Some(detail.started.elapsed().as_secs());
+                detail.confirm_stop = false;
+            }
+            return;
+        }
         let Some(detail) = self.task_detail.as_mut() else {
             return;
         };
-        if detail
-            .read_at
-            .is_some_and(|at| at.elapsed() < task_detail::READ_TICK)
-        {
-            return;
-        }
         detail.read_at = Some(std::time::Instant::now());
         let Some(mgr) = agent_bridge::bridge().and_then(|b| b.service.background_manager()) else {
             return;
@@ -2879,7 +2950,7 @@ impl Dashboard {
         viewport: (f32, f32),
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.refresh_task_detail();
+        self.refresh_task_detail(cx);
         let scroll = self.task_detail_scroll.clone();
         let detail = self.task_detail.as_mut()?;
         let offset = scroll.offset();

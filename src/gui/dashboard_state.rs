@@ -717,6 +717,24 @@ pub(crate) struct Dashboard {
     /// file it came from once that file was found. Re-read on a one-second
     /// tick, the same cadence the strip's elapsed time moves at.
     pub(crate) task_tails: HashMap<Uuid, TaskTail>,
+    /// The roster a PAIRED crab last answered with, and when (#3323). The
+    /// commands run on the host, so the strip, the card, the detail and the
+    /// rail all read this cache: one fetch per tick feeds every surface, and
+    /// no frame waits on a socket for a list it could have had a moment ago.
+    pub(crate) remote_tasks: Vec<opencrabs::remote::instance_client::RemoteBackgroundTask>,
+    /// When that roster was read. The host measured each task's seconds at
+    /// its own moment, so the window adds this answer's age to them instead
+    /// of pretending two clocks agree.
+    pub(crate) remote_tasks_at: Option<std::time::Instant>,
+    /// The last thing the host said when the roster could not be read. Kept
+    /// so a paired crab that stopped answering can be named in the card
+    /// instead of leaving the reader to guess why it went empty.
+    pub(crate) remote_tasks_error: Option<String>,
+    /// The last output read for an open REMOTE task, keyed by task id, with
+    /// the host's path beside it (#3323). A separate map from `task_tails`
+    /// because one holds a file this process can open and the other holds a
+    /// path from another machine.
+    pub(crate) remote_task_tails: HashMap<Uuid, task_strip::RemoteTaskTail>,
     /// The task a copy drag just took the command of, and when (#3209). The
     /// card repaints while tasks run, so the lit row goes out on its own a
     /// moment later, with no timer of its own.

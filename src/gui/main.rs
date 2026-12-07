@@ -108,6 +108,9 @@ mod composer_orb;
 mod rail_view;
 mod remote_approval;
 mod remote_panel;
+// What a PAIRED crab is running, read over the wire and cached for the
+// strip, the card, the detail and the rail (#3323).
+mod remote_tasks;
 mod screen_keys;
 mod seeker_orb;
 mod sessions;

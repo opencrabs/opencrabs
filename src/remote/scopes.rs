@@ -5,7 +5,7 @@
 //!
 //! | Scope        | Grants                                                  |
 //! |--------------|---------------------------------------------------------|
-//! | `a2a:read`   | `tasks/get`, `tasks/list`, `session/list`, `session/transcript`, `session/facts`, `session/plan`, `session/topics`, `channel/status`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list` |
+//! | `a2a:read`   | `tasks/get`, `tasks/list`, `tasks/running`, `tasks/output`, `session/list`, `session/transcript`, `session/facts`, `session/plan`, `session/topics`, `channel/status`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list` |
 //! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify` |
 //! | `a2a:manage` | `session/create`, `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/approval-answer`, `blob/upload`, `blob/fetch`, `voice/transcribe`, `voice/speak`, `config/set`, `config/remove`, `models/switch`, `cwd/set` |
 //!
@@ -53,6 +53,12 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
     match method {
         "tasks/get"
         | "tasks/list"
+        // #3323: what this crab is running, and the tail of one task's
+        // output. Both are LOOKS: the roster is a snapshot and the tail is
+        // read from a file the host owns. Neither writes, so neither needs
+        // the elevated scope.
+        | "tasks/running"
+        | "tasks/output"
         | "session/list"
         | "session/transcript"
         | "session/facts"

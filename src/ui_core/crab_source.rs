@@ -722,6 +722,47 @@ impl CrabSource {
         }
     }
 
+    /// What the crab on screen is running right now (#3323).
+    ///
+    /// The local arm refuses with a sentence instead of answering: the local
+    /// surfaces already read the background manager directly, and a window
+    /// that had one source for both would be a source that could drift.
+    pub async fn background_tasks(
+        &self,
+        session: Option<Uuid>,
+    ) -> Result<Vec<instance_client::RemoteBackgroundTask>> {
+        match self {
+            Self::Local(_) => Err(anyhow!(
+                "the tasks of this machine are read from its own manager"
+            )),
+            Self::Remote(remote) => {
+                let session = session.map(|id| id.to_string());
+                instance_client::running_tasks(&remote.target(), session.as_deref()).await
+            }
+        }
+    }
+
+    /// The tail of one remote task's output (#3323).
+    pub async fn task_output(
+        &self,
+        session: Uuid,
+        task: Uuid,
+    ) -> Result<instance_client::RemoteTaskOutput> {
+        match self {
+            Self::Local(_) => Err(anyhow!(
+                "the output of this machine's tasks is read from its own files"
+            )),
+            Self::Remote(remote) => {
+                instance_client::task_output(
+                    &remote.target(),
+                    &session.to_string(),
+                    &task.to_string(),
+                )
+                .await
+            }
+        }
+    }
+
     /// Name a session or topic as the human typed it.
     pub async fn rename_session(&self, id: Uuid, title: &str) -> Result<()> {
         match self {

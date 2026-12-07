@@ -101,7 +101,20 @@ pub(crate) fn redact_command(cmd: &str) -> String {
     if !is_redaction_enabled() {
         return cmd.to_string();
     }
+    redact_command_always(cmd)
+}
 
+/// The same redaction, with no config lookup and no opt-out (#3323).
+///
+/// `redact_command` asks the config whether a person wants to see the raw
+/// command on THIS machine, and that question is answered by loading the
+/// config, which no worker thread may do (SIGILL, 2026-11-03). It is also the
+/// wrong question for a command that is about to cross a wire to another
+/// machine: there, the reader is someone else's, and the opt-out of one
+/// machine's owner is not consent to show that machine's token to another
+/// pair. So the wire always redacts, and this function is the redaction
+/// without the question.
+pub(crate) fn redact_command_always(cmd: &str) -> String {
     let mut result = cmd.to_string();
 
     // Redact URL passwords: https://user:PASSWORD@host → https://user:[REDACTED]@host

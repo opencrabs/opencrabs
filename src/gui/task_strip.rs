@@ -83,3 +83,17 @@ pub(crate) struct TaskTail {
     pub(crate) path: Option<opencrabs::brain::agent::service::TaskOutput>,
     pub(crate) text: Option<SharedString>,
 }
+
+/// One open task's output when the task runs on a PAIRED crab (#3323).
+///
+/// The path is the HOST's, so it is a name and not something this process can
+/// open: the text beside it is what the host read and scrubbed for us. A
+/// separate type from [`TaskTail`] on purpose, because the two must never be
+/// confused at a call site: one is a file here, the other is a file there.
+pub(crate) struct RemoteTaskTail {
+    pub(crate) read_at: std::time::Instant,
+    /// The host's path for the output, printed in the detail's subtitle so a
+    /// reader can go and look at it on that machine.
+    pub(crate) path: Option<String>,
+    pub(crate) text: Option<SharedString>,
+}

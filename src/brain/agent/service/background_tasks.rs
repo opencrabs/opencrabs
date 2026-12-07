@@ -299,6 +299,29 @@ impl BackgroundTaskManager {
             .unwrap_or_default()
     }
 
+    /// What is running across EVERY session, oldest first (#3323).
+    ///
+    /// `running_tasks` needs a session id, which a surface reading another
+    /// machine's crab does not have: the wire answers with a roster, not with
+    /// a per-session question, because the caller usually wants two things at
+    /// once (the card of one conversation, the rail of every conversation).
+    ///
+    /// The pairs carry the session each task belongs to, so one answer can
+    /// feed both.
+    pub fn all_running_tasks(&self) -> Vec<(Uuid, RunningTask)> {
+        let mut all: Vec<(Uuid, RunningTask)> = self
+            .running
+            .lock()
+            .map(|m| {
+                m.iter()
+                    .flat_map(|(session, tasks)| tasks.iter().cloned().map(|task| (*session, task)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        all.sort_by_key(|(_, task)| task.started);
+        all
+    }
+
     /// Where task `task_id` of `session_id` is writing its output, if it is
     /// still running and a file can be found (see [`RunningTask::output`]).
     pub fn output_for(&self, session_id: Uuid, task_id: Uuid) -> Option<TaskOutput> {

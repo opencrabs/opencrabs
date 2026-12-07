@@ -119,6 +119,17 @@ pub async fn dispatch(
         "session/approval-answer" => approvals::handle_approval_answer(req.id, req.params),
         "tasks/list" => sessions::handle_list_tasks(req.id, req.params, store).await,
         "tasks/get" => tasks::handle_get_task(req.id, req.params, store).await,
+        // What this crab is RUNNING, for a paired window's strip, card and
+        // rail (#3323). Both are `a2a:read`: they look, they do not touch.
+        // The command travels redacted (the wire always redacts) and the
+        // output path is the host's, so the window asks for the tail over
+        // the wire instead of opening a path it does not have.
+        "tasks/running" => {
+            tasks::handle_running_tasks(req.id, req.params, agent_service.clone()).await
+        }
+        "tasks/output" => {
+            tasks::handle_task_output(req.id, req.params, agent_service.clone()).await
+        }
         "tasks/cancel" => {
             tasks::handle_cancel_task(
                 req.id,

@@ -11,6 +11,10 @@ const KNOWN_METHODS: &[&str] = &[
     "tasks/get",
     "tasks/list",
     "tasks/cancel",
+    // #3323: both read this host's roster and one task's output, and neither
+    // writes anything, so a read-only pair may ask them.
+    "tasks/running",
+    "tasks/output",
     "session/list",
     "session/transcript",
     "session/facts",
