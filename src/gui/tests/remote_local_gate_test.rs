@@ -1,0 +1,152 @@
+// Every slice below goes through `get`: find offsets are boundary-safe by
+// construction, and the byte-slice ratchet counts bare indexing as a site
+// (scripts/check-byte-slice-ratchet.py).
+
+//! The local-only gate (#3314), read both ways: the card's marking, tested by
+//! calling it, and the doors, tested as source text because they need a live
+//! window to run.
+//!
+//! The rule is one sentence: with a paired crab on screen, a command that
+//! names this machine does not act here. It is enforced in the dispatch (so a
+//! typed line and a click share one door) and shown in the card, so the row
+//! and the act cannot disagree.
+
+use crate::command_palette::rows;
+use crate::text_commands;
+use opencrabs::ui_core::commands;
+use opencrabs::ui_core::palette::{PaletteAction, PaletteItem, PaletteKind, PaletteState};
+
+fn item(name: &str, kind: PaletteKind) -> PaletteItem {
+    PaletteItem::new(name, "", kind, PaletteAction::RunSlash("/usage"))
+}
+
+/// A local-only command prints dimmed with its tag only while the window is on
+/// a paired crab; a command that follows the crab, and a row that is not a
+/// command at all, are never marked.
+#[test]
+fn a_local_only_command_is_marked_only_while_a_remote_crab_is_on_screen() {
+    let state = PaletteState::new(vec![
+        item("/restart", PaletteKind::Command),
+        item("/usage", PaletteKind::Command),
+        item("Some conversation", PaletteKind::Session),
+    ]);
+
+    let local = rows(&state, false);
+    assert!(
+        local.iter().all(|row| !row.blocked),
+        "this machine's own crab runs every row it knows"
+    );
+
+    let remote = rows(&state, true);
+    let find = |title: &str| {
+        remote
+            .iter()
+            .find(|row| row.title == title)
+            .expect("the row prints")
+    };
+    assert!(
+        find("/restart").blocked,
+        "/restart cycles this process, so a paired crab must not run it"
+    );
+    assert!(
+        !find("/usage").blocked,
+        "a command that follows the crab is not gated"
+    );
+    assert!(
+        !find("Some conversation").blocked,
+        "a session row belongs to the crab on screen, so it is never local-only"
+    );
+}
+
+/// The two maps agree: the phrase the card greys out is the one the dispatch
+/// refuses, so a row can never be dimmed and still act.
+#[test]
+fn the_refusal_list_and_the_card_list_are_one_list() {
+    for command in [
+        text_commands::TextCommand::Restart,
+        text_commands::TextCommand::Whisper,
+        text_commands::TextCommand::Profiles,
+        text_commands::TextCommand::Cd,
+    ] {
+        let name = text_commands::local_only(command).expect("the command is local-only");
+        assert_eq!(name, text_commands::name(command));
+        assert!(
+            commands::is_local_only(name),
+            "{name} is refused by the dispatch, so the card must grey it too"
+        );
+    }
+    // And the screens that are not text commands.
+    for name in ["/settings", "/models", "/onboard", "/evolve", "/daemon"] {
+        assert!(
+            commands::is_local_only(name),
+            "{name} opens this machine's screen, so it is local-only"
+        );
+    }
+    // A command that composes a turn is never gated.
+    for name in ["/compact", "/goal", "/usage", "/new"] {
+        assert!(!commands::is_local_only(name), "{name} follows the crab");
+    }
+}
+
+/// One line after the anchor, so a test can say "this function calls the gate"
+/// without a parser.
+fn window<'a>(src: &'a str, anchor: &str, len: usize) -> &'a str {
+    let at = src
+        .find(anchor)
+        .unwrap_or_else(|| panic!("{anchor} exists"));
+    src.get(at..)
+        .and_then(|tail| tail.get(..len.min(tail.len())))
+        .expect("find lands on a char boundary")
+}
+
+/// The four doors the issue names all ask the gate before acting: the command
+/// dispatch, the daemon chip, the log viewer and the evolve arm.
+#[test]
+fn every_local_door_asks_the_gate_first() {
+    let dispatch = include_str!("../dashboard_commands.rs");
+    assert!(
+        dispatch.contains("pub(crate) fn remote_blocks_local"),
+        "the gate is defined once"
+    );
+    assert!(
+        dispatch.contains("text_commands::local_only(command)"),
+        "/restart, /whisper, /profiles and /cd are refused by the shared map"
+    );
+    for anchor in [
+        "commands::GuiAction::OpenSettings => {",
+        "commands::GuiAction::OpenModels => {",
+        "commands::GuiAction::OpenOnboard(name) => {",
+        "commands::GuiAction::Evolve => {",
+    ] {
+        assert!(
+            window(dispatch, anchor, 400).contains("remote_blocks_local"),
+            "{anchor} must ask the gate before opening this machine's screen"
+        );
+    }
+
+    let nav = include_str!("../dashboard_nav.rs");
+    let chip = window(nav, "pub(crate) fn start_daemon", 400);
+    assert!(
+        chip.contains("remote_blocks_local"),
+        "the daemon chip installs this machine's service, so it asks the gate"
+    );
+
+    let screens = include_str!("../dashboard_screens.rs");
+    let logs = window(screens, "if ks.modifiers.shift && ks.key == \"l\" {", 500);
+    assert!(
+        logs.contains("remote_blocks_local"),
+        "the log viewer reads this machine's log, so it asks the gate"
+    );
+
+    let render = include_str!("../dashboard_render.rs");
+    assert!(
+        render.contains("remote: self.crab.as_remote().is_some()"),
+        "the card is told which crab the window is on, so it can grey the rows"
+    );
+
+    let palette = include_str!("../command_palette.rs");
+    assert!(
+        palette.contains("child(\"local only\")"),
+        "a gated row keeps its place and says why it is dimmed"
+    );
+}
