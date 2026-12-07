@@ -19,10 +19,13 @@ use crate::a2a::handler::{dispatch, new_cancel_store, new_task_store};
 use crate::a2a::test_helpers::helpers;
 use crate::a2a::types::JsonRpcRequest;
 use crate::db::models::{Message, Session};
+use crate::db::repository::SessionRepository;
 use crate::remote::instance_client::{
-    RemoteFacts, RemoteMessage, RemoteSession, parse_facts, parse_sessions, parse_transcript,
+    RemoteFacts, RemoteMessage, RemoteSession, RemoteTopicState, parse_facts, parse_sessions,
+    parse_topic_state, parse_transcript,
 };
 use crate::services::{MessageService, ServiceContext, SessionService};
+use uuid::Uuid;
 
 async fn call(ctx: &ServiceContext, method: &str, params: serde_json::Value) -> serde_json::Value {
     let req = JsonRpcRequest {
@@ -264,4 +267,61 @@ async fn facts_over_a2a_are_the_hosts_own_session_numbers() {
 async fn facts_from_an_older_crab_decode_to_unknown() {
     let empty = parse_facts(&serde_json::json!({})).expect("a blank body is not an error");
     assert_eq!(empty, RemoteFacts::unknown());
+}
+
+/// The rail's tree, read over A2A, is the tree the host groups by (#3317).
+///
+/// The window used to read its own database after turning topics on, so a
+/// paired crab answered with this machine's flags: the topic it had just
+/// enabled came back off, and the prompt that waited on the flag was dropped.
+/// `session/topics` is the missing read. This compares it against the same
+/// repository calls the local rail makes.
+#[tokio::test]
+async fn session_topics_over_a2a_matches_the_local_repository() {
+    let ctx = helpers::placeholder_service_context().await;
+    let sessions = SessionService::new(ctx.clone());
+    let parent = sessions
+        .create_session(Some("parent, com topics".to_string()))
+        .await
+        .expect("parent");
+    let child = sessions
+        .create_topic(parent.id, "topic")
+        .await
+        .expect("topic");
+    let plain = sessions
+        .create_session(Some("sem topics".to_string()))
+        .await
+        .expect("plain");
+    sessions
+        .set_topics_enabled(parent.id, true)
+        .await
+        .expect("enable topics");
+
+    let result = call(&ctx, "session/topics", serde_json::json!({})).await;
+    let remote: RemoteTopicState = parse_topic_state(&result).expect("parse");
+
+    let repo = SessionRepository::new(ctx.pool());
+    let mut want_topics: Vec<Uuid> = repo.topic_enabled_ids().await.expect("local ids").clone();
+    want_topics.sort();
+    let mut got_topics = remote.topics.clone();
+    got_topics.sort();
+    assert_eq!(
+        got_topics, want_topics,
+        "the flags over the wire are the host's"
+    );
+    assert!(got_topics.contains(&parent.id));
+    assert!(
+        !got_topics.contains(&plain.id),
+        "a session nobody enabled is not in the tree"
+    );
+
+    // One pair, and it points at the parent that owns the topic, not the other
+    // way round: the rail groups children under parents, never the reverse.
+    let local_parents = repo.topic_parents().await.expect("local pairs");
+    assert_eq!(remote.parents, local_parents);
+    assert_eq!(
+        remote.parents[0],
+        (child, parent.id),
+        "the pair names the parent that owns the topic"
+    );
 }

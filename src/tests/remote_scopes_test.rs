@@ -143,6 +143,7 @@ fn unknown_methods_are_not_gated_here() {
 #[test]
 fn scope_assignment_matrix() {
     assert_eq!(scope_for_method("tasks/get"), Some(SCOPE_READ));
+    assert_eq!(scope_for_method("session/topics"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("session/notify-status"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("tasks/list"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("session/list"), Some(SCOPE_READ));
