@@ -1,5 +1,6 @@
 //! Read-side JSON-RPC methods the instance rail calls on a remote crab:
-//! `session/list`, `session/transcript`, `session/facts` and `tasks/list`.
+//! `session/list`, `session/transcript`, `session/facts`, `session/plan` and
+//! `tasks/list`.
 //!
 //! All three are `a2a:read`. None of them mutates: a paired window may look
 //! at another crab's work, it may not change it. Sending stays behind
@@ -558,5 +559,63 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "contextId": "abc", "limit": 5 })).unwrap();
         assert_eq!(p.context_id.as_deref(), Some("abc"));
         assert_eq!(p.limit, Some(5));
+    }
+}
+
+/// `session/plan` params: the session whose plan file should be read.
+#[derive(Deserialize)]
+struct PlanParams {
+    session: String,
+}
+
+/// `session/plan`: the host's own plan for one session (#3321).
+///
+/// The plan lives in a path only the host can derive (the project dir when the
+/// session is bound to one, the profile's `session/` fallback when it is not),
+/// so the answer is the DOCUMENT, not the path. Parsing it here, with the same
+/// loader the host's own window and TUI use, means the client never grows a
+/// second copy of the normalization rules (legacy statuses, the #20 approval
+/// demotion, terminal statuses): whatever the host's strip would draw is what
+/// travels. `null` is a session that has no plan, not a failure.
+pub async fn handle_session_plan(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: PlanParams = match serde_json::from_value(params) {
+        Ok(p) => p,
+        Err(e) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INVALID_PARAMS,
+                format!("Invalid params: {e}"),
+            );
+        }
+    };
+    let session = match uuid::Uuid::parse_str(&p.session) {
+        Ok(s) => s,
+        Err(_) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INVALID_PARAMS,
+                "session must be a UUID".to_string(),
+            );
+        }
+    };
+    let pool = service_context.pool();
+    // Same resolution as the window's `spawn_plan_path`: the project dir when
+    // the session is bound to a project, the profile `session/` dir otherwise.
+    let dir = crate::utils::plan_files::project_session_dir(session, &pool)
+        .await
+        .unwrap_or_else(|| crate::config::opencrabs_home().join("session"));
+    let path = dir.join(format!(".opencrabs_plan_{session}.json"));
+    let plan = crate::utils::plan_files::load_plan_from_path(&path);
+    match serde_json::to_value(plan) {
+        Ok(plan) => JsonRpcResponse::success(id, serde_json::json!({ "plan": plan })),
+        Err(e) => JsonRpcResponse::error(
+            id,
+            error_codes::INTERNAL_ERROR,
+            format!("Could not serialize the plan: {e}"),
+        ),
     }
 }

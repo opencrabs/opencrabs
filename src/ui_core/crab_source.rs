@@ -593,6 +593,54 @@ impl CrabSource {
         }
     }
 
+    /// Bring one of the host's files here as a copy, so this machine can draw
+    /// it (#3321).
+    ///
+    /// A preview needs a path: the image decoder, the video poster probe and
+    /// the document parser all take one, and none of them can read a socket.
+    /// The local arm is the identity (the file is already here); the remote arm
+    /// asks `blob/fetch`, which the host answers only for a path its own rows
+    /// name, and writes what comes back under `remote_cache/<host>/`. Refusals
+    /// surface with the host's own reason, because "not named", "too large" and
+    /// "not there" are three different fixes.
+    pub async fn fetch_attachment(&self, session: uuid::Uuid, path: &Path) -> Result<PathBuf> {
+        match self {
+            Self::Local(_) => Ok(path.to_path_buf()),
+            Self::Remote(remote) => {
+                let source = path.to_string_lossy().to_string();
+                let (_, bytes) =
+                    instance_client::fetch_blob(&remote.target(), session, &source).await?;
+                let cached = crate::ui_core::remote_cache::store(
+                    &crate::config::opencrabs_home(),
+                    remote.target().base_url,
+                    path,
+                    &bytes,
+                )
+                .with_context(|| format!("{source} could not be cached here"))?;
+                Ok(cached)
+            }
+        }
+    }
+
+    /// The host's plan for one session, already parsed on that side (#3321).
+    ///
+    /// The local arm resolves this machine's plan file; the remote arm reads
+    /// `session/plan`, because the path depends on a project binding that only
+    /// the host's database knows.
+    pub async fn plan_document(&self, session: uuid::Uuid) -> Result<Option<serde_json::Value>> {
+        match self {
+            Self::Local(_) => {
+                // The same resolution the window's own `spawn_plan_path` runs,
+                // including the legacy flat dir, so a plan written by an older
+                // binary still opens.
+                let path = crate::utils::plan_files::plan_json_read_path(session).await;
+                let plan = crate::utils::plan_files::load_plan_from_path(&path);
+                Ok(serde_json::to_value(plan)?)
+            }
+            Self::Remote(remote) => instance_client::session_plan(&remote.target(), session).await,
+        }
+    }
+
     /// Who serves the configured channels, as the machine on screen reports it
     /// (#3316).
     ///

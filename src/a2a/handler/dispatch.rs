@@ -46,6 +46,10 @@ pub async fn dispatch(
         "session/facts" => {
             sessions::handle_session_facts(req.id, req.params, agent_service, service_context).await
         }
+        // The host's own plan for one session (#3321): a plan lives in a path
+        // only the host can derive, so the loader runs there and the parsed
+        // document travels.
+        "session/plan" => sessions::handle_session_plan(req.id, req.params, service_context).await,
         // Topic grouping for a paired peer's rail (#3315): topics, parents,
         // the closed set, icons and their image bytes, one `a2a:read` call.
         "session/topics" => {
@@ -68,6 +72,10 @@ pub async fn dispatch(
         // Directory browse and apply for a paired peer's /cd (#3312). The
         // listing is `a2a:read`, the apply is `a2a:manage` (gated in
         // `a2a::server`) and runs the host's own operator-cd applier.
+        // The bytes behind a file a host session named (#3321): the paired
+        // window's previews read a copy, because the file lives here. The door
+        // is the conversation: only a path a row already carries goes out.
+        "blob/fetch" => blob::handle_blob_fetch(req.id, req.params, service_context).await,
         "blob/upload" => blob::handle_blob_upload(req.id, req.params),
         "cwd/list" => cwd::handle_cwd_list(req.id, req.params, agent_service.clone()),
         "cwd/set" => cwd::handle_cwd_set(req.id, req.params, agent_service.clone()).await,

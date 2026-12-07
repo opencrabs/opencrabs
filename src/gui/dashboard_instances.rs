@@ -217,6 +217,12 @@ impl Dashboard {
         self.mc_loading = false;
         self.mc_notice = None;
         self.mc_nav.clamp(None);
+        // The plan strip is a conversation's, and the conversation that left is
+        // the other crab's (#3321). `plan_for` goes back to unknown so the next
+        // frame resolves the strip against the crab now on screen instead of
+        // keeping the document of the one just left.
+        self.plan.set_remote_document(None);
+        self.plan_for = None;
         self.refresh_icon_images();
     }
 
@@ -646,6 +652,20 @@ impl Dashboard {
                 })
                 .await
                 .unwrap_or(None);
+            // #3321: the plan strip follows the conversation on screen, and
+            // over a paired crab that conversation's plan file sits in a path
+            // only the host can derive. The document travels instead, read by
+            // the host's own loader, so the strip here draws exactly what the
+            // host's strip would.
+            let plan_key = format!("{}:{session_id}", crab.host_id().unwrap_or_default());
+            let plan = crab
+                .clone()
+                .run("remote-plan", move |crab| async move {
+                    crab.plan_document(session_id).await
+                })
+                .await
+                .ok()
+                .flatten();
             let fetch = crab.run("remote-transcript", move |crab| async move {
                 crab.transcript(session_id, REMOTE_TAIL_ROWS).await
             });
@@ -672,6 +692,7 @@ impl Dashboard {
                 if !still_here {
                     return;
                 }
+                this.plan.set_remote_document(Some((plan_key, plan)));
                 match result {
                     Ok((title, context_id, state, has_rows)) => {
                         if let Some(transcript) = this.remote_transcript.as_mut() {
@@ -741,6 +762,20 @@ impl Dashboard {
                 })
                 .await
                 .unwrap_or(None);
+            // #3321: a plan the host just rewrote redraws on the next tail
+            // read, the same way a local rewrite redraws on the next frame's
+            // mtime check. The document arrives already parsed by the host's
+            // own loader, and the value itself is the strip's cache key, so an
+            // unchanged plan costs one parse and no repaint.
+            let plan_key = format!("{}:{session_id}", crab.host_id().unwrap_or_default());
+            let plan = crab
+                .clone()
+                .run("remote-plan", move |crab| async move {
+                    crab.plan_document(session_id).await
+                })
+                .await
+                .ok()
+                .flatten();
             let fetch = crab.run("remote-transcript", move |crab| async move {
                 crab.transcript(session_id, REMOTE_TAIL_ROWS).await
             });
@@ -755,12 +790,17 @@ impl Dashboard {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                let still_here = this
+                    .remote_transcript
+                    .as_ref()
+                    .is_some_and(|t| t.session_id == session_id);
+                if !still_here {
+                    return;
+                }
+                this.plan.set_remote_document(Some((plan_key, plan)));
                 let Some(transcript) = this.remote_transcript.as_mut() else {
                     return;
                 };
-                if transcript.session_id != session_id {
-                    return;
-                }
                 match result {
                     Ok((title, context_id, state, has_rows)) => {
                         // A failed facts read keeps what the window already

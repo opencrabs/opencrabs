@@ -1,5 +1,6 @@
-//! `blob/upload`: the bytes behind an attachment, so a paired crab can open a
-//! file the other box never had (#3319).
+//! The bytes behind an attachment, both ways: `blob/upload` (a paired crab
+//! receives a file the other box had, #3319) and `blob/fetch` (a paired window
+//! reads a file the crab has, #3321).
 //!
 //! A send from the window appended `<<IMG:/Users/me/Desktop/shot.png>>` to the
 //! message text. When the session lived on another machine, that path named a
@@ -30,7 +31,9 @@
 //! already sees on the message it is about to send.
 
 use crate::a2a::types::*;
+use crate::services::{MessageService, ServiceContext};
 use serde::Deserialize;
+use std::collections::HashSet;
 
 use crate::ui_core::attachments::MAX_UPLOAD_BYTES;
 
@@ -105,6 +108,130 @@ pub fn handle_blob_upload(id: serde_json::Value, params: serde_json::Value) -> J
         // The reason travels: "too large" and "I cannot write" need different
         // fixes, and the window shows it to the human rather than dropping the
         // attachment quietly.
+        Err(e) => JsonRpcResponse::error(id, error_codes::INVALID_PARAMS, e),
+    }
+}
+
+/// `blob/fetch` params: a file a HOST session named, and that session.
+#[derive(Deserialize)]
+struct FetchParams {
+    /// The session whose rows name the file. It is what makes the read
+    /// answerable: a path alone is not a permission.
+    session: String,
+    /// The path exactly as the row carries it, which is the crab's own string.
+    path: String,
+}
+
+/// How much of one file a paired window may pull (#3321).
+///
+/// The same ceiling an upload has, for the same reason: a preview needs a
+/// document or a picture, not a disk image, and the window holds the bytes in
+/// memory once.
+pub const MAX_FETCH_BYTES: u64 = MAX_UPLOAD_BYTES as u64;
+
+/// The set of paths one session's rows name as attachments.
+///
+/// This is the whole permission model for `blob/fetch`: the host hands over a
+/// file only if its own conversation already pointed at it. A token that can
+/// drive a crab can ask its agent to read a file anyway; this makes that cost a
+/// named row instead of a browse of the host's disk, and it leaves nothing to
+/// guess about roots, project dirs or symlinks.
+pub fn named_by_session<'a>(contents: impl IntoIterator<Item = &'a str>) -> HashSet<String> {
+    contents
+        .into_iter()
+        .flat_map(crate::ui_core::attachments::marker_paths)
+        .map(|path| path.display().to_string())
+        .collect()
+}
+
+/// Read one named file for a peer, refusing everything else.
+pub fn read_named_file(
+    named: &HashSet<String>,
+    path: &str,
+) -> Result<(String, u64, String), String> {
+    use base64::Engine as _;
+    if !named.contains(path) {
+        return Err("this session never named that file".to_string());
+    }
+    let file = std::path::Path::new(path);
+    let meta = std::fs::metadata(file).map_err(|e| format!("{path}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{path} is not a file"));
+    }
+    if meta.len() > MAX_FETCH_BYTES {
+        return Err(format!(
+            "{path} is {} bytes; this host hands over at most {}",
+            meta.len(),
+            MAX_FETCH_BYTES
+        ));
+    }
+    let bytes = std::fs::read(file).map_err(|e| format!("{path}: {e}"))?;
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string());
+    Ok((
+        name,
+        bytes.len() as u64,
+        base64::engine::general_purpose::STANDARD.encode(bytes),
+    ))
+}
+
+/// `blob/fetch`: hand a paired window the bytes of a file its session named.
+///
+/// The documents a remote panel draws live on the crab, so a preview has to be
+/// a copy: the window fetches the bytes into its own per-crab cache and opens
+/// that, and every reader downstream (image decode, video probe, document
+/// parse) then works on a path that exists. Refusals name the reason, because
+/// "not named", "too large" and "not there" need different fixes.
+pub async fn handle_blob_fetch(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: FetchParams = match serde_json::from_value(params) {
+        Ok(p) => p,
+        Err(e) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INVALID_PARAMS,
+                format!("Invalid params: {e}"),
+            );
+        }
+    };
+    let session = match uuid::Uuid::parse_str(&p.session) {
+        Ok(s) => s,
+        Err(_) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INVALID_PARAMS,
+                "session must be a UUID".to_string(),
+            );
+        }
+    };
+    let rows = match MessageService::new(service_context)
+        .list_messages_for_session(session)
+        .await
+    {
+        Ok(rows) => rows,
+        Err(e) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INTERNAL_ERROR,
+                format!("Could not read the session: {e}"),
+            );
+        }
+    };
+    let named = named_by_session(rows.iter().map(|row| row.content.as_str()));
+    match read_named_file(&named, &p.path) {
+        Ok((name, size, content_base64)) => JsonRpcResponse::success(
+            id,
+            serde_json::json!({
+                "name": name,
+                "size": size,
+                "contentBase64": content_base64,
+            }),
+        ),
         Err(e) => JsonRpcResponse::error(id, error_codes::INVALID_PARAMS, e),
     }
 }

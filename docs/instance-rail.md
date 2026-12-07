@@ -48,6 +48,8 @@ the composer.
 | `config/get` | none | `{ config: { section: { key: value } } }`, the settings table's keys only |
 | `channel/status` | none | `{ channels: ["Telegram"], ownership: "running" }`, the host's own chip |
 | `blob/upload` | `name`, `contentBase64` | `{ path }`, where THIS host wrote the file (`channel_attachments/a2a/`), behind `a2a:manage` |
+| `blob/fetch` | `session`, `path` | `{ name, size, contentBase64 }` for a file THAT session's rows named, `a2a:manage` |
+| `session/plan` | `session` | `{ plan }`, the host's own document for that session (already normalized by its loader), `null` when there is none |
 | `models/list` | optional `sessionId` | `{ provider, model, rows: [{ provider, providerName, model, current }] }` |
 | `models/discover` | optional `sessionId` | the same rows after refreshing from the host's own providers, plus `discovered: [{ provider, providerName, models, error }]` |
 | `cwd/list` | optional `dir`, `sessionId`, `showHidden` | `{ dir, parent, entries: [{ name, path }] }`, the host's directories |
@@ -204,6 +206,38 @@ never open. On the wire, an upload needs more than axum's 2 MB default body
 limit, which is why `/a2a/v1` raises it to
 `ui_core::attachments::MAX_UPLOAD_BODY_BYTES` and no other route moves.
 
+### A preview is a copy, and a plan is the host's document
+
+Reading a row was not enough to make a document open (#3321). A tile is a
+string; the image decoder, the video poster probe and the document parser all
+take a path, and none of them can be handed a socket. Under a paired crab the
+window therefore pulls the bytes: `blob/fetch` answers `{ name, size,
+contentBase64 }` for a file the session's OWN rows named as a marker, with the
+same 20 MiB ceiling as an upload and a different sentence for each refusal
+("never named", "over the ceiling", "not there"), because those are three
+different fixes.
+
+Where the copy lands matters more than what it is. `ui_core::remote_cache`
+writes it under `remote_cache/<host key>/`, and the host key carries a hash of
+the base URL: two paired crabs both holding `/home/x/contrato.pdf` are two
+different contracts, and one preview showing the other's file is the sort of
+bug that gets read as a rendering glitch. The source path is hashed into the
+file name too, so `a/photo.png` and `b/photo.png` never overwrite each other and
+a re-fetch replaces its own entry. Every write is tmp-plus-rename, because the
+reader is a background parse: a half-written file is a broken preview with no
+error attached.
+
+The plan strip cannot work that way. A plan file's location depends on whether
+the session is bound to a project, which is a row in the HOST's database, so a
+path is not something the client can derive. `session/plan` answers the document
+instead, parsed on the host by `plan_files::load_plan_from_path`: the loader that
+applies the legacy-status normalization and the #20 approval demotion. Answering
+raw JSON would have grown a second copy of those rules in the window, and the two
+would drift apart exactly where the rules are subtle. So the strip takes a
+document, not a path: `PlanStripState::set_remote_document` installs it, the
+value itself is the cache key, and `refresh` returns before it ever calls
+`metadata` on a file that is not here.
+
 The marker scan itself moved out of the window's editor into
 `ui_core::attachments`, because the sender, the transcript and the transfer all
 have to agree on which markers are attachments; the editor re-exports it.
@@ -262,7 +296,7 @@ stopped working.
 `src/remote/instance_client.rs` is the wire: `Target` (url + optional token),
 `probe`, `call`, `list_sessions`, `transcript`, `list_tasks`, `send`, `task`,
 `facts`, `config_get`, `config_set`, `config_remove`, `cwd_list`, `cwd_set`,
-`topic_state`, `channel_status`, `upload_blob`.
+`topic_state`, `channel_status`, `upload_blob`, `fetch_blob`, `session_plan`.
 Every parser is pure and tested against a fixture, so a wire change fails a
 test instead of a window.
 
