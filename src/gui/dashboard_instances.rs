@@ -61,6 +61,18 @@ pub(crate) fn remote_stream_repaint_due(pending: bool, urgent: bool, tick: u64) 
     urgent || (pending && crate::busy_repaint_due(tick))
 }
 
+/// Whether the send follow loop re-reads the tail on this tick (#3308).
+///
+/// With an event stream open on the session, the stream already draws the
+/// turn in the live card and asks for the tail itself when the turn ends. A
+/// re-read every 3 s on top of it replaced the whole transcript state under a
+/// live answer and forced a full relayout for rows that had not changed. With
+/// no stream (an older crab, a socket that dropped) the re-read is still what
+/// puts the answer on screen, every other tick as before.
+pub(crate) fn follow_reads_tail(tick: u32, streamed: bool) -> bool {
+    !streamed && tick.is_multiple_of(2)
+}
+
 /// Run one remote call on the shared runtime.
 ///
 /// `reqwest` panics with *"there is no reactor running, must be called from the
@@ -1998,14 +2010,19 @@ impl Dashboard {
                 // Stop the moment the panel moved on, or another send
                 // claimed the follow slot: this loop must never write into
                 // a conversation the reader is no longer looking at.
-                let alive = this
+                let (alive, streamed) = this
                     .update(cx, |this, _| {
-                        this.remote_transcript.as_ref().is_some_and(|t| {
+                        let alive = this.remote_transcript.as_ref().is_some_and(|t| {
                             t.session_id == follow_session
                                 && t.following.as_deref() == Some(task_id.as_str())
-                        })
+                        });
+                        let streamed = this
+                            .remote_watch
+                            .as_ref()
+                            .is_some_and(|w| w.session_id() == follow_session);
+                        (alive, streamed)
                     })
-                    .unwrap_or(false);
+                    .unwrap_or((false, false));
                 if !alive {
                     return;
                 }
@@ -2025,8 +2042,9 @@ impl Dashboard {
                 }
                 // The rows, every other tick: often enough to watch the
                 // answer being written, rare enough not to re-parse a long
-                // session three times a second.
-                if tick.is_multiple_of(2) {
+                // session three times a second. Not at all while the event
+                // stream follows the session (#3308).
+                if follow_reads_tail(tick, streamed) {
                     let _ = this.update(cx, |this, cx| {
                         this.reload_remote_tail(follow_session, cx);
                     });
