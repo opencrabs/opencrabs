@@ -2,7 +2,9 @@
 //! `METHOD_NOT_FOUND`.
 
 use super::stores::{CancelStore, TaskStore};
-use super::{approvals, config, cwd, models, notify, send, session_writes, sessions, tasks};
+use super::{
+    approvals, channel, config, cwd, models, notify, send, session_writes, sessions, tasks,
+};
 use crate::a2a::types::*;
 use crate::brain::agent::service::AgentService;
 use crate::services::ServiceContext;
@@ -53,6 +55,10 @@ pub async fn dispatch(
         // Read is `a2a:read`; both writes are `a2a:manage` (gated in
         // `a2a::server`), and every key is checked against the table's own
         // visible set inside the handler.
+        // The host's side of a paired window's channel chip (#3316): which
+        // channels carry credentials here, and who is serving them. Named
+        // channels and an ownership word, never a token.
+        "channel/status" => channel::handle_channel_status(req.id),
         "config/get" => config::handle_config_get(req.id).await,
         "config/set" => config::handle_config_set(req.id, req.params).await,
         "config/remove" => config::handle_config_remove(req.id, req.params).await,

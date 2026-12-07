@@ -573,6 +573,8 @@ pub mod remote_settings_surface_test;
 pub mod remote_cd_surface_test;
 // The topic grouping a paired peer reads (#3315).
 pub mod remote_topics_surface_test;
+// The channel chip and mission control across a crab swap (#3316).
+pub mod remote_chip_swap_test;
 // The local/remote crab switch answers the same for one ledger (#3245).
 pub mod crab_source_parity_test;
 // The window's half of a remote tool approval (#3251).
