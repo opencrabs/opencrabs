@@ -5,8 +5,8 @@
 //! client and the store carry their own tests next to the code that parses.
 
 use crate::dashboard_instances::{
-    PairingForm, RemoteState, RemoteView, ShareTunnel, ShareView, apply_tunnel, pair_link,
-    parse_pair_link, remote_stream_repaint_due,
+    PairingForm, RemoteState, RemoteView, ShareTunnel, ShareView, apply_tunnel, follow_reads_tail,
+    pair_link, parse_pair_link, remote_stream_repaint_due,
 };
 use opencrabs::config::A2aConfig;
 use opencrabs::ui_core::text_field::TextField;
@@ -991,4 +991,22 @@ fn an_ended_turn_or_an_approval_paints_at_once() {
     // holds, so it never waits for the paced tick.
     assert!(remote_stream_repaint_due(false, true, 1));
     assert!(remote_stream_repaint_due(true, true, 3));
+}
+
+#[test]
+fn an_open_stream_spares_the_follow_its_tail_reads() {
+    // #3308: the follow loop re-read the whole tail every 3 s even while the
+    // event stream was drawing the same turn, and every read replaced the
+    // transcript under the live answer.
+    for tick in 0..8 {
+        assert!(!follow_reads_tail(tick, true), "tick {tick}");
+    }
+}
+
+#[test]
+fn without_a_stream_the_follow_reads_every_other_tick() {
+    assert!(follow_reads_tail(0, false));
+    assert!(!follow_reads_tail(1, false));
+    assert!(follow_reads_tail(2, false));
+    assert!(!follow_reads_tail(3, false));
 }
