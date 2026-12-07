@@ -54,6 +54,8 @@ the composer.
 | `models/discover` | optional `sessionId` | the same rows after refreshing from the host's own providers, plus `discovered: [{ provider, providerName, models, error }]` |
 | `cwd/list` | optional `dir`, `sessionId`, `showHidden` | `{ dir, parent, entries: [{ name, path }] }`, the host's directories |
 | `tasks/list` | `limit`, optional `contextId` | `{ tasks: [...] }`, newest first |
+| `tasks/running` | optional `session` | `{ tasks: [{ id, session, label, command, tag, elapsedSecs, output, cancellable }] }`: the detached commands THIS host is running, the command redacted here |
+| `tasks/output` | `session`, `task` | `{ path, text }`: the last 200 lines of one task's output, read and scrubbed on this host |
 | `message/send` | A2A message | the task id, as before |
 
 `session/list` and `session/transcript` read the same repositories the local
@@ -321,13 +323,46 @@ target is never resolved here, and the refusal is written on the panel,
 because a click that does nothing is indistinguishable from a window that has
 stopped working.
 
+### The commands of another machine
+
+Four surfaces show what is running: the strip above a composer, the card it
+opens into, the detail modal and the rail badge. All four read
+`BackgroundTaskManager`, which is the manager of the process the window is,
+and while a paired crab held the window that manager knew nothing: the strip
+was empty beside a machine in the middle of a build, and the rail said "no
+work here" about a crab that was busy (#3323).
+
+`tasks/running` is the roster the far side answers with, and the window keeps
+it in one cache that every surface reads. Two details are not negotiable:
+
+- the command travels **redacted**, by `redact_command_always` and not by
+  `redact_command`: the latter asks this machine's config whether its owner
+  wants to see raw commands, and that preference is not consent for a
+  different machine's reader. It also loads the config, which no worker
+  thread may do (SIGILL, 2026-11-03);
+- the output path is the **host's**. `tasks/output` sends the path so the
+  detail can print `host:<path>` and a human can go and look at the file on
+  that machine. The window never opens it: the tail is read where the file
+  lives, and a path from another machine is a name here, not a file.
+
+The roster is one fetch per second, and only while a crab holds the window
+(this machine's own manager is read directly, with no cache in between). Each
+answer is dropped when the epoch moved, so a roster read from the crab that
+just left cannot paint under the name of the one that arrived, and a swap
+clears the cache and the cached tails with it.
+
+A failed read keeps the last roster and records the reason. Blanking the
+strip on one dropped call would claim "nothing is running", which is a
+different fact from "no answer": the card says which one it is, where the
+work would have been.
+
 ## Client
 
 `src/remote/instance_client.rs` is the wire: `Target` (url + optional token),
 `probe`, `call`, `list_sessions`, `transcript`, `list_tasks`, `send`, `task`,
 `facts`, `config_get`, `config_set`, `config_remove`, `cwd_list`, `cwd_set`,
 `topic_state`, `channel_status`, `upload_blob`, `fetch_blob`, `session_plan`,
-`voice_transcribe`, `voice_speak`.
+`voice_transcribe`, `voice_speak`, `running_tasks`, `task_output`.
 Every parser is pure and tested against a fixture, so a wire change fails a
 test instead of a window.
 
@@ -349,6 +384,7 @@ it, so hashing it would only make the file unreadable to its owner. The file is
 | `src/gui/dashboard_instances.rs` | the wiring: load the store, the probe loop, the pick, the pairing form, the mark's menu, the sharing card, the remote panel frame |
 | `src/gui/remote_panel.rs` | the panel column: banner, read-only transcript, composer |
 | `src/gui/dashboard_rail.rs` | `remote_rail_rows()` swaps the rail's rows while a remote is open |
+| `src/gui/remote_tasks.rs` | what a PAIRED crab is running: the roster cache, the per-task tail and the rail's badge |
 | `src/a2a/handler/{sessions,config,models,cwd}.rs` | the session, config, model and directory server methods (topics live in `sessions.rs`) |
 
 Two rules the paint follows:

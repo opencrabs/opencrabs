@@ -168,6 +168,34 @@ pub struct RemoteTask {
     pub updated_at: i64,
 }
 
+/// One detached command running on a paired crab (#3323).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemoteBackgroundTask {
+    pub id: String,
+    /// The conversation the task belongs to, on the far side.
+    pub session: String,
+    pub label: String,
+    /// The command as the far side ran it, already redacted there.
+    pub command: Option<String>,
+    /// `detached`, `claude`, `task` or `survivor`: the same words the local
+    /// card prints, so the window can use them as they are.
+    pub tag: String,
+    pub elapsed_secs: u64,
+    /// The far side's path for the output file. The window does not open it.
+    pub output: Option<String>,
+    /// Whether the far side owns the task and can therefore stop it.
+    pub cancellable: bool,
+}
+
+/// The tail of a remote task's output (#3323).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemoteTaskOutput {
+    /// The host's path, named so a human can find the file there.
+    pub path: String,
+    /// The last screenful of output, scrubbed on the host.
+    pub text: String,
+}
+
 /// A task's current answer, for the send flow.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskSnapshot {
@@ -362,6 +390,44 @@ pub async fn transcript(
 pub async fn list_tasks(target: &Target<'_>, limit: usize) -> Result<Vec<RemoteTask>> {
     let result = call(target, "tasks/list", serde_json::json!({ "limit": limit })).await?;
     parse_tasks(&result)
+}
+
+/// What the remote crab is running right now (#3323).
+///
+/// The roster, not the A2A turns: `tasks/list` answers with the conversations
+/// the far side is answering, this answers with the detached COMMANDS it is
+/// running, which is what a strip, a card and a rail want to show. Without a
+/// session the answer is every conversation's roster, which is what the rail
+/// wants; with one, only that conversation's.
+pub async fn running_tasks(
+    target: &Target<'_>,
+    session: Option<&str>,
+) -> Result<Vec<RemoteBackgroundTask>> {
+    let params = match session {
+        Some(session) => serde_json::json!({ "session": session }),
+        None => serde_json::json!({}),
+    };
+    let result = call(target, "tasks/running", params).await?;
+    parse_running_tasks(&result)
+}
+
+/// The tail of one remote task's output, scrubbed on the host (#3323).
+///
+/// The path is the HOST's: the window names it and never opens it, because
+/// the file lives on the other machine. The text is what the command printed,
+/// read and scrubbed there.
+pub async fn task_output(
+    target: &Target<'_>,
+    session: &str,
+    task: &str,
+) -> Result<RemoteTaskOutput> {
+    let result = call(
+        target,
+        "tasks/output",
+        serde_json::json!({ "session": session, "task": task }),
+    )
+    .await?;
+    parse_task_output(&result)
 }
 
 /// Start a task on the remote. Returns its id and the context it landed in;
@@ -1592,6 +1658,62 @@ pub fn parse_tasks(value: &serde_json::Value) -> Result<Vec<RemoteTask>> {
             updated_at: unix_seconds(t.get("timestamp")),
         })
         .collect())
+}
+
+pub fn parse_running_tasks(value: &serde_json::Value) -> Result<Vec<RemoteBackgroundTask>> {
+    let list = value
+        .get("tasks")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| call_error(Failure::Other, "tasks/running carried no tasks array"))?;
+    Ok(list
+        .iter()
+        .map(|t| RemoteBackgroundTask {
+            id: t
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            session: t
+                .get("session")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            label: t
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            command: t
+                .get("command")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            tag: t
+                .get("tag")
+                .and_then(|v| v.as_str())
+                .unwrap_or("detached")
+                .to_string(),
+            elapsed_secs: t.get("elapsedSecs").and_then(|v| v.as_u64()).unwrap_or(0),
+            output: t.get("output").and_then(|v| v.as_str()).map(str::to_string),
+            cancellable: t
+                .get("cancellable")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+        })
+        .collect())
+}
+
+pub fn parse_task_output(value: &serde_json::Value) -> Result<RemoteTaskOutput> {
+    let path = value
+        .get("path")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| call_error(Failure::Other, "tasks/output carried no path"))?
+        .to_string();
+    let text = value
+        .get("text")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    Ok(RemoteTaskOutput { path, text })
 }
 
 pub fn parse_task(value: &serde_json::Value) -> TaskSnapshot {

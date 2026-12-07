@@ -254,6 +254,13 @@ impl Dashboard {
         // keeping the document of the one just left.
         self.plan.set_remote_document(None);
         self.plan_for = None;
+        // The roster of detached commands belongs to the crab that left too
+        // (#3323): a build the other machine was running stayed on the strip
+        // of this one after the pick, which is the same lie the chip told.
+        self.remote_tasks.clear();
+        self.remote_tasks_at = None;
+        self.remote_tasks_error = None;
+        self.remote_task_tails.clear();
         self.refresh_icon_images();
     }
 
@@ -563,6 +570,10 @@ impl Dashboard {
             _ => return Some(Vec::new()),
         };
         let selected = self.remote_transcript.as_ref().map(|t| t.session_id);
+        // The badge (#3323): what the crab's own roster says it is running, one
+        // formatter with the strip and the terminal's footer so a build cannot
+        // read three ways depending on which surface names it.
+        let running = self.remote_rail_running();
         Some(
             sessions
                 .iter()
@@ -583,7 +594,7 @@ impl Dashboard {
                             activity: None,
                             plan: None,
                             flash: false,
-                            running: None,
+                            running: running.get(&s.id).cloned(),
                             cost: 0.0,
                             // The switch already turned the remote's unix
                             // seconds into the stamp the rail paints; a session
@@ -964,6 +975,9 @@ impl Dashboard {
     /// tail again. A stream that closed is opened again after a pause, never in
     /// a loop, and leaving the conversation or the crab closes it.
     pub(crate) fn pump_remote_events(&mut self, cx: &mut Context<Self>) {
+        // What the crab is running (#3323), read before the stream so the strip
+        // above the remote composer is filled on the same frame the panel is.
+        self.poll_remote_tasks(cx);
         let want = self.remote_transcript.as_ref().map(|t| t.session_id);
         let open_on = self.remote_watch.as_ref().map(|w| w.session_id());
         if open_on != want {

@@ -755,6 +755,11 @@ pub(crate) fn run() {
                         options_focus: None,
                         task_open: HashMap::new(),
                         task_tails: HashMap::new(),
+                        // Nothing paired yet, so no roster to show (#3323).
+                        remote_tasks: Vec::new(),
+                        remote_tasks_at: None,
+                        remote_tasks_error: None,
+                        remote_task_tails: HashMap::new(),
                         copied_task: None,
                         task_detail: None,
                         task_detail_scroll: ScrollHandle::new(),
