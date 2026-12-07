@@ -1965,7 +1965,30 @@ impl Dashboard {
         let follow_crab = crab.clone();
 
         cx.spawn(async move |this, cx| {
-            let body = text.clone();
+            // The bytes before the words (#3319). A marker on this box names a
+            // path the host cannot open, so every attachment is handed over
+            // first and the body is rewritten to the path the HOST wrote. A file
+            // that cannot travel (over the ceiling, unreadable, refused) has its
+            // marker dropped and is named to the human: leaving the local path
+            // in place would burn the host's turn on a file it can never read.
+            let mut body = text.clone();
+            let mut untravelled: Vec<String> = Vec::new();
+            let found = opencrabs::ui_core::attachments::markers(&text);
+            if !found.is_empty() {
+                let mut swaps = Vec::with_capacity(found.len());
+                for marker in found {
+                    match crab.upload_attachment(&marker.path).await {
+                        Ok(path) => {
+                            swaps.push((marker, Some(path.display().to_string())));
+                        }
+                        Err(e) => {
+                            untravelled.push(format!("{} ({e:#})", marker.path.display()));
+                            swaps.push((marker, None));
+                        }
+                    }
+                }
+                body = opencrabs::ui_core::attachments::rewrite_markers(&text, &swaps);
+            }
             let ctx = context_id.clone();
             let result = crab
                 .run("remote-send", move |crab| async move {
@@ -1992,7 +2015,12 @@ impl Dashboard {
                             // session a moment later. The follow loop below is
                             // what makes them visible.
                             transcript.following = Some(task.id.clone());
-                            transcript.notice = None;
+                            transcript.notice = (!untravelled.is_empty()).then(|| {
+                                SharedString::from(format!(
+                                    "não viajaram: {}",
+                                    untravelled.join("; ")
+                                ))
+                            });
                             // The question shows at once, the way a local
                             // send echoes it, and the stream fills the rest.
                             transcript.live = transcript::LiveTurn::default();

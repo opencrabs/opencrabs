@@ -6,6 +6,7 @@
 //! binary can link it as-is.
 
 pub mod actions;
+pub mod attachments;
 pub mod bang;
 // The arithmetic a query becomes when it is a calculation rather than a
 // search: pure, no toolkit, so both frontends answer the same keystrokes.

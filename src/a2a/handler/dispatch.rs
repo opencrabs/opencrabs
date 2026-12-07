@@ -3,7 +3,7 @@
 
 use super::stores::{CancelStore, TaskStore};
 use super::{
-    approvals, channel, config, cwd, models, notify, send, session_writes, sessions, tasks,
+    approvals, blob, channel, config, cwd, models, notify, send, session_writes, sessions, tasks,
 };
 use crate::a2a::types::*;
 use crate::brain::agent::service::AgentService;
@@ -68,6 +68,7 @@ pub async fn dispatch(
         // Directory browse and apply for a paired peer's /cd (#3312). The
         // listing is `a2a:read`, the apply is `a2a:manage` (gated in
         // `a2a::server`) and runs the host's own operator-cd applier.
+        "blob/upload" => blob::handle_blob_upload(req.id, req.params),
         "cwd/list" => cwd::handle_cwd_list(req.id, req.params, agent_service.clone()),
         "cwd/set" => cwd::handle_cwd_set(req.id, req.params, agent_service.clone()).await,
         "models/list" => models::handle_models_list(req.id, req.params, agent_service),

@@ -23,9 +23,9 @@
 //! as flat sessions without saying why. Those reads stay on the local path
 //! until a slice puts them on the wire.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context as _, Result, anyhow};
 use uuid::Uuid;
 
 use crate::db::Database;
@@ -567,6 +567,29 @@ impl CrabSource {
                 })
             }
             Self::Remote(remote) => instance_client::topic_state(&remote.target()).await,
+        }
+    }
+
+    /// Make one attachment's bytes readable by the crab on screen, and answer
+    /// the path the body should name (#3319).
+    ///
+    /// Local arm: the file is already here, so the path stands. Remote arm: the
+    /// bytes travel (`blob/upload`) and the answer is the path the HOST wrote,
+    /// because a marker naming this machine's disk is a path the host cannot
+    /// open. A file over the ceiling is refused before it is read.
+    pub async fn upload_attachment(&self, path: &Path) -> Result<PathBuf> {
+        match self {
+            Self::Local(_) => Ok(path.to_path_buf()),
+            Self::Remote(remote) => {
+                let bytes = tokio::fs::read(path).await.with_context(|| {
+                    format!("{} could not be read for the host", path.display())
+                })?;
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "attachment.bin".to_string());
+                instance_client::upload_blob(&remote.target(), &name, &bytes).await
+            }
         }
     }
 

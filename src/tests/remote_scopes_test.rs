@@ -16,6 +16,7 @@ const KNOWN_METHODS: &[&str] = &[
     "session/facts",
     "session/topics",
     "channel/status",
+    "blob/upload",
     "config/get",
     "config/set",
     "config/remove",
