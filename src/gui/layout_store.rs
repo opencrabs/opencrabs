@@ -9,10 +9,11 @@
 //!
 //! The file also holds the frame the window was showing (#3082), because where
 //! a user put the window is worth keeping even when the panes are the plain
-//! chat, and whether the rail was drawn (#3105), because a rail the user closed
-//! should stay closed across a restart. Either can stand alone: a frame or a
-//! rail with no tree loads, a tree with no frame is a file from before that
-//! change and still loads.
+//! chat, whether the rail was drawn (#3105), because a rail the user closed
+//! should stay closed across a restart, and whether the rail's nav cards were
+//! folded (#3338), because a folded column should not unfold itself. Each can
+//! stand alone: a frame, a rail or a fold with no tree loads, a tree with none
+//! of them is a file from before those changes and still loads.
 
 use crate::logging;
 use opencrabs::ui_core::pane_tree::PaneTree;
@@ -32,9 +33,9 @@ pub const VERSION: u32 = 1;
 
 /// What the window writes down: the pane tree, the leaf that held the
 /// caret, the leaf that was the window's own chat, the frame it was
-/// showing, and whether the rail was drawn. `focus` is `None` when the chat
-/// itself owned it, the same `None` the window uses in memory, and `chat`
-/// says which leaf that chat was (#2689).
+/// showing, whether the rail was drawn, and whether its nav cards were folded.
+/// `focus` is `None` when the chat itself owned it, the same `None` the window
+/// uses in memory, and `chat` says which leaf that chat was (#2689).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedLayout {
     pub version: u32,
@@ -59,6 +60,17 @@ pub struct SavedLayout {
     /// before this change.
     #[serde(default)]
     pub rail_open: Option<bool>,
+    /// Whether the rail's five nav cards were folded down to just "+ New"
+    /// (#3338). Files written before that have no such key and read as
+    /// `None`, which opens the cards the way a first run does.
+    ///
+    /// Folded is the choice, unfolded is the default, so only a fold is worth
+    /// writing on its own; but the key is written on every save that has
+    /// something else to keep, for the same reason as `rail_open`: the file is
+    /// one snapshot, and a missing key would be read as a file from before
+    /// this change.
+    #[serde(default)]
+    pub nav_collapsed: Option<bool>,
 }
 
 /// The frame the window was showing (#3082): where it sat, how big it was, and
@@ -91,6 +103,7 @@ fn holds_something(saved: &SavedLayout) -> bool {
     saved.panes.is_some()
         || saved.window.is_some()
         || saved.rail_open.is_some()
+        || saved.nav_collapsed.is_some()
         // The chat alone is worth restoring: a window with one pane writes no
         // tree, and that chat is what the next launch has to open (#3197).
         || saved.chat.is_some()
@@ -133,8 +146,8 @@ pub fn load(path: &Path) -> Option<SavedLayout> {
 /// either way, because where the window sat is worth keeping even when it holds
 /// nothing but the chat (#3082), and so is a closed rail (#3105), because a
 /// restart that reopened it would undo a choice the user made. A file with no
-/// tree, no frame and an open rail holds nothing worth keeping, so it is
-/// removed instead.
+/// tree, no frame, an open rail and an unfolded column holds nothing worth
+/// keeping, so it is removed instead.
 pub fn save(
     path: &Path,
     panes: Option<&PaneTree>,
@@ -142,11 +155,12 @@ pub fn save(
     chat: Option<Uuid>,
     window: Option<WindowState>,
     rail_open: bool,
+    nav_collapsed: bool,
 ) {
     let split = panes.is_some_and(|tree| tree.leaves().len() > 1);
     // A file that names the chat is worth keeping even with no tree, no frame
     // and an open rail: the chat is what the next launch opens (#3197).
-    if !split && window.is_none() && rail_open && chat.is_none() {
+    if !split && window.is_none() && rail_open && !nav_collapsed && chat.is_none() {
         discard(path);
         return;
     }
@@ -157,6 +171,7 @@ pub fn save(
         chat,
         window,
         rail_open: Some(rail_open),
+        nav_collapsed: Some(nav_collapsed),
     };
     let Ok(json) = serde_json::to_string_pretty(&saved) else {
         logging::error("gui layout: could not serialise the pane tree");
@@ -241,7 +256,15 @@ mod tests {
         let (left, right) = (Uuid::new_v4(), Uuid::new_v4());
         let mut tree = split_tree(left, right);
         assert!(tree.drag_divider(&[], 0, 80.0, 800.0), "drag the divider");
-        save(&file, Some(&tree), Some(right), Some(left), None, true);
+        save(
+            &file,
+            Some(&tree),
+            Some(right),
+            Some(left),
+            None,
+            true,
+            false,
+        );
 
         let saved = load(&file).expect("a saved layout reads back");
         assert_eq!(saved.version, VERSION);
@@ -279,7 +302,7 @@ mod tests {
             .iter()
             .map(|session| tree.leaf_width_share(*session))
             .collect();
-        save(&file, Some(&tree), Some(a), Some(a), None, true);
+        save(&file, Some(&tree), Some(a), Some(a), None, true, false);
 
         let saved = load(&file).expect("a saved layout reads back");
         let restored = saved.panes.expect("the tree");
@@ -308,7 +331,7 @@ mod tests {
         assert!(tree.drag_divider(&[1], 0, 120.0, 2400.0), "drag the pair");
         let nested_before = tree.leaf_width_share(b);
         assert_ne!(nested_before, Some(0.25), "the drag moved the share");
-        save(&file, Some(&tree), Some(b), Some(a), None, true);
+        save(&file, Some(&tree), Some(b), Some(a), None, true, false);
 
         let saved = load(&file).expect("a saved layout reads back");
         let restored = saved.panes.expect("the tree");
@@ -332,6 +355,7 @@ mod tests {
             Some(left),
             None,
             true,
+            false,
         );
         assert!(file.exists(), "a split writes the file");
         save(
@@ -341,6 +365,7 @@ mod tests {
             Some(left),
             None,
             true,
+            false,
         );
         assert!(
             file.exists(),
@@ -349,7 +374,7 @@ mod tests {
         let saved = load(&file).expect("the file reads back");
         assert!(saved.panes.is_none(), "no tree for a single pane");
         assert_eq!(saved.chat, Some(left), "the conversation survives");
-        save(&file, None, None, None, None, true);
+        save(&file, None, None, None, None, true, false);
         assert!(
             !file.exists(),
             "nothing to restore at all: no tree, no chat, no frame, rail open"
@@ -380,6 +405,7 @@ mod tests {
             chat: None,
             window: None,
             rail_open: None,
+            nav_collapsed: None,
         };
         std::fs::write(&file, serde_json::to_string(&saved).expect("json")).expect("write");
         assert!(load(&file).is_none());
@@ -418,6 +444,7 @@ mod tests {
             chat: Some(left),
             window: None,
             rail_open: None,
+            nav_collapsed: None,
         };
         let known: HashSet<Uuid> = [left, right].into_iter().collect();
         assert_eq!(boot_session(&saved, &known), Some(left));
@@ -433,6 +460,7 @@ mod tests {
             chat: Some(left),
             window: None,
             rail_open: None,
+            nav_collapsed: None,
         };
         let known: HashSet<Uuid> = [right].into_iter().collect();
         assert_eq!(boot_session(&saved, &known), Some(right));
@@ -448,6 +476,7 @@ mod tests {
             chat: None,
             window: None,
             rail_open: None,
+            nav_collapsed: None,
         };
         let known: HashSet<Uuid> = [right].into_iter().collect();
         assert_eq!(boot_session(&saved, &known), Some(right));
@@ -463,6 +492,7 @@ mod tests {
             chat: Some(left),
             window: None,
             rail_open: None,
+            nav_collapsed: None,
         };
         assert_eq!(boot_session(&saved, &HashSet::new()), None);
     }
@@ -498,6 +528,7 @@ mod tests {
             Some(left),
             None,
             true,
+            false,
         );
         let saved = load(&file).expect("the layout reads back");
         assert_eq!(saved.chat, Some(left), "the chat leaf comes back");
@@ -516,7 +547,7 @@ mod tests {
             height: 800.0,
             maximized: false,
         };
-        save(&file, None, None, None, Some(frame), true);
+        save(&file, None, None, None, Some(frame), true, false);
         let saved = load(&file).expect("a frame on its own is worth reading");
         assert_eq!(saved.window, Some(frame));
         assert_eq!(saved.panes, None, "no tree means the plain chat");
@@ -581,9 +612,10 @@ mod tests {
             Some(left),
             None,
             true,
+            false,
         );
         assert!(file.exists(), "a split writes the file");
-        save(&file, None, None, None, None, true);
+        save(&file, None, None, None, None, true, false);
         assert!(!file.exists(), "nothing to remember removes it");
     }
 
@@ -594,7 +626,7 @@ mod tests {
     fn a_closed_rail_survives_a_save_and_load_round_trip() {
         let dir = tempfile::tempdir().expect("temp home");
         let file = dir.path().join("gui_layout.json");
-        save(&file, None, None, None, None, false);
+        save(&file, None, None, None, None, false, false);
         let saved = load(&file).expect("a closed rail on its own is worth reading");
         assert_eq!(saved.rail_open, Some(false), "the rail comes back closed");
         assert_eq!(saved.panes, None, "no tree still means the plain chat");
@@ -606,7 +638,7 @@ mod tests {
     fn an_open_rail_on_its_own_leaves_no_file() {
         let dir = tempfile::tempdir().expect("temp home");
         let file = dir.path().join("gui_layout.json");
-        save(&file, None, None, None, None, true);
+        save(&file, None, None, None, None, true, false);
         assert!(!file.exists(), "the default rail is not worth a file");
     }
 
@@ -627,6 +659,65 @@ mod tests {
         std::fs::write(&file, json.to_string()).expect("write the old file");
         let saved = load(&file).expect("a tree from before the rail key still loads");
         assert_eq!(saved.rail_open, None, "no key means no recorded choice");
+        assert!(saved.panes.is_some(), "the tree comes back");
+    }
+    /// A folded rail column comes back folded (#3338). The five nav cards are
+    /// one click away from gone, and a restart that unfolded them would undo a
+    /// choice the user made, the same way reopening a closed rail would.
+    #[test]
+    fn a_folded_rail_column_survives_a_save_and_load_round_trip() {
+        let dir = tempfile::tempdir().expect("temp home");
+        let file = dir.path().join("gui_layout.json");
+        save(&file, None, None, None, None, true, true);
+        let saved = load(&file).expect("a folded column on its own is worth reading");
+        assert_eq!(
+            saved.nav_collapsed,
+            Some(true),
+            "the column comes back folded"
+        );
+        assert_eq!(saved.rail_open, Some(true), "and the rail is still drawn");
+    }
+
+    /// An unfolded column is the default, so it is written only beside
+    /// something else worth keeping: the file is one snapshot and a missing key
+    /// would read as a file from before the fold existed.
+    #[test]
+    fn an_unfolded_column_is_written_alongside_the_frame() {
+        let dir = tempfile::tempdir().expect("temp home");
+        let file = dir.path().join("gui_layout.json");
+        let frame = WindowState {
+            x: 20.0,
+            y: 30.0,
+            width: 1000.0,
+            height: 700.0,
+            maximized: false,
+        };
+        save(&file, None, None, None, Some(frame), true, false);
+        let saved = load(&file).expect("the frame keeps the file alive");
+        assert_eq!(
+            saved.nav_collapsed,
+            Some(false),
+            "the open column is recorded, not left to a default"
+        );
+    }
+
+    /// A file written before #3338 has no nav key and must still load its
+    /// tree: the missing key reads as "the cards are open", which is what those
+    /// launches showed.
+    #[test]
+    fn an_old_file_without_a_nav_key_still_loads() {
+        let dir = tempfile::tempdir().expect("temp home");
+        let file = dir.path().join("gui_layout.json");
+        let (left, right) = (Uuid::new_v4(), Uuid::new_v4());
+        let json = serde_json::json!({
+            "version": VERSION,
+            "panes": split_tree(left, right),
+            "focus": serde_json::Value::Null,
+            "chat": serde_json::Value::Null,
+        });
+        std::fs::write(&file, json.to_string()).expect("write the old file");
+        let saved = load(&file).expect("a tree from before the fold key still loads");
+        assert_eq!(saved.nav_collapsed, None, "no key means no recorded fold");
         assert!(saved.panes.is_some(), "the tree comes back");
     }
 }

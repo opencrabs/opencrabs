@@ -115,3 +115,24 @@ fn the_split_pick_closes_the_rail_it_opened() {
         "and only that opening is undone, so a rail the user opened stays"
     );
 }
+
+/// The nav fold is part of what a restart restores (#3338). The rail's own
+/// open-or-closed state already came back; the five cards under it did not, so
+/// a column folded to `+ New` unfolded itself on every launch. The boot reads
+/// the saved value instead of a literal, and the one transition the chevron
+/// walks is what writes it.
+#[test]
+fn the_boot_reads_the_saved_nav_fold_instead_of_a_literal() {
+    assert!(
+        DASHBOARD.contains("saved_nav_collapsed.unwrap_or(false)"),
+        "the cards open only when the file has no fold recorded"
+    );
+    assert!(
+        !DASHBOARD.contains("rail_nav_collapsed: true,"),
+        "a hardcoded folded column would hide four doors on a first run"
+    );
+    assert!(
+        LAYOUT_STORE.contains("pub nav_collapsed: Option<bool>,"),
+        "the saved layout carries the fold"
+    );
+}

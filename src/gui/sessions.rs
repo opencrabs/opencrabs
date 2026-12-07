@@ -63,6 +63,10 @@ pub struct SessionsState {
     /// Whether the field is taking keystrokes. The bar is only drawn while it
     /// is, so an unsearched rail looks the way it always did.
     pub filter_active: bool,
+    /// Whether the five nav cards under the brand are folded down to just
+    /// "+ New" (#3338). The choice is the user's and is written to the layout
+    /// file, so a folded column stays folded across a restart.
+    pub rail_nav_collapsed: bool,
     /// Pinned sessions, straight from the `session_favorites` sidecar the TUI
     /// writes (`SessionService::favorite_session`). Same table, same ids, so
     /// pinning in one surface shows up in the other on its next fetch. A set,
