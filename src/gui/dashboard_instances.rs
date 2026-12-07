@@ -1808,12 +1808,23 @@ impl Dashboard {
         if let Some(t) = self.remote_transcript.as_ref() {
             for row in t.state.rows.iter().filter(|r| r.role == "assistant") {
                 let id = row.id;
-                let content = row.content.clone();
+                // The text is read at the click, not copied here: this runs
+                // on every paint, and cloning every answer's bytes per frame
+                // was a cost the stream paid twenty times a second (#3308).
                 copy.insert(
                     id,
                     std::rc::Rc::new(cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
                         cx.stop_propagation();
-                        this.msg_copy_markdown(id, content.clone(), cx);
+                        let content = this.remote_transcript.as_ref().and_then(|t| {
+                            t.state
+                                .rows
+                                .iter()
+                                .find(|r| r.id == id)
+                                .map(|r| r.content.clone())
+                        });
+                        if let Some(content) = content {
+                            this.msg_copy_markdown(id, content, cx);
+                        }
                     })),
                 );
             }
