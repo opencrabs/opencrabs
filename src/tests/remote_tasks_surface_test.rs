@@ -22,7 +22,6 @@
 //! parts read the window's source, the convention the other remote surface
 //! tests follow.
 
-use super::*;
 use crate::remote::instance_client::{parse_running_tasks, parse_task_output};
 use crate::remote::scopes::{SCOPE_READ, scope_for_method};
 use crate::utils::sanitize::redact_command_always;
