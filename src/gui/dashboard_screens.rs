@@ -129,6 +129,20 @@ impl Dashboard {
         if self.mc_loading {
             return;
         }
+        // #3336: the snapshot is four reads of `self.db_path`, which is always
+        // this machine's ledger. Nothing in `mission_control` travels over A2A,
+        // so under a paired crab the four cards would answer for the wrong box,
+        // and after #3316 that answer is fresh rather than stale. Say so
+        // instead of painting: same sentence shape as `reload_usage`, which
+        // refuses the usage ledger for the same reason.
+        if self.crab.as_remote().is_some() {
+            self.mc = None;
+            self.mc_err =
+                Some("o mission control de um crab emparelhado ainda não viaja por A2A".into());
+            self.mc_nav.clamp(None);
+            cx.notify();
+            return;
+        }
         self.mc_loading = true;
         self.mc_err = None;
         let db_path = self.db_path.clone();
@@ -150,7 +164,11 @@ impl Dashboard {
                             this.mc = Some(snapshot);
                             this.mc_err = None;
                         }
-                        Err(e) => this.mc_err = Some(e.into()),
+                        // The view prints this verbatim (#3336), so the read's
+                        // own failure names itself here.
+                        Err(e) => {
+                            this.mc_err = Some(format!("a leitura do snapshot falhou: {e}").into())
+                        }
                     }
                     // A fresh read can be shorter than the last one; the
                     // selection follows it instead of pointing past the end.

@@ -56,7 +56,11 @@ pub(crate) fn mission_control_body(
         .px_4()
         .pb_2();
     if let Some(err) = err {
-        grid = grid.child(text(format!("snapshot failed: {err}"), Size::Xs, shown.red));
+        // The message is shown as the caller wrote it: a failed read says what
+        // failed, and a crab whose services do not travel says that (#3336). A
+        // prefix of the view's own would turn the second one into a claim that
+        // a read was attempted and broke.
+        grid = grid.child(text(err.to_string(), Size::Xs, shown.red));
     } else if loading && snapshot.is_none() {
         grid = grid.child(text("reading the services…", Size::Xs, shown.text_muted));
     }
