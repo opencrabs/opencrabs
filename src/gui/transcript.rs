@@ -1933,7 +1933,9 @@ pub fn stopped_snapshot(
         metrics: None,
         anchor: format!(
             "user@{}",
-            live.sent_at.map(|sent| sent.timestamp()).unwrap_or_default()
+            live.sent_at
+                .map(|sent| sent.timestamp())
+                .unwrap_or_default()
         ),
         blocks,
         final_idx,
@@ -2071,7 +2073,12 @@ mod stopped_flush {
     #[test]
     fn the_guard_demands_the_question_and_the_answer_text() {
         let session = uuid::Uuid::nil();
-        let question = Message::new(session, "user".to_string(), "audit the repo config".into(), 1);
+        let question = Message::new(
+            session,
+            "user".to_string(),
+            "audit the repo config".into(),
+            1,
+        );
         let empty_answer = Message::new(session, "assistant".to_string(), String::new(), 2);
         let answer = Message::new(
             session,
@@ -2122,11 +2129,20 @@ mod stopped_flush {
         let live = live_stopped_mid_answer();
         let mut pending = Some(stopped_snapshot(&live, Vec::new(), session));
         let partial = vec![
-            Message::new(session, "user".to_string(), "audit the repo config".into(), 1),
+            Message::new(
+                session,
+                "user".to_string(),
+                "audit the repo config".into(),
+                1,
+            ),
             Message::new(session, "assistant".to_string(), String::new(), 2),
         ];
-        let (hidden, mut turns) =
-            turns_with_origins(&partial, partial.len() as i64, &HashMap::new(), &HashMap::new());
+        let (hidden, mut turns) = turns_with_origins(
+            &partial,
+            partial.len() as i64,
+            &HashMap::new(),
+            &HashMap::new(),
+        );
         assert_eq!(turns.len(), 1, "the rows built the partial copy");
         apply_pending_stopped(&mut turns, &mut pending, Some(session), &partial);
         assert!(
@@ -2140,7 +2156,12 @@ mod stopped_flush {
         assert_eq!(hidden, 0);
 
         let full = vec![
-            Message::new(session, "user".to_string(), "audit the repo config".into(), 1),
+            Message::new(
+                session,
+                "user".to_string(),
+                "audit the repo config".into(),
+                1,
+            ),
             Message::new(
                 session,
                 "assistant".to_string(),

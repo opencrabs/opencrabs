@@ -437,10 +437,7 @@ impl Dashboard {
                     // Same frame strip as the window: the rows' partial copy
                     // would draw next to the stopgap until the settle read
                     // (#3334).
-                    transcript::strip_pending_turn(
-                        &mut pane.transcript.turns,
-                        &snapshot.question,
-                    );
+                    transcript::strip_pending_turn(&mut pane.transcript.turns, &snapshot.question);
                     pane.transcript.pending_stopped = Some(snapshot);
                 }
                 pane.transcript.live_expanded = false;

@@ -391,8 +391,7 @@ impl Dashboard {
             // purpose: the contract is zero delay (#3334).
             if self.turn.live.stopped {
                 let notices = std::mem::take(&mut self.turn.live.notices);
-                let pending =
-                    transcript::stopped_snapshot(&self.turn.live, notices, sid);
+                let pending = transcript::stopped_snapshot(&self.turn.live, notices, sid);
                 // The rows' partial copy steps aside now, not at the settle
                 // read: until then the exchange would draw twice, once
                 // without its verdict (#3334).

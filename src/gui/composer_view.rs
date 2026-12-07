@@ -230,9 +230,7 @@ pub(crate) fn voice_ready() -> bool {
 pub(crate) fn composer_hint_for(busy: bool, queued: usize, voice: bool) -> SharedString {
     match (busy, queued) {
         (true, 0) => SharedString::from("esc stops · typing queues"),
-        (true, n) => SharedString::from(format!(
-            "queued {n} · ↑ recalls · esc sends · x2 stops"
-        )),
+        (true, n) => SharedString::from(format!("queued {n} · ↑ recalls · esc sends · x2 stops")),
         (false, 0) if voice => {
             SharedString::from("Talk to the crab… · ctrl+alt+r to record, same key to send")
         }
