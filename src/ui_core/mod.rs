@@ -22,6 +22,9 @@ pub mod copy_select;
 // Which crab the window talks to, local or paired, and the one door both
 // answer through (#3245).
 pub mod crab_source;
+// The one directory listing `/cd` reads, so a paired peer browses the
+// host's tree instead of this machine's (#3312).
+pub mod directory_list;
 pub mod docs;
 // The text behind the built-in editor the bang operator opens (#3163).
 pub mod editor_buffer;

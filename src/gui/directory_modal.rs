@@ -96,11 +96,24 @@ impl Dashboard {
             list = list.child(row);
         }
         if self.cd_entries.is_empty() {
-            list = list.child(div().p_3().child(text(
-                "no subdirectories",
-                Size::Sm,
-                shown.text_muted,
-            )));
+            // Three different emptinesses, kept apart (#3312): a read in
+            // flight, the host's refusal, and a directory with nothing inside
+            // it. Painting all three as "no subdirectories" is how a peer
+            // ends up believing a host said yes.
+            let (message, colour) = if self.cd_loading {
+                (
+                    match &self.cd_host {
+                        Some(host) => format!("reading {host}'s folders..."),
+                        None => "reading...".to_string(),
+                    },
+                    shown.text_muted,
+                )
+            } else if let Some(error) = &self.cd_error {
+                (error.clone(), shown.red)
+            } else {
+                ("no subdirectories".to_string(), shown.text_muted)
+            };
+            list = list.child(div().p_3().child(text(message, Size::Sm, colour)));
         }
 
         let path_header = div()
@@ -158,6 +171,30 @@ impl Dashboard {
         let list = list
             .id("cd-rows")
             .h_full()
+            )
+            // Whose tree this is (#3312). Without it a reader cannot tell a
+            // host's folders from this machine's, which is the whole confusion
+            // the remote arm exists to remove.
+            .when(self.cd_host.is_some(), |header| {
+                header.child(
+                    div()
+                        .flex_none()
+                        .px_2()
+                        .py_1()
+                        .rounded(px(concentric_radius(6.0)))
+                        .border_1()
+                        .border_color(rgb(shown.track))
+                        .child(text(
+                            format!("{}'s folders", self.cd_host.clone().unwrap_or_default()),
+                            Size::Xs,
+                            shown.text_muted,
+                        )),
+                )
+            });
+        let scroller = div()
+            .id("cd-body")
+            .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
             .p_2()
             .track_scroll(&cd_scroll);

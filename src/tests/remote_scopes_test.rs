@@ -20,6 +20,8 @@ const KNOWN_METHODS: &[&str] = &[
     "models/list",
     "models/discover",
     "models/switch",
+    "cwd/list",
+    "cwd/set",
     "session/notify",
     "session/notify-status",
     "session/create",
@@ -46,6 +48,7 @@ const MANAGE_METHODS: &[&str] = &[
     "config/set",
     "config/remove",
     "models/switch",
+    "cwd/set",
 ];
 
 #[test]
@@ -54,6 +57,58 @@ fn every_dispatched_method_has_a_scope() {
         assert!(
             scope_for_method(m).is_some(),
             "{m} missing from scope table"
+        );
+    }
+}
+
+/// The dispatcher is the real method surface, so it is read from there and
+/// not from a hand-kept list: a method routed without a scope entry is a
+/// method nobody gated, and a method scoped but never routed is a promise
+/// the wire does not keep (#3312).
+#[test]
+fn the_dispatcher_and_the_scope_table_agree() {
+    let dispatch = include_str!("../a2a/handler/dispatch.rs");
+    let mut routed: Vec<&str> = Vec::new();
+    for line in dispatch.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix('"') else {
+            continue;
+        };
+        let Some((method, _)) = rest.split_once('"') else {
+            continue;
+        };
+        if !method.contains('/') {
+            continue;
+        }
+        routed.push(method);
+    }
+    assert!(
+        routed.contains(&"cwd/list") && routed.contains(&"cwd/set"),
+        "the directory methods must be routed: {routed:?}"
+    );
+    for method in &routed {
+        assert!(
+            scope_for_method(method).is_some(),
+            "{method} is routed but has no scope: an ungated method"
+        );
+        assert!(
+            KNOWN_METHODS.contains(method),
+            "{method} is routed but missing from KNOWN_METHODS"
+        );
+    }
+    for method in KNOWN_METHODS {
+        // `message/stream` is the one method the SSE path in `a2a::server`
+        // answers, not the dispatcher, so it is routed in the other file.
+        if *method == "message/stream" {
+            assert!(
+                include_str!("../a2a/server.rs").contains("\"message/stream\""),
+                "message/stream must be routed by the SSE path"
+            );
+            continue;
+        }
+        assert!(
+            routed.contains(method),
+            "{method} is in KNOWN_METHODS but the dispatcher never routes it"
         );
     }
 }
@@ -74,6 +129,7 @@ fn scope_assignment_matrix() {
     assert_eq!(scope_for_method("session/transcript"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("config/get"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("models/list"), Some(SCOPE_READ));
+    assert_eq!(scope_for_method("cwd/list"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("message/send"), Some(SCOPE_SEND));
     assert_eq!(scope_for_method("message/stream"), Some(SCOPE_SEND));
     assert_eq!(scope_for_method("tasks/cancel"), Some(SCOPE_SEND));
