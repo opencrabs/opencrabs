@@ -162,7 +162,11 @@ pub fn save(
         logging::error("gui layout: could not serialise the pane tree");
         return;
     };
-    if let Err(e) = std::fs::write(path, json) {
+    // One rename lands the file whole or not at all. A kill mid-write left
+    // a truncated snapshot behind, and the next boot discarded it, taking
+    // the pane tree with it: every restart after a killed desktop then
+    // opened plain, on whatever surface spoke last (#3305).
+    if let Err(e) = opencrabs::config::atomic_write(path, &json) {
         logging::warn(&format!("gui layout: write failed ({e})"));
     }
 }
