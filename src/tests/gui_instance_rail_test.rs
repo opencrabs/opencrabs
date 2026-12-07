@@ -76,23 +76,25 @@ fn the_crabs_and_their_start_up_work_are_behind_the_gate() {
         "the store read and the probe loop sit behind the gate"
     );
     assert!(
-        startup.contains("this.load_instances(cx);")
-            && startup.contains("Dashboard::spawn_instance_probe(cx);"),
-        "both startup costs are inside the gate"
+        startup.contains("this.enable_instance_rail(cx);"),
+        "both startup costs go through the one mount path, inside the gate"
     );
 }
 
-/// The settings row is restart-gated: the mount and the probe loop are decided
-/// once at window open, so a live toggle would pretend to apply.
+/// The settings row applies on save (#3318): the config reload mounts or
+/// drops the rail, so it no longer carries the restart chip.
 #[test]
-fn the_settings_row_carries_the_restart_chip() {
+fn the_settings_row_applies_on_save() {
     let src = include_str!("../gui/settings_view.rs");
     let spec = src
         .split("key: \"instance_rail\",")
         .nth(1)
         .and_then(|tail| tail.split("SettingSpec {").next())
         .expect("the instance_rail spec exists");
-    assert!(spec.contains("restart: true,"), "the row must say restart");
+    assert!(
+        spec.contains("restart: false,"),
+        "the row applies on save, so it must not claim a restart"
+    );
     assert!(
         spec.contains("SettingsSection::Advanced,"),
         "the row groups under Advanced"
@@ -100,6 +102,22 @@ fn the_settings_row_carries_the_restart_chip() {
     assert!(
         src.contains("(\"gui\", \"instance_rail\") => RowValue::Bool(g.instance_rail)"),
         "the spec has a reader"
+    );
+}
+
+/// The reload is the path that makes a save apply: it compares the config to
+/// the live field and calls the mount or the drop (#3318).
+#[test]
+fn a_config_reload_applies_the_gate() {
+    let src = include_str!("../gui/dashboard_config.rs");
+    assert!(
+        src.contains("config.gui.instance_rail != self.instance_rail"),
+        "the reload compares the saved gate to the live one"
+    );
+    assert!(
+        src.contains("self.enable_instance_rail(cx);")
+            && src.contains("self.disable_instance_rail(cx);"),
+        "both directions of the toggle are applied"
     );
 }
 
