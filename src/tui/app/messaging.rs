@@ -445,11 +445,26 @@ impl App {
         // stays where the operator put it, so no other session inherits this
         // one's repo (#2007).
         if let Some(ref dir_str) = session.working_directory {
-            let path = std::path::PathBuf::from(dir_str);
-            if path.is_dir() {
-                self.working_directory = path.clone();
+            let raw = std::path::PathBuf::from(dir_str);
+            // A row seeded by a bundle launch can hold `/`, and a stored dir
+            // can be gone since the last run (#3304): heal through the
+            // launch-cwd chain instead of silently keeping the TUI global,
+            // and write the healed value back so the row fixes itself on
+            // first open.
+            let healed = crate::utils::cwd::sanitize_launch_cwd(raw.clone());
+            if healed.is_dir() {
+                if healed != raw {
+                    let _ = self
+                        .session_service
+                        .update_session_working_directory(
+                            session.id,
+                            Some(healed.to_string_lossy().to_string()),
+                        )
+                        .await;
+                }
+                self.working_directory = healed.clone();
                 self.agent_service
-                    .set_session_only_working_directory(session.id, path);
+                    .set_session_only_working_directory(session.id, healed);
             }
         } else {
             // No persisted wd: pin this session to the TUI-tracked directory so
