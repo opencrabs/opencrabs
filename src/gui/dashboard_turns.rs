@@ -420,10 +420,29 @@ impl Dashboard {
             msgs.len()
         ));
         let cancel = tokio_util::sync::CancellationToken::new();
+        // The window's #3334 rule, one leaf down: the update below resets the
+        // card, so a stopped exchange moves into the leaf's transcript first
+        // and the flush draws below it instead of replacing it.
+        let stopped = self.pane_view(session).and_then(|pane| {
+            let pane = pane.read(cx);
+            pane.live.stopped.then(|| {
+                transcript::stopped_snapshot(&pane.live, pane.live.notices.clone(), session)
+            })
+        });
         if let Some(pane) = self.pane_view(session) {
             pane.update(cx, |pane, cx| {
                 pane.live = transcript::LiveTurn::default();
                 pane.live.begin(joined.display_text.clone());
+                if let Some(snapshot) = stopped {
+                    // Same frame strip as the window: the rows' partial copy
+                    // would draw next to the stopgap until the settle read
+                    // (#3334).
+                    transcript::strip_pending_turn(
+                        &mut pane.transcript.turns,
+                        &snapshot.question,
+                    );
+                    pane.transcript.pending_stopped = Some(snapshot);
+                }
                 pane.transcript.live_expanded = false;
                 pane.busy = true;
                 pane.cancel = Some(cancel.clone());
@@ -478,6 +497,16 @@ impl Dashboard {
                             // of this pane's conversation for good.
                             pane.transcript.error = None;
                             pane.transcript.hidden = hidden;
+                            // #3334: a stop-flush's kept exchange either lands
+                            // here (the rows hold it, the stopgap retires) or
+                            // stays, and the rows' own partial copy steps aside
+                            // so the question cannot draw twice.
+                            transcript::apply_pending_stopped(
+                                &mut turns,
+                                &mut pane.transcript.pending_stopped,
+                                Some(session),
+                                &loaded.rows,
+                            );
                             pane.transcript.turns = turns;
                             pane.transcript.reactions = loaded.reactions;
                             // The persisted row is on screen: the live copy

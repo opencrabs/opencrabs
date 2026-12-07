@@ -383,6 +383,25 @@ impl Dashboard {
                 "queue flush: session {sid}, sending {} queued as one turn",
                 msgs.len()
             ));
+            // The begin below wipes the card, and on the stop-flush path that
+            // card is the only on-screen copy of the stopped exchange (#3334).
+            // The stop rows race the reload the Cancelled arm just spawned, so
+            // the snapshot below keeps the exchange drawn above the turn this
+            // flush opens until a read returns the rows. Synchronous on
+            // purpose: the contract is zero delay (#3334).
+            if self.turn.live.stopped {
+                let notices = std::mem::take(&mut self.turn.live.notices);
+                let pending =
+                    transcript::stopped_snapshot(&self.turn.live, notices, sid);
+                // The rows' partial copy steps aside now, not at the settle
+                // read: until then the exchange would draw twice, once
+                // without its verdict (#3334).
+                transcript::strip_pending_turn(
+                    &mut self.chat_state.transcript.turns,
+                    &pending.question,
+                );
+                self.chat_state.transcript.pending_stopped = Some(pending);
+            }
             self.turn.live.begin(joined.display_text.clone());
             // A flushed queue is a send, so it follows its own answer (#2698).
             self.rearm_transcript_follow();

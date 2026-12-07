@@ -1245,6 +1245,16 @@ impl Dashboard {
                             turns.len(),
                         ));
                         this.chat_state.transcript.hidden = hidden;
+                        // #3334: a stop-flush's kept exchange either lands here
+                        // (the rows hold it, the stopgap retires) or stays, and
+                        // the rows' own partial copy steps aside so the question
+                        // cannot draw twice.
+                        transcript::apply_pending_stopped(
+                            &mut turns,
+                            &mut this.chat_state.transcript.pending_stopped,
+                            Some(sid),
+                            &loaded.rows,
+                        );
                         this.chat_state.transcript.turns = turns;
                         // The rows now carry the question the card opened the
                         // turn with, so this exchange has been identified

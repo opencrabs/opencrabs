@@ -1073,6 +1073,14 @@ pub struct TranscriptState {
     /// Read once with the rows and updated in place by a toggle, so a chip
     /// never costs a query on the paint path.
     pub reactions: HashMap<uuid::Uuid, Vec<(String, usize)>>,
+    /// The exchange a stop-flush wiped, kept drawn until the ledger proves it
+    /// holds it (#3334). `live.begin` on the flush turn is the only copy of
+    /// the stopped exchange dying, and the stop rows race the reload the
+    /// Cancelled arm just spawned, so this snapshot is what keeps the
+    /// exchange above the turn the flush opens. Cleared by the reload guard
+    /// the moment a read returns the question and the answer text; a session
+    /// switch away parks it, a switch back re-checks it against the rows.
+    pub pending_stopped: Option<PendingStopped>,
 }
 
 impl TranscriptState {
@@ -1809,6 +1817,351 @@ pub fn newest_live_turn_matches(turn: &Turn, live: &LiveTurn) -> bool {
             sent.checked_add_signed(chrono::TimeDelta::seconds(*offset))
                 .is_some_and(|at| live_time(Some(at)) == *time)
         })
+}
+
+/// The exchange a stop-flush took off the screen, parked on the transcript
+/// until the ledger holds it (#3334).
+///
+/// Esc with a queue stops the turn and flushes the queue as ONE joined turn
+/// (#2631, #2695), and the flush's `live.begin` wipes the stopped card in the
+/// same event tail. The stop rows race the reload the Cancelled arm just
+/// spawned, so between the wipe and the rows landing this snapshot is the
+/// only copy of the exchange anywhere. It draws like a settled turn until a
+/// reload read returns the question and the answer text, then retires in
+/// favour of the rows.
+pub struct PendingStopped {
+    /// The session the exchange belongs to. A switch away parks the stopgap
+    /// (the draw gate hides it), a reload for this session clears or keeps it.
+    pub session: uuid::Uuid,
+    /// The stopped turn's question, the guard's identity key.
+    pub question: String,
+    /// What the card had streamed when the stop landed, the guard's second
+    /// key: the answer row's fill races the flush's first read the same way
+    /// the marker does.
+    pub answer: String,
+    /// The rendered turn, built to look exactly like the DB copy that will
+    /// replace it: question, answer, the notices the card carried, and the
+    /// stop verdict.
+    pub turn: Turn,
+}
+
+/// Build a stopgap turn from the card a stop-flush is about to wipe (#3334).
+///
+/// The blocks carry `message_id: None` like the live turn's own: no row
+/// exists yet, so no click can mint one. Times, anchor and summary use the
+/// same recipes `turns_with_origins` uses, so when the DB copy takes over
+/// the swap changes nothing the reader can see.
+pub fn stopped_snapshot(
+    live: &LiveTurn,
+    notices: Vec<String>,
+    session: uuid::Uuid,
+) -> PendingStopped {
+    let question = live.user.clone().unwrap_or_default();
+    let answer = live.answer().unwrap_or_default().to_string();
+    // The answer row is created at turn START and stamped with the question's
+    // second, so the DB copy shows the question's time on every block; the
+    // snapshot copies that, not a time the rows will never carry.
+    let at = live_time(live.sent_at);
+    let mut blocks: Vec<Block> = Vec::new();
+    if !question.trim().is_empty() {
+        blocks.push(Block::Msg {
+            role: "user".into(),
+            content: question.clone(),
+            time: at.clone(),
+            placeholder: false,
+            message_id: None,
+            forward: None,
+        });
+    }
+    if !answer.trim().is_empty() {
+        blocks.push(Block::Msg {
+            role: "assistant".into(),
+            content: answer.clone(),
+            time: at.clone(),
+            placeholder: false,
+            message_id: None,
+            forward: None,
+        });
+    }
+    // The card's notices move with it: dropping them here is the born-dead
+    // notice the flush had before (#3334), and the flush card opens clean.
+    for notice in notices {
+        blocks.push(Block::Msg {
+            role: "error".into(),
+            content: notice,
+            time: at.clone(),
+            placeholder: false,
+            message_id: None,
+            forward: None,
+        });
+    }
+    // The verdict, in the marker row's own words, so the head keeps its
+    // stop glyph and the swap to the DB copy is invisible.
+    blocks.push(Block::Msg {
+        role: TURN_STOPPED_ROLE.into(),
+        content: "Stopped.".into(),
+        time: at,
+        placeholder: false,
+        message_id: None,
+        forward: None,
+    });
+    // The final answer: the same rule turns_with_origins applies, the last
+    // assistant block that carries real text.
+    let final_idx = blocks.iter().enumerate().rev().find_map(|(i, b)| match b {
+        Block::Msg {
+            role,
+            content,
+            placeholder,
+            ..
+        } if role == "assistant" && !*placeholder && !content.trim().is_empty() => Some(i),
+        _ => None,
+    });
+    // The calls the reader watched in flight floor the summary (#2632): the
+    // rows' tool ledger can still be behind the card at stop time.
+    let mut summary = TurnSummary::default();
+    summary.stopped = true;
+    summary.tool_calls = live.tools.len();
+    if let (Some(started), Some(stopped_at)) = (live.started, live.stopped_at) {
+        summary.duration_secs = stopped_at.duration_since(started).as_secs() as i64;
+    }
+    let steps = (0..blocks.len())
+        .filter(|&i| !visible_when_folded(&blocks[i], final_idx, i))
+        .count();
+    let turn = Turn {
+        header: format_turn_header(summary, steps),
+        summary,
+        metrics: None,
+        anchor: format!(
+            "user@{}",
+            live.sent_at.map(|sent| sent.timestamp()).unwrap_or_default()
+        ),
+        blocks,
+        final_idx,
+        origin: None,
+    };
+    PendingStopped {
+        session,
+        question,
+        answer,
+        turn,
+    }
+}
+
+/// Whether the ledger now holds the exchange a stop-flush parked on screen
+/// (#3334). The question row proves the turn landed; the answer text must be
+/// in its row too, because the answer's fill races the flush's first read
+/// the same way the stop marker does. An answer the card never streamed
+/// needs no proof: there is nothing to lose.
+pub fn stopped_exchange_landed(rows: &[Message], question: &str, answer: &str) -> bool {
+    let question = spoken::without_prefix(question).trim();
+    if question.is_empty() {
+        return true;
+    }
+    let asked = rows
+        .iter()
+        .any(|m| m.role == "user" && spoken::without_prefix(&m.content).trim() == question);
+    if !asked {
+        return false;
+    }
+    let answer = answer.trim();
+    if answer.is_empty() {
+        return true;
+    }
+    rows.iter()
+        .any(|m| m.role == "assistant" && m.content.contains(answer))
+}
+
+/// Whether a built turn is the rows' own copy of the parked exchange: the
+/// question is the identity, the same seam `newest_live_turn_matches` reads.
+fn pending_turn_matches(turn: &Turn, question: &str) -> bool {
+    match turn.blocks.first() {
+        Some(Block::Msg { role, content, .. }) => {
+            role == "user" && spoken::without_prefix(content).trim() == question.trim()
+        }
+        _ => false,
+    }
+}
+
+/// The rows' partial copy of a parked exchange steps aside the same frame
+/// the stopgap parks (#3334). The flushes call this right after the capture,
+/// because between then and the settle read the exchange would draw twice:
+/// the rows copy lacks the verdict and the notices the card carried.
+pub(crate) fn strip_pending_turn(turns: &mut Vec<Turn>, question: &str) {
+    turns.retain(|turn| !pending_turn_matches(turn, question));
+}
+
+/// Run the stopgap guard over a freshly built turn list (#3334). Called by
+/// every reload apply: window and pane alike.
+///
+/// A stopgap parked for another conversation is left alone, so a switch away
+/// keeps it and a switch back re-checks it. A read that returns the question
+/// and the answer text retires the stopgap: the rows draw the exchange from
+/// here on. A read that returns a partial copy (the question row landed, the
+/// answer's fill is still in flight) keeps the stopgap AND steps the rows'
+/// copy aside, or the question would draw twice.
+pub fn apply_pending_stopped(
+    turns: &mut Vec<Turn>,
+    pending: &mut Option<PendingStopped>,
+    session: Option<uuid::Uuid>,
+    rows: &[Message],
+) {
+    let Some(p) = pending.as_ref() else {
+        return;
+    };
+    if session != Some(p.session) {
+        return;
+    }
+    if stopped_exchange_landed(rows, &p.question, &p.answer) {
+        *pending = None;
+        return;
+    }
+    turns.retain(|turn| !pending_turn_matches(turn, &p.question));
+}
+
+#[cfg(test)]
+mod stopped_flush {
+    use super::*;
+
+    fn live_stopped_mid_answer() -> LiveTurn {
+        let mut live = LiveTurn::default();
+        live.begin("audit the repo config".into());
+        live.stream.push_str("partial fix, still running");
+        live.stop();
+        live
+    }
+
+    /// The snapshot is the exchange the flush is about to wipe: question,
+    /// streamed answer, the card's notices and the stop verdict, in the
+    /// order the reader saw them, with no row ids to click (#3334).
+    #[test]
+    fn the_snapshot_carries_the_whole_stopped_exchange() {
+        let live = live_stopped_mid_answer();
+        let pending = stopped_snapshot(
+            &live,
+            vec!["Operation cancelled. Sending the 2 queued.".to_string()],
+            uuid::Uuid::nil(),
+        );
+        assert_eq!(pending.question, "audit the repo config");
+        assert_eq!(pending.answer, "partial fix, still running");
+        let roles: Vec<&str> = pending
+            .turn
+            .blocks
+            .iter()
+            .map(|b| match b {
+                Block::Msg { role, .. } => role.as_str(),
+                _ => "?",
+            })
+            .collect();
+        assert_eq!(
+            roles,
+            vec!["user", "assistant", "error", "turn_stopped"],
+            "question, answer, notice, verdict: the order the reader watched"
+        );
+        assert!(pending.turn.blocks.iter().all(|b| match b {
+            Block::Msg { message_id, .. } => message_id.is_none(),
+            _ => true,
+        }));
+        assert_eq!(pending.turn.final_idx, Some(1));
+        assert!(pending.turn.summary.stopped);
+        assert_eq!(pending.turn.header.as_deref(), Some("\u{23f9} Stopped"));
+    }
+
+    /// The guard's whole matrix: nothing landed yet, question landed with an
+    /// empty answer row, both landed, and a turn that never streamed.
+    #[test]
+    fn the_guard_demands_the_question_and_the_answer_text() {
+        let session = uuid::Uuid::nil();
+        let question = Message::new(session, "user".to_string(), "audit the repo config".into(), 1);
+        let empty_answer = Message::new(session, "assistant".to_string(), String::new(), 2);
+        let answer = Message::new(
+            session,
+            "assistant".to_string(),
+            "partial fix, still running".into(),
+            3,
+        );
+        assert!(
+            !stopped_exchange_landed(&[], "audit the repo config", "partial fix"),
+            "no rows, no landing"
+        );
+        assert!(
+            !stopped_exchange_landed(&[question.clone()], "audit the repo config", "partial fix"),
+            "the question alone is not the exchange"
+        );
+        assert!(
+            !stopped_exchange_landed(
+                &[question.clone(), empty_answer],
+                "audit the repo config",
+                "partial fix"
+            ),
+            "an answer row still empty is the race the stopgap exists for"
+        );
+        assert!(
+            stopped_exchange_landed(
+                &[question.clone(), answer],
+                "audit the repo config",
+                "partial fix"
+            ),
+            "question and answer text in the rows: the ledger holds it"
+        );
+        assert!(
+            !stopped_exchange_landed(&[], "audit the repo config", ""),
+            "an empty read retires nothing: the stopgap is the only copy"
+        );
+        assert!(
+            stopped_exchange_landed(&[question], "audit the repo config", ""),
+            "nothing streamed means nothing to wait for, the question row is enough"
+        );
+    }
+
+    /// A partial read keeps the stopgap AND steps the rows' copy aside, so
+    /// the question cannot draw twice; a read that holds the whole exchange
+    /// retires the stopgap in the rows' favour.
+    #[test]
+    fn the_guard_strips_the_partial_copy_and_retires_when_landed() {
+        let session = uuid::Uuid::nil();
+        let live = live_stopped_mid_answer();
+        let mut pending = Some(stopped_snapshot(&live, Vec::new(), session));
+        let partial = vec![
+            Message::new(session, "user".to_string(), "audit the repo config".into(), 1),
+            Message::new(session, "assistant".to_string(), String::new(), 2),
+        ];
+        let (hidden, mut turns) =
+            turns_with_origins(&partial, partial.len() as i64, &HashMap::new(), &HashMap::new());
+        assert_eq!(turns.len(), 1, "the rows built the partial copy");
+        apply_pending_stopped(&mut turns, &mut pending, Some(session), &partial);
+        assert!(
+            pending.is_some(),
+            "the answer's fill is still in flight, the stopgap stays"
+        );
+        assert!(
+            turns.is_empty(),
+            "the rows' question stepped aside: one exchange, drawn once"
+        );
+        assert_eq!(hidden, 0);
+
+        let full = vec![
+            Message::new(session, "user".to_string(), "audit the repo config".into(), 1),
+            Message::new(
+                session,
+                "assistant".to_string(),
+                "partial fix, still running".into(),
+                2,
+            ),
+        ];
+        let (_, mut turns) =
+            turns_with_origins(&full, full.len() as i64, &HashMap::new(), &HashMap::new());
+        apply_pending_stopped(&mut turns, &mut pending, Some(session), &full);
+        assert!(pending.is_none(), "the rows hold it, the stopgap retires");
+        assert_eq!(turns.len(), 1, "the DB copy draws from here on");
+
+        // A stopgap parked for another conversation is nobody else's business.
+        let mut pending = Some(stopped_snapshot(&live, Vec::new(), session));
+        let (_, mut turns) =
+            turns_with_origins(&full, full.len() as i64, &HashMap::new(), &HashMap::new());
+        apply_pending_stopped(&mut turns, &mut pending, Some(uuid::Uuid::max()), &full);
+        assert!(pending.is_some(), "a switch away only parks it");
+        assert_eq!(turns.len(), 1, "the parked conversation is untouched");
+    }
 }
 
 /// Whether one block still renders while its turn is folded. Mirrors
@@ -6789,22 +7142,34 @@ pub fn view(
             None => marker.into_any_element(),
         });
     }
-    let last = state.turns.len().saturating_sub(1);
+    // A stop-flush's kept exchange draws after every persisted turn, above
+    // the card the flush opened (#3334). The session gate keeps a stopgap
+    // parked for another conversation out of this one: a reload for the
+    // session it belongs to clears or keeps it, a switch away only parks it.
+    let pending_turn = state
+        .pending_stopped
+        .as_ref()
+        .filter(|p| state.session == Some(p.session))
+        .map(|p| &p.turn);
+    let last = if pending_turn.is_some() {
+        state.turns.len()
+    } else {
+        state.turns.len().saturating_sub(1)
+    };
     // A turn still being drawn by the live card is not drawn again from the
     // rows a reload just installed: the persisted copy has the same question,
     // the same header and the same answer, and the screen showed all three
     // twice. The card owns the exchange until `live` clears.
     let live_on_screen = busy || !live.is_empty();
     let newest_is_live = live_on_screen
-        && state
-            .turns
-            .last()
+        && pending_turn
+            .or(state.turns.last())
             .is_some_and(|turn| newest_live_turn_matches(turn, live));
     // A merged read labels its rows by topic the way Telegram's All view does
     // (#2762): the name shows once, then again whenever the topic changes. A
     // single session carries no label, so nothing is drawn there.
     let mut shown_origin: Option<&str> = None;
-    for (ti, turn) in state.turns.iter().enumerate() {
+    for (ti, turn) in state.turns.iter().chain(pending_turn).enumerate() {
         if ti < first {
             continue;
         }
