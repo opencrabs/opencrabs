@@ -993,9 +993,13 @@ impl Dashboard {
     /// subprocess, so it runs when the directory changes and never per frame.
     /// With no conversation open there is nothing to name, and the launch
     /// directory is the honest answer for a window that has not been pointed
-    /// anywhere yet.
+    /// anywhere yet. The row follows the caret's conversation, the same
+    /// identity a `/cd` writes to, so the two can never name different
+    /// projects: the window's own leaf alone disagreed in a split, and that
+    /// disagreement read as a directory that changed on every restart
+    /// (#3305).
     pub(crate) fn footer_place(&mut self) -> (String, String) {
-        let session = self.chat_session;
+        let session = self.focused_pane();
         let dir = match agent_bridge::bridge() {
             Some(bridge) => match session {
                 Some(id) => bridge.service.get_working_directory_for_session(id),
