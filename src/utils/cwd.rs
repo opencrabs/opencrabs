@@ -2,26 +2,35 @@
 //!
 //! A process started by a Windows service, scheduled task, registry Run
 //! key, or a shortcut with no explicit "Start in" directory begins in a
-//! SYSTEM directory — typically `C:\Windows\System32`. That is almost
-//! never where an agent should root its work: every relative tool path
-//! then resolves inside the system directory, `write_file` refuses
-//! home-directory targets as "outside the working directory", shell
-//! commands litter artifacts into the system tree, and the Runtime Info
-//! tells the model its project is `C:\Windows\system32`.
+//! SYSTEM directory — typically `C:\Windows\System32`. A process started
+//! by a desktop bundle (macOS LaunchServices opening a `.app`, a Linux
+//! `.desktop` entry) or a service manager without a `WorkingDirectory=`
+//! (systemd) begins at the filesystem root `/`. Same accident class:
+//! that is almost never where an agent should root its work. Every
+//! relative tool path then resolves inside the system tree or the disk
+//! root, `write_file` refuses home-directory targets as "outside the
+//! working directory", shell commands litter artifacts there, and the
+//! Runtime Info tells the model its project is `/` or `System32`.
 //!
 //! [`launch_cwd`] is the single decision point: use the process working
-//! directory unless it is a Windows system directory, in which case fall
-//! back to the user's home directory. Every startup site that seeds a
-//! working directory from `std::env::current_dir()` should call this
-//! instead. Explicit user choices (launching from a real project
-//! directory, `/cd`) are never touched — only the system-directory
-//! accident is corrected.
+//! directory unless it is a launch accident (root, empty, nonexistent,
+//! or a Windows system directory), in which case fall back to the
+//! user's OpenCrabs home (`~/.opencrabs`), which is deterministic on
+//! every machine. Every startup site that seeds a working directory
+//! from `std::env::current_dir()` should call this instead. Explicit
+//! user choices (launching from a real project directory, `/cd`) are
+//! never touched — only the launch accident is corrected.
+//!
+//! The root check is generic (a parentless path), not gated on the
+//! target OS, so a macOS bundle launch and a Linux `.desktop` or
+//! systemd launch heal identically.
 
 use std::path::{Path, PathBuf};
 
 /// The directory the process should treat as its working directory at
-/// startup: the process cwd, unless that is a Windows system directory
-/// (service/scheduled-task launch), in which case the user's home.
+/// startup: the process cwd, unless that is a launch accident (root,
+/// empty, nonexistent, Windows system directory), in which case the
+/// user's OpenCrabs home.
 pub fn launch_cwd() -> PathBuf {
     sanitize_launch_cwd(std::env::current_dir().unwrap_or_default())
 }
@@ -29,12 +38,30 @@ pub fn launch_cwd() -> PathBuf {
 /// Pure form of [`launch_cwd`]: map `raw` to the directory to use, so the
 /// decision is testable without touching the process environment.
 pub fn sanitize_launch_cwd(raw: PathBuf) -> PathBuf {
-    if is_windows_system_dir(&raw)
-        && let Some(home) = dirs::home_dir()
-    {
-        return home;
+    if is_launch_accident(&raw) {
+        return crate::config::opencrabs_home();
     }
     raw
+}
+
+/// Is `dir` a directory no launch should be seeded with: a filesystem
+/// root (`/`, `C:\`), an empty or relative path from a failed
+/// `current_dir()` read, a path that does not exist on disk, or a
+/// Windows system directory? A real project directory is never an
+/// accident, so deliberate user choices pass through untouched.
+pub fn is_launch_accident(dir: &Path) -> bool {
+    dir.parent().is_none()            // filesystem root: `/`, `C:\`
+        || !dir.is_absolute()         // empty or relative junk
+        || !dir.is_dir()              // deleted or never existed
+        || is_windows_system_dir(dir) // service / scheduled-task launch
+}
+
+/// Did THIS process start in a launch accident? Bundle and service
+/// launches root at `/` on both macOS and Linux. Callers use it to
+/// decide whether a heavier recovery (querying stored session
+/// directories for a better seed) is worth the read.
+pub fn cwd_is_launch_accident() -> bool {
+    is_launch_accident(&std::env::current_dir().unwrap_or_default())
 }
 
 /// Is `p` one of the Windows system directories a service/task launch
@@ -66,4 +93,52 @@ fn is_windows_system_dir(p: &Path) -> bool {
 #[cfg(not(windows))]
 fn is_windows_system_dir(_p: &Path) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn posix_root_is_an_accident() {
+        assert!(is_launch_accident(Path::new("/")));
+    }
+
+    #[test]
+    fn empty_and_relative_paths_are_accidents() {
+        assert!(is_launch_accident(Path::new("")));
+        assert!(is_launch_accident(Path::new("relative/dir")));
+    }
+
+    #[test]
+    fn nonexistent_paths_are_accidents() {
+        let ghost = std::env::temp_dir().join("opencrabs-cwd-test-missing-3304");
+        assert!(is_launch_accident(&ghost));
+    }
+
+    #[test]
+    fn real_project_dir_is_kept() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        assert!(!is_launch_accident(tmp.path()));
+        assert_eq!(sanitize_launch_cwd(tmp.path().to_path_buf()), tmp.path());
+    }
+
+    #[test]
+    fn root_heals_to_opencrabs_home_under_override() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let healed = crate::config::profile::with_home_override(tmp.path().to_path_buf(), || {
+            sanitize_launch_cwd(PathBuf::from("/"))
+        });
+        assert_eq!(healed, tmp.path());
+    }
+
+    #[test]
+    fn dead_launch_dir_heals_under_override() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ghost = tmp.path().join("deleted-launch-dir");
+        let healed = crate::config::profile::with_home_override(tmp.path().to_path_buf(), || {
+            sanitize_launch_cwd(ghost)
+        });
+        assert_eq!(healed, tmp.path());
+    }
 }
