@@ -262,7 +262,7 @@ impl CrabSource {
                     .working_directory
                     .clone()
                     .map(std::path::PathBuf::from)
-                    .unwrap_or_else(|| crate::utils::cwd::launch_cwd());
+                    .unwrap_or_else(crate::utils::cwd::launch_cwd);
                 Ok(crate::remote::instance_client::RemoteFacts {
                     working_directory: cwd.display().to_string(),
                     branch: crate::utils::git_branch::current_branch(&cwd),
@@ -272,7 +272,7 @@ impl CrabSource {
                     // `Session::token_count` is a bare count, not an Option: a
                     // session that never measured it holds 0, which is "no
                     // number" rather than "zero tokens used", so it stays None.
-                    token_count: (row.token_count > 0).then(|| row.token_count as u64),
+                    token_count: (row.token_count > 0).then_some(row.token_count as u64),
                 })
             }
             Self::Remote(remote) => {
