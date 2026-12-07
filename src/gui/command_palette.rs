@@ -1782,7 +1782,7 @@ mod tests {
             for ch in cmd.name.chars() {
                 probe.type_char(ch);
             }
-            let printed = rows(&probe);
+            let printed = rows(&probe, false);
             let row = printed
                 .iter()
                 .find(|row| row.title == cmd.name)
