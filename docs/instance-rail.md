@@ -45,6 +45,7 @@ the composer.
 | `session/transcript` | `sessionId`, `limit` | `{ sessionId, title, messages: [{ id, role, content, createdAt }] }` |
 | `session/facts` | `sessionId` | `{ sessionId, workingDirectory, branch, contextWindow, provider, model, tokenCount }` |
 | `session/topics` | none | `{ topics: [id], parents: [{ topic, parent }], closed: [id], icons: [{ sessionId, icon }], images: [{ stored, dataBase64 }] }` |
+| `session/previews` | `ids` | `{ previews: [{ sessionId, preview }] }`, one finished line per id the host can answer, capped at 200 |
 | `config/get` | none | `{ config: { section: { key: value } } }`, the settings table's keys only |
 | `channel/status` | none | `{ channels: ["Telegram"], ownership: "running" }`, the host's own chip |
 | `blob/upload` | `name`, `contentBase64` | `{ path }`, where THIS host wrote the file (`channel_attachments/a2a/`), behind `a2a:manage` |
@@ -185,6 +186,19 @@ window decodes the bytes into its picture cache. A stored value that leaves
 the store is refused on the host, never shipped, and the image set as a whole
 is capped, so a rail with hundreds of custom icons answers a bounded payload
 instead of one the window's frame has to hold.
+
+### The preview line over the wire
+
+The rail draws one finished line under every session title, and that line is
+the host's to write (#3335). Before the method existed the window ran its own
+query against the host's row ids, which answered nothing at all: the cards came
+out blank on a paired crab and full on the local one. `session/previews`
+(`a2a:read`) takes the ids the rail is holding and answers one line per id the
+host can resolve, built by the same shared preview builder the local read uses,
+so reasoning tags, tool ledgers and fenced blocks are flattened identically on
+both sides rather than reaching the card as raw markup. Rows are capped at 200
+ids per call, one call per refresh instead of one per card, and an id the host
+has no line for is simply left out of the answer.
 
 ### An attachment travels as bytes
 

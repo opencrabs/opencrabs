@@ -372,15 +372,10 @@ impl Dashboard {
     /// rail repaints on a shared clock, so asking per row there would be a
     /// query per card per frame.
     pub(crate) fn refresh_previews(&mut self, cx: &mut Context<Self>) {
-        // A paired crab's rows are the host's, and this read is this machine's
-        // ledger keyed by ids that live over there, so it can only come back
-        // empty (#3316). Preview text for a remote crab needs its own wire
-        // method (#3335); until then its rows draw without a line, which is
-        // blank, not the previous crab's, and `clear_crab_stores` has already
-        // dropped those.
-        if self.crab.as_remote().is_some() {
-            return;
-        }
+        // The read follows the crab on screen (#3335). It used to return early
+        // on a remote, because running this machine's query against the host's
+        // ids answered nothing; `session/previews` now asks the host, which
+        // flattens its own rows with the same builder the local arm uses.
         // One read at a time (#2817). A rail refetch and a streaming tick can
         // land in the same frame, and each one spawns a thread with its own
         // runtime and its own connection; on a busy ledger both waited long
@@ -399,13 +394,13 @@ impl Dashboard {
             .set(self.previews_in_flight.get().saturating_add(1));
         let in_flight = self.previews_in_flight.clone();
         let dirty = self.previews_dirty.clone();
-        let db_path = self.db_path.clone();
+        let crab = self.crab.clone();
         let epoch = self.crab_epoch;
         cx.spawn(async move |this, cx| {
             // Released on drop, so a task whose view went away still frees the
             // slot instead of wedging previews for the rest of the run.
             let _slot = PreviewSlot(in_flight.clone());
-            match sessions::load_previews(db_path, ids).await {
+            match sessions::load_previews(crab, ids).await {
                 Ok(pairs) => {
                     this.update(cx, |this, cx| {
                         // Read for a crab the window has since left: dropped,

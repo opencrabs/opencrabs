@@ -736,47 +736,29 @@ pub async fn load_favorites(db_path: std::path::PathBuf) -> Result<Vec<uuid::Uui
     }
 }
 
-/// The preview line for every session in `ids`, through the same 4 MB
-/// no-migration door as [`load_sessions`]. One batched query per pass, so a
-/// rail of 200 cards costs one round trip rather than 200.
+/// The preview line for every session in `ids`, through the crab switch
+/// (#3335): one batched read of the same ledger the rail's rows came from, so
+/// a rail of 200 cards costs one round trip rather than 200.
+///
+/// It takes a `CrabSource` rather than a path because the answer belongs to the
+/// crab on screen. Reading this machine's `messages` table for a paired crab's
+/// ids can only come back empty, which is what left those cards blank (#3316);
+/// on a remote the read becomes `session/previews` and the host flattens its
+/// own rows with the same builder.
 pub async fn load_previews(
-    db_path: std::path::PathBuf,
+    crab: CrabSource,
     ids: Vec<uuid::Uuid>,
 ) -> Result<HashMap<uuid::Uuid, SharedString>, String> {
-    let (tx, rx) =
-        futures::channel::oneshot::channel::<Result<HashMap<uuid::Uuid, SharedString>, String>>();
-    let spawned = std::thread::Builder::new()
-        .name("session-previews-fetch".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => rt
-                    .block_on(async {
-                        let db = Database::connect(&db_path).await?;
-                        let repo = MessageRepository::new(db.pool().clone());
-                        repo.last_messages_for(&ids).await
-                    })
-                    .map(|previews| {
-                        previews
-                            .into_iter()
-                            .map(|(id, p)| (id, preview_line(&p.role, &p.text)))
-                            .collect()
-                    })
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("tokio runtime failed: {e}")),
-            };
-            let _ = tx.send(result);
-        });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("previews fetch thread dropped its result".into()),
-        },
-        Err(e) => Err(format!("previews fetch thread failed to spawn: {e}")),
-    }
+    let lines = crab
+        .run("session-previews-fetch", move |crab| async move {
+            crab.previews(&ids).await
+        })
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(lines
+        .into_iter()
+        .map(|(id, line)| (id, SharedString::from(line)))
+        .collect())
 }
 
 /// ctrl+f's deep read (#2720): which sessions mention `query` in their

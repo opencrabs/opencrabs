@@ -619,3 +619,94 @@ pub async fn handle_session_plan(
         ),
     }
 }
+
+/// `session/previews` params: the rows the peer's rail is actually drawing.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewParams {
+    ids: Vec<String>,
+}
+
+/// How many previews one call may answer for. The rail shows a page at a time
+/// and asks for the ids it holds, so a peer never needs more than a page; the
+/// cap keeps a hostile or buggy caller from turning one call into a read of
+/// the whole ledger.
+const MAX_PREVIEW_IDS: usize = 200;
+
+/// `session/previews`: the one-line message preview under each of the peer's
+/// rail rows (#3335).
+///
+/// The preview is this machine's newest `user`/`assistant` row per session, so
+/// a peer asking for it must ask the machine that owns those rows. Before this
+/// method the window refused the read on a remote and drew the cards blank
+/// (#3316): the ids came from the host's list but the query ran against this
+/// machine's `messages` table, where those ids do not exist.
+///
+/// The line is built by [`crate::ui_core::session_preview::preview_line`], the
+/// same function the local rail uses, so the flattening of reasoning markers,
+/// tool ledgers and fenced blocks that Daniel saw raw on a card ("caracteres
+/// esquisitos", 21 Nov) happens once and identically on both sides. The host
+/// sends the finished line rather than the role and text: the raw content is
+/// the longest thing a card could carry, and the peer has no use for what the
+/// flattening exists to remove.
+///
+/// Ids the caller sends that are not UUIDs are dropped rather than refused,
+/// and the answer is capped at [`MAX_PREVIEW_IDS`]: a session the host does
+/// not know simply gets no line, which is what the local rail does too.
+///
+/// Read-only and `a2a:read`.
+pub async fn handle_session_previews(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: PreviewParams = match serde_json::from_value(params) {
+        Ok(p) => p,
+        Err(e) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INVALID_PARAMS,
+                format!("Invalid params: {e}"),
+            );
+        }
+    };
+    let ids: Vec<uuid::Uuid> = p
+        .ids
+        .iter()
+        .filter_map(|s| uuid::Uuid::parse_str(s).ok())
+        .take(MAX_PREVIEW_IDS)
+        .collect();
+    if ids.is_empty() {
+        return JsonRpcResponse::success(id, serde_json::json!({ "previews": [] }));
+    }
+    let repo = crate::db::repository::MessageRepository::new(service_context.pool());
+    let previews = match repo.last_messages_for(&ids).await {
+        Ok(p) => p,
+        Err(e) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INTERNAL_ERROR,
+                format!("Could not read the message previews: {e}"),
+            );
+        }
+    };
+    // Sorted so the same ledger answers the same way twice: the map's own
+    // order is random per process, and a peer that diffs two refreshes would
+    // otherwise see the rows move with no change behind it.
+    let mut rows: Vec<serde_json::Value> = previews
+        .iter()
+        .map(|(session, p)| {
+            serde_json::json!({
+                "sessionId": session.to_string(),
+                "preview": crate::ui_core::session_preview::preview_line(&p.role, &p.text),
+            })
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        a["sessionId"]
+            .as_str()
+            .unwrap_or_default()
+            .cmp(b["sessionId"].as_str().unwrap_or_default())
+    });
+    JsonRpcResponse::success(id, serde_json::json!({ "previews": rows }))
+}

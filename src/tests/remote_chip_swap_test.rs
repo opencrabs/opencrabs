@@ -170,12 +170,24 @@ fn an_answer_from_the_crab_left_is_dropped() {
 }
 
 #[test]
-fn a_remote_crab_does_not_read_this_machine_s_preview_ledger() {
+fn a_remote_crab_is_asked_instead_of_this_ledger_being_queried() {
+    // The early return was the blank card: it left a paired crab's rows with no
+    // line at all (#3316). `session/previews` (#3335) replaced it, so the read
+    // goes through the crab on screen and this machine's ledger is never
+    // consulted with the host's ids.
     let previews = RAIL.find("pub(crate) fn refresh_previews").unwrap();
     let body = &RAIL[previews..previews + 3000];
     assert!(
-        body.contains("if self.crab.as_remote().is_some() {"),
-        "the ids are the host's, so the local ledger cannot answer them (#3335)"
+        body.contains("sessions::load_previews(crab, ids)"),
+        "the read must carry the crab on screen, not this machine's path"
+    );
+    assert!(
+        !body.contains("let db_path = self.db_path.clone();"),
+        "the previews read must not bind this machine's ledger"
+    );
+    assert!(
+        !body.contains("if self.crab.as_remote().is_some()"),
+        "a paired crab must no longer be skipped"
     );
 }
 
