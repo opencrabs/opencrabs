@@ -460,10 +460,11 @@ pub fn task_line_hint(state: &HintState, supported: impl Fn(&str) -> bool) -> Op
         });
     }
     // A queue is not a rung. The field already prints the count and the keys
-    // that act on it ("queued 2 · ↑ recalls · esc stops"), so a card line with
-    // the same number is one sentence drawn twice, which is the duplication
-    // #3102 exists to stop (#3124). The card says the next true thing about
-    // the work instead, and while a turn runs that is nothing at all.
+    // that act on it ("queued 2 · ↑ recalls · esc sends · x2 stops"), so a
+    // card line with the same number is one sentence drawn twice, which is
+    // the duplication #3102 exists to stop (#3124). The card says the next
+    // true thing about the work instead, and while a turn runs that is
+    // nothing at all.
     //
     // Nothing is suggested while the answer is still being written: the reader
     // is waiting, not choosing, and the field already says Esc stops it.
