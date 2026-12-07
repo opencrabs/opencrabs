@@ -715,6 +715,9 @@ impl Render for Dashboard {
                     f32::from(window.rem_size()),
                     fold_handlers,
                     transcript::ViewHooks {
+                        // This transcript is this machine's: its rows name local
+                        // paths, so a tile may decode them (#3320).
+                        remote: false,
                         attachments: attachment_handlers,
                         drag: Some(self.copy_drag.clone()),
                         wheel: Some(wheel),

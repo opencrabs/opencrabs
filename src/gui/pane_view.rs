@@ -740,6 +740,9 @@ impl Render for PaneView {
             f32::from(window.rem_size()),
             fold_handlers,
             transcript::ViewHooks {
+                // This transcript is this machine's: its rows name local
+                // paths, so a tile may decode them (#3320).
+                remote: false,
                 // The pane's own budget (#2854), not the window's.
                 ctx_used: self.ctx_used,
                 ctx_max: self.ctx_max,

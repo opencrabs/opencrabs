@@ -652,8 +652,11 @@ impl Dashboard {
         {
             let dashboard = cx.entity().downgrade();
             pane_copy.set_open_target_listener(Rc::new(move |target, cx| {
+                // A pane holds a session of this machine even while a paired
+                // crab owns the conversation column, so its rows keep opening
+                // local files (#3320).
                 if dashboard
-                    .update(cx, |this, cx| this.open_transcript_target(target, cx))
+                    .update(cx, |this, cx| this.open_local_target(target, cx))
                     .is_err()
                 {
                     logging::info("transcript link: window is gone");

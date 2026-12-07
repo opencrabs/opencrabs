@@ -162,6 +162,10 @@ fn read_only_hooks(
         // The read-only remote transcript carries no composer strips of its
         // own, so nothing is handed over to scroll with the turns.
         trailing: Vec::new(),
+        // These rows name files on the crab's disk, so their tiles may not
+        // decode this machine's copy of that path and their links may not
+        // resolve against it (#3320).
+        remote: true,
     }
 }
 
