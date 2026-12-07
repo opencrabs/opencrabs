@@ -8,6 +8,7 @@
 pub mod actions;
 pub mod attachments;
 pub mod bang;
+pub mod remote_cache;
 // The arithmetic a query becomes when it is a calculation rather than a
 // search: pure, no toolkit, so both frontends answer the same keystrokes.
 pub mod calc;

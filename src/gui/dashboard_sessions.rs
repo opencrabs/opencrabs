@@ -671,10 +671,66 @@ impl Dashboard {
         }
     }
 
-    /// Open a file a tile or link stands for. Images and clips keep their
-    /// existing path-driven behavior; supported documents start a guarded
-    /// background read and parse below (#3019).
+    /// Open a file a tile or link stands for.
+    ///
+    /// A row of a paired crab names a file on ITS disk (#3321). Nothing in this
+    /// window can draw from a string: the image decoder, the video poster probe
+    /// and the document parser all take a path. So the bytes come over
+    /// `blob/fetch` first, land under the host's own cache directory, and the
+    /// open then runs against that copy, which is the only way a remote
+    /// document opens at all. The panel's session is the permission: the host
+    /// hands over a file only when its own conversation named it.
     pub(crate) fn open_preview(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        if !self.instance_remote_open() {
+            self.open_preview_local(path, cx);
+            return;
+        }
+        let Some(crab) = self.remote_crab() else {
+            self.open_preview_local(path, cx);
+            return;
+        };
+        let Some(session) = self.remote_transcript.as_ref().map(|t| t.session_id) else {
+            // No conversation is on screen (the plan strip, the files screen):
+            // nothing here names a host session, so the copy cannot be asked
+            // for and the old path-driven read is what is left.
+            self.open_preview_local(path, cx);
+            return;
+        };
+        let source = path.clone();
+        let shown = source
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| source.display().to_string());
+        self.remote_notice(format!("a trazer {shown} do crab…"));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = crab
+                .run("remote-fetch", move |crab| async move {
+                    crab.fetch_attachment(session, &source).await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(cache) => {
+                    this.remote_notice(format!("aberto do crab: {shown}"));
+                    this.open_preview_local(cache, cx);
+                }
+                Err(e) => {
+                    // A refusal names its reason (not named by the session, over
+                    // the ceiling, not there): a click that draws nothing is
+                    // otherwise indistinguishable from a dead window.
+                    logging::info(&format!("preview: {shown} did not come over: {e:#}"));
+                    this.remote_notice(format!("não consegui trazer {shown}: {e:#}"));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The local open: a path that exists on this machine, decoded here.
+    ///
+    /// Images and clips keep their existing path-driven behavior; supported
+    /// documents start a guarded background read and parse below (#3019).
+    fn open_preview_local(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         let open = preview::Preview::of(path);
         let path = open.path.clone();
         let generation = self.preview_document_generation.wrapping_add(1);

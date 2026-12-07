@@ -269,7 +269,13 @@ impl Render for Dashboard {
         // depends on what the session is bound to, so the lookup is a DB read
         // and runs once per selection, off the paint path; the strip itself
         // then only stats the file.
-        if self.plan_for != self.chat_session {
+        // Over a paired crab the strip is the host's conversation (#3321): its
+        // document arrived with the panel, so the local DB lookup must not
+        // overwrite it with this machine's plan for a session id that is not
+        // even the one on screen.
+        if self.instance_remote_open() {
+            self.plan_for = None;
+        } else if self.plan_for != self.chat_session {
             self.plan_for = self.chat_session;
             match self.chat_session {
                 Some(sid) => {

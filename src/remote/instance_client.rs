@@ -1012,6 +1012,56 @@ pub async fn upload_blob(
     Ok(std::path::PathBuf::from(path))
 }
 
+/// Pull one file's bytes off the host (#3321).
+///
+/// The caller names a path the host itself wrote into a row (`blob/fetch`
+/// refuses anything else), so this is the download half of `blob/upload`: the
+/// window asks for exactly what the transcript already showed it.
+pub async fn fetch_blob(
+    target: &Target<'_>,
+    session: uuid::Uuid,
+    path: &str,
+) -> Result<(u64, Vec<u8>)> {
+    use base64::Engine as _;
+    let params = serde_json::json!({ "session": session.to_string(), "path": path });
+    let result = call_with_timeout(target, "blob/fetch", params, UPLOAD_TIMEOUT).await?;
+    let encoded = result
+        .get("contentBase64")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| call_error(Failure::Other, "blob/fetch answered no bytes".to_string()))?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|e| {
+            call_error(
+                Failure::Other,
+                format!("blob/fetch sent broken base64: {e}"),
+            )
+        })?;
+    let size = result
+        .get("size")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(bytes.len() as u64);
+    Ok((size, bytes))
+}
+
+/// The host's plan for one session (#3321), already parsed on that side.
+///
+/// `None` when the host has no plan (a session that never got one), which is
+/// the strip's empty state rather than an error. The document arrives
+/// normalized: the host ran it through the same loader its own window uses, so
+/// the client only has to deserialize it.
+pub async fn session_plan(
+    target: &Target<'_>,
+    session: uuid::Uuid,
+) -> Result<Option<serde_json::Value>> {
+    let params = serde_json::json!({ "session": session.to_string() });
+    let result = call(target, "session/plan", params).await?;
+    match result.get("plan") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(plan) => Ok(Some(plan.clone())),
+    }
+}
+
 /// A host that answers without the fields is a host with nothing configured,
 /// which draws no chip: the honest fallback, not an error card.
 pub fn parse_channel_status(value: &serde_json::Value) -> Result<RemoteChannelStatus> {

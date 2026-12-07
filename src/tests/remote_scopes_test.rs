@@ -17,6 +17,8 @@ const KNOWN_METHODS: &[&str] = &[
     "session/topics",
     "channel/status",
     "blob/upload",
+    "blob/fetch",
+    "session/plan",
     "config/get",
     "config/set",
     "config/remove",
@@ -48,6 +50,8 @@ const MANAGE_METHODS: &[&str] = &[
     "session/topics-set",
     "session/topics-merge",
     "session/approval-answer",
+    "blob/upload",
+    "blob/fetch",
     "config/set",
     "config/remove",
     "models/switch",
@@ -130,6 +134,7 @@ fn scope_assignment_matrix() {
     assert_eq!(scope_for_method("tasks/list"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("session/list"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("session/transcript"), Some(SCOPE_READ));
+    assert_eq!(scope_for_method("session/plan"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("config/get"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("models/list"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("cwd/list"), Some(SCOPE_READ));
