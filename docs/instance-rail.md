@@ -228,6 +228,35 @@ The preview map is the honest exception: a paired crab's rows draw without
 their line, because the ids belong to the host's sessions and this machine's
 ledger cannot answer them. That method is tracked in #3335.
 
+### A row from another machine reads nothing here
+
+The panel draws its rows through the same `transcript::view` the window's own
+conversation uses, and that renderer used to decide everything from the path
+alone (#3320). Two of those decisions read the disk of whichever machine the
+window ran on:
+
+- an image attachment was decoded with `thumbs::picture`, and every other kind
+  was `stat`-ed for its size and day, so a tile of a file the crab holds drew
+  this machine's file at the same path, or an empty box when nothing was
+  there;
+- a click resolved the same path here and opened it in the preview overlay,
+  and any url scheme went to the system opener, including the ones that name
+  an application installed on one machine.
+
+`ViewHooks::remote` now says whose rows these are, and the flag follows the
+rows rather than the window: the panel sets it, a split pane does not, because
+a pane holds a session of this machine even while a paired crab owns the
+conversation column. A remote tile states the kind with a glyph (clapper board
+for video, microphone for audio, framed picture for an image, page for
+anything else) and the file name, and a remote clip is not handed to a player
+that would have to decode it.
+
+Links keep one rule, `ui_core::links::ClickTarget::opens_anywhere`: a page
+(`http`, `https`) and a mail address travel, and nothing else does. A refused
+target is never resolved here, and the refusal is written on the panel,
+because a click that does nothing is indistinguishable from a window that has
+stopped working.
+
 ## Client
 
 `src/remote/instance_client.rs` is the wire: `Target` (url + optional token),

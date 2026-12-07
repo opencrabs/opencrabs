@@ -624,7 +624,33 @@ impl Dashboard {
 
     /// A transcript reports its resolved target here so local files share the
     /// attachment overlay and only external destinations reach the OS opener.
+    ///
+    /// A paired crab's rows name files on ITS disk (#3320). While that crab's
+    /// conversation is the one on screen, a file target is refused instead of
+    /// read from this machine, and only a destination that means the same
+    /// thing anywhere (a page, a mail address) reaches the opener. The refusal
+    /// is said on the panel, because a click that does nothing is otherwise
+    /// indistinguishable from a window that has stopped working.
     pub(crate) fn open_transcript_target(
+        &mut self,
+        target: opencrabs::ui_core::links::ClickTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if self.instance_remote_open() && !target.opens_anywhere() {
+            let what = target.label();
+            logging::info(&format!(
+                "transcript link: refused {what} (it lives on the paired crab)"
+            ));
+            self.remote_notice(format!("{what} está no crab, não nesta máquina"));
+            cx.notify();
+            return;
+        }
+        self.open_local_target(target, cx);
+    }
+
+    /// Open what a row named on THIS machine: a file in the window's preview,
+    /// a url in the system handler.
+    pub(crate) fn open_local_target(
         &mut self,
         target: opencrabs::ui_core::links::ClickTarget,
         cx: &mut Context<Self>,
@@ -634,6 +660,14 @@ impl Dashboard {
             opencrabs::ui_core::links::ClickTarget::Url(url) => {
                 preview::launch(&preview::url_command(&url));
             }
+        }
+    }
+
+    /// Put a line under the paired crab's transcript, the same slot the send
+    /// path uses for files that never travelled (#3319).
+    pub(crate) fn remote_notice(&mut self, text: String) {
+        if let Some(transcript) = self.remote_transcript.as_mut() {
+            transcript.notice = Some(SharedString::from(text));
         }
     }
 

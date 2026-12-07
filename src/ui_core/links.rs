@@ -42,6 +42,26 @@ impl ClickTarget {
             ClickTarget::File(path) => path.display().to_string(),
         }
     }
+
+    /// Whether this target means the same thing on ANY machine (#3320).
+    ///
+    /// A web page and a mail address travel: the reader's browser opens them
+    /// wherever the answer was written. A `File` is one disk's arrangement and
+    /// a scheme this window has never been taught (`vscode://`, `obsidian://`)
+    /// is an app installed here, so neither can be opened from a crab that is
+    /// not this one: a transcript drawn from a paired crab must refuse both
+    /// rather than resolve them against the wrong disk.
+    pub fn opens_anywhere(&self) -> bool {
+        match self {
+            ClickTarget::Url(url) => {
+                let lower = url.to_ascii_lowercase();
+                lower.starts_with("http://")
+                    || lower.starts_with("https://")
+                    || lower.starts_with("mailto:")
+            }
+            ClickTarget::File(_) => false,
+        }
+    }
 }
 
 /// Characters that end a token. Quotes and angle brackets can't be part of a
