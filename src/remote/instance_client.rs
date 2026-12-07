@@ -789,6 +789,68 @@ fn opt_text(value: Option<&serde_json::Value>) -> Option<String> {
         .map(str::to_string)
 }
 
+/// One session's facts on the crab that owns it (#3313): where it works, the
+/// branch checked out there, the context window its model was built for, and
+/// the pair answering it.
+///
+/// Every field is the HOST's measurement. A window that reads them from its own
+/// bridge names this machine, which is the bug the rail's footer had.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RemoteFacts {
+    pub working_directory: String,
+    pub branch: Option<String>,
+    pub context_window: Option<u32>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub token_count: Option<u64>,
+}
+
+impl RemoteFacts {
+    /// Nothing measured, as a host on an older build answers.
+    pub fn unknown() -> Self {
+        Self::default()
+    }
+}
+
+/// One session's facts, read from the crab that owns it.
+pub async fn facts(target: &Target<'_>, session_id: &str) -> Result<RemoteFacts> {
+    let result = call(
+        target,
+        "session/facts",
+        serde_json::json!({ "sessionId": session_id }),
+    )
+    .await?;
+    parse_facts(&result)
+}
+
+pub fn parse_facts(value: &serde_json::Value) -> Result<RemoteFacts> {
+    let working_directory = value
+        .get("workingDirectory")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    Ok(RemoteFacts {
+        working_directory,
+        branch: value
+            .get("branch")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        context_window: value
+            .get("contextWindow")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as u32),
+        provider: value
+            .get("provider")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        model: value
+            .get("model")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        token_count: value.get("tokenCount").and_then(|v| v.as_u64()),
+    })
+}
+
 pub fn parse_sessions(value: &serde_json::Value) -> Result<Vec<RemoteSession>> {
     let list = value
         .get("sessions")

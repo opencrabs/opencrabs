@@ -107,6 +107,11 @@ pub(crate) struct RemotePanelFrame {
     /// loses it. This is the window's own mark, which is what makes a remote
     /// answer acknowledge a copy exactly as a local one does.
     pub(crate) copied: Option<uuid::Uuid>,
+    /// The context window the crab's model was built for (#3313), and how much
+    /// of it the session has used. The gauge used to say zero because the panel
+    /// hardcoded it; both numbers are the crab's own.
+    pub(crate) ctx_max: u32,
+    pub(crate) ctx_used: Option<u32>,
 }
 
 /// The hooks a read-only transcript needs.
@@ -123,6 +128,8 @@ fn read_only_hooks(
     copy: HashMap<uuid::Uuid, transcript::ClickHandler>,
     copied: Option<uuid::Uuid>,
     following: bool,
+    ctx_max: u32,
+    ctx_used: Option<u32>,
 ) -> transcript::ViewHooks {
     transcript::ViewHooks {
         attachments: HashMap::new(),
@@ -133,8 +140,8 @@ fn read_only_hooks(
         message_press: HashMap::new(),
         selection: None,
         menu_dismiss: None,
-        ctx_used: None,
-        ctx_max: 0,
+        ctx_used,
+        ctx_max,
         live_click: None,
         live_press: HashMap::new(),
         live_edit: HashMap::new(),
@@ -289,7 +296,13 @@ pub(crate) fn view(
             measure,
             rem_size,
             handlers,
-            read_only_hooks(copy, frame.copied, frame.following),
+            read_only_hooks(
+                copy,
+                frame.copied,
+                frame.following,
+                frame.ctx_max,
+                frame.ctx_used,
+            ),
         )
         .into_any_element(),
         None => {

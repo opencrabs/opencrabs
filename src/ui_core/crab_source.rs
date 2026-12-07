@@ -241,6 +241,46 @@ impl CrabSource {
         }
     }
 
+    /// One session's facts, measured where the session lives (#3313).
+    ///
+    /// The local arm reads the row's working directory and resolves the branch
+    /// from `.git/HEAD`, the same cheap read the TUI does per frame. It cannot
+    /// name a context window (that is the agent builder's, not the ledger's),
+    /// and `None` says exactly that rather than inventing a number.
+    pub async fn facts(
+        &self,
+        session_id: Uuid,
+    ) -> Result<crate::remote::instance_client::RemoteFacts> {
+        match self {
+            Self::Local(local) => {
+                let context = local.context().await?;
+                let row = SessionService::new(context.clone())
+                    .get_session(session_id)
+                    .await?
+                    .ok_or_else(|| anyhow!("Session not found: {session_id}"))?;
+                let cwd = row
+                    .working_directory
+                    .clone()
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| crate::utils::cwd::launch_cwd());
+                Ok(crate::remote::instance_client::RemoteFacts {
+                    working_directory: cwd.display().to_string(),
+                    branch: crate::utils::git_branch::current_branch(&cwd),
+                    context_window: None,
+                    provider: row.provider_name.clone(),
+                    model: row.model.clone(),
+                    // `Session::token_count` is a bare count, not an Option: a
+                    // session that never measured it holds 0, which is "no
+                    // number" rather than "zero tokens used", so it stays None.
+                    token_count: (row.token_count > 0).then(|| row.token_count as u64),
+                })
+            }
+            Self::Remote(remote) => {
+                instance_client::facts(&remote.target(), &session_id.to_string()).await
+            }
+        }
+    }
+
     /// Name a session or topic as the human typed it.
     pub async fn rename_session(&self, id: Uuid, title: &str) -> Result<()> {
         match self {

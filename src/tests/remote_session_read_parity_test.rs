@@ -20,7 +20,7 @@ use crate::a2a::test_helpers::helpers;
 use crate::a2a::types::JsonRpcRequest;
 use crate::db::models::{Message, Session};
 use crate::remote::instance_client::{
-    RemoteMessage, RemoteSession, parse_sessions, parse_transcript,
+    RemoteFacts, RemoteMessage, RemoteSession, parse_facts, parse_sessions, parse_transcript,
 };
 use crate::services::{MessageService, ServiceContext, SessionService};
 
@@ -185,4 +185,83 @@ async fn transcript_page_keeps_the_newest_rows_in_local_order() {
     for (r, l) in remote.messages.iter().zip(&local[1..]) {
         assert_message_matches(r, l);
     }
+}
+
+/// `session/facts` (#3313): the footer and the model chip of a remote panel can
+/// only name the CRAB's directory, branch, window and pair. Read from the
+/// window's own bridge they named this machine under a remote conversation.
+///
+/// The comparison is against the host's own services, and the destructuring is
+/// exhaustive: a field added to `RemoteFacts` without an emitter behind it stops
+/// compiling here.
+#[tokio::test]
+async fn facts_over_a2a_are_the_hosts_own_session_numbers() {
+    let ctx = helpers::placeholder_service_context().await;
+    let (session, _) = seeded(&ctx).await;
+
+    let result = call(
+        &ctx,
+        "session/facts",
+        serde_json::json!({ "sessionId": session.id.to_string() }),
+    )
+    .await;
+    let facts = parse_facts(&result).expect("parse");
+
+    // The wire names every key the client reads, so an emitter that drops one
+    // fails here rather than silently decoding to `None`.
+    for key in [
+        "sessionId",
+        "workingDirectory",
+        "branch",
+        "contextWindow",
+        "provider",
+        "model",
+        "tokenCount",
+    ] {
+        assert!(
+            result.get(key).is_some(),
+            "session/facts carried no {key:?}"
+        );
+    }
+    assert_eq!(result["sessionId"], session.id.to_string());
+
+    // The other side of the parity: what the host's own services say about the
+    // session. A footer reading these fields then names the crab's checkout and
+    // the crab's pair, which is what #3313 asked for.
+    let agent = helpers::placeholder_agent_service().await;
+    let (want_provider, want_model) = agent.provider_pair_for_session(session.id);
+    let want_window = agent.context_limit_for_session(session.id);
+    let want_dir = agent.get_working_directory_for_session(session.id);
+
+    let RemoteFacts {
+        working_directory,
+        branch,
+        context_window,
+        provider,
+        model,
+        token_count,
+    } = &facts;
+    assert_eq!(working_directory, &want_dir.display().to_string());
+    assert_eq!(
+        branch,
+        &crate::utils::git_branch::current_branch(&want_dir),
+        "the branch belongs to the directory the host just named"
+    );
+    assert_eq!(*context_window, Some(want_window));
+    assert_eq!(provider.as_deref(), Some(want_provider.as_str()));
+    assert_eq!(model.as_deref(), Some(want_model.as_str()));
+    assert_eq!(
+        *token_count,
+        u64::try_from(session.token_count).ok(),
+        "the count is the session row's, not this window's last turn"
+    );
+}
+
+/// A host on an older build answers with a body that carries none of these
+/// keys (or the call fails outright). Either way the client must land on
+/// "nothing measured" instead of inventing a directory or a window.
+#[tokio::test]
+async fn facts_from_an_older_crab_decode_to_unknown() {
+    let empty = parse_facts(&serde_json::json!({})).expect("a blank body is not an error");
+    assert_eq!(empty, RemoteFacts::unknown());
 }

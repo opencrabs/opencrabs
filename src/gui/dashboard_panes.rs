@@ -1013,6 +1013,14 @@ impl Dashboard {
     /// disagreement read as a directory that changed on every restart
     /// (#3305).
     pub(crate) fn footer_place(&mut self) -> (String, String) {
+        // #3313: with a paired crab's conversation on screen, the place and the
+        // branch are the crab's facts. Reading the local bridge here named this
+        // machine, which is what the footer said under a remote session.
+        if let Some(facts) = self.remote_facts() {
+            let dir = std::path::Path::new(&facts.working_directory);
+            let branch = facts.branch.clone().unwrap_or_else(|| "-".to_string());
+            return (tilde_path(dir), branch);
+        }
         let session = self.focused_pane();
         let dir = match agent_bridge::bridge() {
             Some(bridge) => match session {

@@ -13,6 +13,7 @@ const KNOWN_METHODS: &[&str] = &[
     "tasks/cancel",
     "session/list",
     "session/transcript",
+    "session/facts",
     "session/notify",
     "session/notify-status",
     "session/create",

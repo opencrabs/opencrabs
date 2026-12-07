@@ -812,15 +812,23 @@ impl Render for Dashboard {
                         // kept naming the pair it started with (#2634). The
                         // raw model travels; the chip shortens it to the name
                         // a click changes (#3290).
-                        let model = match agent_bridge::bridge() {
-                            Some(b) => match self.chat_session {
-                                Some(sid) => {
-                                    let (_, model) = b.service.provider_pair_for_session(sid);
-                                    model
-                                }
-                                None => b.service.provider_model(),
-                            },
-                            None => "-".to_string(),
+                        // #3313: the pair answering a remote conversation is
+                        // the crab's, read from its facts. Asking the local
+                        // bridge named this machine's last pick, which is the
+                        // same class of bug the footer's place had.
+                        let model = if let Some(facts) = self.remote_facts() {
+                            facts.model.clone().unwrap_or_default()
+                        } else {
+                            match agent_bridge::bridge() {
+                                Some(b) => match self.chat_session {
+                                    Some(sid) => {
+                                        let (_, model) = b.service.provider_pair_for_session(sid);
+                                        model
+                                    }
+                                    None => b.service.provider_model(),
+                                },
+                                None => "-".to_string(),
+                            }
                         };
                         // The session name leads, as in the TUI footer. The row
                         // across the top that used to carry it was removed
