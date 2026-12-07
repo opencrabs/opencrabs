@@ -41,6 +41,9 @@ pub async fn dispatch(
         "session/transcript" => {
             sessions::handle_transcript(req.id, req.params, service_context).await
         }
+        "session/facts" => {
+            sessions::handle_session_facts(req.id, req.params, agent_service, service_context).await
+        }
         // Session writes, all `a2a:manage` (gated in `a2a::server`).
         "session/create" => {
             session_writes::handle_create(req.id, req.params, &agent_service, service_context).await

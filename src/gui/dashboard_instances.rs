@@ -485,6 +485,17 @@ impl Dashboard {
         self.instance_remote.is_some()
     }
 
+    /// The open remote session's facts, when a crab's conversation is the one
+    /// on screen (#3313). `None` for a local conversation, and while the crab
+    /// is still answering: the footer then falls back to the local read, which
+    /// is right for a window with no remote in front of it.
+    pub(crate) fn remote_facts(&self) -> Option<&crate::remote::instance_client::RemoteFacts> {
+        if !self.instance_remote_open() {
+            return None;
+        }
+        self.remote_transcript.as_ref()?.facts.as_ref()
+    }
+
     /// The selected crab's sessions as rail rows.
     ///
     /// `None` means "not looking at a remote", which leaves the local rail
@@ -584,6 +595,7 @@ impl Dashboard {
         self.remote_new = false;
         self.remote_transcript = Some(RemoteTranscript {
             session_id,
+            facts: None,
             context_id: None,
             title: SharedString::from(title),
             state: Default::default(),
@@ -607,6 +619,18 @@ impl Dashboard {
             // (measured 21 Nov, P4 in perf-switch.md). `TranscriptState` is
             // plain data with no `Rc` in it, so it crosses the executor
             // boundary intact.
+            //
+            // #3313: the facts travel with the rows, on the crab that owns the
+            // session. A host that does not know `session/facts` fails only
+            // this read: the transcript is what the reader came for, so its
+            // error must not take the conversation down with it.
+            let facts = crab
+                .clone()
+                .run("remote-facts", move |crab| async move {
+                    crab.facts(session_id).await.ok()
+                })
+                .await
+                .unwrap_or(None);
             let fetch = crab.run("remote-transcript", move |crab| async move {
                 crab.transcript(session_id, REMOTE_TAIL_ROWS).await
             });
@@ -636,6 +660,13 @@ impl Dashboard {
                 match result {
                     Ok((title, context_id, state, has_rows)) => {
                         if let Some(transcript) = this.remote_transcript.as_mut() {
+                            // The facts feed the remote panel's own gauge and
+                            // the footer, never `self.ctx_max`: that field is
+                            // the denominator for the LOCAL transcript, which
+                            // stays on screen beside the crab's panel. Writing
+                            // the crab's window into it would have rescaled a
+                            // different conversation's gauge.
+                            transcript.facts = facts.clone();
                             transcript.context_id = context_id;
                             // The host's title wins over the rail's: the list
                             // may be a minute old, and a rename in between is
@@ -684,6 +715,17 @@ impl Dashboard {
             return;
         };
         cx.spawn(async move |this, cx| {
+            // #3313: the tail reload is also what refreshes the crab's facts.
+            // A send can switch the pair (a fallback, a `/model` on the far
+            // side) and moves the token count, so a gauge that only read the
+            // facts on open froze at the numbers of the previous turn.
+            let facts = crab
+                .clone()
+                .run("remote-facts", move |crab| async move {
+                    crab.facts(session_id).await.ok()
+                })
+                .await
+                .unwrap_or(None);
             let fetch = crab.run("remote-transcript", move |crab| async move {
                 crab.transcript(session_id, REMOTE_TAIL_ROWS).await
             });
@@ -706,6 +748,12 @@ impl Dashboard {
                 }
                 match result {
                     Ok((title, context_id, state, has_rows)) => {
+                        // A failed facts read keeps what the window already
+                        // knows: an older host that never had them stays
+                        // without them rather than losing a good read.
+                        if facts.is_some() {
+                            transcript.facts = facts.clone();
+                        }
                         // Judged from where the reader is, before the new rows
                         // land: content that grows moves the max offset and
                         // leaves the offset alone, so the follow survives
@@ -1739,6 +1787,15 @@ impl Dashboard {
             live: transcript.is_some_and(|t| !t.live.is_empty()),
             following: transcript.is_some_and(|t| t.follow.is_following()),
             copied: self.copied_row(),
+            // #3313: the gauge reads the crab's facts, never this machine's.
+            ctx_max: self
+                .remote_facts()
+                .and_then(|f| f.context_window)
+                .unwrap_or(0),
+            ctx_used: self
+                .remote_facts()
+                .and_then(|f| f.token_count)
+                .and_then(|t| u32::try_from(t).ok()),
         };
         // One fold click per turn anchor, minted here because only this `cx`
         // can build one and only this view owns the state the click mutates.
@@ -3453,6 +3510,11 @@ fn qr_modules(link: &str) -> (Vec<bool>, usize) {
 /// promise the type cannot keep.
 pub(crate) struct RemoteTranscript {
     pub(crate) session_id: uuid::Uuid,
+    /// The crab's own facts for this session (#3313): where it works, the
+    /// branch, the context window its model was built for, and the pair
+    /// answering it. `None` until the crab answers, and for a host on an older
+    /// build that does not know `session/facts`.
+    pub(crate) facts: Option<crate::remote::instance_client::RemoteFacts>,
     /// The A2A context this session is bound to, as the host reports it. A
     /// send carries it so the message joins this conversation; without it the
     /// host mints a context per message, which is a new session per message

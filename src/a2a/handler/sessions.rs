@@ -1,5 +1,5 @@
 //! Read-side JSON-RPC methods the instance rail calls on a remote crab:
-//! `session/list`, `session/transcript` and `tasks/list`.
+//! `session/list`, `session/transcript`, `session/facts` and `tasks/list`.
 //!
 //! All three are `a2a:read`. None of them mutates: a paired window may look
 //! at another crab's work, it may not change it. Sending stays behind
@@ -12,9 +12,11 @@
 use super::TaskStore;
 use crate::a2a::persistence;
 use crate::a2a::types::*;
+use crate::brain::agent::service::AgentService;
 use crate::db::repository::SessionListOptions;
 use crate::services::{MessageService, ServiceContext, SessionService};
 use serde::Deserialize;
+use std::sync::Arc;
 
 /// Sessions returned when the caller does not ask for a page size.
 const DEFAULT_SESSION_LIMIT: usize = 50;
@@ -115,6 +117,85 @@ pub async fn handle_list_sessions(
             format!("Could not list sessions: {e}"),
         ),
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FactsParams {
+    session_id: String,
+}
+
+/// `session/facts` — where one session works, and what it is answering with.
+///
+/// The window's footer names a place and a branch, its model chip names a
+/// provider pair, and its context gauge needs the window the session's model
+/// was built for. All four are facts of the machine that OWNS the session: a
+/// remote window reading them locally names this machine, which is the bug
+/// (#3313). The branch is resolved by walking `.git/HEAD` rather than spawning
+/// `git`, so the answer costs one small file read on the host.
+///
+/// Read-only and `a2a:read`: it names a directory and a branch, nothing that
+/// lives inside them.
+pub async fn handle_session_facts(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    agent_service: Arc<AgentService>,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: FactsParams = match serde_json::from_value(params) {
+        Ok(p) => p,
+        Err(e) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INVALID_PARAMS,
+                format!("Invalid params: {e}"),
+            );
+        }
+    };
+    let session_id = match uuid::Uuid::parse_str(&p.session_id) {
+        Ok(u) => u,
+        Err(_) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INVALID_PARAMS,
+                "session_id must be a UUID".to_string(),
+            );
+        }
+    };
+    let known = SessionService::new(service_context)
+        .get_session(session_id)
+        .await;
+    let session = match known {
+        Ok(Some(session)) => session,
+        Ok(None) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::TASK_NOT_FOUND,
+                format!("Session not found: {}", p.session_id),
+            );
+        }
+        Err(e) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INTERNAL_ERROR,
+                format!("Could not read session: {e}"),
+            );
+        }
+    };
+    let cwd = agent_service.get_working_directory_for_session(session_id);
+    let (provider, model) = agent_service.provider_pair_for_session(session_id);
+    JsonRpcResponse::success(
+        id,
+        serde_json::json!({
+            "sessionId": p.session_id,
+            "workingDirectory": cwd.display().to_string(),
+            "branch": crate::utils::git_branch::current_branch(&cwd),
+            "contextWindow": agent_service.context_limit_for_session(session_id),
+            "provider": provider,
+            "model": model,
+            "tokenCount": session.token_count,
+        }),
+    )
 }
 
 /// `session/transcript` — the panel's read-only view of one session.
