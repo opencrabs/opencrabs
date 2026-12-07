@@ -19,10 +19,12 @@ use crate::a2a::handler::{dispatch, new_cancel_store, new_task_store};
 use crate::a2a::test_helpers::helpers;
 use crate::a2a::types::JsonRpcRequest;
 use crate::db::models::{Message, Session};
+use crate::db::repository::SessionRepository;
 use crate::remote::instance_client::{
-    RemoteMessage, RemoteSession, parse_sessions, parse_transcript,
+    RemoteMessage, RemoteSession, parse_sessions, parse_topics, parse_transcript,
 };
 use crate::services::{MessageService, ServiceContext, SessionService};
+use uuid::Uuid;
 
 async fn call(ctx: &ServiceContext, method: &str, params: serde_json::Value) -> serde_json::Value {
     let req = JsonRpcRequest {
@@ -185,4 +187,97 @@ async fn transcript_page_keeps_the_newest_rows_in_local_order() {
     for (r, l) in remote.messages.iter().zip(&local[1..]) {
         assert_message_matches(r, l);
     }
+}
+
+/// The rail's tree, read over A2A, is the tree the host groups by (#3317).
+///
+/// The window used to read its own database after turning topics on, so a
+/// paired crab answered with this machine's flags: the topic it had just
+/// enabled came back off, and the prompt that waited on the flag was dropped.
+/// `session/topics` is the missing read. This compares it against the same
+/// repository calls the local rail makes.
+#[tokio::test]
+async fn session_topics_over_a2a_matches_the_local_repository() {
+    let ctx = helpers::placeholder_service_context().await;
+    let sessions = SessionService::new(ctx.clone());
+    let parent = sessions
+        .create_session(Some("parent, com topics".to_string()))
+        .await
+        .expect("parent");
+    let child = sessions
+        .create_topic(parent.id, "topic")
+        .await
+        .expect("topic");
+    let plain = sessions
+        .create_session(Some("sem topics".to_string()))
+        .await
+        .expect("plain");
+    sessions
+        .set_topics_enabled(parent.id, true)
+        .await
+        .expect("enable topics");
+
+    let result = call(&ctx, "session/topics", serde_json::json!({})).await;
+    let remote = parse_topics(&result).expect("parse");
+
+    let repo = SessionRepository::new(ctx.pool());
+    let mut want_topics: Vec<String> = repo
+        .topic_enabled_ids()
+        .await
+        .expect("local ids")
+        .iter()
+        .map(Uuid::to_string)
+        .collect();
+    want_topics.sort();
+    let mut got_topics = remote.topics.clone();
+    got_topics.sort();
+    assert_eq!(
+        got_topics, want_topics,
+        "the flags over the wire are the host's"
+    );
+    assert!(got_topics.contains(&parent.id.to_string()));
+    assert!(
+        !got_topics.contains(&plain.id.to_string()),
+        "a session nobody enabled is not in the tree"
+    );
+
+    // One pair, and it points at the parent that owns the topic, not the other
+    // way round: the rail groups children under parents, never the reverse.
+    assert_eq!(
+        remote.parents,
+        vec![(child.id.to_string(), parent.id.to_string())]
+    );
+    let local_parents = repo.topic_parents().await.expect("local pairs");
+    assert_eq!(local_parents.len(), remote.parents.len());
+    assert_eq!(
+        local_parents[0],
+        (
+            Uuid::parse_str(&remote.parents[0].0).expect("child uuid"),
+            Uuid::parse_str(&remote.parents[0].1).expect("parent uuid"),
+        )
+    );
+}
+
+/// The parser keeps what the rail can draw and drops what it cannot.
+#[test]
+fn parse_topics_drops_rows_a_uuid_cannot_open() {
+    let reply = serde_json::json!({
+        "topics": ["b", "", "a"],
+        "parents": [
+            { "child": "kid", "parent": "dad" },
+            { "child": "", "parent": "dad" },
+            { "parent": "dad" },
+        ],
+    });
+    let parsed = parse_topics(&reply).expect("parse");
+    assert_eq!(parsed.topics, vec!["b".to_string(), "a".to_string()]);
+    assert_eq!(parsed.parents, vec![("kid".to_string(), "dad".to_string())]);
+}
+
+/// A reply that carries no array is an error, not an empty tree: a silent empty
+/// rail would hide every topic and look like the host has none.
+#[test]
+fn parse_topics_insists_on_both_arrays() {
+    assert!(parse_topics(&serde_json::json!({ "topics": [] })).is_err());
+    assert!(parse_topics(&serde_json::json!({ "parents": [] })).is_err());
 }
