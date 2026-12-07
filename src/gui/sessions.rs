@@ -4471,18 +4471,20 @@ mod tests {
             control.contains("if !self.frame.filter_open {"),
             "the chip row paints only while the panel is open"
         );
-        // #2969 moved the button into the header row and kept the panel here,
-        // so the accent rule is asserted on the button that now wears it.
+        // #2969 moved the button into the header row and kept the panel here.
+        // #3338 retired the three-dot menu, so the funnel on the Recents
+        // heading is the door now, and it is the control the accent rule binds
+        // to.
         let buttons = rail_source
-            .split("fn header_buttons(&self, cx: &mut Context<Self>) -> AnyElement {")
+            .split("fn funnel_button(&self, cx: &mut Context<Self>) -> AnyElement {")
             .nth(1)
-            .expect("header buttons block")
+            .expect("funnel button block")
             .split("fn filter_control(")
             .next()
-            .expect("buttons before the panel");
+            .expect("the funnel before the panel");
         assert!(
-            buttons.contains("sessions::filter_is_active(&rail_filter)"),
-            "the menu button wears the accent while a non-default filter hides rows"
+            buttons.contains("sessions::filter_is_active(&self.frame.filter)"),
+            "the funnel wears the accent while a non-default filter hides rows"
         );
         let toggle = include_str!("dashboard_rail.rs")
             .split("pub(crate) fn rail_toggle_filter_menu(")
@@ -4497,7 +4499,7 @@ mod tests {
         );
         assert!(
             buttons.contains("dash.rail_toggle_filter_menu(cx)"),
-            "and the header button in the view is what asks for it"
+            "and the funnel in the view is what asks for it"
         );
         let rail_set_source = include_str!("dashboard_rail.rs");
         let state_source = include_str!("sessions.rs");
