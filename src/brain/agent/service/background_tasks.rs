@@ -268,6 +268,16 @@ struct SurvivorGroup {
     /// When to stop following them. Past this the group is stopped and the
     /// receipt says so, rather than a row that never closes (#1984).
     deadline: std::time::Instant,
+    /// Whether the ceiling arm may signal the group (#3324).
+    ///
+    /// True for work the bash tool's own shell left behind: this process
+    /// started that shell, so the group id is a child of this process and a
+    /// signal cannot reach anything the user runs. False for work adopted out
+    /// of a CLI's tree: there the group id belongs to a process this crate
+    /// did not start, and by the time a 6-hour ceiling fires that pid may
+    /// belong to anything at all, so nothing is ever signalled and the
+    /// receipt says the work was left running rather than stopped.
+    kill_at_ceiling: bool,
     procs: Vec<TrackedProc>,
 }
 
@@ -588,12 +598,136 @@ impl BackgroundTaskManager {
             pgid: shell_pid,
             started: std::time::Instant::now(),
             deadline: std::time::Instant::now() + SURVIVOR_CEILING,
+            // This process spawned the shell whose group these survivors
+            // share, so signalling the group at the ceiling is safe.
+            kill_at_ceiling: true,
             procs,
         };
         // Push and claim the poller under ONE lock. A poller that found the
         // roster empty is about to clear the flag and exit; taking the same
         // lock here is what stops a group from arriving in that window and
         // never being watched.
+        let need_poller = {
+            let mut groups = match self.survivors.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            groups.push(group);
+            !self
+                .survivor_poller
+                .swap(true, std::sync::atomic::Ordering::SeqCst)
+        };
+        if need_poller {
+            spawn_survivor_poller(std::sync::Arc::clone(&self));
+        }
+    }
+
+    /// Adopt the work a `claude_cli` turn left running (#3324).
+    ///
+    /// Under the claude_cli provider the Bash tool runs inside the CLI's own
+    /// process, so the bash tool's survivor adoption never sees a command the
+    /// CLI's shells leave behind: this process never spawned a shell for the
+    /// call, there is no process group to sweep. The provider instead stamps
+    /// the CLI's process tree with the session marker
+    /// ([`crate::utils::proc_snapshot::ADOPT_ENV`]), and every detached child
+    /// inherits it, so the work is findable by environment.
+    ///
+    /// Called once the CLI's stream is over, never mid-turn: adopting early
+    /// would deliver a completion into a turn that is still running, and the
+    /// mid-turn gate would drop it. At stream end the ordinary receipt route
+    /// applies, which is the whole point: a row while the work runs and one
+    /// receipt when it is gone.
+    ///
+    /// A group adopted here is never signalled at the ceiling: the group id
+    /// belongs to a process this crate did not start, so after hours it may
+    /// name anything. The receipt says the work was left running rather than
+    /// implying it was stopped.
+    ///
+    /// Silent when nothing is marked, which is the ordinary case, and a
+    /// process already tracked by an earlier group is never adopted twice.
+    pub fn adopt_cli_survivors(self: std::sync::Arc<Self>, session_id: Uuid) {
+        let marker = session_id.to_string();
+        let marked = proc_snapshot::marked_processes(&marker);
+        if marked.is_empty() {
+            return;
+        }
+        // A concurrent stream in the same session, or a turn that ended while
+        // a group from the previous one is still watched, would otherwise
+        // open a second row for the same process.
+        let already_tracked: std::collections::HashSet<ProcId> = match self.survivors.lock() {
+            Ok(groups) => groups
+                .iter()
+                .flat_map(|g| g.procs.iter().map(|p| p.id.clone()))
+                .collect(),
+            Err(poisoned) => poisoned
+                .into_inner()
+                .iter()
+                .flat_map(|g| g.procs.iter().map(|p| p.id.clone()))
+                .collect(),
+        };
+        let mut procs = Vec::new();
+        for member in marked {
+            if already_tracked.contains(&member.id) {
+                continue;
+            }
+            let task_id = Uuid::new_v4();
+            let label = if member.command.trim().is_empty() {
+                format!("pid {}", member.id.pid)
+            } else {
+                short_label(&member.command)
+            };
+            self.push_row(
+                session_id,
+                RunningTask {
+                    task_id,
+                    label,
+                    command: Some(member.command.clone()),
+                    started: std::time::Instant::now(),
+                    // No callback: the turn that would have drawn the start
+                    // is over. The roster reads `running_tasks`, and the
+                    // receipt below is what reaches the agent.
+                    progress: None,
+                    source: TaskSource::Survivor { pid: member.id.pid },
+                    key: None,
+                    // The command sent its output wherever it did; this
+                    // process never learned where. `None` is the honest
+                    // answer and `output` already treats it as one.
+                    output: None,
+                    // Not ours to stop: see the ceiling note above.
+                    cancel: None,
+                },
+            );
+            procs.push(TrackedProc {
+                id: member.id,
+                command: member.command,
+                task_id,
+                alive: true,
+            });
+        }
+        if procs.is_empty() {
+            return;
+        }
+        tracing::info!(
+            target: "background_task",
+            "Adopted {} process(es) left running by a claude_cli turn in session {session_id}",
+            procs.len()
+        );
+        let group = SurvivorGroup {
+            session_id,
+            parent_command: "(claude_cli turn)".to_string(),
+            pgid: 0,
+            started: std::time::Instant::now(),
+            deadline: std::time::Instant::now() + SURVIVOR_CEILING,
+            // The group id is not a child of this process, so the ceiling
+            // arm must not signal anything (pgid 0 is also refused by
+            // `stop_survivor_group` on principle).
+            kill_at_ceiling: false,
+            procs,
+        };
+        // Push and claim the poller under ONE lock, same window discipline
+        // as `adopt_survivors`: a poller that found the roster empty is about
+        // to clear the flag and exit, and a group arriving in that window
+        // must keep the poller alive.
         let need_poller = {
             let mut groups = match self.survivors.lock() {
                 Ok(g) => g,
@@ -646,9 +780,16 @@ impl BackgroundTaskManager {
                     }
                     // Ceiling. The row has to close: a task that is followed
                     // forever is the hourglass that never goes away (#1984).
-                    // What is left after this long is stuck, and the receipt
-                    // names the signal instead of implying it finished.
-                    stop_survivor_group(group.pgid);
+                    // What is left after this long is stuck. A group this
+                    // process spawned is stopped and the receipt says so; a
+                    // group adopted from a CLI's tree is never signalled
+                    // (#3324): the group id there belongs to a process this
+                    // crate did not start, so by now it may name anything,
+                    // and the receipt tells the session to check on it.
+                    #[cfg(unix)]
+                    if group.kill_at_ceiling {
+                        stop_survivor_group(group.pgid);
+                    }
                     for proc in group.procs.iter_mut().filter(|p| p.alive) {
                         proc.alive = false;
                         self.mark_finished_by_id(group.session_id, proc.task_id);
@@ -1719,7 +1860,7 @@ fn stop_survivor_group(pgid: u32) {
 /// without [`BgTaskMeta`]: the card renders an exit code from that payload, and
 /// a survivor's exit status is genuinely unreadable, so claiming one would be
 /// the exact kind of invented receipt this codebase refuses.
-fn survivor_receipt(group: &SurvivorGroup, stopped: bool) -> QueuedUserMessage {
+fn survivor_receipt(group: &SurvivorGroup, at_ceiling: bool) -> QueuedUserMessage {
     let elapsed = format_elapsed(group.started.elapsed().as_secs_f32());
     let mut roster = String::new();
     for proc in &group.procs {
@@ -1733,10 +1874,20 @@ fn survivor_receipt(group: &SurvivorGroup, stopped: bool) -> QueuedUserMessage {
         let command = crate::logging::redact::scrub(&command).into_owned();
         roster.push_str(&format!("- {command} (pid {})\n", proc.id.pid));
     }
-    let outcome = if stopped {
+    // #3324: the ceiling outcome depends on whose tree the work belongs to.
+    // A group this process spawned is stopped with SIGTERM; one adopted out
+    // of a CLI's tree is never signalled, and the receipt has to say so
+    // rather than imply the work was killed or finished.
+    let outcome = if at_ceiling && group.kill_at_ceiling {
         format!(
             "They were still running after {elapsed}, so they were stopped with SIGTERM \
              at the tracking ceiling. Whatever they were doing is unfinished."
+        )
+    } else if at_ceiling {
+        format!(
+            "They were still running after {elapsed}, at the tracking ceiling, and were \
+             left running on purpose: this process did not start them, so it does not \
+             signal them. Check on them when it matters."
         )
     } else {
         "They are no longer running. Their exit status is not readable: they outlived \
