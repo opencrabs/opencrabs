@@ -122,6 +122,21 @@ impl Dashboard {
         cx.notify();
     }
 
+    /// Open Mission Control on a named panel (#3338). The rail's Schedules card
+    /// lands on the schedule list, not on Inbox: the card names one of the four
+    /// panels, and a door that opens somewhere else is a door that lies.
+    ///
+    /// The panel is set before the screen is entered, so the entry path (the
+    /// fetch, the clamp, the focus handoff) stays one function.
+    pub(crate) fn open_mission_control_panel(
+        &mut self,
+        panel: crate::mission_control::Panel,
+        cx: &mut Context<Self>,
+    ) {
+        self.mc_nav.panel = panel;
+        self.open_mission_control(cx);
+    }
+
     /// Read the Mission Control snapshot on the bridge's DB thread and apply
     /// it only if the screen is still asking for that same window; a stale
     /// read paints nothing.

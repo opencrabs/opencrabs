@@ -136,3 +136,24 @@ fn the_boot_reads_the_saved_nav_fold_instead_of_a_literal() {
         "the saved layout carries the fold"
     );
 }
+
+#[test]
+fn every_nav_fold_writes_the_choice_down() {
+    // Assembled at run time so a contiguous copy of the needle does not sit in
+    // a file that other scans read.
+    let write = ["self.", "persist_layout();"].concat();
+    let transition = include_str!("../gui/dashboard_rail.rs");
+    let body = transition
+        .split("pub(crate) fn rail_toggle_nav")
+        .nth(1)
+        .and_then(|tail| tail.split("fn ").next())
+        .expect("the nav fold transition");
+    assert!(
+        body.contains(&write),
+        "the chevron's one transition writes the fold"
+    );
+    assert!(
+        body.contains("self.sessions.rail_nav_collapsed = !self.sessions.rail_nav_collapsed;"),
+        "and it flips the flag the frame reads"
+    );
+}

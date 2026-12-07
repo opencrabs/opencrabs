@@ -82,6 +82,13 @@ pub(crate) struct RailFrame {
     /// The crabs under the logo (#3250). `None` is `[gui] instance_rail` off,
     /// and then the brand row is main's: the bare logo, no arrow, no list.
     pub(crate) crabs: Option<crate::instance_strip::StripFrame>,
+    /// Whether the five nav cards are folded down to just "+ New" (#3338).
+    /// In the frame, not read from the window, because the rail is cached: a
+    /// fold the frame does not carry would never repaint.
+    pub(crate) nav_collapsed: bool,
+    /// Whether the Files card has a conversation to open (#3338). No chat open
+    /// means the card is dim and inert, not a door into an empty screen.
+    pub(crate) files_enabled: bool,
 }
 
 /// One card in the rail.
@@ -382,7 +389,6 @@ impl Render for RailView {
             .footer
             .as_ref()
             .map(|footer| self.footer_chip(footer, cx));
-        let control = self.filter_control(cx);
         let brand = sessions::RailBrand {
             actions: Some(self.header_buttons(cx)),
             crabs: self
@@ -391,6 +397,14 @@ impl Render for RailView {
                 .as_ref()
                 .map(|crabs| self.crab_brand(crabs, cx)),
         };
+        // The chrome above the cards (#3338): the five doors, the Recents
+        // heading's funnel, and the chips the funnel opens.
+        let chrome = sessions::RailChrome {
+            nav: self.nav_rows(cx),
+            nav_collapsed: self.frame.nav_collapsed,
+            funnel: Some(self.funnel_button(cx)),
+            filter_control: self.filter_control(cx),
+        };
         rail_root().child(sessions::rail(
             &self.frame.head,
             rows,
@@ -398,7 +412,7 @@ impl Render for RailView {
             &self.scroll,
             footer,
             brand,
-            control,
+            chrome,
         ))
     }
 }
@@ -642,23 +656,15 @@ impl RailView {
         .into_any_element()
     }
 
-    /// The buttons the rail header carries (#2969): the sidebar toggle and the
-    /// menu, side by side at the end of the brand row. One line of chrome, so
-    /// the rail's first row starts where the brand ends instead of under a
-    /// band of empty width.
+    /// The button the rail header carries (#2969): the sidebar toggle, at the
+    /// end of the brand row. One line of chrome, so the rail's first row starts
+    /// where the brand ends instead of under a band of empty width.
     ///
-    /// The menu button wears the accent while a non-default filter hides rows,
-    /// so a closed panel never silently filters.
+    /// The three-dot menu that used to sit beside it is gone (#3338): its only
+    /// job was opening the plan chips, and the funnel on the Recents heading
+    /// does that now, one row down and named by the list it filters.
     fn header_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
-        let rail_filter = self.frame.filter;
         let pal = palette::current();
-        let link = self.dashboard.clone();
-        let toggle = {
-            let link = link.clone();
-            cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
-                link.act(cx, move |dash, cx| dash.rail_toggle_filter_menu(cx));
-            })
-        };
         let hide_rail = {
             let link = self.dashboard.clone();
             cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
@@ -679,20 +685,185 @@ impl RailView {
                 )
                 .on_click(hide_rail),
             )
-            .child(
-                header_button(
-                    "rail-filter-toggle",
-                    sessions::menu_icon(
-                        1.0,
-                        if sessions::filter_is_active(&rail_filter) {
-                            pal.accent
-                        } else {
-                            pal.text_muted
-                        },
-                    ),
-                )
-                .on_click(toggle),
+            .into_any_element()
+    }
+
+    /// The five nav cards (#3338), folded to "+ New" alone when the user folded
+    /// them. Each row carries its own listener; the styling lives in
+    /// `sessions::nav_row`, so the four flat rows cannot drift apart.
+    fn nav_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let pal = palette::current();
+        let link = self.dashboard.clone();
+        let mut rows: Vec<AnyElement> = Vec::with_capacity(5);
+
+        let fold = {
+            let link = link.clone();
+            cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
+                // The chevron sits inside the New row, and a click bubbles: the
+                // fold is the one the press meant, so it stops there.
+                cx.stop_propagation();
+                link.act(cx, move |dash, cx| dash.rail_toggle_nav(cx));
+            })
+        };
+        let new_chat = {
+            let link = link.clone();
+            cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
+                link.act(cx, move |dash, cx| dash.new_conversation(cx));
+            })
+        };
+        // The fold chevron is a press of its own inside the "+ New" row, so a
+        // user who wants a conversation gets one and a user who wants the
+        // column back gets that instead.
+        rows.push(
+            sessions::nav_row(
+                "rail-nav-new",
+                sessions::plus_icon(1.0, sessions::nav_row_ink(true, true)),
+                "New",
+                true,
+                true,
             )
+            .child(
+                div()
+                    .id("rail-nav-fold")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .p_0p5()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(pal.panel)))
+                    .on_click(fold)
+                    .child(sessions::chevron_icon(
+                        0.85,
+                        pal.text_muted,
+                        !self.frame.nav_collapsed,
+                    )),
+            )
+            .on_click(new_chat)
+            .into_any_element(),
+        );
+
+        if self.frame.nav_collapsed {
+            return rows;
+        }
+
+        let search = {
+            let link = link.clone();
+            cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
+                link.act(cx, move |dash, cx| dash.arm_rail_filter(cx));
+            })
+        };
+        let projects = {
+            let link = link.clone();
+            cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
+                link.act(cx, move |dash, cx| {
+                    // A second click on an open door goes back to the chat,
+                    // the same way the keys leave these screens.
+                    if dash.screen == crate::Screen::Projects {
+                        dash.close_projects(cx);
+                    } else {
+                        dash.open_projects(cx);
+                    }
+                });
+            })
+        };
+        let files = {
+            let link = link.clone();
+            cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
+                link.act(cx, move |dash, cx| dash.toggle_files(cx));
+            })
+        };
+        let schedules = {
+            let link = link.clone();
+            cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
+                link.act(cx, move |dash, cx| {
+                    if dash.screen == crate::Screen::MissionControl {
+                        dash.close_mission_control(cx);
+                    } else {
+                        dash.open_mission_control_panel(
+                            crate::mission_control::Panel::Schedule,
+                            cx,
+                        );
+                    }
+                });
+            })
+        };
+
+        let flat_ink = sessions::nav_row_ink(false, true);
+        rows.push(
+            sessions::nav_row(
+                "rail-nav-search",
+                sessions::search_icon(1.0, flat_ink),
+                "Search",
+                false,
+                true,
+            )
+            .on_click(search)
+            .into_any_element(),
+        );
+        rows.push(
+            sessions::nav_row(
+                "rail-nav-projects",
+                sessions::projects_icon(1.0, flat_ink),
+                "Projects",
+                false,
+                true,
+            )
+            .on_click(projects)
+            .into_any_element(),
+        );
+
+        let files_ink = sessions::nav_row_ink(false, self.frame.files_enabled);
+        let files_row = sessions::nav_row(
+            "rail-nav-files",
+            sessions::files_icon(1.0, files_ink),
+            "Files",
+            false,
+            self.frame.files_enabled,
+        );
+        rows.push(
+            if self.frame.files_enabled {
+                files_row.on_click(files)
+            } else {
+                files_row
+            }
+            .into_any_element(),
+        );
+
+        rows.push(
+            sessions::nav_row(
+                "rail-nav-schedules",
+                sessions::clock_icon(1.0, flat_ink),
+                "Schedules",
+                false,
+                true,
+            )
+            .on_click(schedules)
+            .into_any_element(),
+        );
+
+        rows
+    }
+
+    /// The funnel on the Recents heading (#3338): the door to the plan chips.
+    /// It wears the accent while a non-default filter hides rows, so a closed
+    /// panel never silently filters.
+    fn funnel_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let pal = palette::current();
+        let ink = if sessions::filter_is_active(&self.frame.filter) {
+            pal.accent
+        } else {
+            pal.text_muted
+        };
+        let toggle = {
+            let link = self.dashboard.clone();
+            cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
+                link.act(cx, move |dash, cx| dash.rail_toggle_filter_menu(cx));
+            })
+        };
+        header_button("rail-filter-toggle", sessions::filter_icon(1.0, ink))
+            .on_click(toggle)
             .into_any_element()
     }
 
