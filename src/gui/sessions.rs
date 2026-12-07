@@ -1322,19 +1322,6 @@ pub fn chip_label(title: &str) -> String {
     fit(title, 14)
 }
 
-/// The card's preview line: who spoke, then the flattened text cut to fit.
-///
-/// The prefix names the speaker the way the reader thinks of them, not the
-/// way the table stores the role. A role that is neither `user` nor
-/// `assistant` keeps its own name rather than pretending to be one of them.
-pub fn preview_line(role: &str, text: &str) -> SharedString {
-    // The wording lives in `ui_core`: the TUI session row draws the same
-    // line for the same session (#2701).
-    SharedString::from(opencrabs::ui_core::session_preview::preview_line(
-        role, text,
-    ))
-}
-
 /// The pin mark a row carries (#2788): a quiet Telegram-style pushpin,
 /// filled once pinned, outline before first use. Without the outline a
 /// first-time user saw no mark, no button and no hint, so pinning looked
@@ -2699,8 +2686,8 @@ mod tests {
         Database, FindMatch, MenuKind, PlanFilter, RailChip, RailFilter, SessionsState,
         accent_bar_visible, chip_order_key, chip_width_at, filter_is_active, fit,
         icon_write_needed, load_sessions, merge_find_results, pack_rows, palette, pin_mark,
-        placeholder_colour, placeholder_initial, preview_line, rail_cost, rail_filter_allows,
-        rail_menu_entries, rail_stamp, strip_budgets,
+        placeholder_colour, placeholder_initial, rail_cost, rail_filter_allows, rail_menu_entries,
+        rail_stamp, strip_budgets,
     };
 
     /// Where a row's media slot starts, measured from the rail's left edge.
@@ -2757,7 +2744,6 @@ mod tests {
     }
     use opencrabs::db::models::{Session, TitleSource};
     use opencrabs::db::repository::ContentSearchRow;
-    use opencrabs::db::repository::PREVIEW_CHARS;
 
     /// #2701: a topic sits directly under its parent as a chip. Pinning it
     /// does not eject it to a top-level row: the pin orders top-level rows
@@ -4305,21 +4291,6 @@ mod tests {
             cell_source.contains("{done}/{total}"),
             "the done/total count rides the bar"
         );
-    }
-
-    /// The preview names the speaker the way the reader thinks of them and
-    /// cuts long text on a character boundary with an ellipsis.
-    #[test]
-    fn preview_line_prefixes_sender_and_truncates() {
-        assert_eq!(preview_line("user", "hello").to_string(), "You: hello");
-        assert_eq!(preview_line("assistant", "hi").to_string(), "Crabs: hi");
-        assert_eq!(preview_line("tool", "x").to_string(), "tool: x");
-
-        let long = "x".repeat(PREVIEW_CHARS + 10);
-        let line = preview_line("user", &long).to_string();
-        assert!(line.ends_with('\u{2026}'), "long text gets an ellipsis");
-        let body = line.strip_prefix("You: ").expect("sender prefix");
-        assert_eq!(body.chars().count(), PREVIEW_CHARS);
     }
 
     /// A1: an untouched rail hides the cron and RSI noise but keeps humans
