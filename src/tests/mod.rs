@@ -581,6 +581,8 @@ pub mod remote_attachments_surface_test;
 pub mod remote_preview_plan_surface_test;
 // The preview line a paired peer reads for its rail rows (#3335).
 pub mod remote_previews_wire_test;
+// Mission control refuses a paired crab's read instead of showing this ledger (#3336).
+pub mod remote_mission_control_refusal_test;
 // The microphone and the speaker of a paired window (#3322).
 pub mod remote_voice_surface_test;
 // A remote row's tile and link never read, decode or open this disk (#3320).
