@@ -901,19 +901,19 @@ fn every_paint_hands_over_the_turn_the_window_holds() {
     );
     // The transcript takes the visible turn by reference, not as an
     // Option: the window keeps exactly one and swaps it on a switch
-    // (#2616). Four handovers belong to the window chat now, all of them
+    // (#2616). Five handovers belong to the window chat now, all of them
     // the same turn: the attachment-tile scan, the action rows behind the
     // reader's own live entries (#2925), the edit slot sequence that
-    // rewrites one of those entries (#2925), and the body that paints it.
-    // A split pane paints from its own `PaneView::live`, and the Themes
-    // preview leaf the centered modal replaced is gone (#2619).
-    // The finished turn is NOT a handover anymore (#3190): the Done path
-    // reloads the ledger rows instead of appending from the live card, so
-    // the fifth read the old append held is gone by design.
+    // rewrites one of those entries (#2925), the body that paints it, and
+    // the stopped snapshot drain_pending captures before the rows step
+    // aside (#3334). A split pane paints from its own `PaneView::live`,
+    // and the Themes preview leaf the centered modal replaced is gone
+    // (#2619). The finished turn is NOT a handover (#3190): the Done path
+    // reloads the ledger rows instead of appending from the live card.
     assert_eq!(
         production.matches("&self.turn.live,").count(),
-        4,
-        "the attachment scan, the live action rows, the edit sequence and the chat body all read the window's turn"
+        5,
+        "the attachment scan, the live action rows, the edit sequence, the chat body and the stopped snapshot all read the window's turn"
     );
     assert_eq!(
         production.matches("swap_visible_turn(").count(),
