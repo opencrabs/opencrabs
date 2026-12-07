@@ -652,8 +652,7 @@ pub fn picture(bytes: &'static [u8], size: f32) -> impl IntoElement {
 // escape guard drift (#3315). Re-exported so every call site in the window
 // keeps naming `topic_icons::…`.
 pub use opencrabs::ui_core::icon_store::{
-    IMAGE_EXTENSIONS, IMG_PREFIX, MAX_IMAGE_BYTES, image_pick_allowed, image_store_dir,
-    img_store_name, stored_image_path,
+    IMG_PREFIX, image_pick_allowed, image_store_dir, img_store_name, stored_image_path,
 };
 
 /// The GPUI format a stored image filename decodes as, from its extension.
@@ -690,6 +689,10 @@ pub fn cached_picture(image: Arc<Image>, size: f32) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // The ratchet names live behind the re-export's slimmed list: the tests
+    // reach for them by their own path instead of dragging the bin crate's
+    // dead surface back.
+    use opencrabs::ui_core::icon_store::MAX_IMAGE_BYTES;
 
     /// The img scheme round-trips: a stored filename resolves back to the
     /// same bare name under the store, and nothing else does (#2790).
