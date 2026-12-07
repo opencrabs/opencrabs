@@ -442,6 +442,11 @@ pub fn spawn_bootstrap(config: Config, sink: EventSink) {
             let sink = thread_sink;
             let runtime = match tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
+                // #3309: this runtime carries agent turns for the window's
+                // channels and cron jobs, so it gets the same measured stack
+                // as the binary's own runtime; the 2 MiB default aborts the
+                // window on the first deep turn (#2080).
+                .thread_stack_size(opencrabs::runtime::WORKER_STACK_SIZE)
                 .enable_all()
                 .build()
             {
