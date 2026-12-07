@@ -25,6 +25,7 @@ fn handler(name: &str) -> &'static str {
         "instances_gui" => include_str!("../gui/dashboard_instances.rs"),
         "strip" => include_str!("../gui/plan_strip.rs"),
         "render" => include_str!("../gui/dashboard_render.rs"),
+        "turns" => include_str!("../gui/dashboard_turns.rs"),
         other => panic!("unknown source {other}"),
     }
 }
@@ -284,6 +285,37 @@ fn the_panel_carries_the_plan_and_a_swap_drops_it() {
     assert!(
         render.contains("if self.instance_remote_open() {\n            self.plan_for = None;"),
         "the local plan lookup must stay off a host conversation"
+    );
+}
+
+/// The local lookup can answer AFTER the host's document landed, because the
+/// answer comes off the DB and the document comes off the wire. When it does,
+/// the path it names is a file on THIS machine and the strip is drawing a
+/// conversation that lives THERE: painting it would put this machine's plan
+/// under the host's conversation. The strip's own state decides, not the
+/// window's, because the window's state is one frame behind the strip's.
+#[test]
+fn a_local_lookup_never_repaints_the_host_strip() {
+    let turns = handler("turns");
+    let branch = turns
+        .split_once("TurnEvent::PlanPath { session, path }")
+        .expect("the plan path branch exists")
+        .1;
+    let guard = branch
+        .find("!self.plan.is_remote()")
+        .expect("the strip's own state guards the local answer");
+    let paint = branch
+        .find("self.plan.set_path(path)")
+        .expect("the path is painted below");
+    assert!(guard < paint, "the guard has to come before the paint");
+    assert!(
+        !branch.contains("self.instance_remote_open()"),
+        "the window's state is one frame behind the strip's"
+    );
+    let strip = handler("strip");
+    assert!(
+        strip.contains("pub fn is_remote(&self) -> bool"),
+        "the strip has to be able to say whose plan it draws"
     );
 }
 

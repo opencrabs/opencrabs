@@ -5233,8 +5233,12 @@ struct LiveInteraction<'a> {
 
 /// The body of one of the user's own live rows, or the field that replaces it
 /// while its rewrite is open (#2925).
+///
+/// The rewrite that replaces this row belongs to ONE slot, so the caller
+/// hands over the row that matches its slot and the function does not have to
+/// be told which slot it is drawing: eight arguments became seven, and the
+/// seventh is a value instead of a rule.
 fn live_row_body(
-    slot: LiveSlot,
     drag: Option<&Rc<CopyDrag>>,
     block: &Block,
     content_width: f32,
@@ -5243,7 +5247,7 @@ fn live_row_body(
     edit_row: Option<&InlineEditView>,
     remote: bool,
 ) -> AnyElement {
-    if let Some(editing) = edit_row.filter(|editing| editing.id == live_edit_id(slot)) {
+    if let Some(editing) = edit_row {
         return inline_edit_box(editing).into_any_element();
     }
     // A live turn stays on screen often enough, and for long enough, that its
@@ -5383,13 +5387,12 @@ fn live_view(
         col = col.child(live_user_row(
             LiveSlot::Question,
             live_row_body(
-                LiveSlot::Question,
                 drag,
                 &block,
                 content_width,
                 row_cap,
                 handlers,
-                edit_row,
+                edit_row.filter(|editing| editing.id == live_edit_id(LiveSlot::Question)),
                 remote,
             ),
             press.get(&LiveRow::User(LiveSlot::Question)),
@@ -5425,13 +5428,12 @@ fn live_view(
         col = col.child(live_user_row(
             slot,
             live_row_body(
-                slot,
                 drag,
                 &block,
                 content_width,
                 row_cap,
                 handlers,
-                edit_row,
+                edit_row.filter(|editing| editing.id == live_edit_id(slot)),
                 remote,
             ),
             press.get(&LiveRow::User(slot)),
