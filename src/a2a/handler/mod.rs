@@ -25,6 +25,7 @@ mod approvals;
 mod config;
 mod dispatch;
 pub mod gui_stream;
+mod models;
 pub(crate) mod notify;
 mod send;
 mod session_writes;

@@ -45,6 +45,8 @@ the composer.
 | `session/transcript` | `sessionId`, `limit` | `{ sessionId, title, messages: [{ id, role, content, createdAt }] }` |
 | `session/facts` | `sessionId` | `{ sessionId, workingDirectory, branch, contextWindow, provider, model, tokenCount }` |
 | `config/get` | none | `{ config: { section: { key: value } } }`, the settings table's keys only |
+| `models/list` | optional `sessionId` | `{ provider, model, rows: [{ provider, providerName, model, current }] }` |
+| `models/discover` | optional `sessionId` | the same rows after refreshing from the host's own providers, plus `discovered: [{ provider, providerName, models, error }]` |
 | `tasks/list` | `limit`, optional `contextId` | `{ tasks: [...] }`, newest first |
 | `message/send` | A2A message | the task id, as before |
 
@@ -102,6 +104,28 @@ out (at once, the denial an A2A turn always got), when nobody answers within
 300 s, or when the turn is stopped. The window's own turn and the channels
 keep their own approval and never ask a remote surface. `message/stream`
 turns are not covered yet.
+
+### Models over the wire
+
+The `/models` picker shows the crab on screen (#3311), not the machine running
+the window. `models/list` (`a2a:read`) answers the host's own catalogue, built
+by the same `catalogue_rows` function the host's picker paints, so a peer's
+list and the host's list cannot drift: a pair the host cannot answer never
+shows up, and one it can is never missing. `models/switch` (`a2a:manage`)
+applies a pair through the host's own switch path, the one `/models` calls
+locally, so the declared-provider check and the catalogue-spelling repair
+(#2289) hold on both sides, and the host answers with the pair IT now
+reports.
+
+`models/discover` is the picker's automatic refresh, run where the keys live:
+the host calls its providers' model listings, bills nothing from them, and
+answers what each one said. A peer cannot make the host spend generation
+quota, because there is no prompt on this path.
+
+The all-sessions switch stays off for a paired crab: it asks how many
+sessions it changes before it changes them (#3035), and that count is the
+local agent's business. The window says so instead of applying a bulk write
+it cannot describe.
 
 ### Settings over the wire
 

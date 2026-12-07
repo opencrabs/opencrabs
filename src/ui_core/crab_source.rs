@@ -352,6 +352,114 @@ impl CrabSource {
         }
     }
 
+    /// The models the crab on screen can answer, plus the pair answering
+    /// `session` (#3311).
+    ///
+    /// The remote arm asks the host, and the host's answer is the catalogue:
+    /// that is the whole point of the method, since this machine's list used
+    /// to stand in for the other machine's. The local arm cannot ask an agent
+    /// (this type deliberately owns no agent), so the caller passes the pair
+    /// it reads from `agent_bridge`, exactly as the local picker always has;
+    /// `current` is ignored on the remote arm rather than trusted.
+    pub async fn models(
+        &self,
+        session: Option<Uuid>,
+        current: Option<(String, String)>,
+    ) -> Result<instance_client::RemoteModels> {
+        match self {
+            Self::Local(_) => {
+                let pair = current
+                    .as_ref()
+                    .map(|(provider, model)| (provider.as_str(), model.as_str()));
+                let rows = crate::ui_core::model_selector::catalogue_rows(pair, None);
+                Ok(instance_client::RemoteModels {
+                    provider: current
+                        .as_ref()
+                        .map(|(provider, _)| provider.clone())
+                        .unwrap_or_default(),
+                    model: current
+                        .as_ref()
+                        .map(|(_, model)| model.clone())
+                        .unwrap_or_default(),
+                    rows: rows
+                        .into_iter()
+                        .map(|row| instance_client::RemoteModelRow {
+                            provider: row.provider,
+                            provider_name: row.provider_name,
+                            model: row.model,
+                            current: row.current,
+                        })
+                        .collect(),
+                })
+            }
+            Self::Remote(remote) => {
+                instance_client::models_list(
+                    &remote.target(),
+                    session.map(|id| id.to_string()).as_deref(),
+                )
+                .await
+            }
+        }
+    }
+
+    /// Switch a paired crab's session to one pair and answer what the host
+    /// reports (#3311). `all` is the picker's explicit all-sessions scope.
+    ///
+    /// The local arm refuses: this machine's switch belongs to its agent
+    /// bridge, which also publishes the turn event that repaints the footer
+    /// and the composer. A door that silently did nothing on the local side
+    /// would be the same bug this method exists to fix, pointed the other way.
+    pub async fn models_switch(
+        &self,
+        session: Uuid,
+        provider: &str,
+        model: &str,
+        all: bool,
+    ) -> Result<instance_client::RemoteModels> {
+        match self {
+            Self::Local(_) => Err(anyhow!(
+                "a local model switch runs through the window's agent bridge, which publishes the event that repaints it"
+            )),
+            Self::Remote(remote) => {
+                instance_client::models_switch(
+                    &remote.target(),
+                    &session.to_string(),
+                    provider,
+                    model,
+                    all,
+                )
+                .await
+            }
+        }
+    }
+
+    /// Ask a paired crab to refresh its catalogue from its own providers
+    /// (#3311). Answers the refreshed rows plus what each provider said.
+    ///
+    /// The local arm refuses for the same reason [`Self::models_switch`] does:
+    /// this machine's discovery already has a lane in the window, with its own
+    /// generation guard, and a second path would race it.
+    pub async fn models_discover(
+        &self,
+        session: Option<Uuid>,
+    ) -> Result<(
+        instance_client::RemoteModels,
+        Vec<instance_client::RemoteDiscovery>,
+    )> {
+        match self {
+            Self::Local(_) => Err(anyhow!(
+                "local model discovery runs through the window's own fetch lane"
+            )),
+            Self::Remote(remote) => {
+                instance_client::models_discover(
+                    &remote.target(),
+                    session.map(|id| id.to_string()).as_deref(),
+                )
+                .await
+            }
+        }
+    }
+
     /// Name a session or topic as the human typed it.
     pub async fn rename_session(&self, id: Uuid, title: &str) -> Result<()> {
         match self {

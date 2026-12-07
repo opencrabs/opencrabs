@@ -2,7 +2,7 @@
 //! `METHOD_NOT_FOUND`.
 
 use super::stores::{CancelStore, TaskStore};
-use super::{approvals, config, notify, send, session_writes, sessions, tasks};
+use super::{approvals, config, models, notify, send, session_writes, sessions, tasks};
 use crate::a2a::types::*;
 use crate::brain::agent::service::AgentService;
 use crate::services::ServiceContext;
@@ -51,6 +51,14 @@ pub async fn dispatch(
         "config/get" => config::handle_config_get(req.id).await,
         "config/set" => config::handle_config_set(req.id, req.params).await,
         "config/remove" => config::handle_config_remove(req.id, req.params).await,
+        // Model catalogue and switch for a paired peer's `/models` (#3311).
+        // The list is `a2a:read`; the switch is `a2a:manage` (gated in
+        // `a2a::server`) and goes through the host's own switch path.
+        "models/list" => models::handle_models_list(req.id, req.params, agent_service),
+        "models/switch" => models::handle_models_switch(req.id, req.params, agent_service).await,
+        "models/discover" => {
+            models::handle_models_discover(req.id, req.params, agent_service).await
+        }
         // Session writes, all `a2a:manage` (gated in `a2a::server`).
         "session/create" => {
             session_writes::handle_create(req.id, req.params, &agent_service, service_context).await

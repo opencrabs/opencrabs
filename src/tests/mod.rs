@@ -563,6 +563,8 @@ pub mod remote_route_store_test;
 pub mod remote_routes_test;
 pub mod remote_scopes_test;
 pub mod remote_session_read_parity_test;
+// The model catalogue a paired peer reads and switches on the host (#3311).
+pub mod remote_models_surface_test;
 // The settings surface a paired peer may read and write (#3310).
 pub mod remote_settings_surface_test;
 // The local/remote crab switch answers the same for one ledger (#3245).
