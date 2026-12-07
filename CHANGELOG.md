@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.6.2] - 2026-12-06
 
-222 commits since v0.6.1, 6 contributors. 215 files changed, +22,613 / -2,899 lines.
+226 commits since v0.6.1, 6 contributors. 219 files changed, +22,937 / -3,028 lines.
 
-This release wires crabs to crabs end to end: the desktop app switches between the local crab and a paired one, streams a session's live events over WebSocket and SSE, writes sessions remotely behind `a2a:manage`, and answers remote tool approvals on a card above the composer. Custom providers join the GUI models picker, the composer footer grows clickable chips, documents paint mermaid diagrams, and Kokoro-82M finishes the local voice wizard. Linux desktop installs get native decorations and maximized geometry back, installers refuse partial archives, and two RustSec advisories are bumped away. The macOS desktop bundle declares its microphone use so recording gets a permission prompt instead of a silent stream, all-zero takes are refused instead of transcribed into hallucinations, cancelled takes leave a trail line, and Trello requests carry a timeout so a stalled connection cannot park the poll agent.
+This release wires crabs to crabs end to end: the desktop app switches between the local crab and a paired one, streams a session's live events over WebSocket and SSE, writes sessions remotely behind `a2a:manage`, and answers remote tool approvals on a card above the composer. Custom providers join the GUI models picker, the composer footer grows clickable chips, documents paint mermaid diagrams, and Kokoro-82M finishes the local voice wizard. Linux desktop installs get native decorations and maximized geometry back, installers refuse partial archives, and two RustSec advisories are bumped away. The macOS desktop bundle declares its microphone use so recording gets a permission prompt instead of a silent stream, all-zero takes are refused instead of transcribed into hallucinations, cancelled takes leave a trail line, and Trello requests carry a timeout so a stalled connection cannot park the poll agent, and the updater streams the release archive straight to disk so a memory-capped unit no longer stalls mid-update.
 
 ### ✨ Features
 
@@ -45,6 +45,7 @@ This release wires crabs to crabs end to end: the desktop app switches between t
 - `7632c03ca` **An all-silence take is refused instead of transcribed (#3298)**: the zeros came back as hallucinated text and the composer sent it, the refusal names System Settings
 - `83d1d9199` **A cancelled take leaves a line in the trail (#3299)** instead of vanishing between capture and transcription
 - `ceb8b4eea` **Trello requests carry a total timeout (#3300)**: the 30 second cap lives in the five request builders every call shares, attachment uploads get 120 seconds, and a stalled connection no longer parks the poll agent
+- `078243b1a` **The updater streams the release archive to disk (#3301)**: the download no longer holds the whole 108 MB archive in RAM next to a second full copy at extraction, the SHA256 digest is computed incrementally while streaming, extraction goes file to path, and a memory-capped unit no longer stalls mid-update
 - `74b1c76e1` **Provisioning stops burning the one-shot onboarding flag (#3268)**; `8dd6782f0` the bootstrap db failure is classified, not printed bare (#3271)
 - `304962938` **Plan card marks, bar on title line and spacing (#3204)**; `118f4b189` attachments keep their conversation draft (#3233)
 
@@ -74,9 +75,9 @@ This release wires crabs to crabs end to end: the desktop app switches between t
 
 ### 📊 Stats
 
-- 222 commits since v0.6.1
-- 215 files changed, +22,613 / -2,899 lines
-- 14,441 tests (14,441 passed, 0 failed, 39 ignored)
+- 226 commits since v0.6.1
+- 219 files changed, +22,937 / -3,028 lines
+- 14,446 tests (14,446 passed, 0 failed, 39 ignored)
 
 
 ## [0.6.1] - 2026-11-27
