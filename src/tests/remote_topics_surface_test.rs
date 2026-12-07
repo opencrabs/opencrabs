@@ -5,7 +5,6 @@
 //! tests here pin the shape and the wiring; the handlers themselves are
 //! exercised in `src/a2a/handler/sessions.rs`.
 
-use super::*;
 use crate::remote::instance_client::parse_topic_state;
 
 #[test]
