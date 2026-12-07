@@ -122,13 +122,16 @@ pub(crate) fn run() {
             .collect();
     // Topics are opt-in per session, read as their own set (#2302).
     let topics: std::collections::HashSet<uuid::Uuid> =
-        futures::executor::block_on(sessions::load_topics(db_path.clone()))
-            .unwrap_or_else(|e| {
-                logging::error(&format!("topics load: {e}"));
-                Vec::new()
-            })
-            .into_iter()
-            .collect();
+        futures::executor::block_on(sessions::load_topics(
+            opencrabs::ui_core::crab_source::CrabSource::local(db_path.clone()),
+        ))
+        .map(|state| state.topics)
+        .unwrap_or_else(|e| {
+            logging::error(&format!("topics load: {e}"));
+            Vec::new()
+        })
+        .into_iter()
+        .collect();
     // Closed topics are dimmed and refuse turns, so their set is read up front (#2305).
     let closed: std::collections::HashSet<uuid::Uuid> =
         futures::executor::block_on(sessions::load_closed(db_path.clone()))

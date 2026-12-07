@@ -669,20 +669,22 @@ impl Dashboard {
 
     /// Re-read which sessions are topics and what each topic's parent is.
     pub(crate) fn refresh_topic_state(&mut self, cx: &mut Context<Self>) {
-        // These are this machine's ledger. A paired crab does not serve its
-        // topic grouping over A2A yet, so while one is held the stores stay as
-        // the swap left them, empty, rather than group its rows under this
-        // machine's parents (#3250).
+        // These are this machine's ledger. The host's topic flags are readable
+        // over A2A now (`session/topics`, #3317), but this refresh still reads
+        // parents, closed flags and icons from the local database, so while a
+        // crab is held the stores stay as the swap left them rather than mix
+        // the two ledgers (#3250, #3315).
         if self.crab.as_remote().is_some() {
             return;
         }
         let epoch = self.crab_epoch;
         let db_path = self.db_path.clone();
+        let crab = self.crab();
         cx.spawn(async move |this, cx| {
             let parents = sessions::load_topic_parents(db_path.clone()).await;
             let closed = sessions::load_closed(db_path.clone()).await;
             let icons = sessions::load_topic_icons(db_path.clone()).await;
-            let topics = sessions::load_topics(db_path).await;
+            let topics = sessions::load_topics(crab).await;
             this.update(cx, |this, cx| {
                 // Read for a crab the window has since left: dropped.
                 if this.crab_epoch != epoch {
@@ -697,7 +699,7 @@ impl Dashboard {
                     Err(e) => logging::error(&format!("topic parents refresh: {e}")),
                 }
                 match topics {
-                    Ok(ids) => this.sessions.topics = ids.into_iter().collect(),
+                    Ok(state) => this.sessions.topics = state.topics.into_iter().collect(),
                     Err(e) => logging::error(&format!("topics refresh: {e}")),
                 }
                 match icons {
