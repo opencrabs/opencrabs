@@ -581,6 +581,8 @@ pub mod remote_preview_plan_surface_test;
 pub mod remote_previews_wire_test;
 // Mission control refuses a paired crab's read instead of showing this ledger (#3336).
 pub mod remote_mission_control_refusal_test;
+// The usage period tabs refuse a paired crab's read instead of showing this spend (#3339).
+pub mod remote_usage_tab_refusal_test;
 // The microphone and the speaker of a paired window (#3322).
 pub mod remote_voice_surface_test;
 // A remote row's tile and link never read, decode or open this disk (#3320).

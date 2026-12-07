@@ -78,6 +78,18 @@ impl Dashboard {
         if !self.dash.set_period(period) {
             return;
         }
+        // #3339: the tabs are the other way into the same ledger `reload_usage`
+        // refuses. Without this arm, clicking a period under a paired crab
+        // replaced that honest line with this machine's spend, so the screen
+        // went from "not available" to wrong numbers without leaving the crab.
+        if self.crab.as_remote().is_some() {
+            self.pending += 1;
+            self.state = LoadState::Failed(SharedString::from(
+                "o uso de um crab emparelhado ainda não viaja por A2A",
+            ));
+            cx.notify();
+            return;
+        }
         logging::info(&format!("period -> {period:?}: fetching"));
         self.pending += 1;
         let pending = self.pending;
