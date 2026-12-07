@@ -44,6 +44,7 @@ the composer.
 | `session/list` | `limit` | `{ sessions: [{ id, title, updatedAt, createdAt, model, cost, preview }] }` |
 | `session/transcript` | `sessionId`, `limit` | `{ sessionId, title, messages: [{ id, role, content, createdAt }] }` |
 | `session/facts` | `sessionId` | `{ sessionId, workingDirectory, branch, contextWindow, provider, model, tokenCount }` |
+| `session/topics` | none | `{ topics: [id], parents: [{ topic, parent }], closed: [id], icons: [{ sessionId, icon }], images: [{ stored, dataBase64 }] }` |
 | `config/get` | none | `{ config: { section: { key: value } } }`, the settings table's keys only |
 | `models/list` | optional `sessionId` | `{ provider, model, rows: [{ provider, providerName, model, current }] }` |
 | `models/discover` | optional `sessionId` | the same rows after refreshing from the host's own providers, plus `discovered: [{ provider, providerName, models, error }]` |
@@ -162,11 +163,27 @@ A crab whose build predates these methods answers `-32601`. The rail then falls
 back to `tasks/list` and says so; it does not paint an empty list and pretend
 the crab has no sessions.
 
+### Topics over the wire
+
+The rail's grouping follows the crab on screen (#3315). `session/topics`
+(`a2a:read`) answers the four stores the local window fills (topics, their
+parents, the closed set and every icon) from the same repository calls the
+host's own rail reads, so a remote crab's rows group exactly like they would on
+its own screen instead of painting flat (#3250). Custom image icons ride the
+same answer as base64: a stored `img:` value names a file under the host's
+icon store, the host resolves it with the same rules the GUI picker writes
+(a bare filename only, never a path, never `..`, capped at 5MB), and the
+window decodes the bytes into its picture cache. A stored value that leaves
+the store is refused on the host, never shipped, and the image set as a whole
+is capped, so a rail with hundreds of custom icons answers a bounded payload
+instead of one the window's frame has to hold.
+
 ## Client
 
 `src/remote/instance_client.rs` is the wire: `Target` (url + optional token),
 `probe`, `call`, `list_sessions`, `transcript`, `list_tasks`, `send`, `task`,
-`facts`, `config_get`, `config_set`, `config_remove`, `cwd_list`, `cwd_set`.
+`facts`, `config_get`, `config_set`, `config_remove`, `cwd_list`, `cwd_set`,
+`topic_state`.
 Every parser is pure and tested against a fixture, so a wire change fails a
 test instead of a window.
 
@@ -188,7 +205,7 @@ it, so hashing it would only make the file unreadable to its owner. The file is
 | `src/gui/dashboard_instances.rs` | the wiring: load the store, the probe loop, the pick, the pairing form, the mark's menu, the sharing card, the remote panel frame |
 | `src/gui/remote_panel.rs` | the panel column: banner, read-only transcript, composer |
 | `src/gui/dashboard_rail.rs` | `remote_rail_rows()` swaps the rail's rows while a remote is open |
-| `src/a2a/handler/{sessions,config,models,cwd}.rs` | the session, config, model and directory server methods |
+| `src/a2a/handler/{sessions,config,models,cwd}.rs` | the session, config, model and directory server methods (topics live in `sessions.rs`) |
 
 Two rules the paint follows:
 

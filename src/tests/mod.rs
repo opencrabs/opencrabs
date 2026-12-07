@@ -569,6 +569,8 @@ pub mod remote_models_surface_test;
 pub mod remote_settings_surface_test;
 // The directory tree a paired peer browses and cd's into (#3312).
 pub mod remote_cd_surface_test;
+// The topic grouping a paired peer reads (#3315).
+pub mod remote_topics_surface_test;
 // The local/remote crab switch answers the same for one ledger (#3245).
 pub mod crab_source_parity_test;
 // The window's half of a remote tool approval (#3251).

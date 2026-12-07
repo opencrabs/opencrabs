@@ -393,6 +393,132 @@ pub async fn handle_list_tasks(
     JsonRpcResponse::success(id, serde_json::json!({ "tasks": items }))
 }
 
+/// The largest answer this method will send: every icon the host reads, plus
+/// base64 overhead, under one ceiling. The per-file cap is the picker's own
+/// (5MB), but nothing bounded the COUNT, and a host with a couple of hundred
+/// custom icons would build a response an order of magnitude larger than the
+/// transcript page it is capped at (#3315). Images past the ceiling are
+/// skipped, so the rows fall back to their platform mark rather than the
+/// whole read failing.
+const MAX_IMAGES_BYTES: usize = 8 * 1024 * 1024;
+
+/// Read every custom image the stored values name, as `(stored, base64)`.
+/// A missing, oversized or unreadable file is skipped, not fatal: the row
+/// falls back to its platform mark, exactly like the local cache does.
+///
+/// The path comes from [`crate::ui_core::icon_store::stored_image_path`], the
+/// same resolver the window's paint uses, so what a peer may read is exactly
+/// what the store is allowed to hold: a bare filename under `gui-icons/`,
+/// never a path (#2790, #3315).
+fn icon_image_payload(icons: &[(uuid::Uuid, String)]) -> Vec<(String, String)> {
+    use base64::Engine as _;
+    let mut images = Vec::new();
+    let mut sent = 0usize;
+    for (_, stored) in icons {
+        let Some(path) = crate::ui_core::icon_store::stored_image_path(stored) else {
+            continue;
+        };
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        if bytes.len() as u64 > crate::ui_core::icon_store::MAX_IMAGE_BYTES {
+            continue;
+        }
+        if sent + bytes.len() > MAX_IMAGES_BYTES {
+            break;
+        }
+        sent += bytes.len();
+        images.push((
+            stored.clone(),
+            base64::engine::general_purpose::STANDARD.encode(&bytes),
+        ));
+    }
+    images
+}
+
+/// `session/topics`: the topic grouping the rail organises by (#3315).
+///
+/// Topics, their parents, the closed set and every icon are all one read on
+/// the host: a remote window that skipped this surface could not tell a topic
+/// from a loose conversation, because the early return painted its rows flat.
+/// The four answers come from the same repository calls the local loader uses,
+/// so the grouping cannot drift between the local and the remote panel.
+///
+/// Custom image icons ride the same answer as base64: a stored `img:` value
+/// names a file under the host's icon store, and without the bytes the remote
+/// window would fall back to a default mark. The read resolves that value with
+/// the same [`crate::ui_core::icon_store`] the window's paint uses, so only a
+/// bare filename is ever opened, never a path (#2790), each file is capped at
+/// the picker's own 5MB, and the whole image set is capped by
+/// [`MAX_IMAGES_BYTES`] above.
+///
+/// It takes no parameters: the grouping is the host's whole ledger, and a peer
+/// has no way to ask for part of it. Params are ignored rather than refused so
+/// a call that sends none (or null) still answers.
+///
+/// Read-only and `a2a:read`.
+pub async fn handle_session_topics(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let _ = params;
+    let repo = crate::db::repository::SessionRepository::new(service_context.pool());
+    let (topics, parents, closed, icons) = (
+        repo.topic_enabled_ids().await,
+        repo.topic_parents().await,
+        repo.closed_ids().await,
+        repo.topic_icons().await,
+    );
+    // Any of the four reads failing is one answer: the peer is told the grouping
+    // is unavailable, never served a partial grouping that would paint half a
+    // rail flat and call it the host's truth. The first error names the cause;
+    // all four share `anyhow::Error`, so `or` keeps whichever failed first.
+    let (topics, parents, closed, icons) = match (topics, parents, closed, icons) {
+        (Ok(a), Ok(b), Ok(c), Ok(d)) => (a, b, c, d),
+        (a, b, c, d) => {
+            let cause = a.err().or(b.err()).or(c.err()).or(d.err());
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INTERNAL_ERROR,
+                format!(
+                    "Could not read topic state: {}",
+                    cause.map(|e| e.to_string()).unwrap_or_default()
+                ),
+            );
+        }
+    };
+    let images = icon_image_payload(&icons);
+    JsonRpcResponse::success(
+        id,
+        serde_json::json!({
+            "topics": topics.iter().map(|u| u.to_string()).collect::<Vec<_>>(),
+            "parents": parents
+                .iter()
+                .map(|(topic, parent)| serde_json::json!({
+                    "topic": topic.to_string(),
+                    "parent": parent.to_string(),
+                }))
+                .collect::<Vec<_>>(),
+            "closed": closed.iter().map(|u| u.to_string()).collect::<Vec<_>>(),
+            "icons": icons
+                .iter()
+                .map(|(id, icon)| serde_json::json!({
+                    "sessionId": id.to_string(),
+                    "icon": icon,
+                }))
+                .collect::<Vec<_>>(),
+            "images": images
+                .iter()
+                .map(|(stored, data)| serde_json::json!({
+                    "stored": stored,
+                    "dataBase64": data,
+                }))
+                .collect::<Vec<_>>(),
+        }),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

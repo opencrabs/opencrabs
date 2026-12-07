@@ -44,6 +44,11 @@ pub async fn dispatch(
         "session/facts" => {
             sessions::handle_session_facts(req.id, req.params, agent_service, service_context).await
         }
+        // Topic grouping for a paired peer's rail (#3315): topics, parents,
+        // the closed set, icons and their image bytes, one `a2a:read` call.
+        "session/topics" => {
+            sessions::handle_session_topics(req.id, req.params, service_context).await
+        }
         // Config read/write for a paired peer's settings table (#3310).
         // Read is `a2a:read`; both writes are `a2a:manage` (gated in
         // `a2a::server`), and every key is checked against the table's own

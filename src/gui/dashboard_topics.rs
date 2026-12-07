@@ -5,6 +5,12 @@
 //! `main.rs` so a rail change and an onboarding change stop sharing a file.
 
 use super::*;
+use opencrabs::ui_core::crab_source::CrabSource;
+
+/// The sentence a paired crab's icon change reports instead of writing this
+/// machine's ledger or store (#3333).
+const ICON_READ_ONLY_REMOTE: &str =
+    "a paired crab keeps its own icons; setting one over the wire is not wired yet";
 
 impl Dashboard {
     /// The chat's menu (#2480): what can be done to the conversation it
@@ -414,6 +420,11 @@ impl Dashboard {
             // seeded from the stored value, so only a real change writes.
             let stored_icon = self.sessions.topic_icons.get(&target).cloned();
             let draft_icon = self.topic_draft_icon.clone();
+            // #3333: the title travels to the host, the icon does not. Its
+            // bytes live in a store only the host may write, so on a paired
+            // crab the icon change is reported, not written into this
+            // machine's ledger where nothing would ever read it back.
+            let remote = crab.as_remote().is_some();
             cx.spawn(async move |this, cx| {
                 match sessions::rename_session(crab, target, name).await {
                     Ok(()) => {
@@ -421,9 +432,13 @@ impl Dashboard {
                             stored_icon.as_deref(),
                             draft_icon.as_deref(),
                         ) {
-                            sessions::set_topic_icon(db_path, target, draft_icon)
-                                .await
-                                .err()
+                            if remote {
+                                Some(ICON_READ_ONLY_REMOTE.to_string())
+                            } else {
+                                sessions::set_topic_icon(db_path, target, draft_icon)
+                                    .await
+                                    .err()
+                            }
                         } else {
                             None
                         };
@@ -467,8 +482,9 @@ impl Dashboard {
         };
         let db_path = self.db_path.clone();
         let crab = self.crab();
-        let icon = self
-            .topic_draft_icon
+        let remote = crab.as_remote().is_some();
+        let picked = self.topic_draft_icon.clone();
+        let icon = picked
             .clone()
             .unwrap_or_else(|| DEFAULT_TOPIC_ICON.to_string());
         cx.spawn(async move |this, cx| {
@@ -491,10 +507,20 @@ impl Dashboard {
             };
             match created {
                 Ok(topic) => {
-                    if let Err(e) = sessions::set_topic_icon(db_path, topic, Some(icon)).await {
-                        logging::error(&format!("topic icon {topic}: {e}"));
-                    }
+                    // A default mark is dropped quietly; a chosen image is
+                    // reported, because the human picked it and it will not
+                    // land until the write exists (#3333).
+                    let icon_note = if remote {
+                        picked.as_ref().map(|_| ICON_READ_ONLY_REMOTE.to_string())
+                    } else {
+                        sessions::set_topic_icon(db_path, topic, Some(icon))
+                            .await
+                            .err()
+                    };
                     this.update(cx, |this, cx| {
+                        if let Some(note) = icon_note {
+                            this.turn.live.notices.push(format!("topic icon: {note}"));
+                        }
                         this.topic_draft = None;
                         this.topic_draft_icon = None;
                         this.refresh_rail(cx);
@@ -669,11 +695,66 @@ impl Dashboard {
 
     /// Re-read which sessions are topics and what each topic's parent is.
     pub(crate) fn refresh_topic_state(&mut self, cx: &mut Context<Self>) {
-        // These are this machine's ledger. A paired crab does not serve its
-        // topic grouping over A2A yet, so while one is held the stores stay as
-        // the swap left them, empty, rather than group its rows under this
-        // machine's parents (#3250).
-        if self.crab.as_remote().is_some() {
+        // A paired crab serves its grouping over `session/topics` (#3315):
+        // the same stores, read on the host, so its rows group like the
+        // local ones instead of painting flat (#3250). The early return that
+        // skipped all of it is gone.
+        if let Some(remote) = self.crab.as_remote().cloned() {
+            let epoch = self.crab_epoch;
+            let crab = CrabSource::Remote(remote);
+            cx.spawn(async move |this, cx| {
+                let state = crab
+                    .run("topic-state", move |crab| async move {
+                        crab.topic_state().await
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    // Read for a crab the window has since left: dropped.
+                    if this.crab_epoch != epoch {
+                        return;
+                    }
+                    let Ok(state) = state else {
+                        // The next swap or refresh retries; the stores stay
+                        // empty, which paints flat rather than wrong.
+                        return;
+                    };
+                    this.sessions.topics = state.topics.into_iter().collect();
+                    this.sessions.parents = state.parents.into_iter().collect();
+                    this.sessions.closed = state.closed.into_iter().collect();
+                    this.sessions.topic_icons = state.icons.into_iter().collect();
+                    // Custom images came with the answer, so no file read is
+                    // possible here: decode straight into the cache. This is
+                    // NOT `refresh_icon_images`, which would replace the map
+                    // with reads of this machine's (missing) store.
+                    let mut images = HashMap::new();
+                    for image in state.images {
+                        let Some(format) = topic_icons::image_format(&image.stored) else {
+                            continue;
+                        };
+                        use base64::Engine as _;
+                        match base64::engine::general_purpose::STANDARD.decode(&image.data_base64) {
+                            Ok(bytes) => {
+                                images.insert(
+                                    image.stored,
+                                    Arc::new(Image::from_bytes(format, bytes)),
+                                );
+                            }
+                            Err(e) => {
+                                logging::error(&format!(
+                                    "remote icon {}: base64: {e}",
+                                    image.stored
+                                ));
+                            }
+                        }
+                    }
+                    this.icon_images = images;
+                    // Every split pane draws the same store, so the refresh
+                    // that just landed is theirs too (#2805).
+                    this.notify_panes(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
             return;
         }
         let epoch = self.crab_epoch;
@@ -800,6 +881,16 @@ impl Dashboard {
     /// fight over one slot and an old icon stays untouched until the rename
     /// is submitted. Failures land in the notices, never silent.
     pub(crate) fn attach_icon_image(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        // #3333: a paired crab reads its own store, so a copy here would
+        // never be painted and would leak a file into this machine's home.
+        if self.crab.as_remote().is_some() {
+            self.turn
+                .live
+                .notices
+                .push(format!("icon image: {ICON_READ_ONLY_REMOTE}"));
+            cx.notify();
+            return;
+        }
         let meta = match std::fs::metadata(&path) {
             Ok(meta) => meta,
             Err(e) => {

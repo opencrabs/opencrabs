@@ -917,6 +917,99 @@ pub async fn config_remove(
         .unwrap_or(serde_json::Value::Null))
 }
 
+/// One custom image icon's bytes as they crossed the wire (#3315). `stored`
+/// is the original `img:` value the host stores, so the window can key its
+/// picture cache on the same string the local path keys on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteIconImage {
+    pub stored: String,
+    pub data_base64: String,
+}
+
+/// The topic grouping a peer's rail organises by (#3315). The same four
+/// stores the local loader fills, plus the image bytes a remote window
+/// cannot read from its own disk.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RemoteTopicState {
+    pub topics: Vec<uuid::Uuid>,
+    pub parents: Vec<(uuid::Uuid, uuid::Uuid)>,
+    pub closed: Vec<uuid::Uuid>,
+    pub icons: Vec<(uuid::Uuid, String)>,
+    pub images: Vec<RemoteIconImage>,
+}
+
+/// Read the host's topic grouping, closed set and icons.
+pub async fn topic_state(target: &Target<'_>) -> Result<RemoteTopicState> {
+    let result = call(target, "session/topics", serde_json::json!({})).await?;
+    parse_topic_state(&result)
+}
+
+pub fn parse_topic_state(value: &serde_json::Value) -> Result<RemoteTopicState> {
+    let ids = |field: &str| -> Vec<uuid::Uuid> {
+        value
+            .get(field)
+            .and_then(|v| v.as_array())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|v| v.as_str())
+                    .filter_map(|s| uuid::Uuid::parse_str(s).ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let pairs = |field: &str, first: &str, second: &str| -> Vec<(uuid::Uuid, uuid::Uuid)> {
+        value
+            .get(field)
+            .and_then(|v| v.as_array())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|row| {
+                        Some((
+                            uuid::Uuid::parse_str(row.get(first)?.as_str()?).ok()?,
+                            uuid::Uuid::parse_str(row.get(second)?.as_str()?).ok()?,
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let icons: Vec<(uuid::Uuid, String)> = value
+        .get("icons")
+        .and_then(|v| v.as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    Some((
+                        uuid::Uuid::parse_str(row.get("sessionId")?.as_str()?).ok()?,
+                        row.get("icon")?.as_str()?.to_string(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let images: Vec<RemoteIconImage> = value
+        .get("images")
+        .and_then(|v| v.as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    Some(RemoteIconImage {
+                        stored: row.get("stored")?.as_str()?.to_string(),
+                        data_base64: row.get("dataBase64")?.as_str()?.to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(RemoteTopicState {
+        topics: ids("topics"),
+        parents: pairs("parents", "topic", "parent"),
+        closed: ids("closed"),
+        icons,
+        images,
+    })
+}
+
 /// One row of a peer's model catalogue (#3311). Shaped like the local
 /// picker's row, so the window paints both from the same fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
