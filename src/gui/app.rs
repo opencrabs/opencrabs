@@ -739,6 +739,7 @@ pub(crate) fn run() {
                         remote_watch_closed_at: None,
                         remote_approvals: Default::default(),
                         remote_approval_painted: None,
+                        remote_paint_pending: false,
                         instance_rail,
                         crab_list_open: false,
                         instance_pairing: None,
