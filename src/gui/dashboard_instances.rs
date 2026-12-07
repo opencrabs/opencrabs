@@ -489,7 +489,7 @@ impl Dashboard {
     /// on screen (#3313). `None` for a local conversation, and while the crab
     /// is still answering: the footer then falls back to the local read, which
     /// is right for a window with no remote in front of it.
-    pub(crate) fn remote_facts(&self) -> Option<&crate::remote::instance_client::RemoteFacts> {
+    pub(crate) fn remote_facts(&self) -> Option<&instance_client::RemoteFacts> {
         if !self.instance_remote_open() {
             return None;
         }
@@ -3514,7 +3514,7 @@ pub(crate) struct RemoteTranscript {
     /// branch, the context window its model was built for, and the pair
     /// answering it. `None` until the crab answers, and for a host on an older
     /// build that does not know `session/facts`.
-    pub(crate) facts: Option<crate::remote::instance_client::RemoteFacts>,
+    pub(crate) facts: Option<instance_client::RemoteFacts>,
     /// The A2A context this session is bound to, as the host reports it. A
     /// send carries it so the message joins this conversation; without it the
     /// host mints a context per message, which is a new session per message
