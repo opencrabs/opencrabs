@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use crate::{Dashboard, palette};
 use opencrabs::ui_core::card::{SEEKER_RADIUS, seeker_concentric_radius};
-use opencrabs::ui_core::commands::{Support, support_gui};
+use opencrabs::ui_core::commands::{Support, is_local_only, support_gui};
 use opencrabs::ui_core::palette::{PaletteKind, PaletteState, SEEKER_PAGE, roast};
 
 /// One printed row, decided without gpui. The renderer paints what this says.
@@ -41,6 +41,9 @@ pub struct RowView {
     /// The calculator's own answer. It is a result, not a match, so the card
     /// floats it instead of painting it like a row (#3066).
     pub calc: bool,
+    /// A command that only acts on this machine, printed while a paired crab
+    /// is on screen: dimmed, tagged, and refused on Enter (#3314).
+    pub blocked: bool,
 }
 
 /// The rows the card prints, in the order the engine ranked them.
@@ -58,7 +61,7 @@ pub fn window_range(state: &PaletteState) -> (usize, usize) {
     (start, SEEKER_PAGE.min(len.saturating_sub(start)))
 }
 
-pub fn rows(state: &PaletteState) -> Vec<RowView> {
+pub fn rows(state: &PaletteState, remote: bool) -> Vec<RowView> {
     let visible = state.visible();
     let armed = state.cursor().unwrap_or(0);
     let (start, page) = window_range(state);
@@ -74,6 +77,11 @@ pub fn rows(state: &PaletteState) -> Vec<RowView> {
             missing: row.item.kind == PaletteKind::Command
                 && support_gui(&row.item.title) == Support::Missing,
             calc: row.item.kind == PaletteKind::Calc,
+            // Only a command row is refused: a session, a doc page or a skill
+            // follows the crab the window is on.
+            blocked: remote
+                && row.item.kind == PaletteKind::Command
+                && is_local_only(&row.item.title),
             title: row.item.title,
             subtitle: row.item.subtitle,
             kind: kind_label(row.item.kind),
@@ -686,6 +694,9 @@ pub(super) struct FinderOverlayState<'a> {
     pub paint: Entity<FinderPaint>,
     /// The card's own take, or `None` while the microphone is idle (#3044).
     pub voice: Option<SeekerVoice>,
+    /// Whether the window is pointed at a paired crab, so a local-only row
+    /// prints dimmed instead of running here (#3314).
+    pub remote: bool,
 }
 
 pub(super) fn overlay(
@@ -703,9 +714,10 @@ pub(super) fn overlay(
         view,
         paint,
         voice,
+        remote,
     } = frame;
     let theme = palette::current();
-    let printed = rows(state);
+    let printed = rows(state, remote);
     let idle = state.query().trim().is_empty();
     let pick_armed = state.pick().is_some();
     // The reveal gate: picker rows and typed results print at once, the
@@ -902,7 +914,7 @@ pub(super) fn overlay(
                 // lift is a tenth of white, enough to read on the smoked glass
                 // and quiet enough that the armed row still owns the eye.
                 .when(!armed, |d| d.hover(|d| d.bg(rgba(0xffffff0d))));
-            if armed && !rowv.missing {
+            if armed && !rowv.missing && !rowv.blocked {
                 cell = cell.child(
                     div()
                         .w(px(10.0))
@@ -925,7 +937,11 @@ pub(super) fn overlay(
                             // cap-to-descender at 2x was too small to read at
                             // a glance for the row's primary line.
                             .text_base()
-                            .text_color(rgb(if rowv.missing { INK_MUTED } else { INK }))
+                            .text_color(rgb(if rowv.missing || rowv.blocked {
+                                INK_MUTED
+                            } else {
+                                INK
+                            }))
                             .truncate()
                             .child(SharedString::from(rowv.title.clone())),
                     )
@@ -978,6 +994,17 @@ pub(super) fn overlay(
                         .text_xs()
                         .text_color(rgb(INK_MUTED))
                         .child("terminal only"),
+                );
+            } else if rowv.blocked {
+                // A command that names this machine keeps its row and says so:
+                // hiding it would leave the person wondering where it went,
+                // and letting it run is the bug (#3314).
+                cell = cell.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(rgb(INK_MUTED))
+                        .child("local only"),
                 );
             } else if armed {
                 cell = cell.child(
@@ -1148,7 +1175,7 @@ mod tests {
         }
         let (start, page) = window_range(&state);
         assert!(page <= SEEKER_PAGE);
-        let printed = rows(&state);
+        let printed = rows(&state, false);
         assert_eq!(printed.len(), page);
         assert_eq!(printed[0].title, format!("row{start:02}"));
         assert!(
@@ -1165,7 +1192,7 @@ mod tests {
             item("Channels overview", PaletteKind::Docs),
             item("Quit", PaletteKind::Command),
         ]);
-        let printed = rows(&state);
+        let printed = rows(&state, false);
         assert_eq!(printed.len(), 2);
         assert!(printed.iter().all(|r| !r.kind.is_empty()));
         let docs = printed
@@ -1579,10 +1606,13 @@ mod tests {
             src.contains("calc: row.item.kind == PaletteKind::Calc"),
             "the view learns its kind once, in rows(), so no layout decides it twice"
         );
-        let printed = rows(&state_with(vec![
-            item("72", PaletteKind::Calc),
-            item("Quit", PaletteKind::Command),
-        ]));
+        let printed = rows(
+            &state_with(vec![
+                item("72", PaletteKind::Calc),
+                item("Quit", PaletteKind::Command),
+            ]),
+            false,
+        );
         // An idle field ranks by the menu's own order, so the calculator is not
         // first: read the rows by their title instead of by position.
         let calc = printed
@@ -1628,7 +1658,7 @@ mod tests {
             item("alpha", PaletteKind::Command),
             item("alpine", PaletteKind::Command),
         ]);
-        let printed = rows(&state);
+        let printed = rows(&state, false);
         assert_eq!(printed.len(), 2);
         assert_eq!(printed[0].marker, MARKER);
         assert!(printed[0].armed);
@@ -1640,7 +1670,7 @@ mod tests {
         state.move_by(1, 10);
         assert_eq!(state.cursor(), Some(0));
         state.move_by(1, 10);
-        let printed = rows(&state);
+        let printed = rows(&state, false);
         assert!(!printed[0].armed);
         assert!(printed[1].armed);
         assert_eq!(printed[1].marker, MARKER);
@@ -1651,7 +1681,7 @@ mod tests {
     #[test]
     fn the_kind_column_uses_the_engines_label() {
         let state = state_with(vec![item("a", PaletteKind::Session)]);
-        let printed = rows(&state);
+        let printed = rows(&state, false);
         assert_eq!(printed[0].kind, kind_label(PaletteKind::Session));
         assert_eq!(printed[0].kind, "session");
     }
@@ -1665,7 +1695,7 @@ mod tests {
         skill.subtitle = long_subtitle.clone();
         let mut state = state_with(vec![skill]);
         state.insert_text("skill with");
-        let printed = rows(&state);
+        let printed = rows(&state, false);
         assert_eq!(printed.len(), 1);
         assert!(printed[0].armed);
         assert_eq!(printed[0].kind, "skill");
@@ -1708,7 +1738,7 @@ mod tests {
         for c in "zzz".chars() {
             state.type_char(c);
         }
-        let printed = rows(&state);
+        let printed = rows(&state, false);
         assert_eq!(printed.len(), 1, "a miss must offer exactly the ask row");
         assert_eq!(printed[0].kind, kind_label(PaletteKind::Ask));
         assert_eq!(status(&state), "no match. enter asks a fresh session");
@@ -1774,7 +1804,10 @@ mod tests {
 
         // Only command rows can carry the mark; a session or model row that
         // happens to be named like one never does.
-        let sessions = rows(&state_with(vec![item("/usage", PaletteKind::Session)]));
+        let sessions = rows(
+            &state_with(vec![item("/usage", PaletteKind::Session)]),
+            false,
+        );
         assert!(!sessions[0].missing, "a session row is never terminal only");
     }
 
@@ -1785,7 +1818,7 @@ mod tests {
         let mut state = state_with(vec![item("Quit", PaletteKind::Command)]);
         state.insert_text("200/7.1");
         assert_eq!(status(&state), "enter copies the result");
-        let printed = rows(&state);
+        let printed = rows(&state, false);
         assert_eq!(printed[0].title, "= 28.1690140845");
         assert_eq!(printed[0].kind, "calc");
     }
