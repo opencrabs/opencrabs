@@ -1334,7 +1334,11 @@ fn survivor_receipt(group: &SurvivorGroup, at_ceiling: bool) -> QueuedUserMessag
     );
     let display = format!(
         "🔧 leftover work {}: {}",
-        if stopped { "stopped" } else { "finished" },
+        if at_ceiling && group.kill_at_ceiling {
+            "stopped"
+        } else {
+            "left running"
+        },
         short_label(&group.parent_command)
     );
     let mut msg = QueuedUserMessage::system(context, display);
