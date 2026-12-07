@@ -17,7 +17,11 @@ pub(super) fn extract_file_from_tar_gz(
     dest: &Path,
 ) -> Result<u64> {
     let file = std::fs::File::open(archive_path).map_err(|e| {
-        ToolError::Execution(format!("Failed to open archive {}: {}", archive_path.display(), e))
+        ToolError::Execution(format!(
+            "Failed to open archive {}: {}",
+            archive_path.display(),
+            e
+        ))
     })?;
     let decoder = flate2::read::GzDecoder::new(file);
     let mut archive = tar::Archive::new(decoder);
@@ -58,7 +62,11 @@ pub(super) fn extract_file_from_zip(
     dest: &Path,
 ) -> Result<u64> {
     let file = std::fs::File::open(archive_path).map_err(|e| {
-        ToolError::Execution(format!("Failed to open archive {}: {}", archive_path.display(), e))
+        ToolError::Execution(format!(
+            "Failed to open archive {}: {}",
+            archive_path.display(),
+            e
+        ))
     })?;
     let mut archive = zip::ZipArchive::new(file)
         .map_err(|e| ToolError::Execution(format!("Failed to read zip: {}", e)))?;
@@ -136,8 +144,7 @@ mod tests {
         );
 
         let dest = home.path().join("out.bin");
-        let written =
-            extract_file_from_tar_gz(&archive, "rtk", &dest).expect("extract rtk member");
+        let written = extract_file_from_tar_gz(&archive, "rtk", &dest).expect("extract rtk member");
 
         assert_eq!(written, b"rtk-bytes".len() as u64);
         assert_eq!(std::fs::read(&dest).expect("read dest"), b"rtk-bytes");
@@ -197,8 +204,8 @@ mod tests {
         fixture_zip(&archive, &[("opencrabs.exe", b"terminal")]);
 
         let dest = home.path().join("out.bin");
-        let error = extract_file_from_zip(&archive, "opencrabs-gui.exe", &dest)
-            .expect_err("no member");
+        let error =
+            extract_file_from_zip(&archive, "opencrabs-gui.exe", &dest).expect_err("no member");
 
         assert!(
             error.to_string().contains("not found"),

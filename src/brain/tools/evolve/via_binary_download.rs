@@ -142,87 +142,91 @@ impl EvolveTool {
         // archive never sits whole in RAM (#3301). Buffering both the archive
         // and the extracted binary pushed a memory-capped unit over its
         // ceiling mid-update and the release silently never landed.
-        let (archive_tmp, archive_digest, archive_bytes_len) =
-            match super::verify::get_with_retry(client, &download_url).await {
-                Ok(mut resp) if resp.status().is_success() => {
-                    let content_length = resp.content_length();
-                    let tmp = match tempfile::NamedTempFile::new() {
-                        Ok(tmp) => tmp,
-                        Err(e) => {
-                            tracing::warn!(
-                                target: "evolve",
-                                error = %e,
-                                session_id = %sid,
-                                "evolve: failed to create the temp file for the archive"
-                            );
-                            return Ok(ToolResult::error(format!(
-                                "Failed to create a temp file for the download: {e}"
-                            )));
-                        }
-                    };
-                    let mut hasher = Sha256::new();
-                    let mut total: u64 = 0;
-                    let mut writer = tmp.as_file();
-                    loop {
-                        match resp.chunk().await {
-                            Ok(Some(chunk)) => {
-                                if let Err(e) = writer.write_all(&chunk) {
-                                    tracing::warn!(
-                                        target: "evolve",
-                                        error = %e,
-                                        session_id = %sid,
-                                        "evolve: failed to write the archive stream to disk"
-                                    );
-                                    return Ok(ToolResult::error(format!(
-                                        "Download from {download_url} failed mid-stream: {e}"
-                                    )));
-                                }
-                                hasher.update(&chunk);
-                                total += chunk.len() as u64;
-                            }
-                            Ok(None) => break,
-                            Err(e) => {
+        let (archive_tmp, archive_digest, archive_bytes_len) = match super::verify::get_with_retry(
+            client,
+            &download_url,
+        )
+        .await
+        {
+            Ok(mut resp) if resp.status().is_success() => {
+                let content_length = resp.content_length();
+                let tmp = match tempfile::NamedTempFile::new() {
+                    Ok(tmp) => tmp,
+                    Err(e) => {
+                        tracing::warn!(
+                            target: "evolve",
+                            error = %e,
+                            session_id = %sid,
+                            "evolve: failed to create the temp file for the archive"
+                        );
+                        return Ok(ToolResult::error(format!(
+                            "Failed to create a temp file for the download: {e}"
+                        )));
+                    }
+                };
+                let mut hasher = Sha256::new();
+                let mut total: u64 = 0;
+                let mut writer = tmp.as_file();
+                loop {
+                    match resp.chunk().await {
+                        Ok(Some(chunk)) => {
+                            if let Err(e) = writer.write_all(&chunk) {
                                 tracing::warn!(
                                     target: "evolve",
-                                    url = %download_url,
                                     error = %e,
                                     session_id = %sid,
-                                    "evolve: download body read failed"
+                                    "evolve: failed to write the archive stream to disk"
                                 );
                                 return Ok(ToolResult::error(format!(
                                     "Download from {download_url} failed mid-stream: {e}"
                                 )));
                             }
+                            hasher.update(&chunk);
+                            total += chunk.len() as u64;
+                        }
+                        Ok(None) => break,
+                        Err(e) => {
+                            tracing::warn!(
+                                target: "evolve",
+                                url = %download_url,
+                                error = %e,
+                                session_id = %sid,
+                                "evolve: download body read failed"
+                            );
+                            return Ok(ToolResult::error(format!(
+                                "Download from {download_url} failed mid-stream: {e}"
+                            )));
                         }
                     }
-                    if let Err(e) = writer.flush() {
-                        tracing::warn!(
-                            target: "evolve",
-                            error = %e,
-                            session_id = %sid,
-                            "evolve: failed to flush the archive temp file"
-                        );
-                        return Ok(ToolResult::error(format!(
-                            "Download from {download_url} failed mid-stream: {e}"
-                        )));
-                    }
-                    if total == 0 {
-                        tracing::warn!(
-                            target: "evolve",
-                            url = %download_url,
-                            content_length = ?content_length,
-                            session_id = %sid,
-                            "evolve: download returned empty body"
-                        );
-                        return Ok(ToolResult::error(format!(
-                            "Download from {download_url} returned an empty file \
+                }
+                if let Err(e) = writer.flush() {
+                    tracing::warn!(
+                        target: "evolve",
+                        error = %e,
+                        session_id = %sid,
+                        "evolve: failed to flush the archive temp file"
+                    );
+                    return Ok(ToolResult::error(format!(
+                        "Download from {download_url} failed mid-stream: {e}"
+                    )));
+                }
+                if total == 0 {
+                    tracing::warn!(
+                        target: "evolve",
+                        url = %download_url,
+                        content_length = ?content_length,
+                        session_id = %sid,
+                        "evolve: download returned empty body"
+                    );
+                    return Ok(ToolResult::error(format!(
+                        "Download from {download_url} returned an empty file \
                              (content-length={content_length:?}). The release asset \
                              may still be uploading — try again in a few minutes."
-                        )));
-                    }
-                    let digest = hex_from_digest(hasher.finalize().into());
-                    (tmp, digest, total)
+                    )));
                 }
+                let digest = hex_from_digest(hasher.finalize().into());
+                (tmp, digest, total)
+            }
             Ok(resp) => {
                 let status = resp.status();
                 let body = resp.text().await.unwrap_or_default();
