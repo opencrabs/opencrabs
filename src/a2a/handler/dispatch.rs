@@ -56,6 +56,11 @@ pub async fn dispatch(
         "session/topics" => {
             sessions::handle_session_topics(req.id, req.params, service_context).await
         }
+        // The rail's one-line previews for a paired peer (#3335): the newest
+        // message per session, flattened by the host's own preview builder.
+        "session/previews" => {
+            sessions::handle_session_previews(req.id, req.params, service_context).await
+        }
         // Config read/write for a paired peer's settings table (#3310).
         // Read is `a2a:read`; both writes are `a2a:manage` (gated in
         // `a2a::server`), and every key is checked against the table's own

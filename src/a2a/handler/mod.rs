@@ -13,6 +13,8 @@
 //!   `session/topics-merge` → session writes behind `a2a:manage`
 //! - `channel/status` → the host's channel chip answer for a paired
 //!   window (#3316)
+//! - `session/previews` → the preview line a paired peer's rail draws, built
+//!   from this host's own rows behind `a2a:read` (#3335)
 //! - `session/approval-answer` → answer a remote turn's tool approval
 //!   request, behind `a2a:manage`
 //! - `blob/upload`    → keep a peer's attachment on this host and answer its

@@ -23,6 +23,7 @@
 //! as flat sessions without saying why. Those reads stay on the local path
 //! until a slice puts them on the wire.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow};
@@ -567,6 +568,42 @@ impl CrabSource {
                 })
             }
             Self::Remote(remote) => instance_client::topic_state(&remote.target()).await,
+        }
+    }
+
+    /// The one-line preview under each rail row (#3335).
+    ///
+    /// Both arms go through the host's own preview builder, which is the point
+    /// of the method: the local arm reads `messages` the way the rail always
+    /// did, and the remote arm asks the peer's `session/previews`, which runs
+    /// that same builder over there. Before it existed the window skipped the
+    /// read on a paired crab, because running this machine's query over the
+    /// host's ids can only answer nothing (#3316).
+    ///
+    /// Keys are the ids the caller asked for that have a line; a session with
+    /// no conversation rows simply is not in the map, which is also the local
+    /// behaviour.
+    pub async fn previews(&self, ids: &[Uuid]) -> Result<HashMap<Uuid, String>> {
+        match self {
+            Self::Local(local) => {
+                let context = local.context().await?;
+                let repo = crate::db::repository::MessageRepository::new(context.pool());
+                let previews = repo.last_messages_for(ids).await?;
+                Ok(previews
+                    .into_iter()
+                    .map(|(id, p)| {
+                        (
+                            id,
+                            crate::ui_core::session_preview::preview_line(&p.role, &p.text),
+                        )
+                    })
+                    .collect())
+            }
+            Self::Remote(remote) => Ok(instance_client::session_previews(&remote.target(), ids)
+                .await?
+                .into_iter()
+                .map(|p| (p.session, p.preview))
+                .collect()),
         }
     }
 

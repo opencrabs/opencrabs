@@ -19,6 +19,9 @@ const KNOWN_METHODS: &[&str] = &[
     "session/transcript",
     "session/facts",
     "session/topics",
+    // #3335: the rail previews are a look at the host's newest rows, so they
+    // ride the read scope like every other rail surface.
+    "session/previews",
     "channel/status",
     "blob/upload",
     "blob/fetch",

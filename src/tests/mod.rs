@@ -579,6 +579,8 @@ pub mod remote_chip_swap_test;
 pub mod remote_attachments_surface_test;
 // A paired crab's previews and plan strip come over the wire (#3321).
 pub mod remote_preview_plan_surface_test;
+// The preview line a paired peer reads for its rail rows (#3335).
+pub mod remote_previews_wire_test;
 // The microphone and the speaker of a paired window (#3322).
 pub mod remote_voice_surface_test;
 // A remote row's tile and link never read, decode or open this disk (#3320).

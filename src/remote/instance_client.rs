@@ -1296,6 +1296,55 @@ pub fn parse_topic_state(value: &serde_json::Value) -> Result<RemoteTopicState> 
     })
 }
 
+/// One rail card's preview line, exactly as the host's own preview builder
+/// flattened it (#3335).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemotePreview {
+    /// The session the line belongs to.
+    pub session: uuid::Uuid,
+    /// The rendered `You: …` / `Crabs: …` line the card draws under the title.
+    pub preview: String,
+}
+
+/// Read the preview line for these rail rows from the host.
+///
+/// The ids come from the peer's own `session/list` answer, so they are the
+/// host's rows; asking this machine's ledger for them is what left the cards
+/// blank before the method existed (#3316). One call per rail refresh, never
+/// one per card: the local read is batched for the same reason.
+pub async fn session_previews(
+    target: &Target<'_>,
+    ids: &[uuid::Uuid],
+) -> Result<Vec<RemotePreview>> {
+    let params = serde_json::json!({
+        "ids": ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
+    });
+    let result = call(target, "session/previews", params).await?;
+    Ok(parse_previews(&result))
+}
+
+/// The pure half of [`session_previews`].
+///
+/// A row that does not parse is dropped, never fatal: one malformed entry must
+/// not blank every other card on the rail, and a host that answers with no
+/// `previews` array at all is a host whose rows simply have no line yet.
+pub fn parse_previews(value: &serde_json::Value) -> Vec<RemotePreview> {
+    value
+        .get("previews")
+        .and_then(|v| v.as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    Some(RemotePreview {
+                        session: uuid::Uuid::parse_str(row.get("sessionId")?.as_str()?).ok()?,
+                        preview: row.get("preview")?.as_str()?.to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// One row of a peer's model catalogue (#3311). Shaped like the local
 /// picker's row, so the window paints both from the same fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
