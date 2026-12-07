@@ -781,10 +781,13 @@ pub(crate) struct Dashboard {
     /// The countdown second the approval card last painted, so the poll tick
     /// repaints once a second while a card waits and never otherwise.
     pub(crate) remote_approval_painted: Option<u64>,
-    /// Whether the rail is on at all (#3178). Read once from the config when
-    /// the window opens, because the mount and the probe loop are both decided
-    /// there: the settings row therefore carries the restart chip.
+    /// Whether the rail is on at all (#3178). Read at boot and then kept in
+    /// step with `[gui] instance_rail` by the config reload (#3318): the
+    /// settings toggle applies without a relaunch.
     pub(crate) instance_rail: bool,
+    /// Whether the probe loop was already started, so a reload that turns the
+    /// rail on twice never runs two loops over the same crabs (#3318).
+    pub(crate) instance_probe_spawned: bool,
     /// Whether the crabs are unfolded under the rail's logo (#3250).
     pub(crate) crab_list_open: bool,
     /// The pairing form, and with it whether the form is open at all.

@@ -222,8 +222,8 @@ pub const SPECS: &[SettingSpec] = &[
         key: "instance_rail",
         label: "Remote instance rail",
         kind: SettingKind::Toggle,
-        restart: true,
-        blurb: "the left column of remote crabs; off until you ask for it (#3178)",
+        restart: false,
+        blurb: "the left column of remote crabs; off until you ask for it (#3178), applies on save",
         group: SettingsSection::Advanced,
     },
     SettingSpec {

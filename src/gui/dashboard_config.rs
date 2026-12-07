@@ -56,6 +56,16 @@ impl Dashboard {
     /// frame. Everything else on the window already reads `Config::current()`,
     /// which the reload swapped in place.
     fn refresh_from_config(&mut self, config: &Config, cx: &mut Context<Self>) {
+        // #3318: the rail's mount was decided once, when the window opened, so
+        // the settings toggle sat there until the next launch. Turning it on
+        // mounts it now; turning it off drops it and its probe.
+        if config.gui.instance_rail != self.instance_rail {
+            if config.gui.instance_rail {
+                self.enable_instance_rail(cx);
+            } else {
+                self.disable_instance_rail(cx);
+            }
+        }
         let names: Vec<String> = configured_channels_from(config)
             .iter()
             .map(|channel| channel.name().to_string())

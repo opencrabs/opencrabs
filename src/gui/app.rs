@@ -731,6 +731,7 @@ pub(crate) fn run() {
                         remote_approvals: Default::default(),
                         remote_approval_painted: None,
                         instance_rail,
+                        instance_probe_spawned: false,
                         crab_list_open: false,
                         instance_pairing: None,
                         instance_menu_at: None,
@@ -872,8 +873,9 @@ pub(crate) fn run() {
                 // for it.
                 view.update(cx, |this, cx| {
                     if this.instance_rail {
-                        this.load_instances(cx);
-                        Dashboard::spawn_instance_probe(cx);
+                        // One way in for both boot and a reload (#3318): it
+                        // mounts the rail and starts its probe exactly once.
+                        this.enable_instance_rail(cx);
                     }
                 });
                 // Then the panes the last run left behind, in the same slots

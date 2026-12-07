@@ -2097,6 +2097,37 @@ impl Dashboard {
 
     /// Start the probe loop. Called once from the window's constructor; the
     /// loop exits when the window dies, like every other loop there.
+    /// Mount the rail and start its probe loop, once (#3318).
+    ///
+    /// Boot and a config reload both come through here, so the probe is
+    /// started by the first caller and never duplicated: two loops would
+    /// probe every crab twice per interval.
+    pub(crate) fn enable_instance_rail(&mut self, cx: &mut Context<Self>) {
+        self.instance_rail = true;
+        if self.instance_probe_spawned {
+            return;
+        }
+        self.instance_probe_spawned = true;
+        self.load_instances(cx);
+        Self::spawn_instance_probe(cx);
+        cx.notify();
+    }
+
+    /// Drop the rail, and the crab it was showing, on a reload (#3318).
+    ///
+    /// Leaving a remote crab selected would keep the window pointed at a
+    /// machine the rail no longer offers, so the swap back to this one is part
+    /// of turning the feature off. The probe loop notices the empty model and
+    /// parks itself; it is not killed, so turning the rail back on reuses it.
+    pub(crate) fn disable_instance_rail(&mut self, cx: &mut Context<Self>) {
+        self.instance_rail = false;
+        self.crab_list_open = false;
+        if self.crab.host_id().is_some() {
+            self.crab_switch(None, cx);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn spawn_instance_probe(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
