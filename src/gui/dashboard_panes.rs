@@ -268,12 +268,15 @@ impl Dashboard {
         cx: &mut Context<Self>,
     ) {
         let Some(saved) = saved else {
+            logging::info("gui layout: nothing saved to restore");
             return;
         };
         let Some(chat) = self.chat_session else {
+            logging::info("gui layout: restore ran before a conversation was open");
             return;
         };
         let Some(tree) = saved.panes else {
+            logging::info("gui layout: the saved window had no split to restore");
             return;
         };
         if !tree.contains(chat) {
