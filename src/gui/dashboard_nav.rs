@@ -37,6 +37,9 @@ impl Dashboard {
     /// This is the only way the GUI ever starts one, and only on a click:
     /// nothing here spawns a ChannelManager or claims a channel lock.
     pub(crate) fn start_daemon(&mut self, cx: &mut Context<Self>) {
+        if self.remote_blocks_local("The daemon chip", cx) {
+            return;
+        }
         if self.daemon_starting {
             return;
         }
