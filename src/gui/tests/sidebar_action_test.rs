@@ -835,7 +835,7 @@ fn the_schedules_card_sets_its_panel_before_entering() {
         "the panel is written before the screen is entered"
     );
     assert!(
-        open.contains("pub(crate) fn open_mission_control_panel("),
+        screens.contains("pub(crate) fn open_mission_control_panel("),
         "the helper is the card's one door"
     );
     let rail = include_str!("../rail_view.rs");
