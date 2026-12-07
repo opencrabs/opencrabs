@@ -537,6 +537,39 @@ impl CrabSource {
         }
     }
 
+    /// The topic grouping the rail organises by: topics, parents, the closed
+    /// set and every icon (#3315).
+    ///
+    /// The local arm reads the ledger the same way `sessions::load_topics` and
+    /// its siblings do, minus the images: this machine's icon files are read
+    /// at paint time by `refresh_icon_images`, exactly as before. The remote
+    /// arm takes the whole state over the wire, images included, because the
+    /// window cannot read the host's icon store from its own disk.
+    pub async fn topic_state(&self) -> Result<instance_client::RemoteTopicState> {
+        match self {
+            Self::Local(local) => {
+                // One context, the same one `sessions()` builds, so the local
+                // arm reads the ledger the local loader reads (#3315).
+                let context = local.context().await?;
+                let repo = crate::db::repository::SessionRepository::new(context.pool());
+                let (topics, parents, closed, icons) = (
+                    repo.topic_enabled_ids().await,
+                    repo.topic_parents().await,
+                    repo.closed_ids().await,
+                    repo.topic_icons().await,
+                );
+                Ok(instance_client::RemoteTopicState {
+                    topics: topics?,
+                    parents: parents?,
+                    closed: closed?,
+                    icons: icons?,
+                    images: Vec::new(),
+                })
+            }
+            Self::Remote(remote) => instance_client::topic_state(&remote.target()).await,
+        }
+    }
+
     /// Name a session or topic as the human typed it.
     pub async fn rename_session(&self, id: Uuid, title: &str) -> Result<()> {
         match self {

@@ -32,6 +32,9 @@ pub mod help_keys;
 // The line under the composer that says what to do next, shared so the
 // terminal and the desktop app cannot recommend different things (#2279).
 pub mod hints;
+// Where a stored `img:` icon lives and what it may name, shared
+// by the rail's paint and the wire's read (#2790, #3315).
+pub mod icon_store;
 pub mod input_history;
 pub mod keys;
 pub mod links;
