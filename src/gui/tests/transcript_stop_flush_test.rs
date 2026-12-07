@@ -8,7 +8,7 @@ use crate::transcript::{
     Block, LiveTurn, apply_pending_stopped, stopped_exchange_landed, stopped_snapshot,
     turns_with_origins,
 };
-use opencrabs::services::message::Message;
+use opencrabs::db::models::Message;
 use std::collections::HashMap;
 
 fn live_stopped_mid_answer() -> LiveTurn {
