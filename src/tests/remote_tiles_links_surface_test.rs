@@ -18,7 +18,6 @@
 //! parts read the window's source, the convention the other remote surface
 //! tests follow.
 
-use super::*;
 use crate::ui_core::links::ClickTarget;
 
 /// The transcript renderer both surfaces share.

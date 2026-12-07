@@ -35,6 +35,6 @@ pub fn channel_status_answer(config: &Config, locks: &Path, profile: &str) -> se
 pub fn handle_channel_status(req_id: serde_json::Value) -> JsonRpcResponse {
     let config = Config::current();
     let locks = crate::config::profile::base_opencrabs_dir().join("locks");
-    let profile = crate::config::profile::active_profile().unwrap_or_else(|| "default".to_string());
-    JsonRpcResponse::success(req_id, channel_status_answer(&config, &locks, &profile))
+    let profile = crate::config::profile::active_profile().unwrap_or("default");
+    JsonRpcResponse::success(req_id, channel_status_answer(&config, &locks, profile))
 }

@@ -128,13 +128,16 @@ fn dotfile_directories_wait_for_the_toggle() {
     std::fs::create_dir(tmp.path().join("plain")).expect("plain");
     let off = list_directories(tmp.path(), false).expect("listing");
     let on = list_directories(tmp.path(), true).expect("listing");
-    let names = |listing: &crate::ui_core::directory_list::DirectoryListing| {
+    // A named function, not a closure: a closure cannot tie the lifetime of
+    // what it returns to the lifetime of what it was handed, and the names
+    // borrow from the listing.
+    fn names(listing: &crate::ui_core::directory_list::DirectoryListing) -> Vec<&str> {
         listing
             .entries
             .iter()
             .map(|(name, _)| name.as_str())
             .collect::<Vec<_>>()
-    };
+    }
     assert_eq!(names(&off), vec!["plain"]);
     assert_eq!(names(&on), vec![".secret", "plain"]);
 }

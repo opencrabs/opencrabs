@@ -635,7 +635,13 @@ impl CrabSource {
                 // binary still opens.
                 let path = crate::utils::plan_files::plan_json_read_path(session).await;
                 let plan = crate::utils::plan_files::load_plan_from_path(&path);
-                Ok(serde_json::to_value(plan)?)
+                // A plan that is not there is None, not a JSON null: the
+                // window asks "is there a plan" and null would read as a
+                // plan with no content in it.
+                Ok(match plan {
+                    Some(plan) => Some(serde_json::to_value(plan)?),
+                    None => None,
+                })
             }
             Self::Remote(remote) => instance_client::session_plan(&remote.target(), session).await,
         }
@@ -704,15 +710,14 @@ impl CrabSource {
         match self {
             Self::Local(_) => {
                 let locks = crate::config::profile::base_opencrabs_dir().join("locks");
-                let profile = crate::config::profile::active_profile()
-                    .unwrap_or_else(|| "default".to_string());
+                let profile = crate::config::profile::active_profile().unwrap_or("default");
                 let config = crate::config::Config::current();
                 let channels: Vec<String> =
                     crate::ui_core::channel_status::configured_channels_from(&config)
                         .iter()
                         .map(|channel| channel.name().to_string())
                         .collect();
-                let ownership = crate::ui_core::channel_status::ownership_at(&locks, &profile);
+                let ownership = crate::ui_core::channel_status::ownership_at(&locks, profile);
                 Ok(instance_client::RemoteChannelStatus {
                     channels,
                     ownership,

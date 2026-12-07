@@ -13,7 +13,6 @@
 //! test; those parts are pinned by reading the window's source, the same
 //! convention the other remote surface tests use.
 
-use super::*;
 use crate::a2a::handler::channel::channel_status_answer;
 use crate::config::Config;
 use crate::remote::instance_client::parse_channel_status;
