@@ -4,6 +4,7 @@
 use super::stores::{CancelStore, TaskStore};
 use super::{
     approvals, blob, channel, config, cwd, models, notify, send, session_writes, sessions, tasks,
+    voice,
 };
 use crate::a2a::types::*;
 use crate::brain::agent::service::AgentService;
@@ -77,6 +78,14 @@ pub async fn dispatch(
         // is the conversation: only a path a row already carries goes out.
         "blob/fetch" => blob::handle_blob_fetch(req.id, req.params, service_context).await,
         "blob/upload" => blob::handle_blob_upload(req.id, req.params),
+        // A paired window's microphone and speaker (#3322): the take is heard
+        // here and the answer is spoken here, because the STT chain and the
+        // TTS voices are assembled from THIS machine's providers. Both are
+        // `a2a:manage` like `blob/upload` (gated in `a2a::server`): a take
+        // writes this host's attachment store, and a spoken reply appends its
+        // clip to this host's own row.
+        "voice/speak" => voice::handle_voice_speak(req.id, req.params, service_context).await,
+        "voice/transcribe" => voice::handle_voice_transcribe(req.id, req.params).await,
         "cwd/list" => cwd::handle_cwd_list(req.id, req.params, agent_service.clone()),
         "cwd/set" => cwd::handle_cwd_set(req.id, req.params, agent_service.clone()).await,
         "models/list" => models::handle_models_list(req.id, req.params, agent_service),

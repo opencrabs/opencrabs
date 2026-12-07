@@ -535,6 +535,13 @@ pub struct Editor {
     /// the preview under the row is where it lives, and Enter is what puts it on
     /// the wire.
     voice_draft: Option<VoiceDraft>,
+    /// The crab this field sends to, when it is another machine (#3322).
+    ///
+    /// Set by the window whenever the crab on screen changes, because the STT
+    /// chain that hears a take is the HOST's: `providers.stt` and the key
+    /// behind it never leave the other box. `None` means this machine's own
+    /// chain, which is the whole story when no pair is open.
+    voice_crab: Option<opencrabs::ui_core::crab_source::CrabSource>,
 }
 
 /// A transcribed take waiting to be sent (#3044).
@@ -554,6 +561,11 @@ pub(crate) struct VoiceDraft {
     /// The take's own peaks, so the preview draws the shape that was recorded
     /// instead of a pattern invented for it.
     pub(crate) levels: Vec<f32>,
+    /// The path the sent marker must name, when the clip was heard by a paired
+    /// crab (#3322). `clip` is this machine's copy and stays the thing the
+    /// preview plays; the crab cannot open a file in this machine's `voice/`
+    /// folder, so the message names the copy IT wrote.
+    pub(crate) wire: Option<PathBuf>,
 }
 
 /// What the agent is told about a message that began as speech (#3044).
@@ -772,6 +784,7 @@ impl Editor {
             voice_levels: Vec::new(),
             voice_block: None,
             voice_draft: None,
+            voice_crab: None,
         }
     }
 
@@ -1000,8 +1013,18 @@ impl Editor {
                             );
                         }
                         Ok(recording) => {
-                            self.voice_transcription =
-                                Some(voice_input::Transcription::start(recording, self.session));
+                            // The crab that will send this message also hears
+                            // it (#3322): the STT chain is assembled from the
+                            // host's `providers.stt`, so a take transcribed
+                            // here was heard by whichever engine this box has.
+                            self.voice_transcription = Some(match self.voice_crab.clone() {
+                                Some(crab) => voice_input::Transcription::start_remote(
+                                    recording,
+                                    self.session,
+                                    crab,
+                                ),
+                                None => voice_input::Transcription::start(recording, self.session),
+                            });
                         }
                         Err(message) => {
                             // The device failed, so there is nothing left to
@@ -1130,6 +1153,7 @@ impl Editor {
             clip,
             seconds: spoken.seconds,
             levels,
+            wire: spoken.wire,
         });
         // The chord already said what it wanted (#3092). The draft is parked
         // first and spent second, so the one send path stays the only send
@@ -1639,6 +1663,16 @@ impl Editor {
         self.session = session;
     }
 
+    /// Point this field's microphone at the crab it sends to (#3322).
+    ///
+    /// The window calls this whenever the crab on screen changes, so a take is
+    /// heard by the machine that will answer it. `None` means this machine's
+    /// own chain: the same field is used when no pair is open, and stealing the
+    /// local engine's take to route it nowhere would be worse than recording.
+    pub fn set_voice_crab(&mut self, crab: Option<opencrabs::ui_core::crab_source::CrabSource>) {
+        self.voice_crab = crab;
+    }
+
     /// The hint an empty field shows: the two keys that act on the field
     /// itself (#3102).
     ///
@@ -1977,7 +2011,11 @@ impl Editor {
             }
             payload.push_str(&draft.text);
             payload.push(' ');
-            payload.push_str(&format!("<<AUD:{}>>", draft.clip.display()));
+            // A take heard by a paired crab names the host's copy (#3322):
+            // the clip in this machine's `voice/` folder is the preview's,
+            // and the marker has to be a path the crab can open.
+            let named = draft.wire.as_ref().unwrap_or(&draft.clip);
+            payload.push_str(&format!("<<AUD:{}>>", named.display()));
             crate::logging::info(&format!(
                 "voice capture: sent {:.1}s take, {}",
                 draft.seconds,

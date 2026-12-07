@@ -165,6 +165,14 @@ impl Dashboard {
         }
         self.leave_conversation_for_swap(cx);
         self.crab = target;
+        // The remote field's microphone follows the crab on screen (#3322):
+        // the STT chain that hears a take is assembled from the HOST's
+        // `providers.stt`, so the field is told which machine it is sending
+        // to. Set on the swap rather than when the field is built, because a
+        // pair can be chosen after the field exists and swapped under it.
+        let voice_crab = self.crab.as_remote().map(|_| self.crab.clone());
+        self.remote_editor
+            .update(cx, |editor, _| editor.set_voice_crab(voice_crab));
         self.crab_epoch = self.crab_epoch.wrapping_add(1);
         self.remote_transcript = None;
         // The stream belonged to a conversation on the crab being left, and
@@ -651,6 +659,8 @@ impl Dashboard {
             follow: Follow::new(),
             live: transcript::LiveTurn::default(),
             live_done: false,
+            spoken_wanted: false,
+            speaking: false,
         });
         cx.notify();
 
@@ -821,6 +831,9 @@ impl Dashboard {
                     return;
                 }
                 this.plan.set_remote_document(Some((plan_key, plan)));
+                // A spoken answer is asked for outside the borrow below, once
+                // the rows are in: `speak_remote_answer` needs `this` whole.
+                let mut speak_now = false;
                 let Some(transcript) = this.remote_transcript.as_mut() else {
                     return;
                 };
@@ -844,9 +857,20 @@ impl Dashboard {
                         transcript.has_rows = has_rows;
                         // The rows of an ended turn are in: the live card
                         // steps aside so the answer is not drawn twice.
-                        if transcript.live_done {
+                        let ended = transcript.live_done;
+                        if ended {
                             transcript.live = transcript::LiveTurn::default();
                             transcript.live_done = false;
+                        }
+                        // #3322: the question was spoken and the turn has just
+                        // ended, so the answer is read aloud now. Asked for
+                        // here instead of on every tail read because a tail is
+                        // re-read while the far side is still writing: speaking
+                        // a half-written answer would read the first paragraph
+                        // and stop.
+                        if ended && transcript.spoken_wanted && !transcript.speaking {
+                            transcript.spoken_wanted = false;
+                            speak_now = true;
                         }
                         if snap {
                             transcript.scroll.scroll_to_bottom();
@@ -867,6 +891,65 @@ impl Dashboard {
                         cx.notify();
                     }
                 }
+                if speak_now {
+                    this.speak_remote_answer(session_id, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Have the crab on screen read the answer it just wrote aloud (#3322).
+    ///
+    /// The host synthesizes with the voices it is configured with, keeps the
+    /// clip beside its own rows and appends the marker to the answer, so the
+    /// transcript carries a player across restarts. What arrives here is the
+    /// bytes plus that path; they are cached under `remote_cache/<host>/`, the
+    /// same store a fetched preview lands in, and played from the copy because
+    /// the player needs a path this machine can open.
+    ///
+    /// A refusal is shown, not swallowed: no TTS on the crab, no scopes, a
+    /// failed synthesis. The local window treats silence as normal (a text
+    /// answer is still an answer), but a peer asked for this explicitly, and a
+    /// take that got no voice back is something the reader has to be told.
+    fn speak_remote_answer(&mut self, session_id: uuid::Uuid, cx: &mut Context<Self>) {
+        let Some(crab) = self.remote_crab() else {
+            return;
+        };
+        if let Some(t) = self.remote_transcript.as_mut() {
+            t.speaking = true;
+            cx.notify();
+        }
+        cx.spawn(async move |this, cx| {
+            let answer = crab
+                .run("remote-speak", move |crab| async move {
+                    crab.speak_answer(session_id).await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let still_here = this
+                    .remote_transcript
+                    .as_ref()
+                    .is_some_and(|t| t.session_id == session_id);
+                if still_here && let Some(t) = this.remote_transcript.as_mut() {
+                    t.speaking = false;
+                    if let Err(e) = &answer {
+                        t.notice = Some(SharedString::from(format!("não falou: {e:#}")));
+                    }
+                }
+                if let Ok(path) = answer {
+                    // The host appended the marker to its own answer, so a
+                    // re-read is what puts the player under it here: without
+                    // one the voice arrives and the transcript never shows a
+                    // clip, which reads as the clip having failed.
+                    this.reload_remote_tail(session_id, cx);
+                    // And one playback, played once. The card's notice is left
+                    // alone: it already says the crab spoke.
+                    if let Err(e) = crate::voice_play::autoplay(&path) {
+                        logging::info(&format!("remote voice reply: {e}"));
+                    }
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -1881,6 +1964,10 @@ impl Dashboard {
             running: transcript.is_some_and(|t| t.following.is_some()),
             live: transcript.is_some_and(|t| !t.live.is_empty()),
             following: transcript.is_some_and(|t| t.follow.is_following()),
+            // #3322: the crab is reading its answer aloud. The card that says
+            // one is coming was hardcoded off, so a spoken question looked
+            // like one the far side had answered in text only.
+            speaking: transcript.is_some_and(|t| t.speaking),
             copied: self.copied_row(),
             // #3313: the gauge reads the crab's facts, never this machine's.
             ctx_max: self
@@ -2041,6 +2128,11 @@ impl Dashboard {
         // host's context; a send without it makes the host open a new session,
         // which is what made the composer look like it sent nothing at all
         // (#3133).
+        // A take in the payload is a spoken question (#3322): the answer owes
+        // a spoken half, and the flag is set before the body is rewritten
+        // because the rewrite can drop markers. Read here rather than in the
+        // spawn: the flag belongs to the send, not to the network.
+        let heard = text.contains("<<AUD:");
         let context_id = self
             .remote_transcript
             .as_ref()
@@ -2068,6 +2160,13 @@ impl Dashboard {
             if !found.is_empty() {
                 let mut swaps = Vec::with_capacity(found.len());
                 for marker in found {
+                    // A marker whose file is not on this machine is already
+                    // over there: a take heard by the crab names the path IT
+                    // wrote (#3322), and those bytes never lived here. Reading
+                    // it would fail and drop the marker, which is the audio.
+                    if !marker.path.exists() {
+                        continue;
+                    }
                     match crab.upload_attachment(&marker.path).await {
                         Ok(path) => {
                             swaps.push((marker, Some(path.display().to_string())));
@@ -2117,6 +2216,9 @@ impl Dashboard {
                             transcript.live = transcript::LiveTurn::default();
                             transcript.live.begin(text.clone());
                             transcript.live_done = false;
+                            // #3322: a take was sent, so the answer is owed a
+                            // voice. The turn's own end is what spends this.
+                            transcript.spoken_wanted = heard;
                         }
                         Err(e) => {
                             transcript.notice =
@@ -3689,6 +3791,15 @@ pub(crate) struct RemoteTranscript {
     /// The turn the live card shows has ended; the next tail read that lands
     /// holds its rows, so the card steps aside then and not before.
     pub(crate) live_done: bool,
+    /// The send that is in flight carried a recorded take, so the answer owes
+    /// a spoken half (#3322). Set when the message goes out, spent when the
+    /// turn ends: a spoken question gets a spoken answer, exactly like a
+    /// channel voice note, but only once per turn.
+    pub(crate) spoken_wanted: bool,
+    /// The crab is reading its answer aloud right now. The panel's card says
+    /// so instead of leaving the reader wondering whether the take did
+    /// anything at all.
+    pub(crate) speaking: bool,
 }
 
 /// The pairing form's state, which is also "the form is open".

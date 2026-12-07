@@ -40,6 +40,7 @@ mod sessions;
 mod stores;
 pub mod stream;
 pub(crate) mod tasks;
+pub(crate) mod voice;
 
 pub use dispatch::dispatch;
 // Only the handler tests drive the send path directly; dispatch reaches it as
