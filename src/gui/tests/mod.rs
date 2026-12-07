@@ -9,6 +9,7 @@ mod command_palette_test;
 mod composer_draft_test;
 mod composer_orb_test;
 mod composer_prompt_test;
+mod composer_view_test;
 // The bang operator's built-in editor (#3163), read as source text.
 mod editor_dialog_test;
 mod footer_parts_test;
@@ -28,6 +29,7 @@ mod settings_paste_test;
 mod share_address_test;
 mod sidebar_action_test;
 mod software_renderer_test;
+mod transcript_stop_flush_test;
 mod voice_note_row_test;
 mod window_geometry_test;
 mod window_platform_test;
