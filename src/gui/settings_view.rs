@@ -351,6 +351,62 @@ pub fn step_number(spec: &SettingSpec, current: u64, dir: i32) -> u64 {
     }
 }
 
+/// One row's value out of the wire's JSON, in the shape its kind expects
+/// (#3310). A value that is missing or of the wrong type falls back to the
+/// kind's empty state, which paints as "unknown" instead of inventing a
+/// number or a choice the host never sent.
+pub fn value_from_json(spec: &SettingSpec, raw: Option<&serde_json::Value>) -> RowValue {
+    match spec.kind {
+        SettingKind::Toggle => RowValue::Bool(raw.and_then(|v| v.as_bool()).unwrap_or(false)),
+        SettingKind::Choice(_) => {
+            RowValue::Choice(raw.and_then(|v| v.as_str()).unwrap_or_default().to_string())
+        }
+        SettingKind::OptBool => RowValue::OptBool(raw.and_then(|v| v.as_bool())),
+        SettingKind::Number { .. } => RowValue::Number(raw.and_then(|v| v.as_u64()).unwrap_or(0)),
+    }
+}
+
+/// Every row's value out of the flat `{section: {key: value}}` object a crab
+/// answers `config/get` with (#3310), in `SPECS` order. This is the remote
+/// twin of [`current_values`]: the modal paints both through the same rows,
+/// so a crab's settings table looks the same whether the crab is this machine
+/// or another one.
+pub fn values_from_json(settings: &serde_json::Map<String, serde_json::Value>) -> Vec<RowValue> {
+    SPECS
+        .iter()
+        .map(|spec| {
+            let raw = settings
+                .get(spec.section)
+                .and_then(|section| section.get(spec.key));
+            value_from_json(spec, raw)
+        })
+        .collect()
+}
+
+/// The wire shape of one row's write, for the remote arm (#3310): the value
+/// string plus whether it must stay a TOML string, or a removal. `None` when
+/// the value does not fit the row's kind, exactly like [`write_op`].
+pub fn wire_write(spec: &SettingSpec, value: &RowValue) -> Option<WireWrite> {
+    match write_op(spec, value)? {
+        WriteOp::SetScalar(v) => Some(WireWrite::Set {
+            value: v,
+            string_mode: false,
+        }),
+        WriteOp::SetString(v) => Some(WireWrite::Set {
+            value: v,
+            string_mode: true,
+        }),
+        WriteOp::Remove => Some(WireWrite::Remove),
+    }
+}
+
+/// One row's write, in the shape `config/set` and `config/remove` take.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WireWrite {
+    Set { value: String, string_mode: bool },
+    Remove,
+}
+
 /// Read every row's current value out of the loaded config, in SPECS order.
 pub fn current_values(config: &Config) -> Vec<RowValue> {
     let a = &config.agent;

@@ -851,6 +851,72 @@ pub fn parse_facts(value: &serde_json::Value) -> Result<RemoteFacts> {
     })
 }
 
+/// The settings a peer's desktop table may paint, as a flat
+/// `{section: {key: value}}` object (#3310). The host limits the set itself;
+/// the client paints whatever arrives.
+pub type RemoteSettings = serde_json::Map<String, serde_json::Value>;
+
+/// Read the host's visible settings.
+pub async fn config_get(target: &Target<'_>) -> Result<RemoteSettings> {
+    let result = call(target, "config/get", serde_json::json!({})).await?;
+    parse_config_get(&result)
+}
+
+pub fn parse_config_get(value: &serde_json::Value) -> Result<RemoteSettings> {
+    value
+        .get("config")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .ok_or_else(|| call_error(Failure::Other, "config/get carried no config object"))
+}
+
+/// Write one visible key. `string_mode` forces a TOML string (choice rows);
+/// otherwise the host infers the type the way the local modal's typed input
+/// does. Returns the value the file now holds, so the caller paints the
+/// host's answer, never its own guess.
+pub async fn config_set(
+    target: &Target<'_>,
+    section: &str,
+    key: &str,
+    value: &str,
+    string_mode: bool,
+) -> Result<serde_json::Value> {
+    let result = call(
+        target,
+        "config/set",
+        serde_json::json!({
+            "section": section,
+            "key": key,
+            "value": value,
+            "mode": if string_mode { Some("string") } else { None },
+        }),
+    )
+    .await?;
+    Ok(result
+        .get("value")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null))
+}
+
+/// Remove one visible key so a default can be restored. Returns the value the
+/// file now holds (`null` once removed).
+pub async fn config_remove(
+    target: &Target<'_>,
+    section: &str,
+    key: &str,
+) -> Result<serde_json::Value> {
+    let result = call(
+        target,
+        "config/remove",
+        serde_json::json!({ "section": section, "key": key }),
+    )
+    .await?;
+    Ok(result
+        .get("value")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null))
+}
+
 pub fn parse_sessions(value: &serde_json::Value) -> Result<Vec<RemoteSession>> {
     let list = value
         .get("sessions")

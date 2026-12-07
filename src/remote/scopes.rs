@@ -5,9 +5,9 @@
 //!
 //! | Scope        | Grants                                                  |
 //! |--------------|---------------------------------------------------------|
-//! | `a2a:read`   | `tasks/get`, `tasks/list`, `session/list`, `session/transcript`, `session/facts`, `session/notify-status` |
+//! | `a2a:read`   | `tasks/get`, `tasks/list`, `session/list`, `session/transcript`, `session/facts`, `session/notify-status`, `config/get` |
 //! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify` |
-//! | `a2a:manage` | `session/create`, `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/approval-answer` |
+//! | `a2a:manage` | `session/create`, `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/approval-answer`, `config/set`, `config/remove` |
 //!
 //! Rules:
 //! - Scopes only ever narrow: a pairing exchange picks a subset of
@@ -56,7 +56,8 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         | "session/list"
         | "session/transcript"
         | "session/facts"
-        | "session/notify-status" => Some(SCOPE_READ),
+        | "session/notify-status"
+        | "config/get" => Some(SCOPE_READ),
         "message/send" | "message/stream" | "tasks/cancel" | "session/notify" => Some(SCOPE_SEND),
         "session/create"
         | "session/rename"
@@ -65,7 +66,9 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         | "session/topic-attach"
         | "session/topics-set"
         | "session/topics-merge"
-        | "session/approval-answer" => Some(SCOPE_MANAGE),
+        | "session/approval-answer"
+        | "config/set"
+        | "config/remove" => Some(SCOPE_MANAGE),
         _ => None,
     }
 }

@@ -679,7 +679,7 @@ This solves the core UX problem in mention-only groups: previously, tagging the 
 | **Live Settings** | Agent can read/write `config.toml` at runtime; Settings TUI screen (press `S`) shows current config; approval policy persists across restarts. Default: auto-approve (use `/approve` to change) |
 | **Web Search** | DuckDuckGo (built-in, no key needed) + EXA AI (neural, free via MCP) by default; Brave Search optional (key in `keys.toml`); Keenable optional (`[providers.web_search.keenable]`, key optional) |
 | **Debug Logging** | `--debug` flag or `debug_logs = true` in config enables file logging; config toggle hot-reloads live without restart; `DEBUG_LOGS_LOCATION` env var for custom log directory |
-| **Agent-to-Agent (A2A)** | HTTP gateway implementing A2A Protocol RC v1.0 — peer-to-peer agent communication via JSON-RPC 2.0. Supports `message/send`, `message/stream` (SSE), `tasks/get`, `tasks/cancel`, `session/list`, `session/transcript`, `tasks/list`. Built-in `a2a_send` tool lets the agent proactively call remote A2A agents. Optional Bearer token auth. Includes multi-agent debate (Bee Colony) with confidence-weighted consensus. Task persistence across restarts |
+| **Agent-to-Agent (A2A)** | HTTP gateway implementing A2A Protocol RC v1.0 — peer-to-peer agent communication via JSON-RPC 2.0. Supports `message/send`, `message/stream` (SSE), `tasks/get`, `tasks/cancel`, `session/list`, `session/transcript`, `session/facts`, `config/get`, `tasks/list`. Built-in `a2a_send` tool lets the agent proactively call remote A2A agents. Optional Bearer token auth. Includes multi-agent debate (Bee Colony) with confidence-weighted consensus. Task persistence across restarts |
 | **Profiles** | Run multiple isolated instances from the same installation. Each profile gets its own config, keys, memory, sessions, and database. Create with `opencrabs profile create <name>`, switch with `-p <name>`. Migrate config between profiles with `profile migrate`. Export/import for sharing. Token-lock isolation prevents two profiles from using the same bot credential |
 
 ### CLI
@@ -2121,7 +2121,7 @@ port = 18790          # Gateway port
 | Endpoint | Method | Description |
 |----------|--------|-------------|
 | `/.well-known/agent.json` | GET | Agent Card — discover skills, capabilities, supported content types |
-| `/a2a/v1` | POST | JSON-RPC 2.0 — `message/send`, `message/stream` (SSE), `tasks/get`, `tasks/cancel`, `session/list`, `session/transcript`, `tasks/list`, and the session writes behind `a2a:manage` |
+| `/a2a/v1` | POST | JSON-RPC 2.0 — `message/send`, `message/stream` (SSE), `tasks/get`, `tasks/cancel`, `session/list`, `session/transcript`, `session/facts`, `config/get`, `tasks/list`, and the session and config writes behind `a2a:manage` |
 | `/a2a/health` | GET | Health check |
 
 ### Authentication
@@ -2237,7 +2237,7 @@ OpenCrabs supports multi-agent structured debate via the **Bee Colony** protocol
 
 ### The instance rail: another window's crab, read in place
 
-The desktop app can also drive another OpenCrabs instance, not only its own crab. A 56 px strip of paired crabs sits at the far left of the dashboard, opened from the rail's mark: probes run every five seconds in the background and show which crabs answer, and picking one hands the rail and the panel to that crab. The rail then lists the remote's sessions, a pick on one fetches `session/transcript` and draws the conversation read-only in place, and the composer sends `message/send` to the remote crab. `Esc` goes back to the local crab. Pairing rides the same `opencrabs connect` flow as [Remote Access](#-remote-access-connect--pairing-routes): the code mints a scoped `ocpair_` session token, and `--ttl` can shorten its life (30 days by default, `--ttl 1h` for a guest), so a crab only ever holds the scopes its code carried.
+The desktop app can also drive another OpenCrabs instance, not only its own crab. A 56 px strip of paired crabs sits at the far left of the dashboard, opened from the rail's mark: probes run every five seconds in the background and show which crabs answer, and picking one hands the rail and the panel to that crab. The rail then lists the remote's sessions, a pick on one fetches `session/transcript` and draws the conversation read-only in place, the composer sends `message/send` to the remote crab, and the footer's path, branch and context window come from the host's own `session/facts` rather than this machine's. `Esc` goes back to the local crab. Pairing rides the same `opencrabs connect` flow as [Remote Access](#-remote-access-connect--pairing-routes): the code mints a scoped `ocpair_` session token, and `--ttl` can shorten its life (30 days by default, `--ttl 1h` for a guest), so a crab only ever holds the scopes its code carried. The settings modal follows the crab as well: with a remote open its rows are the host's own config over `config/get`, a change is written there and repainted from the host's read-back (`config/set`, `config/remove`), and provider credentials stay on the host instead of crossing the wire.
 
 ---
 

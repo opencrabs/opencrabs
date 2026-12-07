@@ -665,6 +665,7 @@ pub(crate) fn run() {
                         settings_scroll: ScrollHandle::new(),
                         settings_status: None,
                         settings_secret: None,
+                        settings_crab: None,
                         cd_dir: opencrabs::utils::cwd::launch_cwd(),
                         cd_entries: Vec::new(),
                         cd_selected: 0,
