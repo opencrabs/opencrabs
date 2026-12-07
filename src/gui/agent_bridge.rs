@@ -873,7 +873,7 @@ pub fn spawn_create_session(
                 if opencrabs::utils::cwd::cwd_is_launch_accident() {
                     last_good_session_dir(&service)
                         .await
-                        .unwrap_or_else(|| opencrabs::utils::cwd::launch_cwd())
+                        .unwrap_or_else(opencrabs::utils::cwd::launch_cwd)
                 } else {
                     opencrabs::utils::cwd::launch_cwd()
                 }

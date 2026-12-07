@@ -892,7 +892,7 @@ impl Dashboard {
         let here = opencrabs::utils::cwd::sanitize_launch_cwd(
             agent_bridge::bridge()
                 .map(|b| b.service.get_working_directory_for_session(session))
-                .unwrap_or_else(|| opencrabs::utils::cwd::launch_cwd()),
+                .unwrap_or_else(opencrabs::utils::cwd::launch_cwd),
         );
         self.cd_dir = here;
         self.cd_show_hidden = false;
