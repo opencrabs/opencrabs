@@ -1000,6 +1000,12 @@ impl Dashboard {
             },
             None => opencrabs::utils::cwd::launch_cwd(),
         };
+        // A row seeded by a bundle launch can hold `/`, and a stored dir can
+        // be gone (#3304): the footer names the healed directory instead of
+        // the disk root. Read-side only, so nothing writes per frame here;
+        // the row itself heals when the TUI restore path or a `/cd` writes
+        // the healed value back.
+        let dir = opencrabs::utils::cwd::sanitize_launch_cwd(dir);
         let stale = self
             .footer_dir
             .as_ref()

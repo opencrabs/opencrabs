@@ -817,6 +817,28 @@ async fn build(config: Config, sink: EventSink) -> Result<AgentBridge, String> {
 /// with something other than the model the window shows), and records the
 /// launch directory so a resume lands where the user was working.
 ///
+/// Most recent session whose stored working directory is a real, usable
+/// directory (#3304). `None` when every recent row is empty, dead, or
+/// itself poisoned: callers then fall back to
+/// [`opencrabs::utils::cwd::launch_cwd`]. Scans only the 10 newest human
+/// sessions, so the read stays cheap and archived rows and sub-agent
+/// sessions never win the seed.
+async fn last_good_session_dir(
+    service: &opencrabs::services::SessionService,
+) -> Option<std::path::PathBuf> {
+    let rows = service
+        .list_sessions(opencrabs::db::repository::session::SessionListOptions {
+            limit: Some(10),
+            ..Default::default()
+        })
+        .await
+        .ok()?;
+    rows.into_iter()
+        .filter_map(|s| s.working_directory)
+        .map(std::path::PathBuf::from)
+        .find(|p| !opencrabs::utils::cwd::is_launch_accident(p))
+}
+
 /// Runs on a 4 MB thread like every other DB path here (gpui's background
 /// workers have tiny stacks), and only connects: migrations belong to the
 /// daemon and to the agent bootstrap, never to a UI action.
@@ -835,10 +857,22 @@ pub fn spawn_create_session(
                 .map_err(|e| db_failure_notice(&e, &db_path))?;
             let service =
                 opencrabs::services::SessionService::new(ServiceContext::new(db.pool().clone()));
+            // A bundle launch roots the process at `/` (#3304): seed the new
+            // session from the most recent real session directory instead, so
+            // an existing user's new chat lands where their last one lived.
+            // The query only runs when the process cwd is actually an
+            // accident; a terminal launch keeps its real directory and never
+            // touches the DB here.
             let working_directory = Some(
-                opencrabs::utils::cwd::launch_cwd()
-                    .to_string_lossy()
-                    .to_string(),
+                if opencrabs::utils::cwd::cwd_is_launch_accident() {
+                    last_good_session_dir(&service)
+                        .await
+                        .unwrap_or_else(|| opencrabs::utils::cwd::launch_cwd())
+                } else {
+                    opencrabs::utils::cwd::launch_cwd()
+                }
+                .to_string_lossy()
+                .to_string(),
             );
             service
                 .create_session_with_provider(
