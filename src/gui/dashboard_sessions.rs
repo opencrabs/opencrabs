@@ -507,10 +507,13 @@ impl Dashboard {
         after: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let db_path = self.db_path.clone();
         let crab = self.crab();
+        // The write and the read-back can land on a different crab from the one
+        // on screen, because a swap in between moves the window while this task
+        // is still in flight. The epoch is how the update knows (#3317).
+        let epoch = self.crab_epoch;
         cx.spawn(async move |this, cx| {
-            if let Err(e) = sessions::set_topics(crab, id, true).await {
+            if let Err(e) = sessions::set_topics(crab.clone(), id, true).await {
                 logging::error(&format!("enable topics {id}: {e}"));
                 this.update(cx, |this, cx| {
                     this.turn.live.notices.push(format!("enable topics: {e}"));
@@ -519,8 +522,15 @@ impl Dashboard {
                 .ok();
                 return;
             }
-            let result = sessions::load_topics(db_path).await;
+            // The flag is read back from the crab that took the write, never
+            // from this machine's database: a paired window that read its own
+            // table drew the host as having no topics at all (#3317).
+            let result = sessions::load_topics(crab).await;
             this.update(cx, |this, cx| {
+                // Read for a crab the window has since left: dropped.
+                if this.crab_epoch != epoch {
+                    return;
+                }
                 match result {
                     Ok(ids) => {
                         this.sessions.topics = ids.into_iter().collect();
