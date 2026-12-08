@@ -301,11 +301,7 @@ async fn session_topics_over_a2a_matches_the_local_repository() {
     let remote: RemoteTopicState = parse_topic_state(&result).expect("parse");
 
     let repo = SessionRepository::new(ctx.pool());
-    let mut want_topics: Vec<Uuid> = repo
-        .topic_enabled_ids()
-        .await
-        .expect("local ids")
-        .clone();
+    let mut want_topics: Vec<Uuid> = repo.topic_enabled_ids().await.expect("local ids").clone();
     want_topics.sort();
     let mut got_topics = remote.topics.clone();
     got_topics.sort();

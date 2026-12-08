@@ -879,8 +879,6 @@ impl CrabSource {
             }
         }
     }
-
-    }
 }
 
 impl LocalCrab {
