@@ -78,7 +78,7 @@ fn the_guard_demands_the_question_and_the_answer_text() {
         "no rows, no landing"
     );
     assert!(
-        !stopped_exchange_landed(&[question.clone()], "audit the repo config", "partial fix"),
+        !stopped_exchange_landed(std::slice::from_ref(&question), "audit the repo config", "partial fix"),
         "the question alone is not the exchange"
     );
     assert!(
