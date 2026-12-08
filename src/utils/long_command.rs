@@ -63,20 +63,27 @@ fn heredoc_opened_outside_quotes(line: &str) -> Option<String> {
     let chars: Vec<char> = line.chars().collect();
     let positions: Vec<usize> = line.char_indices().map(|(at, _)| at).collect();
 
-    for i in 0..chars.len().saturating_sub(1) {
+    let mut i = 0;
+    while i + 1 < chars.len() {
         if chars[i] != '<' || chars[i + 1] != '<' {
+            i += 1;
             continue;
         }
         if scanned[i].literal || scanned[i + 1].literal {
+            i += 1;
             continue;
         }
-        // `<<<` feeds a word to stdin; nothing after it opens a body.
+        // `<<<` feeds a word to stdin; nothing after it opens a body. Skip
+        // the whole operator: advancing one char would match its tail pair
+        // again and read a here-string word as a heredoc delimiter.
         if chars.get(i + 2) == Some(&'<') {
+            i += 3;
             continue;
         }
         if let Some(delim) = heredoc_delimiter(&line[positions[i]..]) {
             return Some(delim);
         }
+        i += 1;
     }
     None
 }
