@@ -3,19 +3,19 @@
 //! that outlives the window is detached and reports back later. Also the
 //! progress-aware ceiling's other half: a task that keeps producing output
 //! is not stopped at the clock.
+//!
+//! Every case here drives a real shell (`echo`, `sleep`, a loop over 20
+//! ticks), so the whole file is unix-only, like the rest of the detached
+//! suite.
+#![cfg(unix)]
 
-use crate::brain::agent::service::background_tasks::{BackgroundTaskManager, ProbeOutcome};
+use crate::brain::agent::service::background_tasks::{
+    BackgroundTaskManager, ProbeOutcome, run_detached,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
-
-// The slow-command and chatty-task cases drive real shell timing (`sleep`,
-// a loop over 20 ticks), so they are unix-only like the rest of the
-// detached suite.
-#[cfg(unix)]
-use crate::brain::agent::service::background_tasks::run_detached;
-use crate::brain::agent::service::background_tasks::run_probed_windowed;
 
 fn mgr() -> Arc<BackgroundTaskManager> {
     Arc::new(BackgroundTaskManager::new())
@@ -89,7 +89,6 @@ async fn the_probe_reports_the_exit_code() {
     assert!(!p.success, "exit 7 is not a success");
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_slow_command_detaches() {
     // The window closes while the command is still running: the outcome is
@@ -113,7 +112,6 @@ async fn a_slow_command_detaches() {
     );
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_chatty_task_survives_its_idle_ceiling() {
     // The heart of the progress-aware ceiling (#3350): a 300ms ceiling, a
