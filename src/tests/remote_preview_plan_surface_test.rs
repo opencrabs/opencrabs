@@ -34,10 +34,15 @@ fn handler(name: &str) -> &'static str {
 /// named is refused, and the refusal says so instead of answering "not found".
 #[test]
 fn a_file_the_session_never_named_is_refused() {
-    let named = named_by_session(["<<IMG:/home/host/photo.png>>"]);
+    let dir = tempfile::tempdir().unwrap();
+    let photo = dir.path().join("photo.png");
+    std::fs::write(&photo, b"\x89PNG\r\n").unwrap();
+    let photo = photo.to_str().unwrap();
+    let marker = format!("<<IMG:{photo}>>");
+    let named = named_by_session([marker.as_str()]);
     let err = read_named_file(&named, "/home/host/secrets.env").expect_err("must refuse");
     assert!(err.contains("never named"), "{err}");
-    assert!(read_named_file(&named, "/home/host/photo.png").is_ok());
+    assert!(read_named_file(&named, photo).is_ok());
 }
 
 /// A marker of any kind counts, because a document or a clip is as much a row

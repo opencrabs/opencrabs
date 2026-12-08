@@ -64,7 +64,7 @@ fn a_claim_without_an_instance_reads_as_stale() {
 fn a_claim_with_a_live_instance_reads_as_running() {
     let dir = tempfile::tempdir().unwrap();
     let locks = dir.path().join("locks");
-    std::fs::create_dir(locks.join("instance")).unwrap();
+    std::fs::create_dir_all(locks.join("instance")).unwrap();
     std::fs::write(locks.join("telegram_ab12.lock"), "1").unwrap();
     std::fs::write(
         locks.join("instance").join("default.lock"),

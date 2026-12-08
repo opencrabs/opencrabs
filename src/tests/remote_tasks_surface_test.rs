@@ -186,8 +186,11 @@ fn the_output_parser_needs_the_host_path() {
 #[test]
 fn the_strip_reads_the_roster() {
     let strip = body(TURNS, "pub(crate) fn running_tasks_label_for(");
+    // rustfmt wraps `self.task_rows(session)` across lines; flatten before
+    // pinning so the receiver and the call stay one expression.
+    let flat: String = strip.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(
-        strip.contains("self.task_rows(session)"),
+        flat.contains("self.task_rows(session)"),
         "every surface has to share one roster"
     );
     assert!(

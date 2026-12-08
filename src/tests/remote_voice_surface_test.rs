@@ -141,7 +141,7 @@ fn the_sent_marker_names_the_copy_the_host_wrote() {
         "the host's path is carried beside the local copy"
     );
     assert!(
-        voice.contains("wire: spoken.wire"),
+        editor.contains("wire: spoken.wire"),
         "the draft keeps it for the send"
     );
 }
