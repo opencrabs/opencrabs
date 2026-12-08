@@ -57,6 +57,11 @@ fn clean_for_tts_drops_transcript_markers() {
     let input = "Here is the shot <<IMG:/tmp/shot.png>> and the clip <<AUD:/tmp/a.ogg>>, done.";
     let cleaned = clean_for_tts(input);
     assert!(!cleaned.contains("<<"), "a marker survived: {cleaned}");
+    assert!(!cleaned.contains(">>"), "a marker tail survived: {cleaned}");
+    assert!(
+        !cleaned.contains("shot.png") && !cleaned.contains("a.ogg"),
+        "a marker payload leaked into the speech: {cleaned}"
+    );
     assert!(cleaned.contains("Here is the shot"));
     assert!(cleaned.contains("done."));
 }
@@ -86,6 +91,14 @@ fn clean_for_tts_replaces_commit_ids() {
     assert!(cleaned.contains("a commit"));
 }
 
+/// A dropped comma is a dropped pause, and the two clauses come out of the
+/// speaker as one run-on sentence.
+#[test]
+fn clean_for_tts_keeps_the_punctuation_around_a_replacement() {
+    let cleaned = clean_for_tts("Landed as 3ff45b3ba, then tagged it.");
+    assert_eq!(cleaned, "Landed as a commit, then tagged it.");
+}
+
 /// The placeholder must not eat ordinary speech: a date and a bare count both
 /// look like a hex run or a path to a careless matcher.
 #[test]
@@ -96,6 +109,33 @@ fn clean_for_tts_keeps_dates_and_counts() {
         "a date was eaten: {cleaned}"
     );
     assert!(cleaned.contains("20261208"), "a count was eaten: {cleaned}");
+}
+
+/// A slash is not a path. `and/or` is a conjunction and `TypeScript/JavaScript`
+/// is a pair of proper nouns, and both are worse spoken as a file.
+#[test]
+fn clean_for_tts_keeps_ordinary_slash_pairs() {
+    let cleaned = clean_for_tts("Either/or: TypeScript/JavaScript work both ship.");
+    assert!(
+        cleaned.contains("Either/or"),
+        "a conjunction was eaten: {cleaned}"
+    );
+    assert!(
+        cleaned.contains("TypeScript/JavaScript"),
+        "a pair of names was eaten: {cleaned}"
+    );
+}
+
+/// `docs/book` carries neither a leading slash nor an extension, and it is the
+/// shape a report leads with (#3343).
+#[test]
+fn clean_for_tts_replaces_an_extensionless_directory() {
+    let cleaned = clean_for_tts("Rebuilt docs/book and shipped it.");
+    assert!(
+        !cleaned.contains("docs/book"),
+        "a directory path survived: {cleaned}"
+    );
+    assert!(cleaned.contains("an artifact file"));
 }
 
 #[test]

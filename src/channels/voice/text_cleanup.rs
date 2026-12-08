@@ -166,7 +166,9 @@ fn strip_markers(text: &str) -> String {
         }
         match tail.find(MARKER_CLOSE) {
             Some(end) => {
-                rest = rest
+                // The offsets are relative to `opened`, the text from the
+                // marker's `<<` on: `rest` still holds everything before it.
+                rest = opened
                     .get(MARKER_OPEN.len() + kind_len + end + MARKER_CLOSE.len()..)
                     .unwrap_or_default();
             }
@@ -197,9 +199,12 @@ fn spoken_replacement(token: &str) -> Option<String> {
             ',' | ';' | ':' | ')' | '(' | '"' | '\'' | '!' | '?' | ']' | '['
         )
     });
+    // The marks taken off the end go back after the noun, so a clause that had
+    // a comma still pauses for one.
+    let held: String = token.chars().skip(core.chars().count()).collect();
     let (word, tail) = match core.strip_suffix('.') {
-        Some(bare) => (bare, "."),
-        None => (core, ""),
+        Some(bare) => (bare, format!(".{held}")),
+        None => (core, held),
     };
     // A URL is a path with punctuation, and it is never useful spoken.
     if word.contains("://") {
@@ -223,10 +228,11 @@ fn looks_like_commit(word: &str) -> bool {
         && word.chars().any(|c| c.is_ascii_alphabetic())
 }
 
-/// Absolute paths, and relative ones that carry a directory and an extension.
+/// Absolute paths, and relative ones that read as a chain of names.
 ///
-/// Bare slashes stay: a date like `12/25/2026` and a pair like `and/or` are
-/// speech, `/Users/me/report.md` is not.
+/// Bare slashes stay: a date like `12/25/2026`, a pair like `and/or` and a
+/// language pair like `TypeScript/JavaScript` are speech, `docs/book` and
+/// `/Users/me/report.md` are not.
 fn looks_like_path(word: &str) -> bool {
     if word.len() < 3 || word.contains("://") {
         return false;
@@ -240,11 +246,29 @@ fn looks_like_path(word: &str) -> bool {
     if dir.is_empty() || name.is_empty() {
         return false;
     }
-    name.rsplit_once('.').is_some_and(|(stem, ext)| {
+    if name.rsplit_once('.').is_some_and(|(stem, ext)| {
         let ext_word: String = ext
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric())
             .collect();
         !stem.is_empty() && (1..=8).contains(&ext_word.len())
-    })
+    }) {
+        return true;
+    }
+    // A chain of names with no extension is still a path, and `docs/book` says
+    // nothing to a listener. Three letters is the floor that keeps `and/or` out,
+    // a capital at the head of a segment marks a proper noun rather than a
+    // directory, and an all-digit chain is a date.
+    let segments = word.split('/').collect::<Vec<_>>();
+    segments.len() >= 2
+        && !segments
+            .iter()
+            .all(|segment| segment.chars().all(|c| c.is_ascii_digit()))
+        && segments.iter().all(|segment| {
+            segment.len() >= 3
+                && !segment.starts_with(char::is_uppercase)
+                && segment
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        })
 }
