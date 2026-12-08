@@ -160,7 +160,7 @@ impl Dashboard {
             .h_full()
             .overflow_y_scroll()
             .p_2()
-            .track_scroll(cd_scroll);
+            .track_scroll(&cd_scroll);
         let scroller = div().flex_1().min_h_0().overflow_hidden().child(list);
         let body = div()
             .flex()

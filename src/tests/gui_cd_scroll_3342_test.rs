@@ -32,7 +32,7 @@ fn the_row_list_is_the_tracked_scroll_box() {
     let cloned = flat
         .find("letcd_scroll=self.cd_scroll.clone();")
         .expect("the live handle is cloned into the render");
-    let cut = flat.find(".track_scroll(cd_scroll);");
+    let cut = flat.find(".track_scroll(&cd_scroll);");
     assert!(
         cut.is_some(),
         "the row list must own the tracked scroll, or scroll_to_item only \
