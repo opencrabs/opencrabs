@@ -843,6 +843,16 @@ impl Provider for ClaudeCliProvider {
         // a direct child.kill() would orphan.
         #[cfg(unix)]
         command.process_group(0);
+        // #3324: mark this CLI's tree with the OpenCrabs session id, so work
+        // its Bash tool leaves running detached (nohup x &, setsid ...) is
+        // findable by environment once the stream ends. The service layer
+        // sweeps the marked processes then and hands them to the survivor
+        // machinery: a row while they run, one receipt when they are gone.
+        // The CLI's own --session-id above is a fresh uuid unrelated to the
+        // OpenCrabs session, so this carries the one the sweep looks for.
+        if let Some(session) = request.session_id {
+            command.env(crate::utils::proc_snapshot::ADOPT_ENV, session.to_string());
+        }
         let mut child = command
             .spawn()
             .map_err(|e| ProviderError::Internal(format!("failed to spawn claude CLI: {}", e)))?;

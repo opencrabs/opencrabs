@@ -142,6 +142,14 @@ impl Dashboard {
         }
         self.leave_conversation_for_swap(cx);
         self.crab = target;
+        // The remote field's microphone follows the crab on screen (#3322):
+        // the STT chain that hears a take is assembled from the HOST's
+        // `providers.stt`, so the field is told which machine it is sending
+        // to. Set on the swap rather than when the field is built, because a
+        // pair can be chosen after the field exists and swapped under it.
+        let voice_crab = self.crab.as_remote().map(|_| self.crab.clone());
+        self.remote_editor
+            .update(cx, |editor, _| editor.set_voice_crab(voice_crab));
         self.crab_epoch = self.crab_epoch.wrapping_add(1);
         self.remote_transcript = None;
         // The stream belonged to a conversation on the crab being left, and
@@ -178,6 +186,12 @@ impl Dashboard {
         self.refresh_rail(cx);
         self.refresh_topic_state(cx);
         self.reload_usage(cx);
+        // Only when its screen is up: the panels are read on entry, and a
+        // hidden screen reads again when the human opens it. What must not
+        // happen is the panel keeping the snapshot of the crab just left.
+        if self.screen == Screen::MissionControl {
+            self.fetch_mission_control(cx);
+        }
         logging::info(&format!(
             "instances: swapped to {}",
             self.crab.host_id().unwrap_or("this crab")
@@ -202,6 +216,28 @@ impl Dashboard {
         self.sessions.cursor = None;
         self.sessions.rail_menu = None;
         self.sessions.error = None;
+        // The chip and the mission-control snapshot describe a MACHINE, not a
+        // conversation: the old crab's line and its jobs stayed on screen
+        // after a swap (#3316). Read again below when their screen is up.
+        self.channel_chip = None;
+        self.mc = None;
+        self.mc_err = None;
+        self.mc_loading = false;
+        self.mc_notice = None;
+        self.mc_nav.clamp(None);
+        // The plan strip is a conversation's, and the conversation that left is
+        // the other crab's (#3321). `plan_for` goes back to unknown so the next
+        // frame resolves the strip against the crab now on screen instead of
+        // keeping the document of the one just left.
+        self.plan.set_remote_document(None);
+        self.plan_for = None;
+        // The roster of detached commands belongs to the crab that left too
+        // (#3323): a build the other machine was running stayed on the strip
+        // of this one after the pick, which is the same lie the chip told.
+        self.remote_tasks.clear();
+        self.remote_tasks_at = None;
+        self.remote_tasks_error = None;
+        self.remote_task_tails.clear();
         self.refresh_icon_images();
     }
 
@@ -485,6 +521,17 @@ impl Dashboard {
         self.instance_remote.is_some()
     }
 
+    /// The open remote session's facts, when a crab's conversation is the one
+    /// on screen (#3313). `None` for a local conversation, and while the crab
+    /// is still answering: the footer then falls back to the local read, which
+    /// is right for a window with no remote in front of it.
+    pub(crate) fn remote_facts(&self) -> Option<&instance_client::RemoteFacts> {
+        if !self.instance_remote_open() {
+            return None;
+        }
+        self.remote_transcript.as_ref()?.facts.as_ref()
+    }
+
     /// The selected crab's sessions as rail rows.
     ///
     /// `None` means "not looking at a remote", which leaves the local rail
@@ -500,6 +547,10 @@ impl Dashboard {
             _ => return Some(Vec::new()),
         };
         let selected = self.remote_transcript.as_ref().map(|t| t.session_id);
+        // The badge (#3323): what the crab's own roster says it is running, one
+        // formatter with the strip and the terminal's footer so a build cannot
+        // read three ways depending on which surface names it.
+        let running = self.remote_rail_running();
         Some(
             sessions
                 .iter()
@@ -520,7 +571,7 @@ impl Dashboard {
                             activity: None,
                             plan: None,
                             flash: false,
-                            running: None,
+                            running: running.get(&s.id).cloned(),
                             cost: 0.0,
                             // The switch already turned the remote's unix
                             // seconds into the stamp the rail paints; a session
@@ -584,6 +635,7 @@ impl Dashboard {
         self.remote_new = false;
         self.remote_transcript = Some(RemoteTranscript {
             session_id,
+            facts: None,
             context_id: None,
             title: SharedString::from(title),
             state: Default::default(),
@@ -595,6 +647,8 @@ impl Dashboard {
             follow: Follow::new(),
             live: transcript::LiveTurn::default(),
             live_done: false,
+            spoken_wanted: false,
+            speaking: false,
         });
         cx.notify();
 
@@ -607,6 +661,32 @@ impl Dashboard {
             // (measured 21 Nov, P4 in perf-switch.md). `TranscriptState` is
             // plain data with no `Rc` in it, so it crosses the executor
             // boundary intact.
+            //
+            // #3313: the facts travel with the rows, on the crab that owns the
+            // session. A host that does not know `session/facts` fails only
+            // this read: the transcript is what the reader came for, so its
+            // error must not take the conversation down with it.
+            let facts = crab
+                .clone()
+                .run("remote-facts", move |crab| async move {
+                    crab.facts(session_id).await
+                })
+                .await
+                .ok();
+            // #3321: the plan strip follows the conversation on screen, and
+            // over a paired crab that conversation's plan file sits in a path
+            // only the host can derive. The document travels instead, read by
+            // the host's own loader, so the strip here draws exactly what the
+            // host's strip would.
+            let plan_key = format!("{}:{session_id}", crab.host_id().unwrap_or_default());
+            let plan = crab
+                .clone()
+                .run("remote-plan", move |crab| async move {
+                    crab.plan_document(session_id).await
+                })
+                .await
+                .ok()
+                .flatten();
             let fetch = crab.run("remote-transcript", move |crab| async move {
                 crab.transcript(session_id, REMOTE_TAIL_ROWS).await
             });
@@ -633,9 +713,17 @@ impl Dashboard {
                 if !still_here {
                     return;
                 }
+                this.plan.set_remote_document(Some((plan_key, plan)));
                 match result {
                     Ok((title, context_id, state, has_rows)) => {
                         if let Some(transcript) = this.remote_transcript.as_mut() {
+                            // The facts feed the remote panel's own gauge and
+                            // the footer, never `self.ctx_max`: that field is
+                            // the denominator for the LOCAL transcript, which
+                            // stays on screen beside the crab's panel. Writing
+                            // the crab's window into it would have rescaled a
+                            // different conversation's gauge.
+                            transcript.facts = facts.clone();
                             transcript.context_id = context_id;
                             // The host's title wins over the rail's: the list
                             // may be a minute old, and a rename in between is
@@ -684,6 +772,31 @@ impl Dashboard {
             return;
         };
         cx.spawn(async move |this, cx| {
+            // #3313: the tail reload is also what refreshes the crab's facts.
+            // A send can switch the pair (a fallback, a `/model` on the far
+            // side) and moves the token count, so a gauge that only read the
+            // facts on open froze at the numbers of the previous turn.
+            let facts = crab
+                .clone()
+                .run("remote-facts", move |crab| async move {
+                    crab.facts(session_id).await
+                })
+                .await
+                .ok();
+            // #3321: a plan the host just rewrote redraws on the next tail
+            // read, the same way a local rewrite redraws on the next frame's
+            // mtime check. The document arrives already parsed by the host's
+            // own loader, and the value itself is the strip's cache key, so an
+            // unchanged plan costs one parse and no repaint.
+            let plan_key = format!("{}:{session_id}", crab.host_id().unwrap_or_default());
+            let plan = crab
+                .clone()
+                .run("remote-plan", move |crab| async move {
+                    crab.plan_document(session_id).await
+                })
+                .await
+                .ok()
+                .flatten();
             let fetch = crab.run("remote-transcript", move |crab| async move {
                 crab.transcript(session_id, REMOTE_TAIL_ROWS).await
             });
@@ -698,14 +811,28 @@ impl Dashboard {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                let still_here = this
+                    .remote_transcript
+                    .as_ref()
+                    .is_some_and(|t| t.session_id == session_id);
+                if !still_here {
+                    return;
+                }
+                this.plan.set_remote_document(Some((plan_key, plan)));
+                // A spoken answer is asked for outside the borrow below, once
+                // the rows are in: `speak_remote_answer` needs `this` whole.
+                let mut speak_now = false;
                 let Some(transcript) = this.remote_transcript.as_mut() else {
                     return;
                 };
-                if transcript.session_id != session_id {
-                    return;
-                }
                 match result {
                     Ok((title, context_id, state, has_rows)) => {
+                        // A failed facts read keeps what the window already
+                        // knows: an older host that never had them stays
+                        // without them rather than losing a good read.
+                        if facts.is_some() {
+                            transcript.facts = facts.clone();
+                        }
                         // Judged from where the reader is, before the new rows
                         // land: content that grows moves the max offset and
                         // leaves the offset alone, so the follow survives
@@ -718,9 +845,20 @@ impl Dashboard {
                         transcript.has_rows = has_rows;
                         // The rows of an ended turn are in: the live card
                         // steps aside so the answer is not drawn twice.
-                        if transcript.live_done {
+                        let ended = transcript.live_done;
+                        if ended {
                             transcript.live = transcript::LiveTurn::default();
                             transcript.live_done = false;
+                        }
+                        // #3322: the question was spoken and the turn has just
+                        // ended, so the answer is read aloud now. Asked for
+                        // here instead of on every tail read because a tail is
+                        // re-read while the far side is still writing: speaking
+                        // a half-written answer would read the first paragraph
+                        // and stop.
+                        if ended && transcript.spoken_wanted && !transcript.speaking {
+                            transcript.spoken_wanted = false;
+                            speak_now = true;
                         }
                         if snap {
                             transcript.scroll.scroll_to_bottom();
@@ -741,6 +879,65 @@ impl Dashboard {
                         cx.notify();
                     }
                 }
+                if speak_now {
+                    this.speak_remote_answer(session_id, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Have the crab on screen read the answer it just wrote aloud (#3322).
+    ///
+    /// The host synthesizes with the voices it is configured with, keeps the
+    /// clip beside its own rows and appends the marker to the answer, so the
+    /// transcript carries a player across restarts. What arrives here is the
+    /// bytes plus that path; they are cached under `remote_cache/<host>/`, the
+    /// same store a fetched preview lands in, and played from the copy because
+    /// the player needs a path this machine can open.
+    ///
+    /// A refusal is shown, not swallowed: no TTS on the crab, no scopes, a
+    /// failed synthesis. The local window treats silence as normal (a text
+    /// answer is still an answer), but a peer asked for this explicitly, and a
+    /// take that got no voice back is something the reader has to be told.
+    fn speak_remote_answer(&mut self, session_id: uuid::Uuid, cx: &mut Context<Self>) {
+        let Some(crab) = self.remote_crab() else {
+            return;
+        };
+        if let Some(t) = self.remote_transcript.as_mut() {
+            t.speaking = true;
+            cx.notify();
+        }
+        cx.spawn(async move |this, cx| {
+            let answer = crab
+                .run("remote-speak", move |crab| async move {
+                    crab.speak_answer(session_id).await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let still_here = this
+                    .remote_transcript
+                    .as_ref()
+                    .is_some_and(|t| t.session_id == session_id);
+                if still_here && let Some(t) = this.remote_transcript.as_mut() {
+                    t.speaking = false;
+                    if let Err(e) = &answer {
+                        t.notice = Some(SharedString::from(format!("não falou: {e:#}")));
+                    }
+                }
+                if let Ok(path) = answer {
+                    // The host appended the marker to its own answer, so a
+                    // re-read is what puts the player under it here: without
+                    // one the voice arrives and the transcript never shows a
+                    // clip, which reads as the clip having failed.
+                    this.reload_remote_tail(session_id, cx);
+                    // And one playback, played once. The card's notice is left
+                    // alone: it already says the crab spoke.
+                    if let Err(e) = crate::voice_play::autoplay(&path) {
+                        logging::info(&format!("remote voice reply: {e}"));
+                    }
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -755,6 +952,9 @@ impl Dashboard {
     /// tail again. A stream that closed is opened again after a pause, never in
     /// a loop, and leaving the conversation or the crab closes it.
     pub(crate) fn pump_remote_events(&mut self, cx: &mut Context<Self>) {
+        // What the crab is running (#3323), read before the stream so the strip
+        // above the remote composer is filled on the same frame the panel is.
+        self.poll_remote_tasks(cx);
         let want = self.remote_transcript.as_ref().map(|t| t.session_id);
         let open_on = self.remote_watch.as_ref().map(|w| w.session_id());
         if open_on != want {
@@ -1738,7 +1938,20 @@ impl Dashboard {
             running: transcript.is_some_and(|t| t.following.is_some()),
             live: transcript.is_some_and(|t| !t.live.is_empty()),
             following: transcript.is_some_and(|t| t.follow.is_following()),
+            // #3322: the crab is reading its answer aloud. The card that says
+            // one is coming was hardcoded off, so a spoken question looked
+            // like one the far side had answered in text only.
+            speaking: transcript.is_some_and(|t| t.speaking),
             copied: self.copied_row(),
+            // #3313: the gauge reads the crab's facts, never this machine's.
+            ctx_max: self
+                .remote_facts()
+                .and_then(|f| f.context_window)
+                .unwrap_or(0),
+            ctx_used: self
+                .remote_facts()
+                .and_then(|f| f.token_count)
+                .and_then(|t| u32::try_from(t).ok()),
         };
         // One fold click per turn anchor, minted here because only this `cx`
         // can build one and only this view owns the state the click mutates.
@@ -1878,6 +2091,11 @@ impl Dashboard {
         // host's context; a send without it makes the host open a new session,
         // which is what made the composer look like it sent nothing at all
         // (#3133).
+        // A take in the payload is a spoken question (#3322): the answer owes
+        // a spoken half, and the flag is set before the body is rewritten
+        // because the rewrite can drop markers. Read here rather than in the
+        // spawn: the flag belongs to the send, not to the network.
+        let heard = text.contains("<<AUD:");
         let context_id = self
             .remote_transcript
             .as_ref()
@@ -1893,7 +2111,37 @@ impl Dashboard {
         let follow_crab = crab.clone();
 
         cx.spawn(async move |this, cx| {
-            let body = text.clone();
+            // The bytes before the words (#3319). A marker on this box names a
+            // path the host cannot open, so every attachment is handed over
+            // first and the body is rewritten to the path the HOST wrote. A file
+            // that cannot travel (over the ceiling, unreadable, refused) has its
+            // marker dropped and is named to the human: leaving the local path
+            // in place would burn the host's turn on a file it can never read.
+            let mut body = text.clone();
+            let mut untravelled: Vec<String> = Vec::new();
+            let found = opencrabs::ui_core::attachments::markers(&text);
+            if !found.is_empty() {
+                let mut swaps = Vec::with_capacity(found.len());
+                for marker in found {
+                    // A marker whose file is not on this machine is already
+                    // over there: a take heard by the crab names the path IT
+                    // wrote (#3322), and those bytes never lived here. Reading
+                    // it would fail and drop the marker, which is the audio.
+                    if !marker.path.exists() {
+                        continue;
+                    }
+                    match crab.upload_attachment(&marker.path).await {
+                        Ok(path) => {
+                            swaps.push((marker, Some(path.display().to_string())));
+                        }
+                        Err(e) => {
+                            untravelled.push(format!("{} ({e:#})", marker.path.display()));
+                            swaps.push((marker, None));
+                        }
+                    }
+                }
+                body = opencrabs::ui_core::attachments::rewrite_markers(&text, &swaps);
+            }
             let ctx = context_id.clone();
             let result = crab
                 .run("remote-send", move |crab| async move {
@@ -1920,12 +2168,20 @@ impl Dashboard {
                             // session a moment later. The follow loop below is
                             // what makes them visible.
                             transcript.following = Some(task.id.clone());
-                            transcript.notice = None;
+                            transcript.notice = (!untravelled.is_empty()).then(|| {
+                                SharedString::from(format!(
+                                    "não viajaram: {}",
+                                    untravelled.join("; ")
+                                ))
+                            });
                             // The question shows at once, the way a local
                             // send echoes it, and the stream fills the rest.
                             transcript.live = transcript::LiveTurn::default();
                             transcript.live.begin(text.clone());
                             transcript.live_done = false;
+                            // #3322: a take was sent, so the answer is owed a
+                            // voice. The turn's own end is what spends this.
+                            transcript.spoken_wanted = heard;
                         }
                         Err(e) => {
                             transcript.notice =
@@ -2097,6 +2353,37 @@ impl Dashboard {
 
     /// Start the probe loop. Called once from the window's constructor; the
     /// loop exits when the window dies, like every other loop there.
+    /// Mount the rail and start its probe loop, once (#3318).
+    ///
+    /// Boot and a config reload both come through here, so the probe is
+    /// started by the first caller and never duplicated: two loops would
+    /// probe every crab twice per interval.
+    pub(crate) fn enable_instance_rail(&mut self, cx: &mut Context<Self>) {
+        self.instance_rail = true;
+        if self.instance_probe_spawned {
+            return;
+        }
+        self.instance_probe_spawned = true;
+        self.load_instances(cx);
+        Self::spawn_instance_probe(cx);
+        cx.notify();
+    }
+
+    /// Drop the rail, and the crab it was showing, on a reload (#3318).
+    ///
+    /// Leaving a remote crab selected would keep the window pointed at a
+    /// machine the rail no longer offers, so the swap back to this one is part
+    /// of turning the feature off. The probe loop notices the empty model and
+    /// parks itself; it is not killed, so turning the rail back on reuses it.
+    pub(crate) fn disable_instance_rail(&mut self, cx: &mut Context<Self>) {
+        self.instance_rail = false;
+        self.crab_list_open = false;
+        if self.crab.host_id().is_some() {
+            self.crab_switch(None, cx);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn spawn_instance_probe(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -3422,6 +3709,11 @@ fn qr_modules(link: &str) -> (Vec<bool>, usize) {
 /// promise the type cannot keep.
 pub(crate) struct RemoteTranscript {
     pub(crate) session_id: uuid::Uuid,
+    /// The crab's own facts for this session (#3313): where it works, the
+    /// branch, the context window its model was built for, and the pair
+    /// answering it. `None` until the crab answers, and for a host on an older
+    /// build that does not know `session/facts`.
+    pub(crate) facts: Option<instance_client::RemoteFacts>,
     /// The A2A context this session is bound to, as the host reports it. A
     /// send carries it so the message joins this conversation; without it the
     /// host mints a context per message, which is a new session per message
@@ -3456,6 +3748,15 @@ pub(crate) struct RemoteTranscript {
     /// The turn the live card shows has ended; the next tail read that lands
     /// holds its rows, so the card steps aside then and not before.
     pub(crate) live_done: bool,
+    /// The send that is in flight carried a recorded take, so the answer owes
+    /// a spoken half (#3322). Set when the message goes out, spent when the
+    /// turn ends: a spoken question gets a spoken answer, exactly like a
+    /// channel voice note, but only once per turn.
+    pub(crate) spoken_wanted: bool,
+    /// The crab is reading its answer aloud right now. The panel's card says
+    /// so instead of leaving the reader wondering whether the take did
+    /// anything at all.
+    pub(crate) speaking: bool,
 }
 
 /// The pairing form's state, which is also "the form is open".

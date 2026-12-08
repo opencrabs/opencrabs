@@ -2,7 +2,10 @@
 //! `METHOD_NOT_FOUND`.
 
 use super::stores::{CancelStore, TaskStore};
-use super::{approvals, notify, send, session_writes, sessions, tasks};
+use super::{
+    approvals, blob, channel, config, cwd, models, notify, send, session_writes, sessions, tasks,
+    voice,
+};
 use crate::a2a::types::*;
 use crate::brain::agent::service::AgentService;
 use crate::services::ServiceContext;
@@ -41,6 +44,60 @@ pub async fn dispatch(
         "session/transcript" => {
             sessions::handle_transcript(req.id, req.params, service_context).await
         }
+        "session/facts" => {
+            sessions::handle_session_facts(req.id, req.params, agent_service, service_context).await
+        }
+        // The host's own plan for one session (#3321): a plan lives in a path
+        // only the host can derive, so the loader runs there and the parsed
+        // document travels.
+        "session/plan" => sessions::handle_session_plan(req.id, req.params, service_context).await,
+        // Topic grouping for a paired peer's rail (#3315): topics, parents,
+        // the closed set, icons and their image bytes, one `a2a:read` call.
+        "session/topics" => {
+            sessions::handle_session_topics(req.id, req.params, service_context).await
+        }
+        // The rail's one-line previews for a paired peer (#3335): the newest
+        // message per session, flattened by the host's own preview builder.
+        "session/previews" => {
+            sessions::handle_session_previews(req.id, req.params, service_context).await
+        }
+        // Config read/write for a paired peer's settings table (#3310).
+        // Read is `a2a:read`; both writes are `a2a:manage` (gated in
+        // `a2a::server`), and every key is checked against the table's own
+        // visible set inside the handler.
+        // The host's side of a paired window's channel chip (#3316): which
+        // channels carry credentials here, and who is serving them. Named
+        // channels and an ownership word, never a token.
+        "channel/status" => channel::handle_channel_status(req.id),
+        "config/get" => config::handle_config_get(req.id).await,
+        "config/set" => config::handle_config_set(req.id, req.params).await,
+        "config/remove" => config::handle_config_remove(req.id, req.params).await,
+        // Model catalogue and switch for a paired peer's `/models` (#3311).
+        // The list is `a2a:read`; the switch is `a2a:manage` (gated in
+        // `a2a::server`) and goes through the host's own switch path.
+        // Directory browse and apply for a paired peer's /cd (#3312). The
+        // listing is `a2a:read`, the apply is `a2a:manage` (gated in
+        // `a2a::server`) and runs the host's own operator-cd applier.
+        // The bytes behind a file a host session named (#3321): the paired
+        // window's previews read a copy, because the file lives here. The door
+        // is the conversation: only a path a row already carries goes out.
+        "blob/fetch" => blob::handle_blob_fetch(req.id, req.params, service_context).await,
+        "blob/upload" => blob::handle_blob_upload(req.id, req.params),
+        // A paired window's microphone and speaker (#3322): the take is heard
+        // here and the answer is spoken here, because the STT chain and the
+        // TTS voices are assembled from THIS machine's providers. Both are
+        // `a2a:manage` like `blob/upload` (gated in `a2a::server`): a take
+        // writes this host's attachment store, and a spoken reply appends its
+        // clip to this host's own row.
+        "voice/speak" => voice::handle_voice_speak(req.id, req.params, service_context).await,
+        "voice/transcribe" => voice::handle_voice_transcribe(req.id, req.params).await,
+        "cwd/list" => cwd::handle_cwd_list(req.id, req.params, agent_service.clone()),
+        "cwd/set" => cwd::handle_cwd_set(req.id, req.params, agent_service.clone()).await,
+        "models/list" => models::handle_models_list(req.id, req.params, agent_service),
+        "models/switch" => models::handle_models_switch(req.id, req.params, agent_service).await,
+        "models/discover" => {
+            models::handle_models_discover(req.id, req.params, agent_service).await
+        }
         // Session writes, all `a2a:manage` (gated in `a2a::server`).
         "session/create" => {
             session_writes::handle_create(req.id, req.params, &agent_service, service_context).await
@@ -67,6 +124,17 @@ pub async fn dispatch(
         "session/approval-answer" => approvals::handle_approval_answer(req.id, req.params),
         "tasks/list" => sessions::handle_list_tasks(req.id, req.params, store).await,
         "tasks/get" => tasks::handle_get_task(req.id, req.params, store).await,
+        // What this crab is RUNNING, for a paired window's strip, card and
+        // rail (#3323). Both are `a2a:read`: they look, they do not touch.
+        // The command travels redacted (the wire always redacts) and the
+        // output path is the host's, so the window asks for the tail over
+        // the wire instead of opening a path it does not have.
+        "tasks/running" => {
+            tasks::handle_running_tasks(req.id, req.params, agent_service.clone()).await
+        }
+        "tasks/output" => {
+            tasks::handle_task_output(req.id, req.params, agent_service.clone()).await
+        }
         "tasks/cancel" => {
             tasks::handle_cancel_task(
                 req.id,

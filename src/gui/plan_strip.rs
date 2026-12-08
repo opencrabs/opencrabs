@@ -37,6 +37,10 @@ pub struct PlanStripState {
     /// the session is bound to (project > profile), which is a DB lookup.
     path: Option<PathBuf>,
     mtime: Option<SystemTime>,
+    /// A plan that came over the wire from a paired crab (#3321): the key it
+    /// was fetched for, and the document the host parsed. There is no file
+    /// here to stat, so this is both the source and the cache.
+    remote: Option<(String, Option<serde_json::Value>)>,
     /// `None` means no plan for this session (or an unreadable one); the
     /// strip then draws nothing at all rather than an empty frame.
     doc: Option<PlanDocument>,
@@ -58,6 +62,9 @@ impl PlanStripState {
     /// Point the strip at a session's plan file, or at nothing. A different
     /// path drops the cached document: the old plan is another session's.
     pub fn set_path(&mut self, path: Option<PathBuf>) {
+        // A local path means the strip is back on this machine's own plan: the
+        // host's document is another conversation's, never a fallback.
+        self.remote = None;
         if self.path == path {
             return;
         }
@@ -67,10 +74,52 @@ impl PlanStripState {
         self.refresh();
     }
 
+    /// Point the strip at a plan that lives on a paired crab (#3321).
+    ///
+    /// The document arrives already normalized: the host ran its own loader
+    /// (`load_plan_from_path`) before answering, so the legacy statuses and the
+    /// #20 approval gate were applied on the side that owns the file. Parsing
+    /// the JSON here is all that is left, and there is nothing to stat: the
+    /// value itself is the cache key, so a rewritten plan on the host replaces
+    /// the document when the panel re-reads it.
+    pub fn set_remote_document(&mut self, source: Option<(String, Option<serde_json::Value>)>) {
+        if self.remote == source {
+            return;
+        }
+        let showing_host = source.is_some();
+        self.remote = source;
+        if !showing_host {
+            return;
+        }
+        self.path = None;
+        self.mtime = None;
+        self.doc = match self.remote.as_ref().and_then(|(_, plan)| plan.as_ref()) {
+            Some(plan) => match serde_json::from_value::<PlanDocument>(plan.clone()) {
+                Ok(doc) => Some(doc),
+                Err(e) => {
+                    tracing::warn!("remote plan document did not parse: {e}");
+                    None
+                }
+            },
+            None => None,
+        };
+    }
+
+    /// Whether the strip is drawing a paired crab's plan. The window uses it to
+    /// keep its own DB lookup off a conversation that lives elsewhere.
+    pub fn is_remote(&self) -> bool {
+        self.remote.is_some()
+    }
+
     /// Re-read the plan when its file moved. Called from the render path,
     /// which is the only place that knows the frame is being built anyway;
     /// the mtime is the cache key, so a rewritten plan redraws next frame.
     pub fn refresh(&mut self) {
+        // Nothing to stat: the document came over the wire and the panel reads
+        // it again when it re-reads the host's conversation (#3321).
+        if self.remote.is_some() {
+            return;
+        }
         let mtime = self
             .path
             .as_ref()

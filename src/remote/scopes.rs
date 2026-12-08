@@ -5,9 +5,9 @@
 //!
 //! | Scope        | Grants                                                  |
 //! |--------------|---------------------------------------------------------|
-//! | `a2a:read`   | `tasks/get`, `tasks/list`, `session/list`, `session/transcript`, `session/notify-status` |
+//! | `a2a:read`   | `tasks/get`, `tasks/list`, `tasks/running`, `tasks/output`, `session/list`, `session/transcript`, `session/facts`, `session/plan`, `session/topics`, `session/previews`, `channel/status`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list` |
 //! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify` |
-//! | `a2a:manage` | `session/create`, `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/approval-answer` |
+//! | `a2a:manage` | `session/create`, `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/approval-answer`, `blob/upload`, `blob/fetch`, `voice/transcribe`, `voice/speak`, `config/set`, `config/remove`, `models/switch`, `cwd/set` |
 //!
 //! Rules:
 //! - Scopes only ever narrow: a pairing exchange picks a subset of
@@ -53,9 +53,26 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
     match method {
         "tasks/get"
         | "tasks/list"
+        // #3323: what this crab is running, and the tail of one task's
+        // output. Both are LOOKS: the roster is a snapshot and the tail is
+        // read from a file the host owns. Neither writes, so neither needs
+        // the elevated scope.
+        | "tasks/running"
+        | "tasks/output"
         | "session/list"
         | "session/transcript"
-        | "session/notify-status" => Some(SCOPE_READ),
+        | "session/facts"
+        | "session/plan"
+        | "session/topics"
+        // #3335: the rail's one-line previews, read from the host's own
+        // message ledger. A look, not a write: nothing on this host changes.
+        | "session/previews"
+        | "channel/status"
+        | "session/notify-status"
+        | "config/get"
+        | "models/list"
+        | "models/discover"
+        | "cwd/list" => Some(SCOPE_READ),
         "message/send" | "message/stream" | "tasks/cancel" | "session/notify" => Some(SCOPE_SEND),
         "session/create"
         | "session/rename"
@@ -64,7 +81,19 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         | "session/topic-attach"
         | "session/topics-set"
         | "session/topics-merge"
-        | "session/approval-answer" => Some(SCOPE_MANAGE),
+        | "session/approval-answer"
+        | "blob/upload"
+        | "blob/fetch"
+        // #3322: both write. A take lands in this host's attachment store and
+        // a spoken reply appends its clip to this host's own row, which is
+        // exactly the class `blob/upload` already sits in. They are services
+        // the host performs for a peer, not a peer's writes on its behalf.
+        | "voice/transcribe"
+        | "voice/speak"
+        | "config/set"
+        | "config/remove"
+        | "models/switch"
+        | "cwd/set" => Some(SCOPE_MANAGE),
         _ => None,
     }
 }

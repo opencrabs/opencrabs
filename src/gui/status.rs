@@ -101,17 +101,13 @@ pub(crate) fn tilde_path(p: &std::path::Path) -> String {
 /// was read from and ask again only when that directory changes: it is a
 /// footer label, never a per-frame read.
 pub(crate) fn git_branch(dir: &std::path::Path) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if name.is_empty() { None } else { Some(name) }
+    // #3313: this runs inside the frame, so it must not spawn anything. The
+    // TUI has always resolved the branch by walking to `.git/HEAD` and reading
+    // it, which is a ~30-byte page-cached read; a `git` subprocess per new
+    // directory stalled the frame on a cold page cache and put a process on the
+    // critical path of a paint. Same function the terminal uses, one answer for
+    // both surfaces.
+    opencrabs::utils::git_branch::current_branch(dir)
 }
 
 /// The key reference, painted over everything else (#2320).

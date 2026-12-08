@@ -11,8 +11,7 @@
 
 use opencrabs::tui::onboarding_render::visible_window;
 use opencrabs::ui_core::model_selector::{
-    CUSTOM_PROVIDER_IDX, ProviderSelectorState, normalize_filter_query, single_model_choice,
-    sort_newest_first,
+    ProviderSelectorState, normalize_filter_query, single_model_choice, sort_newest_first,
 };
 use opencrabs::ui_core::text_field::TextField;
 
@@ -195,58 +194,29 @@ pub fn panel(rows: &[Row], query: &str, selected: usize, max_models: usize) -> P
 /// Saved custom instances use their runtime name and models; the empty "new
 /// custom" sentinel is skipped. Search text never removes entries here: it is
 /// applied only by `filtered_rows`, so counts and discovery keep the full set.
+///
+/// The list itself lives in `opencrabs::ui_core::model_selector::catalogue_rows`
+/// (#3311): a paired crab answers the same function over `models/list`, so the
+/// window cannot offer a pair the host does not have, or miss one it does.
 pub fn rows_for_picker(
     current: Option<(&str, &str)>,
     edited: Option<&ProviderSelectorState>,
 ) -> Vec<Row> {
-    let mut catalogue = ProviderSelectorState::default();
-    catalogue.load_custom_names();
-    let order = edited.unwrap_or(&catalogue).provider_display_order();
-    let mut out = Vec::new();
-    for index in order {
-        let selector =
-            if let Some(edited) = edited.filter(|selector| selector.selected_provider == index) {
-                edited.clone()
-            } else {
-                if index == CUSTOM_PROVIDER_IDX {
-                    continue;
-                }
-                let mut saved = catalogue.clone();
-                saved.selected_provider = index;
-                saved.detect_existing_key();
-                saved.reload_config_models();
-                saved
-            };
-        if index == CUSTOM_PROVIDER_IDX && selector.custom_name.trim().is_empty() {
-            continue;
-        }
-        out.extend(provider_rows(&selector, current));
-    }
-    out
+    opencrabs::ui_core::model_selector::catalogue_rows(current, edited)
+        .into_iter()
+        .map(row_from_catalogue)
+        .collect()
 }
 
-/// Build one provider's rows from an immutable selector snapshot. Keeping this
-/// separate makes edited-provider behavior testable without reading a live HOME.
-fn provider_rows(selector: &ProviderSelectorState, current: Option<(&str, &str)>) -> Vec<Row> {
-    let (provider, provider_name) = if selector.selected_provider >= CUSTOM_PROVIDER_IDX {
-        (selector.custom_name.clone(), selector.custom_name.clone())
-    } else {
-        (
-            selector.current_provider().id.to_string(),
-            selector.current_provider().name.to_string(),
-        )
-    };
-    selector
-        .all_model_names()
-        .into_iter()
-        .map(|model| Row {
-            current: current
-                .is_some_and(|(active, active_model)| active == provider && active_model == model),
-            model: model.to_string(),
-            provider: provider.clone(),
-            provider_name: provider_name.clone(),
-        })
-        .collect()
+/// The window's row out of the shared catalogue's, so both surfaces paint the
+/// same pair (#3311).
+fn row_from_catalogue(row: opencrabs::ui_core::model_selector::CatalogueRow) -> Row {
+    Row {
+        provider: row.provider,
+        provider_name: row.provider_name,
+        model: row.model,
+        current: row.current,
+    }
 }
 
 /// Resolve a typed id which is absent from every fetched catalogue.
@@ -664,7 +634,10 @@ mod tests {
             ..Default::default()
         };
         let provider = edited.provider_id().to_string();
-        let rows = provider_rows(&edited, None);
+        let rows: Vec<Row> = opencrabs::ui_core::model_selector::selector_rows(&edited, None)
+            .into_iter()
+            .map(row_from_catalogue)
+            .collect();
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|row| row.provider == provider));
         assert!(rows.iter().any(|row| row.model == "other-model"));
@@ -680,7 +653,10 @@ mod tests {
             ..Default::default()
         };
         let provider = edited.provider_id().to_string();
-        let mut rows = provider_rows(&edited, None);
+        let mut rows: Vec<Row> = opencrabs::ui_core::model_selector::selector_rows(&edited, None)
+            .into_iter()
+            .map(row_from_catalogue)
+            .collect();
         let original = rows.len();
         ensure_pair(&mut rows, &provider, "future-model");
         ensure_pair(&mut rows, &provider, "future-model");

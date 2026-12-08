@@ -56,6 +56,16 @@ impl Dashboard {
     /// frame. Everything else on the window already reads `Config::current()`,
     /// which the reload swapped in place.
     fn refresh_from_config(&mut self, config: &Config, cx: &mut Context<Self>) {
+        // #3318: the rail's mount was decided once, when the window opened, so
+        // the settings toggle sat there until the next launch. Turning it on
+        // mounts it now; turning it off drops it and its probe.
+        if config.gui.instance_rail != self.instance_rail {
+            if config.gui.instance_rail {
+                self.enable_instance_rail(cx);
+            } else {
+                self.disable_instance_rail(cx);
+            }
+        }
         let names: Vec<String> = configured_channels_from(config)
             .iter()
             .map(|channel| channel.name().to_string())
@@ -80,7 +90,11 @@ impl Dashboard {
         // A hand edit or an agent write while the modal is open: re-read the
         // rows. The cursor, the open section and any credential being typed are
         // left alone, so a reload never moves the reader's place.
-        if self.settings_open {
+        //
+        // #3310: only when the modal is showing THIS machine's config. A
+        // paired crab's rows come from that crab, and a local reload would
+        // paint this machine's values over the remote ones.
+        if self.settings_open && self.settings_crab.is_none() {
             self.settings_values = settings_view::current_values(config);
             self.settings_creds = settings_view::credential_rows(config);
         }

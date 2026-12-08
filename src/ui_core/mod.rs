@@ -6,7 +6,9 @@
 //! binary can link it as-is.
 
 pub mod actions;
+pub mod attachments;
 pub mod bang;
+pub mod remote_cache;
 // The arithmetic a query becomes when it is a calculation rather than a
 // search: pure, no toolkit, so both frontends answer the same keystrokes.
 pub mod calc;
@@ -22,6 +24,9 @@ pub mod copy_select;
 // Which crab the window talks to, local or paired, and the one door both
 // answer through (#3245).
 pub mod crab_source;
+// The one directory listing `/cd` reads, so a paired peer browses the
+// host's tree instead of this machine's (#3312).
+pub mod directory_list;
 pub mod docs;
 // The text behind the built-in editor the bang operator opens (#3163).
 pub mod editor_buffer;
@@ -29,6 +34,9 @@ pub mod help_keys;
 // The line under the composer that says what to do next, shared so the
 // terminal and the desktop app cannot recommend different things (#2279).
 pub mod hints;
+// Where a stored `img:` icon lives and what it may name, shared
+// by the rail's paint and the wire's read (#2790, #3315).
+pub mod icon_store;
 pub mod input_history;
 pub mod keys;
 pub mod links;

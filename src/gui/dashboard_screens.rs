@@ -78,6 +78,18 @@ impl Dashboard {
         if !self.dash.set_period(period) {
             return;
         }
+        // #3339: the tabs are the other way into the same ledger `reload_usage`
+        // refuses. Without this arm, clicking a period under a paired crab
+        // replaced that honest line with this machine's spend, so the screen
+        // went from "not available" to wrong numbers without leaving the crab.
+        if self.crab.as_remote().is_some() {
+            self.pending += 1;
+            self.state = LoadState::Failed(SharedString::from(
+                "o uso de um crab emparelhado ainda não viaja por A2A",
+            ));
+            cx.notify();
+            return;
+        }
         logging::info(&format!("period -> {period:?}: fetching"));
         self.pending += 1;
         let pending = self.pending;
@@ -129,13 +141,34 @@ impl Dashboard {
         if self.mc_loading {
             return;
         }
+        // #3336: the snapshot is four reads of `self.db_path`, which is always
+        // this machine's ledger. Nothing in `mission_control` travels over A2A,
+        // so under a paired crab the four cards would answer for the wrong box,
+        // and after #3316 that answer is fresh rather than stale. Say so
+        // instead of painting: same sentence shape as `reload_usage`, which
+        // refuses the usage ledger for the same reason.
+        if self.crab.as_remote().is_some() {
+            self.mc = None;
+            self.mc_err =
+                Some("o mission control de um crab emparelhado ainda não viaja por A2A".into());
+            self.mc_nav.clamp(None);
+            cx.notify();
+            return;
+        }
         self.mc_loading = true;
         self.mc_err = None;
         let db_path = self.db_path.clone();
         let window = self.mc_window;
+        let epoch = self.crab_epoch;
         cx.spawn(async move |this, cx| {
             let result = mission_control::load(db_path, window).await;
             this.update(cx, |this, cx| {
+                // Read for a crab the window has since left: dropped, and the
+                // slot stays held by the read that crab started, so this
+                // answer cannot paint the new crab's panels (#3316).
+                if this.crab_epoch != epoch {
+                    return;
+                }
                 this.mc_loading = false;
                 if this.mc_window == window {
                     match result {
@@ -143,7 +176,11 @@ impl Dashboard {
                             this.mc = Some(snapshot);
                             this.mc_err = None;
                         }
-                        Err(e) => this.mc_err = Some(e.into()),
+                        // The view prints this verbatim (#3336), so the read's
+                        // own failure names itself here.
+                        Err(e) => {
+                            this.mc_err = Some(format!("a leitura do snapshot falhou: {e}").into())
+                        }
                     }
                     // A fresh read can be shorter than the last one; the
                     // selection follows it instead of pointing past the end.
@@ -889,16 +926,25 @@ impl Dashboard {
             cx.notify();
             return;
         };
-        let here = opencrabs::utils::cwd::sanitize_launch_cwd(
-            agent_bridge::bridge()
-                .map(|b| b.service.get_working_directory_for_session(session))
-                .unwrap_or_else(opencrabs::utils::cwd::launch_cwd),
-        );
-        self.cd_dir = here;
+        // The seed is the session's own directory, read from the crab that owns
+        // the session (#3312). Over the wire it is asked for rather than
+        // guessed: the host resolves `sessionId` to the directory it has on
+        // disk, and this window has no idea what that path is. An empty seed
+        // means exactly that, "ask the host", and `cd_refresh` fills it in.
+        let remote = self.crab.host_id().is_some();
+        if remote {
+            self.cd_dir = std::path::PathBuf::new();
+        } else {
+            self.cd_dir = opencrabs::utils::cwd::sanitize_launch_cwd(
+                agent_bridge::bridge()
+                    .map(|b| b.service.get_working_directory_for_session(session))
+                    .unwrap_or_else(opencrabs::utils::cwd::launch_cwd),
+            );
+        }
         self.cd_show_hidden = false;
         self.cd_selected = 0;
         self.cd_session = Some(session);
-        self.cd_entries = cd_entries_for(&self.cd_dir, false);
+        self.cd_refresh(cx);
         self.screen = Screen::DirectoryPicker;
         // The screen takes the keyboard, the same rule as Themes: on this
         // screen the arrows walk the list, so a stale editor focus would
@@ -938,6 +984,14 @@ impl Dashboard {
         self.screen = Screen::Chat;
         self.refocus_screen();
         cx.notify();
+        // A paired crab applies on its own disk, through the same
+        // `apply_operator_cd` the host's `/cd` uses (#3312). The window cannot
+        // do it here: `dir` names a directory that may not exist on this
+        // machine at all, and the row that has to move lives in the host's DB.
+        if self.crab.host_id().is_some() {
+            self.apply_remote_cd(session, dir, cx);
+            return;
+        }
         match agent_bridge::bridge() {
             Some(b) => agent_bridge::spawn_apply_operator_cd(
                 b.service.clone(),
@@ -958,12 +1012,23 @@ impl Dashboard {
     /// Reads are synchronous and local, the way the terminal's dialog does
     /// them, so the row list can never drift from what the screen shows.
     pub(crate) fn cd_descend(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(next) = self.cd_entries.get(index) else {
+        let Some(next) = self.cd_entries.get(index).cloned() else {
             return;
         };
-        self.cd_dir = next.clone();
+        // The first row is the climb when the host says there is a level above
+        // (#3312). It is walked with `parent()` rather than by handing the host
+        // a path with dots in it, so the header never accumulates `../..` and
+        // the request names a real directory on the first try.
+        self.cd_dir = if index == 0 && self.cd_parent {
+            self.cd_dir
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or(next)
+        } else {
+            next
+        };
         self.cd_selected = 0;
-        self.cd_entries = cd_entries_for(&self.cd_dir, self.cd_show_hidden);
+        self.cd_refresh(cx);
         cx.notify();
     }
 
@@ -972,8 +1037,126 @@ impl Dashboard {
     pub(crate) fn cd_toggle_hidden(&mut self, cx: &mut Context<Self>) {
         self.cd_show_hidden = !self.cd_show_hidden;
         self.cd_selected = 0;
-        self.cd_entries = cd_entries_for(&self.cd_dir, self.cd_show_hidden);
+        self.cd_refresh(cx);
         cx.notify();
+    }
+
+    /// Read the directory on screen from the crab that owns it (#3312), and
+    /// leave the screen usable while the answer is in flight.
+    ///
+    /// The local arm stays synchronous, exactly as the picker always was: this
+    /// machine's disk answers in microseconds and a spinner would be theatre.
+    /// The remote arm is the reason this function exists: it must not block a
+    /// frame on a socket, so it paints "reading" and fills the rows when the
+    /// host answers. Both arms end with the same state, so the painter, the
+    /// keys and the `..` row need no second path.
+    pub(crate) fn cd_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.crab.host_id().is_none() {
+            self.cd_host = None;
+            self.cd_loading = false;
+            self.cd_error = None;
+            self.cd_parent = self.cd_dir.parent().is_some();
+            self.cd_entries = cd_entries_for(&self.cd_dir, self.cd_show_hidden);
+            return;
+        }
+        let crab = self.crab.clone();
+        let host = crab.host_id().unwrap_or("the paired crab").to_string();
+        let dir = self.cd_dir.clone();
+        let hidden = self.cd_show_hidden;
+        let session = self.cd_session;
+        self.cd_host = Some(host.clone());
+        self.cd_loading = true;
+        self.cd_error = None;
+        cx.spawn(async move |this, cx| {
+            let read = crab
+                .run("cwd-list", move |crab| async move {
+                    let seed = (!dir.as_os_str().is_empty()).then_some(dir.as_path());
+                    crab.cwd_list(seed, hidden, session).await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.cd_loading = false;
+                match read {
+                    Ok(listing) => {
+                        this.cd_dir = std::path::PathBuf::from(&listing.dir);
+                        let mut rows = Vec::new();
+                        if listing.parent {
+                            rows.push(this.cd_dir.join(".."));
+                        }
+                        rows.extend(
+                            listing
+                                .entries
+                                .into_iter()
+                                .map(|entry| std::path::PathBuf::from(entry.path)),
+                        );
+                        this.cd_entries = rows;
+                        this.cd_parent = listing.parent;
+                        this.cd_selected = 0;
+                        this.cd_error = None;
+                    }
+                    Err(e) => {
+                        // The rows are dropped rather than left stale: a list
+                        // from the previous directory reads as if the host had
+                        // said yes to this one.
+                        this.cd_entries = Vec::new();
+                        this.cd_parent = false;
+                        this.cd_error = Some(format!("could not read {host}'s folders: {e}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Apply a `/cd` on the crab that owns the session (#3312).
+    ///
+    /// The path is the host's: it is sent as text and resolved there, so `~`
+    /// means the host's home and a Windows peer's `C:\...` arrives intact. The
+    /// notice names the directory the host actually settled on, not the one we
+    /// asked for, because `apply_operator_cd` canonicalizes.
+    pub(crate) fn apply_remote_cd(
+        &mut self,
+        session: uuid::Uuid,
+        dir: std::path::PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let crab = self.crab.clone();
+        let sink = self.sink.clone();
+        let shown = dir.clone();
+        cx.spawn(async move |this, cx| {
+            let applied = crab
+                .run("cwd-set", move |crab| async move {
+                    crab.cwd_set(session, &dir).await
+                })
+                .await;
+            // The receipt rides the same `CommandReply` lane the local apply
+            // uses, so the notice strip paints both surfaces' answers with the
+            // one rule it already has (#2469).
+            let text = match &applied {
+                Ok(working_directory) => text_commands::cd_reply(working_directory),
+                Err(e) => format!("/cd {}: {e}", shown.display()),
+            };
+            let _ = sink.send(crate::agent_bridge::TurnEvent::CommandReply {
+                session: Some(session),
+                text,
+            });
+            let _ = this.update(cx, |this, cx| {
+                // A crab whose transcript is on screen also has a footer that
+                // reads its facts, and the directory it just moved is one of
+                // them (#3313). Refresh rather than let the footer keep naming
+                // a path the human has left.
+                if applied.is_ok()
+                    && this
+                        .remote_transcript
+                        .as_ref()
+                        .is_some_and(|t| t.session_id == session)
+                {
+                    this.reload_remote_tail(session, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// ctrl+h, or Cmd+? on a Mac: the key reference, the window's door to the
