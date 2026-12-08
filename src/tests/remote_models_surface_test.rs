@@ -44,10 +44,19 @@ fn the_picker_and_the_wire_share_one_catalogue() {
 /// reached the local `agent_bridge` would be shown this machine's models.
 #[test]
 fn the_remote_branch_comes_before_the_local_one() {
-    let remote = DASHBOARD_MODELS
+    // Scoped to `open_models`: other code in this file reads its own agent
+    // for reasons of its own (`scroll_models_to_selection` does, #3341), and
+    // a whole-file scan would read that as the local arm answering first.
+    let (_, open) = DASHBOARD_MODELS
+        .split_once("pub(crate) fn open_models(")
+        .expect("the picker's open path exists");
+    let (open, _) = open
+        .split_once("\n    pub(crate) fn ")
+        .expect("open_models ends at the next item");
+    let remote = open
         .find("self.open_remote_models(arg, target, cx)")
         .expect("the window opens the picker's remote branch");
-    let local = DASHBOARD_MODELS
+    let local = open
         .find("agent_bridge::bridge()")
         .expect("the window still reads its own agent for the local crab");
     assert!(

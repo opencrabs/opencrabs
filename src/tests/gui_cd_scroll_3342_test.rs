@@ -78,11 +78,23 @@ fn every_selection_move_asks_the_scroll_box() {
              from the previous directory bleeds into the next one (#3342): {anchor}"
         );
     }
+    // The open path lists through `cd_refresh` (#3312): the rows come from
+    // the crab that owns the session, so this machine's `cd_entries_for` is
+    // no longer the line that fills the list. What #3342 pins is unchanged:
+    // the open resets the toggle and the selection, asks for the rows, and
+    // puts the highlight's row in view.
     let (_, open) = SCREENS
-        .split_once("self.cd_entries = cd_entries_for(&self.cd_dir, false);")
-        .expect("the open path lists the entries");
+        .split_once("pub(crate) fn open_cd_picker(")
+        .expect("the open path exists");
+    let (open, _) = open
+        .split_once("\n    /// ")
+        .or_else(|| open.split_once("\n    pub(crate) fn "))
+        .expect("the open path ends at the next item");
     assert!(
-        open.contains("self.cd_follow_selection();"),
+        open.contains("self.cd_show_hidden = false;")
+            && open.contains("self.cd_selected = 0;")
+            && open.contains("self.cd_refresh(cx);")
+            && open.contains("self.cd_follow_selection();"),
         "opening the picker must start at the top row (#3342)"
     );
 }
