@@ -385,6 +385,14 @@ impl AgentService {
             out.push_str("\n\n");
             out.push_str(&recall);
         }
+
+        // #3345: the instruction above rides at the top, and a long turn puts a
+        // whole report between it and the answer. One line at the end keeps the
+        // block inside the model's recent attention. A typed turn never sees it.
+        if crate::channels::voice::spoken::is_voice_turn(user_message) {
+            out.push_str("\n\n");
+            out.push_str(crate::channels::voice::spoken::SPOKEN_REMINDER);
+        }
         out
     }
 
