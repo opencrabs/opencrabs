@@ -3721,6 +3721,7 @@ Common MCP servers:
 | Server | URL | Auth |
 |--------|-----|------|
 | GitHub | `https://api.mcp.github.com` | GitHub PAT |
+| Floo | `https://api.getfloo.com/mcp` | Floo API key (Bearer) or OAuth |
 | Slack | `https://api.slack.com/mcp` | Slack bot token |
 | Filesystem | Local binary | N/A (runs locally) |
 | Custom | Your own URL | Whatever your server expects |
@@ -3849,6 +3850,61 @@ default = "main"
 ```
 
 After reloading `tools.toml`, these tools appear in the agent's toolset alongside built-in tools — the agent can call them in any mode (TUI, `run`, `agent`, or channels).
+
+---
+
+**Full example: Floo MCP (deploy and run apps)**
+
+[Floo](https://getfloo.com/docs/guides/mcp) lets your agent build and run production web apps: hosting, Postgres, auth, scheduled jobs and storage, managed through MCP. Its MCP server is remote (Streamable HTTP), so there is nothing to run locally.
+
+Add it to `~/.config/mcp/servers.json` next to the GitHub entry above:
+
+```json
+{
+  "mcpServers": {
+    "floo": {
+      "url": "https://api.getfloo.com/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_FLOO_KEY"
+      }
+    }
+  }
+}
+```
+
+The key is your Floo API key (the `FLOO_KEY` value from your Floo account). OAuth sign-in is also supported where your MCP client provides it. Keep the key in `servers.json` or `keys.toml`, never in a committed `tools.toml`.
+
+Then wire the Floo tools you want in `tools.toml`:
+
+```toml
+# ~/.opencrabs/tools.toml
+
+[[tool]]
+name = "floo_list_apps"
+description = "List the Floo apps in your organizations"
+executor = "shell"
+command = "mcp floo list_apps '{}'"
+timeout_secs = 30
+requires_approval = false
+enabled = true
+
+[[tool]]
+name = "floo_get_logs"
+description = "Get recent logs for a Floo app"
+executor = "shell"
+command = "mcp floo get_logs '{\"app_id\":\"{{app_id}}\"}'"
+timeout_secs = 30
+requires_approval = false
+enabled = true
+
+[[tool.params]]
+name = "app_id"
+type = "string"
+description = "Floo app ID (from floo_list_apps)"
+required = true
+```
+
+Floo exposes 40 tools through this server (including `list_orgs`, `create_app`, `plan_deploy`, `list_deploys` and `set_env_var`); add more entries in the same shape for the ones you want the agent to call. Writes such as deploys and env changes are good candidates for `requires_approval = true`.
 
 ---
 
