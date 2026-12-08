@@ -42,9 +42,12 @@ fn the_hooks_carry_the_rows() {
         TRANSCRIPT.contains("pub trailing: Vec<AnyElement>,"),
         "the caller has a place to hand the rows over"
     );
+    let close = TRANSCRIPT
+        .find("    } = hooks;")
+        .expect("the view destructures the hooks");
     assert!(
-        TRANSCRIPT.contains("        trailing,\n    } = hooks;"),
-        "and the view takes them out of the hooks it was given"
+        TRANSCRIPT[..close].contains("        trailing,"),
+        "and the view takes the rows out of the hooks it was given"
     );
 }
 

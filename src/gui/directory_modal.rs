@@ -160,17 +160,6 @@ impl Dashboard {
                         Size::Xs,
                         shown.text_muted,
                     )),
-            );
-        // The row list is the scroll box itself (#3342), the same shape the
-        // models picker landed for #3341: the handle must track the div whose
-        // direct children are the painted rows, or `scroll_to_item` only ever
-        // sees the one wrapper child and cannot find any row. The id makes
-        // the div stateful, which is what `overflow_y_scroll` and
-        // `track_scroll` hang off; `h_full` gives the box a definite height
-        // under the fixed-height body so it can clip.
-        let list = list
-            .id("cd-rows")
-            .h_full()
             )
             // Whose tree this is (#3312). Without it a reader cannot tell a
             // host's folders from this machine's, which is the whole confusion
@@ -191,10 +180,16 @@ impl Dashboard {
                         )),
                 )
             });
-        let scroller = div()
-            .id("cd-body")
-            .flex_1()
-            .min_h_0()
+        // The row list is the scroll box itself (#3342), the same shape the
+        // models picker landed for #3341: the handle must track the div whose
+        // direct children are the painted rows, or `scroll_to_item` only ever
+        // sees the one wrapper child and cannot find any row. The id makes
+        // the div stateful, which is what `overflow_y_scroll` and
+        // `track_scroll` hang off; `h_full` gives the box a definite height
+        // under the fixed-height body so it can clip.
+        let list = list
+            .id("cd-rows")
+            .h_full()
             .overflow_y_scroll()
             .p_2()
             .track_scroll(&cd_scroll);

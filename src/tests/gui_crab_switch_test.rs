@@ -130,15 +130,23 @@ fn a_read_for_the_crab_the_window_left_is_dropped() {
         at(switch, "self.crab = target;")
             < at(switch, "self.crab_epoch = self.crab_epoch.wrapping_add(1);")
     );
-    for (name, body) in [
-        ("refresh_rail", fn_body(RAIL, "pub(crate) fn refresh_rail(")),
+    for (name, body, guard) in [
+        (
+            "refresh_rail",
+            fn_body(RAIL, "pub(crate) fn refresh_rail("),
+            "if self.crab.as_remote().is_some() {",
+        ),
         (
             "refresh_favorites",
             fn_body(SESSIONS, "pub(crate) fn refresh_favorites("),
+            "if self.crab.as_remote().is_some() {",
         ),
         (
             "refresh_topic_state",
             fn_body(TOPICS, "pub(crate) fn refresh_topic_state("),
+            // #3317: the topics refresher answers a paired crab from the
+            // host's own readback, so its guard is the remote branch itself.
+            "if let Some(remote) = self.crab.as_remote().cloned() {",
         ),
     ] {
         assert!(
@@ -147,8 +155,8 @@ fn a_read_for_the_crab_the_window_left_is_dropped() {
             "`{name}` must drop an answer for a crab the window has left"
         );
         assert!(
-            at(body, "if self.crab.as_remote().is_some() {") < at(body, "cx.spawn("),
-            "`{name}` reads this machine's ledger and must not run for a paired crab"
+            at(body, guard) < at(body, "cx.spawn("),
+            "`{name}` decides the source before it spawns the read"
         );
     }
 }

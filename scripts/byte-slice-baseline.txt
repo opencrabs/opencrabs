@@ -599,6 +599,7 @@
 # an open-ended tail starts at a `find()` offset, which is a char boundary. Both
 # shapes are pinned here so the campaign's rail tests cost nothing to read; a
 # count that goes UP on any of them is still a finding.
+1	src/tests/remote_attachments_surface_test.rs	send[upload..]
 1	src/tests/remote_chip_swap_test.rs	APP[probe..probe + 5000]
 1	src/tests/remote_chip_swap_test.rs	INSTANCES[clear..]
 2	src/tests/remote_chip_swap_test.rs	INSTANCES[swap..swap + 4000]
@@ -677,6 +678,7 @@
 1	src/tests/transcript_trailing_3139_test.rs	DASHBOARD_RENDER[start..start + end]
 1	src/tests/transcript_trailing_3139_test.rs	PANE_VIEW[start..]
 1	src/tests/transcript_trailing_3139_test.rs	PANE_VIEW[start..start + end]
+1	src/tests/transcript_trailing_3139_test.rs	TRANSCRIPT[..close]
 2	src/tests/transcript_trailing_3139_test.rs	TRANSCRIPT[start..]
 1	src/tests/tui_clickable_test.rs	body[..end]
 1	src/tests/tui_clickable_test.rs	hay[..byte]

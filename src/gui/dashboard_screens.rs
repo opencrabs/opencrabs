@@ -965,9 +965,10 @@ impl Dashboard {
         self.cd_show_hidden = false;
         self.cd_selected = 0;
         self.cd_session = Some(session);
-        self.cd_entries = cd_entries_for(&self.cd_dir, false);
-        self.cd_follow_selection();
         self.cd_refresh(cx);
+        // The keyboard's row stays in view on every re-list (#3342). The
+        // remote arm fills the rows later, so it follows again on arrival.
+        self.cd_follow_selection();
         self.screen = Screen::DirectoryPicker;
         // The screen takes the keyboard, the same rule as Themes: on this
         // screen the arrows walk the list, so a stale editor focus would
@@ -1051,9 +1052,8 @@ impl Dashboard {
             next
         };
         self.cd_selected = 0;
-        self.cd_entries = cd_entries_for(&self.cd_dir, self.cd_show_hidden);
-        self.cd_follow_selection();
         self.cd_refresh(cx);
+        self.cd_follow_selection();
         cx.notify();
     }
 
@@ -1062,22 +1062,11 @@ impl Dashboard {
     pub(crate) fn cd_toggle_hidden(&mut self, cx: &mut Context<Self>) {
         self.cd_show_hidden = !self.cd_show_hidden;
         self.cd_selected = 0;
-        self.cd_entries = cd_entries_for(&self.cd_dir, self.cd_show_hidden);
+        self.cd_refresh(cx);
         self.cd_follow_selection();
         cx.notify();
     }
 
-    /// Keep the keyboard's row in view (#3342): the handle tracks the row
-    /// list itself, so gpui measures the selected child and scrolls the
-    /// minimum that brings it fully inside. Every re-list lands here too:
-    /// open, descend and the hidden toggle reset the selection to the top,
-    /// and a handle keeps its offset across all three, so without this the
-    /// next directory would open already scrolled, sometimes past its end.
-    pub(crate) fn cd_follow_selection(&mut self) {
-        let last = self.cd_entries.len().saturating_sub(1);
-        let current = self.cd_selected.min(last);
-        self.cd_scroll.scroll_to_item(current);
-        self.cd_refresh(cx);
     /// Read the directory on screen from the crab that owns it (#3312), and
     /// leave the screen usable while the answer is in flight.
     ///
@@ -1129,6 +1118,7 @@ impl Dashboard {
                         this.cd_entries = rows;
                         this.cd_parent = listing.parent;
                         this.cd_selected = 0;
+                        this.cd_follow_selection();
                         this.cd_error = None;
                     }
                     Err(e) => {
@@ -1144,6 +1134,8 @@ impl Dashboard {
             });
         })
         .detach();
+    }
+
     /// Apply a `/cd` on the crab that owns the session (#3312).
     ///
     /// The path is the host's: it is sent as text and resolved there, so `~`
@@ -1192,6 +1184,18 @@ impl Dashboard {
             });
         })
         .detach();
+    }
+
+    /// Keep the keyboard's row in view (#3342): the handle tracks the row
+    /// list itself, so gpui measures the selected child and scrolls the
+    /// minimum that brings it fully inside. Every re-list lands here too:
+    /// open, descend and the hidden toggle reset the selection to the top,
+    /// and a handle keeps its offset across all three, so without this the
+    /// next directory would open already scrolled, sometimes past its end.
+    pub(crate) fn cd_follow_selection(&mut self) {
+        let last = self.cd_entries.len().saturating_sub(1);
+        let current = self.cd_selected.min(last);
+        self.cd_scroll.scroll_to_item(current);
     }
 
     /// ctrl+h, or Cmd+? on a Mac: the key reference, the window's door to the

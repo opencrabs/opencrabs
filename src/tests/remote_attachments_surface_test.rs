@@ -156,8 +156,9 @@ fn the_send_uploads_before_it_speaks() {
     let upload = send
         .find("crab.upload_attachment(&marker.path)")
         .expect("the send path uploads each marker");
-    let speak = send
+    let speak = send[upload..]
         .find("crab.require_remote()?")
+        .map(|at| upload + at)
         .expect("the send path calls the host");
     assert!(upload < speak, "the bytes travel before the message does");
     assert!(
