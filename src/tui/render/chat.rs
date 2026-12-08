@@ -973,8 +973,8 @@ pub(crate) fn render_chat(f: &mut Frame, app: &mut App, area: Rect) {
                 if stack_expanded {
                     // Show each group's last call as a tree entry
                     let mut group_idx = 0;
-                    for i in msg_idx..lookahead {
-                        if let Some(ref g) = app.messages[i].tool_group {
+                    for msg in &app.messages[msg_idx..lookahead] {
+                        if let Some(ref g) = msg.tool_group {
                             let connector = if group_idx == stack_count - 1 {
                                 "└─"
                             } else {
