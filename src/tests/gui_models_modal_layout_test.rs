@@ -10,6 +10,12 @@
 const MODAL: &str = include_str!("../gui/models_modal.rs");
 const PICKER: &str = include_str!("../gui/model_picker.rs");
 
+/// Method chains survive rustfmt line breaks: all whitespace folds away,
+/// so a pin matches the token sequence no matter how the chain is wrapped.
+fn squeezed(src: &str) -> String {
+    src.split_whitespace().collect::<String>()
+}
+
 /// Only the body builder, so a guard cannot be satisfied by a `overflow_hidden`
 /// somewhere else in the file.
 fn body_row() -> &'static str {
@@ -53,10 +59,24 @@ fn the_picker_body_sits_in_a_column_flex_parent() {
 }
 
 #[test]
-fn the_results_list_is_the_scroll_container() {
+fn the_row_list_is_the_tracked_scroll_box() {
+    // The wrapper kept only the sizing after #3341: the row list itself owns
+    // the scroll and the tracked handle, because `scroll_to_item` measures
+    // the direct children of the tracked div and a wrapper has exactly one.
+    let flat = squeezed(PICKER);
     assert!(
-        PICKER.contains("results = results.flex_1().min_h_0().overflow_y_scroll();"),
-        "the model list must own the scroll, not the card"
+        flat.contains("letlist=list.id(\"models-rows\").h_full().overflow_y_scroll().track_scroll(view.models_scroll);"),
+        "the model list must own the tracked scroll, not the card (#3341)"
+    );
+    assert!(
+        flat.contains("results=results.flex_1().min_h_0();"),
+        "the wrapper must still size the box, without a second scroll of \
+         its own (#3341)"
+    );
+    assert!(
+        !flat.contains("results.flex_1().min_h_0().overflow_y_scroll()"),
+        "the wrapper must not keep the old scroll: two nested boxes fight \
+         over the wheel and the handle sees one child (#3341)"
     );
 }
 
@@ -66,9 +86,9 @@ fn the_window_is_sized_for_the_fixed_body() {
     // scrolls, but the selection keeps walking past the visible area because
     // nothing scrolls it back, so the marked row ends up off screen (#2918).
     // The window has to match what the body shows so `visible_window` can
-    // slide it instead.
+    // slide it instead. The budget is one shared constant since #3341.
     assert!(
-        MODAL.contains("max_models: 8,"),
+        MODAL.contains("max_models: models::MAX_MODELS,"),
         "the picker window must fit the padded 440 body, or the selection \
          leaves the visible area (#2918)"
     );

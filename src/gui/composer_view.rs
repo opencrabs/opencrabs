@@ -219,13 +219,18 @@ pub(crate) fn voice_ready() -> bool {
 /// because they are about the field: Esc stops the turn being written into it,
 /// the chord records a message into it. The card speaks about the work.
 ///
+/// With a queue waiting, the first Esc stops the turn AND force-sends the
+/// queue as one joined turn, and the second Esc is the one that truly stops
+/// (#2631, #3334). The line says both facts: an "esc stops" there read as if
+/// one press threw the queued text away.
+///
 /// `/voice` is the STT/TTS settings screen, not a switch that turns a mic on,
 /// so the cold line names it as setup rather than as the way to record
 /// (#3102). Recording itself has two doors, the chord and the mic button.
 pub(crate) fn composer_hint_for(busy: bool, queued: usize, voice: bool) -> SharedString {
     match (busy, queued) {
         (true, 0) => SharedString::from("esc stops · typing queues"),
-        (true, n) => SharedString::from(format!("queued {n} · ↑ recalls · esc stops")),
+        (true, n) => SharedString::from(format!("queued {n} · ↑ recalls · esc sends · x2 stops")),
         (false, 0) if voice => {
             SharedString::from("Talk to the crab… · ctrl+alt+r to record, same key to send")
         }

@@ -98,6 +98,7 @@ impl Dashboard {
                 provider_list.child(entry.on_click(cx.listener(move |this, _ev, _window, cx| {
                     this.models_provider = Some(id.clone());
                     this.models_index = 0;
+                    this.scroll_models_to_selection();
                     if let Some(pair) = single.clone() {
                         this.pick_model(pair, cx);
                     }
@@ -143,6 +144,7 @@ impl Dashboard {
                 error: self.models_fetch_error.as_deref(),
                 active_provider,
                 onboarding: false,
+                models_scroll: &self.models_scroll,
                 search_focused: true,
                 // Sized for the 440 body after the panel's padding, not for a
                 // terminal's 24 rows. A row is about 40px and the search field
@@ -151,7 +153,7 @@ impl Dashboard {
                 // than its own body: the selection then walks off the visible
                 // area while the scroll offset stays put (#2918). With the
                 // window matched to the body, `visible_window` slides it.
-                max_models: 8,
+                max_models: models::MAX_MODELS,
                 row_layout: opencrabs::ui_core::model_layout::ModelRowLayout::Stacked,
                 provider_label_width: 0.0,
                 show_provider_labels: false,

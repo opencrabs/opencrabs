@@ -420,10 +420,26 @@ impl Dashboard {
             msgs.len()
         ));
         let cancel = tokio_util::sync::CancellationToken::new();
+        // The window's #3334 rule, one leaf down: the update below resets the
+        // card, so a stopped exchange moves into the leaf's transcript first
+        // and the flush draws below it instead of replacing it.
+        let stopped = self.pane_view(session).and_then(|pane| {
+            let pane = pane.read(cx);
+            pane.live.stopped.then(|| {
+                transcript::stopped_snapshot(&pane.live, pane.live.notices.clone(), session)
+            })
+        });
         if let Some(pane) = self.pane_view(session) {
             pane.update(cx, |pane, cx| {
                 pane.live = transcript::LiveTurn::default();
                 pane.live.begin(joined.display_text.clone());
+                if let Some(snapshot) = stopped {
+                    // Same frame strip as the window: the rows' partial copy
+                    // would draw next to the stopgap until the settle read
+                    // (#3334).
+                    transcript::strip_pending_turn(&mut pane.transcript.turns, &snapshot.question);
+                    pane.transcript.pending_stopped = Some(snapshot);
+                }
                 pane.transcript.live_expanded = false;
                 pane.busy = true;
                 pane.cancel = Some(cancel.clone());
@@ -470,7 +486,7 @@ impl Dashboard {
                     // The turn this leaf's card was watching has landed, so it
                     // takes the numbers it showed in flight before the rows are
                     // drawn (#2632).
-                    let turns = this.claim_pane_metrics(session, turns);
+                    let mut turns = this.claim_pane_metrics(session, turns);
                     if let Some(pane) = this.pane_view(session) {
                         pane.update(cx, |pane, cx| {
                             // A read that worked ends the last failure (#2981):
@@ -478,6 +494,16 @@ impl Dashboard {
                             // of this pane's conversation for good.
                             pane.transcript.error = None;
                             pane.transcript.hidden = hidden;
+                            // #3334: a stop-flush's kept exchange either lands
+                            // here (the rows hold it, the stopgap retires) or
+                            // stays, and the rows' own partial copy steps aside
+                            // so the question cannot draw twice.
+                            transcript::apply_pending_stopped(
+                                &mut turns,
+                                &mut pane.transcript.pending_stopped,
+                                Some(session),
+                                &loaded.rows,
+                            );
                             pane.transcript.turns = turns;
                             pane.transcript.reactions = loaded.reactions;
                             // The persisted row is on screen: the live copy
@@ -1226,6 +1252,12 @@ impl Dashboard {
                 }
                 agent_bridge::TurnEvent::SessionCreateFailed(e) => {
                     self.turn.live.notices.push(format!("new session: {e}"));
+                }
+                agent_bridge::TurnEvent::CwdRestored => {
+                    // The persisted `/cd` rows landed (#3305): the footer and
+                    // the pickers read the handles now. Repaint; the chat
+                    // itself has nothing new to show.
+                    cx.notify();
                 }
                 agent_bridge::TurnEvent::UpdateAvailable(version) => {
                     self.update_available = Some(version);

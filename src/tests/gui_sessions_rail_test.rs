@@ -194,12 +194,12 @@ fn the_rail_header_is_compact_opencrabs_branding() {
     );
 }
 
-/// #2971: the mark, the name, the sidebar toggle and the menu share one row.
-/// The funnel used to sit on a line of its own under the brand, with the whole
-/// rail's width empty beside it, so the first session row started below a band
-/// of nothing.
+/// #2971, #3338: the mark, the name and the sidebar toggle share one row.
+/// The funnel used to sit on a line of its own under the brand, then moved into
+/// a three-dot menu on that row; it now names the list it filters, on the
+/// Recents heading, and the header keeps one button.
 #[test]
-fn the_rail_header_holds_its_buttons_inline() {
+fn the_rail_header_holds_its_button_inline() {
     let header = block(SESSIONS, "fn brand_header(", "#[cfg(test)]");
     assert!(
         header.contains(".flex_row()"),
@@ -211,36 +211,140 @@ fn the_rail_header_holds_its_buttons_inline() {
     );
     assert!(
         header.contains(".flex_1()"),
-        "the name takes the slack, so the buttons sit against the right edge"
-    );
-    assert!(
-        SESSIONS.contains("if let Some(control) = filter_control"),
-        "the panel is seated only while it is open, so a closed menu paints no row"
+        "the name takes the slack, so the button sits against the right edge"
     );
     let buttons = block(
         RAIL_VIEW,
         "fn header_buttons(&self, cx: &mut Context<Self>) -> AnyElement {",
-        "fn filter_control(",
+        "fn nav_rows(",
     );
     assert!(
         buttons.contains("sessions::sidebar_icon("),
         "the header carries the sidebar toggle"
     );
     assert!(
-        buttons.contains("sessions::menu_icon("),
-        "the header carries the three-dot menu"
-    );
-    assert!(
-        buttons.contains("dash.rail_toggle_filter_menu(cx)"),
-        "the menu button opens the same panel the funnel did"
+        !buttons.contains("sessions::menu_icon(") && !buttons.contains("rail-filter-toggle"),
+        "the three-dot menu is gone from the header (#3338)"
     );
     assert!(
         buttons.contains("dash.toggle_rail(cx)"),
         "the toggle uses the existing rail toggle path"
     );
     assert!(
+        !SESSIONS.contains("fn menu_icon(") && !RAIL_VIEW.contains("sessions::menu_icon("),
+        "the menu glyph is deleted, not left dead"
+    );
+    assert!(
         RAIL_VIEW.contains("fn header_button(id: &'static str, glyph: impl IntoElement)"),
-        "both header buttons share one hit box"
+        "the header button keeps its one hit box"
+    );
+}
+
+/// #3338: the column reads brand, the five doors, the Recents heading with the
+/// funnel, the chips it opens, then the cards. A new user has to be able to
+/// find New, Search, Projects, Files and Schedules without knowing a chord.
+#[test]
+fn the_column_opens_with_the_five_nav_cards_over_a_recents_heading() {
+    let rail = block(SESSIONS, "pub fn rail(", "/// The closed rail keeps");
+    let nav_at = rail.find(".child(block)").expect("the nav block is seated");
+    let heading_at = rail
+        .find("col = col.child(recents_heading(chrome.funnel))")
+        .expect("the Recents heading is seated");
+    let chips_at = rail
+        .find("if let Some(control) = chrome.filter_control")
+        .expect("the chips are seated under the heading");
+    let rows_at = rail
+        .find("for row in rows {")
+        .expect("the cards come after the chrome");
+    assert!(
+        nav_at < heading_at && heading_at < chips_at && chips_at < rows_at,
+        "the column reads: nav cards, Recents heading, its chips, then the cards"
+    );
+    assert!(
+        rail.contains(".child(brand_header(actions, logo))"),
+        "the brand row still opens the column"
+    );
+
+    let nav = block(RAIL_VIEW, "fn nav_rows(", "fn funnel_button(");
+    for (needle, why) in [
+        ("sessions::plus_icon(", "New wears the plus"),
+        ("sessions::search_icon(", "Search wears the magnifier"),
+        ("sessions::projects_icon(", "Projects wears the folder"),
+        ("sessions::files_icon(", "Files wears the page"),
+        ("sessions::clock_icon(", "Schedules wears the clock"),
+        (
+            "dash.new_conversation(cx)",
+            "New is the ctrl+n door, crab case included",
+        ),
+        ("dash.arm_rail_filter(cx)", "Search is the ctrl+f door"),
+        ("dash.open_projects(cx)", "Projects is the alt+p door"),
+        ("dash.toggle_files(cx)", "Files is the ctrl+g door"),
+        (
+            "dash.open_mission_control_panel(",
+            "Schedules opens the panel it names",
+        ),
+    ] {
+        assert!(nav.contains(needle), "{why}");
+    }
+    assert!(
+        nav.contains("sessions::chevron_icon("),
+        "the New row carries the fold chevron"
+    );
+    assert!(
+        RAIL_VIEW.contains("dash.rail_toggle_nav(cx)"),
+        "the chevron folds the block through the window's own transition"
+    );
+}
+
+/// #3338: folded, the block is "+ New" and its chevron alone. The four flat
+/// rows are built only while the column is unfolded, so a folded rail pays one
+/// row of height, not five hidden ones.
+#[test]
+fn a_folded_column_builds_the_new_row_only() {
+    let nav = block(RAIL_VIEW, "fn nav_rows(", "fn funnel_button(");
+    let fold_at = nav
+        .find("if self.frame.nav_collapsed {")
+        .expect("the fold is a branch, not a style");
+    let search_at = nav.find("sessions::search_icon(").expect("Search exists");
+    assert!(
+        fold_at < search_at,
+        "the four rows are built after the fold returns, so folded they cost nothing"
+    );
+    assert!(
+        nav.contains("return rows;"),
+        "folded, the block hands back the New row alone"
+    );
+    assert!(
+        RAIL_VIEW.contains("nav_collapsed: self.frame.nav_collapsed"),
+        "the fold rides the frame: a cached rail repaints only when the frame changes"
+    );
+    assert!(
+        RAIL_VIEW.contains("files_enabled: self.chat_session.is_some()")
+            || DASH_RAIL.contains("files_enabled: self.chat_session.is_some()"),
+        "the Files door is dim while no conversation is open"
+    );
+}
+
+/// #3338: the funnel on the Recents heading opens the same chips the header
+/// menu did, so the plan filter keeps a door after the menu is gone.
+#[test]
+fn the_recents_funnel_opens_the_plan_chips() {
+    let funnel = block(RAIL_VIEW, "fn funnel_button(", "fn filter_control(");
+    assert!(
+        funnel.contains("dash.rail_toggle_filter_menu(cx)"),
+        "the funnel is the same transition the three-dot button walked"
+    );
+    assert!(
+        funnel.contains("sessions::filter_icon("),
+        "the heading carries the funnel glyph"
+    );
+    assert!(
+        funnel.contains("sessions::filter_is_active(") && funnel.contains("pal.accent"),
+        "an active filter still paints, so a closed panel never hides rows silently"
+    );
+    assert!(
+        SESSIONS.contains("child(SharedString::from(\"Recents\"))"),
+        "the heading names the list it filters"
     );
 }
 

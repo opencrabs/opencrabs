@@ -64,7 +64,18 @@ pub struct Panel {
     pub total: usize,
     pub above: usize,
     pub below: usize,
+    /// The painted child position the highlight stands on, fold rows
+    /// included, so the list's scroll box can bring it back inside the
+    /// viewport (#3341). `None` when no painted row is selected: the
+    /// typed-id row owns the highlight and only paints when `custom_row`
+    /// was passed, in which case its own child position is reported.
+    pub selected_child: Option<usize>,
 }
+
+/// How many catalogue rows the picker paints per window. Both pickers pass
+/// this, so the budget lives in one place instead of two literals drifting
+/// apart (#3341).
+pub const MAX_MODELS: usize = 8;
 
 /// Case-insensitive live filtering, across the model id, provider id and
 /// provider display name, with separators folded (see
@@ -145,7 +156,16 @@ pub fn single_model_pair(rows: &[Row], row: &ProviderRow) -> Option<String> {
 
 /// Build the grouped, windowed panel the GUI renders. The window arithmetic is
 /// the terminal picker's own, including its selection centring and end clamp.
-pub fn panel(rows: &[Row], query: &str, selected: usize, max_models: usize) -> Panel {
+/// `custom_row` says the typed-id row paints below the catalogue rows, so the
+/// child arithmetic can point the scroll box at it when the highlight walks
+/// past the last row (#3180, #3341).
+pub fn panel(
+    rows: &[Row],
+    query: &str,
+    selected: usize,
+    max_models: usize,
+    custom_row: bool,
+) -> Panel {
     let filtered = filtered_rows(rows, query);
     let matched = filtered.len();
     // `selected == matched` means the typed-id row below the list owns the
@@ -176,6 +196,21 @@ pub fn panel(rows: &[Row], query: &str, selected: usize, max_models: usize) -> P
         });
     }
 
+    // The painted order the renderer builds is: the fold-up row when rows
+    // hide above, the windowed rows, the typed-id row when offered, and the
+    // fold-down row. The selection lands on a catalogue row, or on the
+    // typed-id row when `selected == matched`, so either child position is
+    // computable here, where the window was just cut (#3341).
+    let fold_up = usize::from(start > 0);
+    let selected_child = if custom_row && selected >= matched {
+        Some(fold_up + painted.len())
+    } else {
+        painted
+            .iter()
+            .position(|line| matches!(line, PanelRow::Model { selected: true, .. }))
+            .map(|at| at + fold_up)
+    };
+
     Panel {
         search: if query.is_empty() {
             "/ type to filter…".to_string()
@@ -187,6 +222,7 @@ pub fn panel(rows: &[Row], query: &str, selected: usize, max_models: usize) -> P
         total: rows.len(),
         above: start,
         below: matched.saturating_sub(end),
+        selected_child,
     }
 }
 
@@ -379,7 +415,7 @@ mod tests {
             row("one", "Provider One", "beta"),
             row("two", "Provider Two", "gamma"),
         ];
-        let rendered = panel(&rows, "", 0, 20);
+        let rendered = panel(&rows, "", 0, 20, false);
         assert_eq!(rendered.search, "/ type to filter…");
         assert_eq!(rendered.matched, 3);
         assert!(matches!(
@@ -393,7 +429,7 @@ mod tests {
                 if provider == "two" && name == "Provider Two" && *count == 1
         )));
 
-        let searched = panel(&rows, "alp", 0, 20);
+        let searched = panel(&rows, "alp", 0, 20, false);
         assert_eq!(searched.search, "/ alp");
         assert_eq!(searched.matched, 1);
         assert!(matches!(
@@ -411,7 +447,7 @@ mod tests {
         assert_eq!(filtered_rows(&rows, "SECOND").len(), 1);
         assert_eq!(filtered_rows(&rows, "two/bet")[0].model, "beta");
         assert!(filtered_rows(&rows, "missing").is_empty());
-        let empty = panel(&rows, "missing", 0, 20);
+        let empty = panel(&rows, "missing", 0, 20, false);
         assert!(empty.rows.is_empty());
         assert_eq!(empty.matched, 0);
         assert_eq!(empty.total, 2);
@@ -443,7 +479,7 @@ mod tests {
         let rows: Vec<_> = (0..8)
             .map(|index| row("one", "Provider One", &format!("model-{index}")))
             .collect();
-        let rendered = panel(&rows, "", 6, 3);
+        let rendered = panel(&rows, "", 6, 3, false);
         assert_eq!((rendered.above, rendered.below), (5, 0));
         let models: Vec<_> = rendered
             .rows
@@ -469,7 +505,7 @@ mod tests {
             &rendered.rows[0],
             PanelRow::Header { count: 8, .. }
         ));
-        let first = panel(&rows, "", 0, 3);
+        let first = panel(&rows, "", 0, 3, false);
         assert_eq!((first.above, first.below), (0, 5));
     }
 
@@ -668,7 +704,7 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|row| row.provider == provider));
         assert!(rows.iter().any(|row| row.model == "other-model"));
-        let filtered = panel(&rows, &edited.model_filter, 0, 20);
+        let filtered = panel(&rows, &edited.model_filter, 0, 20, false);
         assert_eq!(filtered.matched, 1);
         assert_eq!(filtered.total, 2);
     }

@@ -2,7 +2,7 @@
 
 use super::theme::{Size, text};
 use super::{Dashboard, models, palette};
-use gpui::{Context, Div, SharedString, div, prelude::*, px, rgb};
+use gpui::{Context, Div, ScrollHandle, SharedString, div, prelude::*, px, rgb};
 use opencrabs::ui_core::card::concentric_radius;
 use opencrabs::ui_core::model_layout::ModelRowLayout;
 use opencrabs::ui_core::text_field::TextField;
@@ -26,6 +26,10 @@ pub struct ModelPickerView<'a> {
     pub row_layout: ModelRowLayout,
     pub provider_label_width: f32,
     pub show_provider_labels: bool,
+    /// The scroll box around the painted row list (#3341). The renderer
+    /// attaches its overflow to the row container itself, so a keyboard step
+    /// can ask the same handle to bring the highlight back into the viewport.
+    pub models_scroll: &'a ScrollHandle,
 }
 
 pub struct RenderedModelPicker {
@@ -35,6 +39,12 @@ pub struct RenderedModelPicker {
 
 pub fn render(cx: &mut Context<Dashboard>, view: ModelPickerView<'_>) -> RenderedModelPicker {
     let shown = palette::current();
+    // Whether the typed-id row paints, decided before the panel is cut so
+    // `selected_child` can point at it (#3341). The wizard only gains the
+    // row when nothing matched; the standalone picker always keeps it (#3180).
+    let onboarding = view.onboarding;
+    let custom_offered = models::manual_pair(view.query, view.active_provider).is_some()
+        && (!onboarding || models::filtered_rows(view.rows, view.query).is_empty());
     let models::Panel {
         search,
         rows,
@@ -42,8 +52,14 @@ pub fn render(cx: &mut Context<Dashboard>, view: ModelPickerView<'_>) -> Rendere
         total,
         above,
         below,
-    } = models::panel(view.rows, view.query, view.selected, view.max_models);
-    let onboarding = view.onboarding;
+        selected_child: _,
+    } = models::panel(
+        view.rows,
+        view.query,
+        view.selected,
+        view.max_models,
+        custom_offered,
+    );
     let search_focused = view.search_focused;
     let search_field = div()
         .id(if onboarding {
@@ -139,8 +155,6 @@ pub fn render(cx: &mut Context<Dashboard>, view: ModelPickerView<'_>) -> Rendere
     // The walk's last selectable index, shared by both fold rows (#3184): the
     // keyboard clamps at the last row, plus one more step when the custom-id
     // row is painted, so a click must land in the same place.
-    let custom_offered = models::manual_pair(view.query, view.active_provider).is_some()
-        && (!onboarding || matched == 0);
     let walk_last = matched.saturating_sub(1) + usize::from(custom_offered);
     if above > 0 {
         // The fold row is a control, not text (#3184): clicking it pages the
@@ -161,6 +175,7 @@ pub fn render(cx: &mut Context<Dashboard>, view: ModelPickerView<'_>) -> Rendere
                 ))
                 .on_click(cx.listener(move |this, _ev, _window, cx| {
                     this.models_index = this.models_index.saturating_sub(window);
+                    this.scroll_models_to_selection();
                     cx.notify();
                 })),
         );
@@ -277,6 +292,7 @@ pub fn render(cx: &mut Context<Dashboard>, view: ModelPickerView<'_>) -> Rendere
                 }
                 list = list.child(entry.on_click(cx.listener(move |this, _ev, _window, cx| {
                     this.models_index = index;
+                    this.scroll_models_to_selection();
                     this.activate_model_pair(pair.clone(), onboarding, cx);
                 })));
             }
@@ -339,10 +355,27 @@ pub fn render(cx: &mut Context<Dashboard>, view: ModelPickerView<'_>) -> Rendere
                 ))
                 .on_click(cx.listener(move |this, _ev, _window, cx| {
                     this.models_index = (this.models_index + window).min(walk_last);
+                    this.scroll_models_to_selection();
                     cx.notify();
                 })),
         );
     }
+    // The row list itself is the scroll box (#3341): the handle must track
+    // the div whose direct children are the painted rows, or `scroll_to_item`
+    // would only ever see one wrapper child. The arrows, the fold rows and a
+    // click all ask the handle for the selected child, and gpui measures the
+    // child bounds on the next prepaint and scrolls the minimum that brings
+    // the row fully inside. The id makes the div stateful, which is what
+    // `overflow_y_scroll` and `track_scroll` hang off. `h_full` gives the box
+    // a definite height under the standalone card's `flex_1` wrapper so it
+    // can clip; in the wizard the wrapper is content-sized, so the percent
+    // resolves to auto and the box stays transparent until the wizard
+    // budgets its own height.
+    let list = list
+        .id("models-rows")
+        .h_full()
+        .overflow_y_scroll()
+        .track_scroll(view.models_scroll);
     let mut results = div()
         .id(if onboarding {
             "onboard-models"
@@ -353,7 +386,7 @@ pub fn render(cx: &mut Context<Dashboard>, view: ModelPickerView<'_>) -> Rendere
         .min_w_0()
         .child(list);
     if !onboarding {
-        results = results.flex_1().min_h_0().overflow_y_scroll();
+        results = results.flex_1().min_h_0();
     }
     let mut body = div()
         .flex()

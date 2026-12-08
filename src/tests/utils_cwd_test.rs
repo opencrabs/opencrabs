@@ -7,12 +7,10 @@ use std::path::PathBuf;
 
 #[test]
 fn normal_cwd_passes_through_unchanged() {
-    let p = PathBuf::from(if cfg!(windows) {
-        "C:\\Users\\someone\\projects\\app"
-    } else {
-        "/home/someone/projects/app"
-    });
-    assert_eq!(sanitize_launch_cwd(p.clone()), p);
+    // The fixture must be a real directory: a nonexistent path is
+    // itself a launch accident and heals to the OpenCrabs home.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    assert_eq!(sanitize_launch_cwd(tmp.path().to_path_buf()), tmp.path());
 }
 
 #[cfg(windows)]
@@ -31,8 +29,8 @@ fn system_dir_launch_falls_back_to_home() {
     ] {
         assert_eq!(
             sanitize_launch_cwd(PathBuf::from(&cand)),
-            dirs::home_dir().expect("home dir on windows"),
-            "cwd {cand} must fall back to home"
+            crate::config::opencrabs_home(),
+            "cwd {cand} must fall back to the OpenCrabs home"
         );
     }
 }
@@ -40,9 +38,12 @@ fn system_dir_launch_falls_back_to_home() {
 #[cfg(windows)]
 #[test]
 fn lookalike_user_dir_is_not_treated_as_system() {
-    // "C:\Users\dev\Windows\System32" only looks like the system dir —
-    // it is a user directory and must pass through untouched.
-    let p = PathBuf::from("C:\\Users\\dev\\Windows\\System32");
+    // A user directory that merely looks like the system tree (e.g.
+    // "<project>\\Windows\\System32") must pass through untouched,
+    // so the fixture is created for real under a tempdir.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let p = tmp.path().join("Windows").join("System32");
+    std::fs::create_dir_all(&p).expect("create lookalike dirs");
     assert_eq!(sanitize_launch_cwd(p.clone()), p);
 }
 

@@ -1344,7 +1344,7 @@ impl AgentService {
     /// context build, brain assembly, and tool-context creation. Only the
     /// first turn of a session in this process can restore; a `cd` made since
     /// then always wins.
-    pub(crate) async fn restore_persisted_working_directory(&self, session_id: Uuid) {
+    pub async fn restore_persisted_working_directory(&self, session_id: Uuid) {
         if !self.session_working_dir_unset(session_id) {
             return;
         }

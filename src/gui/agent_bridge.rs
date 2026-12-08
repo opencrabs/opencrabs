@@ -64,6 +64,12 @@ pub enum TurnEvent {
         /// The editor invocation: program, file, line, read-only.
         command: opencrabs::ui_core::bang::EditorCommand,
     },
+    /// Boot re-applied the persisted `/cd` rows of the sessions it opened
+    /// (#3305). The tool loop used to be their only reader, so between boot
+    /// and each conversation's first turn the footer and the directory
+    /// pickers fell back to the process launch directory. The handles are
+    /// set now; the window repaints so they show it.
+    CwdRestored,
     /// ctrl+k cleared this session's messages; the transcript empties (#2430).
     MessagesCleared(Uuid),
     /// ctrl+k could not clear the session: the reason, for the notices.
@@ -817,6 +823,28 @@ async fn build(config: Config, sink: EventSink) -> Result<AgentBridge, String> {
 /// with something other than the model the window shows), and records the
 /// launch directory so a resume lands where the user was working.
 ///
+/// Most recent session whose stored working directory is a real, usable
+/// directory (#3304). `None` when every recent row is empty, dead, or
+/// itself poisoned: callers then fall back to
+/// [`opencrabs::utils::cwd::launch_cwd`]. Scans only the 10 newest human
+/// sessions, so the read stays cheap and archived rows and sub-agent
+/// sessions never win the seed.
+async fn last_good_session_dir(
+    service: &opencrabs::services::SessionService,
+) -> Option<std::path::PathBuf> {
+    let rows = service
+        .list_sessions(opencrabs::db::repository::session::SessionListOptions {
+            limit: Some(10),
+            ..Default::default()
+        })
+        .await
+        .ok()?;
+    rows.into_iter()
+        .filter_map(|s| s.working_directory)
+        .map(std::path::PathBuf::from)
+        .find(|p| !opencrabs::utils::cwd::is_launch_accident(p))
+}
+
 /// Runs on a 4 MB thread like every other DB path here (gpui's background
 /// workers have tiny stacks), and only connects: migrations belong to the
 /// daemon and to the agent bootstrap, never to a UI action.
@@ -835,10 +863,22 @@ pub fn spawn_create_session(
                 .map_err(|e| db_failure_notice(&e, &db_path))?;
             let service =
                 opencrabs::services::SessionService::new(ServiceContext::new(db.pool().clone()));
+            // A bundle launch roots the process at `/` (#3304): seed the new
+            // session from the most recent real session directory instead, so
+            // an existing user's new chat lands where their last one lived.
+            // The query only runs when the process cwd is actually an
+            // accident; a terminal launch keeps its real directory and never
+            // touches the DB here.
             let working_directory = Some(
-                opencrabs::utils::cwd::launch_cwd()
-                    .to_string_lossy()
-                    .to_string(),
+                if opencrabs::utils::cwd::cwd_is_launch_accident() {
+                    last_good_session_dir(&service)
+                        .await
+                        .unwrap_or_else(opencrabs::utils::cwd::launch_cwd)
+                } else {
+                    opencrabs::utils::cwd::launch_cwd()
+                }
+                .to_string_lossy()
+                .to_string(),
             );
             service
                 .create_session_with_provider(
@@ -2256,6 +2296,32 @@ pub fn spawn_apply_operator_cd(
             session: Some(session_id),
             text: format!("/cd: {e}"),
         });
+    }
+}
+
+/// Re-apply the persisted `/cd` rows of the sessions a boot just opened
+/// (#3305).
+///
+/// The rows are written the moment an operator `/cd` lands, but their only
+/// eager reader is the top of the tool loop, so the footer, the directory
+/// picker and every other boot-time reader fell back to the process launch
+/// directory until the conversation ran its first turn. A killed desktop
+/// therefore booted every pane back onto the launch tree no matter how many
+/// times `/cd` was applied. The read needs a reactor (`deadpool_sqlite`
+/// again), so it rides the same worker shape as the operator cd; the apply
+/// itself is guarded by `session_working_dir_unset`, so a pane this run has
+/// already moved keeps its move and a pane restored twice pays one extra
+/// row read.
+pub fn spawn_restore_boot_cwd(service: Arc<AgentService>, sessions: Vec<Uuid>, sink: EventSink) {
+    let done_sink = sink;
+    let spawned = spawn_worker("gui-restore-boot-cwd", move |runtime| {
+        for session_id in &sessions {
+            runtime.block_on(service.restore_persisted_working_directory(*session_id));
+        }
+        let _ = done_sink.send(TurnEvent::CwdRestored);
+    });
+    if let Err(e) = spawned {
+        crate::logging::error(&format!("boot cwd restore thread: {e}"));
     }
 }
 

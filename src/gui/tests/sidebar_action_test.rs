@@ -799,3 +799,75 @@ fn a_drag_close_takes_the_same_transition_as_the_toggle() {
         "the drag close goes through set_rail_open"
     );
 }
+
+/// #3338: the New card is the ctrl+n door, not a second door beside it. A crab
+/// or a remote replaces the local list, and `new_conversation` is the one place
+/// that decides which list a new chat belongs to (#3133).
+#[test]
+fn the_new_card_routes_through_new_conversation() {
+    let rail = include_str!("../rail_view.rs");
+    let nav = item_body(rail, "fn nav_rows(");
+    assert!(
+        nav.contains("dash.new_conversation(cx)"),
+        "the New row calls new_conversation, so the crab case stays one door"
+    );
+    assert!(
+        !nav.contains("dash.new_session("),
+        "new_session would skip the crab and remote pick new_conversation makes"
+    );
+}
+
+/// #3338: the Schedules card names one of Mission Control's four panels, so it
+/// sets the panel before entering. A door that opens on Inbox while wearing the
+/// word "Schedules" is a door that lies.
+#[test]
+fn the_schedules_card_sets_its_panel_before_entering() {
+    let screens = include_str!("../dashboard_screens.rs");
+    let open = item_body(screens, "fn open_mission_control_panel(");
+    let panel_at = open
+        .find("self.mc_nav.panel = panel;")
+        .expect("the panel is set");
+    let enter_at = open
+        .find("self.open_mission_control(cx);")
+        .expect("the screen is entered through the one entry path");
+    assert!(
+        panel_at < enter_at,
+        "the panel is written before the screen is entered"
+    );
+    assert!(
+        screens.contains("pub(crate) fn open_mission_control_panel("),
+        "the helper is the card's one door"
+    );
+    let rail = include_str!("../rail_view.rs");
+    let nav = item_body(rail, "fn nav_rows(");
+    assert!(
+        nav.contains("crate::mission_control::Panel::Schedule"),
+        "the Schedules row asks for the Schedule panel"
+    );
+    assert!(
+        nav.contains("dash.close_mission_control(cx)"),
+        "a second click on an open Schedules card returns to the chat"
+    );
+}
+
+/// #3338: the Files card follows `chat_session`. No conversation open means the
+/// card is dim and inert rather than a door into an empty screen, and the frame
+/// carries the answer because the rail is cached.
+#[test]
+fn the_files_card_follows_the_open_conversation() {
+    let rail = include_str!("../rail_view.rs");
+    let nav = item_body(rail, "fn nav_rows(");
+    assert!(
+        nav.contains("self.frame.files_enabled"),
+        "the row reads the frame, not a live window field"
+    );
+    assert!(
+        nav.contains("if self.frame.files_enabled {"),
+        "the click is attached only while the door leads somewhere"
+    );
+    let dash_rail = include_str!("../dashboard_rail.rs");
+    assert!(
+        dash_rail.contains("files_enabled: self.chat_session.is_some()"),
+        "the frame resolves the door from the open conversation"
+    );
+}

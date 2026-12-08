@@ -1218,8 +1218,14 @@ impl Dashboard {
         if self.screen == Screen::DirectoryPicker {
             let last = self.cd_entries.len().saturating_sub(1);
             match ev.keystroke.key.as_str() {
-                "up" => self.cd_selected = self.cd_selected.saturating_sub(1),
-                "down" => self.cd_selected = (self.cd_selected + 1).min(last),
+                "up" => {
+                    self.cd_selected = self.cd_selected.saturating_sub(1);
+                    self.cd_follow_selection();
+                }
+                "down" => {
+                    self.cd_selected = (self.cd_selected + 1).min(last);
+                    self.cd_follow_selection();
+                }
                 "enter" => self.cd_descend(self.cd_selected.min(last), cx),
                 "tab" | "space" => self.cd_select_here(cx),
                 _ => {

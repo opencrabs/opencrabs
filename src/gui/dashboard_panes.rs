@@ -209,8 +209,10 @@ impl Dashboard {
     /// divider drag, a caret move, a conversation switch, a rail toggle. The
     /// chat's own leaf goes with it, so a launch knows which pane was the
     /// window's transcript (#2689), the frame goes with it too, so a restart
-    /// does not re-centre a window the user placed (#3082), and the rail goes
-    /// with it, so a sidebar closed before a restart opens closed (#3105).
+    /// does not re-centre a window the user placed (#3082), the rail goes
+    /// with it, so a sidebar closed before a restart opens closed (#3105), and
+    /// the fold goes with it, so a column folded before a restart stays folded
+    /// (#3338).
     pub(crate) fn persist_layout(&self) {
         layout_store::save(
             &layout_store::path(),
@@ -219,6 +221,7 @@ impl Dashboard {
             self.chat_session,
             self.window_frame,
             self.rail_open,
+            self.sessions.rail_nav_collapsed,
         );
     }
 
@@ -268,12 +271,15 @@ impl Dashboard {
         cx: &mut Context<Self>,
     ) {
         let Some(saved) = saved else {
+            logging::info("gui layout: nothing saved to restore");
             return;
         };
         let Some(chat) = self.chat_session else {
+            logging::info("gui layout: restore ran before a conversation was open");
             return;
         };
         let Some(tree) = saved.panes else {
+            logging::info("gui layout: the saved window had no split to restore");
             return;
         };
         if !tree.contains(chat) {
@@ -299,6 +305,17 @@ impl Dashboard {
         self.sync_composer_session(cx);
         // The pruned tree is what this run holds now, so the file matches it.
         self.persist_layout();
+        // Every pane's persisted `/cd` row has a say again this run (#3305).
+        // The tool loop used to be its only reader, so a pane came back on
+        // the launch directory until its first turn. A pane this run already
+        // moved keeps its move: the restore only fills the gap.
+        if let Some(bridge) = agent_bridge::bridge() {
+            agent_bridge::spawn_restore_boot_cwd(
+                bridge.service.clone(),
+                leaves.clone(),
+                self.sink.clone(),
+            );
+        }
         logging::info(&format!(
             "gui layout: restored {} panes, caret {:?}",
             leaves.len(),
@@ -990,9 +1007,13 @@ impl Dashboard {
     /// subprocess, so it runs when the directory changes and never per frame.
     /// With no conversation open there is nothing to name, and the launch
     /// directory is the honest answer for a window that has not been pointed
-    /// anywhere yet.
+    /// anywhere yet. The row follows the caret's conversation, the same
+    /// identity a `/cd` writes to, so the two can never name different
+    /// projects: the window's own leaf alone disagreed in a split, and that
+    /// disagreement read as a directory that changed on every restart
+    /// (#3305).
     pub(crate) fn footer_place(&mut self) -> (String, String) {
-        let session = self.chat_session;
+        let session = self.focused_pane();
         let dir = match agent_bridge::bridge() {
             Some(bridge) => match session {
                 Some(id) => bridge.service.get_working_directory_for_session(id),
@@ -1000,6 +1021,12 @@ impl Dashboard {
             },
             None => opencrabs::utils::cwd::launch_cwd(),
         };
+        // A row seeded by a bundle launch can hold `/`, and a stored dir can
+        // be gone (#3304): the footer names the healed directory instead of
+        // the disk root. Read-side only, so nothing writes per frame here;
+        // the row itself heals when the TUI restore path or a `/cd` writes
+        // the healed value back.
+        let dir = opencrabs::utils::cwd::sanitize_launch_cwd(dir);
         let stale = self
             .footer_dir
             .as_ref()
