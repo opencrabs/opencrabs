@@ -42,6 +42,7 @@ impl Dashboard {
         );
         let last = self.cd_entries.len().saturating_sub(1);
         let current = self.cd_selected.min(last);
+        let cd_scroll = self.cd_scroll.clone();
         let mut list = div().flex().flex_col().gap_1().w_full();
         for (index, path) in self.cd_entries.iter().enumerate() {
             let parent = path.ends_with("..");
@@ -147,13 +148,20 @@ impl Dashboard {
                         shown.text_muted,
                     )),
             );
-        let scroller = div()
-            .id("cd-body")
-            .flex_1()
-            .min_h_0()
+        // The row list is the scroll box itself (#3342), the same shape the
+        // models picker landed for #3341: the handle must track the div whose
+        // direct children are the painted rows, or `scroll_to_item` only ever
+        // sees the one wrapper child and cannot find any row. The id makes
+        // the div stateful, which is what `overflow_y_scroll` and
+        // `track_scroll` hang off; `h_full` gives the box a definite height
+        // under the fixed-height body so it can clip.
+        let list = list
+            .id("cd-rows")
+            .h_full()
             .overflow_y_scroll()
             .p_2()
-            .child(list);
+            .track_scroll(cd_scroll);
+        let scroller = div().flex_1().min_h_0().overflow_hidden().child(list);
         let body = div()
             .flex()
             .flex_col()

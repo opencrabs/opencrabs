@@ -675,6 +675,7 @@ pub(crate) fn run() {
                         cd_dir: opencrabs::utils::cwd::launch_cwd(),
                         cd_entries: Vec::new(),
                         cd_selected: 0,
+                        cd_scroll: ScrollHandle::new(),
                         cd_show_hidden: false,
                         cd_session: None,
                         models_rows: Vec::new(),

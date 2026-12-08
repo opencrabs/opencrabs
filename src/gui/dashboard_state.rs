@@ -605,6 +605,10 @@ pub(crate) struct Dashboard {
     pub(crate) cd_dir: std::path::PathBuf,
     pub(crate) cd_entries: Vec<std::path::PathBuf>,
     pub(crate) cd_selected: usize,
+    /// Scroll follow for the picker's row list (#3342): the handle tracks the
+    /// row-holding div, the arrows and every re-list ask it to bring the
+    /// keyboard's row into view.
+    pub(crate) cd_scroll: gpui::ScrollHandle,
     pub(crate) cd_show_hidden: bool,
     /// The session the open picker is about. Pinned when the screen opens,
     /// because a split window's caret leaf is not the chat leaf: reading
