@@ -415,7 +415,7 @@ mod tests {
             row("one", "Provider One", "beta"),
             row("two", "Provider Two", "gamma"),
         ];
-        let rendered = panel(&rows, "", 0, 20);
+        let rendered = panel(&rows, "", 0, 20, false);
         assert_eq!(rendered.search, "/ type to filter…");
         assert_eq!(rendered.matched, 3);
         assert!(matches!(
@@ -429,7 +429,7 @@ mod tests {
                 if provider == "two" && name == "Provider Two" && *count == 1
         )));
 
-        let searched = panel(&rows, "alp", 0, 20);
+        let searched = panel(&rows, "alp", 0, 20, false);
         assert_eq!(searched.search, "/ alp");
         assert_eq!(searched.matched, 1);
         assert!(matches!(
@@ -447,7 +447,7 @@ mod tests {
         assert_eq!(filtered_rows(&rows, "SECOND").len(), 1);
         assert_eq!(filtered_rows(&rows, "two/bet")[0].model, "beta");
         assert!(filtered_rows(&rows, "missing").is_empty());
-        let empty = panel(&rows, "missing", 0, 20);
+        let empty = panel(&rows, "missing", 0, 20, false);
         assert!(empty.rows.is_empty());
         assert_eq!(empty.matched, 0);
         assert_eq!(empty.total, 2);
@@ -479,7 +479,7 @@ mod tests {
         let rows: Vec<_> = (0..8)
             .map(|index| row("one", "Provider One", &format!("model-{index}")))
             .collect();
-        let rendered = panel(&rows, "", 6, 3);
+        let rendered = panel(&rows, "", 6, 3, false);
         assert_eq!((rendered.above, rendered.below), (5, 0));
         let models: Vec<_> = rendered
             .rows
@@ -505,7 +505,7 @@ mod tests {
             &rendered.rows[0],
             PanelRow::Header { count: 8, .. }
         ));
-        let first = panel(&rows, "", 0, 3);
+        let first = panel(&rows, "", 0, 3, false);
         assert_eq!((first.above, first.below), (0, 5));
     }
 
@@ -704,7 +704,7 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|row| row.provider == provider));
         assert!(rows.iter().any(|row| row.model == "other-model"));
-        let filtered = panel(&rows, &edited.model_filter, 0, 20);
+        let filtered = panel(&rows, &edited.model_filter, 0, 20, false);
         assert_eq!(filtered.matched, 1);
         assert_eq!(filtered.total, 2);
     }
