@@ -165,9 +165,11 @@ fn the_model_picker_rides_the_card_sized_for_it() {
     let (view_body, _) = after
         .split_once("let mut help")
         .expect("the help block follows the picker");
+    // The budget is one shared constant since #3341: eight rows fit the
+    // 440 body, and a longer list scrolls.
     assert!(
-        view_body.contains("max_models: 8,"),
-        "eight rows fit the 440 body; a longer list scrolls"
+        view_body.contains("max_models: models::MAX_MODELS,"),
+        "the wizard's picker rides the shared row budget; a longer list scrolls"
     );
     assert!(
         view_body.contains("ModelRowLayout::Stacked"),
