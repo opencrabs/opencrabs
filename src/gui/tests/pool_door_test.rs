@@ -306,3 +306,30 @@ fn the_lane_handoff_builds_the_reactor_it_promises() {
         "`spawn_worker` is also the thread it hands the job to"
     );
 }
+
+/// The surface runtime carries agent turns, so it must set the same stack the
+/// binary's own runtime sets (#2080). A 2 MiB worker overflows on the first
+/// deep turn and aborts the window with `tokio-rt-worker has overflowed its
+/// stack` (#3309).
+#[test]
+fn the_surface_runtime_gets_the_worker_stack() {
+    let path = gui_dir().join(DOOR);
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {:?}: {e}", path));
+    let lines = production_lines(&text);
+    let spans = fn_spans(&lines);
+    let bootstrap = spans
+        .iter()
+        .find(|span| span.name == "spawn_bootstrap")
+        .unwrap_or_else(|| panic!("{DOOR} has no spawn_bootstrap"));
+    let body = &lines[bootstrap.start..bootstrap.end];
+    assert!(
+        body.iter().any(|line| {
+            let code = code_of(line);
+            code.contains(".thread_stack_size(") && code.contains("WORKER_STACK_SIZE")
+        }),
+        "the window's channel runtime must set \
+         `.thread_stack_size(opencrabs::runtime::WORKER_STACK_SIZE)`: the 2 MiB \
+         default overflows on the first agent turn and aborts the window \
+         (#2080, #3309)"
+    );
+}
