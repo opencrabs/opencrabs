@@ -1,105 +1,25 @@
-//! Which shell commands are long enough to run detached (#722).
+//! Heredoc scanning shared by the bash tool's in-place rewrites (#2157).
 //!
-//! A command is detached when it *starts* one of the known long tasks. It is
-//! deliberately not enough for the text to contain one: a heredoc writing a
-//! report that names a build step, a `grep` for the phrase, or an interpreter
-//! script whose body inserts one into a source file all finish in
-//! milliseconds. Detaching those buys nothing and costs a full turn, because
-//! the tool returns immediately and the completion arrives as an injected
-//! message that starts another one. Detaching a file-writing heredoc is worse
-//! than useless: the turn ends before the write has landed.
+//! A heredoc body is data written to a file or fed to an interpreter, never
+//! a command this shell runs. Callers that rewrite shell syntax in place
+//! (the `sudo` flag injection) need to know where those bodies are, so a
+//! `sudo ` that only appears inside one is left alone.
 //!
-//! Anything ambiguous stays inline. That is the pre-#722 behaviour and the
-//! safe direction to fail in: an inline command that turns out to be long only
-//! risks the 600s cap, while a wrongly detached one costs a turn every time.
+//! This module used to also decide which commands are long enough to run
+//! detached, off a list of command names. That decision is no longer made
+//! from the text at all: the command runs under a probe and detaches itself
+//! the moment it outlives the window (#3350), so there is no vocabulary to
+//! maintain and no marker a heredoc body can trip by accident.
 
 use crate::utils::shell_scan;
-
-/// Command prefixes that mark a genuinely long-running task.
-const KNOWN_LONG_MARKERS: &[&str] = &[
-    "cargo test",
-    "cargo build",
-    "cargo run",
-    "cargo clippy",
-    "npm test",
-    "npm run build",
-    "pnpm test",
-    "pnpm build",
-    "yarn test",
-    "yarn build",
-    "npx remotion render",
-    "remotion render",
-    "gh run watch",
-    "gh pr checks --watch",
-];
-
-/// What bash should do with a command, and why.
-///
-/// The `why` exists for the log line: when a command that looks long runs
-/// inline anyway, the reason has to be visible without a rebuild. Working out
-/// which of these two cases had fired cost a full log archaeology session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Detach {
-    /// `marker` starts a command here: run it detached.
-    Yes { marker: &'static str },
-    /// `marker` appears, but only as data. Run inline.
-    Mentioned { marker: &'static str },
-    /// No marker at all. Run inline.
-    No,
-}
-
-/// Decide how `command` should run, and record why.
-pub fn classify(command: &str) -> Detach {
-    let shell = shell_scan::blank_quoted(&strip_heredoc_bodies(command)).to_lowercase();
-    let lower = command.to_lowercase();
-    let mut mentioned = None;
-
-    for marker in KNOWN_LONG_MARKERS {
-        if marker_starts_a_command(&shell, marker) {
-            return Detach::Yes { marker };
-        }
-        if mentioned.is_none() && lower.contains(marker) {
-            mentioned = Some(*marker);
-        }
-    }
-    match mentioned {
-        Some(marker) => Detach::Mentioned { marker },
-        None => Detach::No,
-    }
-}
-
-/// Is `command` a known long-running task that should run in the background?
-pub fn is_known_long(command: &str) -> bool {
-    matches!(classify(command), Detach::Yes { .. })
-}
-
-/// Drop heredoc bodies, keeping the line that opens them. A body is data
-/// written to a file or fed to an interpreter, never a command this shell runs.
-fn strip_heredoc_bodies(command: &str) -> String {
-    let mut out: Vec<&str> = Vec::new();
-    let mut lines = command.lines();
-    while let Some(line) = lines.next() {
-        out.push(line);
-        let Some(delim) = heredoc_delimiter(line) else {
-            continue;
-        };
-        for body in lines.by_ref() {
-            if body.trim() == delim {
-                break;
-            }
-        }
-    }
-    out.join("\n")
-}
 
 /// Byte ranges of every heredoc body in `command`, including the delimiter
 /// line that closes it.
 ///
-/// Same rule as [`strip_heredoc_bodies`]: a body is data, never a command. It
-/// differs only in shape, returning ranges over the original string so a caller
-/// can keep the byte offsets it already has. `sudo` detection needs exactly
-/// that: it has to rewrite the `sudo` word it finds, and must not touch one
-/// that only appears inside a body (#2157).
+/// A body is data, never a command. The ranges sit over the original string
+/// so a caller can keep the byte offsets it already has. `sudo` detection
+/// needs exactly that: it has to rewrite the `sudo` word it finds, and must
+/// not touch one that only appears inside a body (#2157).
 pub(crate) fn heredoc_body_ranges(command: &str) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();
     let mut pending: Option<String> = None;
@@ -205,27 +125,4 @@ fn heredoc_delimiter(line: &str) -> Option<String> {
         i = j.max(i + 2);
     }
     None
-}
-
-/// Does `marker` appear at the start of a command inside `shell`?
-fn marker_starts_a_command(shell: &str, marker: &str) -> bool {
-    shell
-        .match_indices(marker)
-        .any(|(at, _)| is_command_position(&shell[..at]))
-}
-
-/// Is the text preceding a marker the end of a command boundary?
-fn is_command_position(prefix: &str) -> bool {
-    let trimmed = prefix.trim_end_matches([' ', '\t']);
-    let Some(last) = trimmed.chars().last() else {
-        return true;
-    };
-    if matches!(last, ';' | '&' | '|' | '(' | '{' | '\n' | '`') {
-        return true;
-    }
-    let last_word = trimmed.rsplit([' ', '\t', '\n']).next().unwrap_or_default();
-    matches!(
-        last_word,
-        "do" | "then" | "else" | "time" | "exec" | "nohup"
-    )
 }
