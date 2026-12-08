@@ -50,6 +50,29 @@ const REMOTE_TAIL_ROWS: usize = 40;
 /// drops the socket at once must not be asked again twenty times a second.
 const REMOTE_WATCH_RETRY: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// Whether this poll tick repaints the window for the remote stream (#3308).
+///
+/// A streamed step only grows the live card, so it waits for the tick the
+/// local spinner paints on (`busy_repaint_due`): every repaint walks the whole
+/// window, and at one per 50 ms tick the composer had no frames left to echo
+/// a keystroke. Anything that changes what the panel holds (an ended turn, a
+/// tail reload, an approval card) is `urgent` and paints on the tick it came.
+pub(crate) fn remote_stream_repaint_due(pending: bool, urgent: bool, tick: u64) -> bool {
+    urgent || (pending && crate::busy_repaint_due(tick))
+}
+
+/// Whether the send follow loop re-reads the tail on this tick (#3308).
+///
+/// With an event stream open on the session, the stream already draws the
+/// turn in the live card and asks for the tail itself when the turn ends. A
+/// re-read every 3 s on top of it replaced the whole transcript state under a
+/// live answer and forced a full relayout for rows that had not changed. With
+/// no stream (an older crab, a socket that dropped) the re-read is still what
+/// puts the answer on screen, every other tick as before.
+pub(crate) fn follow_reads_tail(tick: u32, streamed: bool) -> bool {
+    !streamed && tick.is_multiple_of(2)
+}
+
 /// Run one remote call on the shared runtime.
 ///
 /// `reqwest` panics with *"there is no reactor running, must be called from the
@@ -968,6 +991,7 @@ impl Dashboard {
             }
         }
         let Some(watch) = self.remote_watch.as_ref() else {
+            self.paint_remote_stream(false, cx);
             return;
         };
         let (events, open) = watch.drain();
@@ -979,6 +1003,7 @@ impl Dashboard {
         // it shows changes, none while nothing waits.
         self.tick_remote_approval(cx);
         if events.is_empty() {
+            self.paint_remote_stream(false, cx);
             return;
         }
         let Some(transcript) = self.remote_transcript.as_mut() else {
@@ -991,6 +1016,8 @@ impl Dashboard {
         let session = transcript.session_id;
         let at = std::time::Instant::now();
         let mut reload = false;
+        let mut urgent = false;
+        let mut folded = false;
         for event in events {
             // A watch is opened for one session and the crab filters by it,
             // so another session's event is a crab misbehaving: said in the
@@ -1005,6 +1032,7 @@ impl Dashboard {
             match event {
                 RemoteEvent::Turn { progress, .. } => {
                     crate::live_fold::fold_live(&mut transcript.live, progress, at);
+                    folded = true;
                 }
                 // A turn that ended takes its approval cards with it: the
                 // crab stopped waiting on them when the turn settled.
@@ -1028,6 +1056,7 @@ impl Dashboard {
                         std::time::Instant::now(),
                     ) {
                         let tool = approval.tool_name.clone();
+                        urgent = true;
                         if self.remote_approvals.ask(on, approval) {
                             logging::info(&format!("instances: {tool} waits for an approval"));
                         }
@@ -1038,7 +1067,18 @@ impl Dashboard {
         if reload {
             self.reload_remote_tail(session, cx);
         }
-        cx.notify();
+        self.remote_paint_pending |= folded;
+        self.paint_remote_stream(urgent || reload, cx);
+    }
+
+    /// Repaint for the remote stream when `remote_stream_repaint_due` says
+    /// so (#3308). Called on every tick, events or not, because a step folded
+    /// on an off tick must still reach the screen on the next due one.
+    fn paint_remote_stream(&mut self, urgent: bool, cx: &mut Context<Self>) {
+        if remote_stream_repaint_due(self.remote_paint_pending, urgent, self.poll_tick) {
+            self.remote_paint_pending = false;
+            cx.notify();
+        }
     }
 
     /// Repaint the approval card when the second its countdown shows moved,
@@ -1981,12 +2021,23 @@ impl Dashboard {
         if let Some(t) = self.remote_transcript.as_ref() {
             for row in t.state.rows.iter().filter(|r| r.role == "assistant") {
                 let id = row.id;
-                let content = row.content.clone();
+                // The text is read at the click, not copied here: this runs
+                // on every paint, and cloning every answer's bytes per frame
+                // was a cost the stream paid twenty times a second (#3308).
                 copy.insert(
                     id,
                     std::rc::Rc::new(cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
                         cx.stop_propagation();
-                        this.msg_copy_markdown(id, content.clone(), cx);
+                        let content = this.remote_transcript.as_ref().and_then(|t| {
+                            t.state
+                                .rows
+                                .iter()
+                                .find(|r| r.id == id)
+                                .map(|r| r.content.clone())
+                        });
+                        if let Some(content) = content {
+                            this.msg_copy_markdown(id, content, cx);
+                        }
                     })),
                 );
             }
@@ -2226,14 +2277,19 @@ impl Dashboard {
                 // Stop the moment the panel moved on, or another send
                 // claimed the follow slot: this loop must never write into
                 // a conversation the reader is no longer looking at.
-                let alive = this
+                let (alive, streamed) = this
                     .update(cx, |this, _| {
-                        this.remote_transcript.as_ref().is_some_and(|t| {
+                        let alive = this.remote_transcript.as_ref().is_some_and(|t| {
                             t.session_id == follow_session
                                 && t.following.as_deref() == Some(task_id.as_str())
-                        })
+                        });
+                        let streamed = this
+                            .remote_watch
+                            .as_ref()
+                            .is_some_and(|w| w.session_id() == follow_session);
+                        (alive, streamed)
                     })
-                    .unwrap_or(false);
+                    .unwrap_or((false, false));
                 if !alive {
                     return;
                 }
@@ -2253,8 +2309,9 @@ impl Dashboard {
                 }
                 // The rows, every other tick: often enough to watch the
                 // answer being written, rare enough not to re-parse a long
-                // session three times a second.
-                if tick.is_multiple_of(2) {
+                // session three times a second. Not at all while the event
+                // stream follows the session (#3308).
+                if follow_reads_tail(tick, streamed) {
                     let _ = this.update(cx, |this, cx| {
                         this.reload_remote_tail(follow_session, cx);
                     });
