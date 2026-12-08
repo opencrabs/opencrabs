@@ -32,6 +32,13 @@ use std::borrow::Cow;
 /// about half a minute of speech, which is already long for a chat reply.
 pub const MAX_SPOKEN_CHARS: usize = 600;
 
+/// The most sentences the fallback path may speak (#3343).
+///
+/// The model's own block is a summary and never needs this. [`first_paragraph`]
+/// is the fallback, and it voices a report paragraph that can run for a
+/// screenful, so it gets a sentence ceiling on top of the character one.
+pub const MAX_SPOKEN_SENTENCES: usize = 4;
+
 /// Where a spoken block opens. The payload runs to the first `>>`.
 const OPEN: &str = "<<SPOKEN:";
 
@@ -262,10 +269,33 @@ pub fn first_paragraph(text: &str) -> String {
         .map(str::trim)
         .find(|paragraph| !paragraph.is_empty())
         .unwrap_or_default();
-    if lead.is_empty() {
-        cap(flatten(text))
-    } else {
-        cap(flatten(lead))
+    let source = if lead.is_empty() { text } else { lead };
+    cap(limit_sentences(flatten(source)))
+}
+
+/// At most [`MAX_SPOKEN_SENTENCES`] sentences, ending on the last full stop
+/// that fits.
+///
+/// The block is a summary the model chose to write and it is short by
+/// construction. The fallback is a whole report paragraph, so it gets a second
+/// ceiling next to [`MAX_SPOKEN_CHARS`]: a clip that reads four sentences is
+/// already long, and the point of a voice answer is that it is short enough to
+/// hear. A first paragraph with fewer sentences than the cap passes untouched.
+fn limit_sentences(text: String) -> String {
+    let mut seen = 0usize;
+    let mut cut = None;
+    for (index, ch) in text.char_indices() {
+        if matches!(ch, '.' | '!' | '?') {
+            seen += 1;
+            if seen == MAX_SPOKEN_SENTENCES {
+                cut = Some(index + ch.len_utf8());
+                break;
+            }
+        }
+    }
+    match cut {
+        Some(at) => text.get(..at).unwrap_or_default().trim_end().to_string(),
+        None => text,
     }
 }
 
