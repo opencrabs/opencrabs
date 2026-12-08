@@ -779,7 +779,7 @@ impl Dashboard {
                     Err(e) => logging::error(&format!("topic parents refresh: {e}")),
                 }
                 match topics {
-                    Ok(state) => this.sessions.topics = state.topics.into_iter().collect(),
+                    Ok(ids) => this.sessions.topics = ids.into_iter().collect(),
                     Err(e) => logging::error(&format!("topics refresh: {e}")),
                 }
                 match icons {
