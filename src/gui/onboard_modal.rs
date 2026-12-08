@@ -261,10 +261,11 @@ impl Dashboard {
                 error: self.models_fetch_error.as_deref(),
                 active_provider: &active_provider,
                 onboarding: true,
+                models_scroll: &self.models_scroll,
                 search_focused: ob.field == ob.search_field(),
                 // Sized for the 440 body after padding, not a terminal's 24
                 // rows: eight rows stay visible, and a longer list scrolls.
-                max_models: 8,
+                max_models: models::MAX_MODELS,
                 row_layout: opencrabs::ui_core::model_layout::ModelRowLayout::Stacked,
                 provider_label_width: 0.0,
                 show_provider_labels: false,

@@ -680,6 +680,7 @@ pub(crate) fn run() {
                         models_rows: Vec::new(),
                         models_query: TextField::new(),
                         models_index: 0,
+                        models_scroll: ScrollHandle::new(),
                         models_provider: None,
                         models_session: None,
                         models_switching: None,

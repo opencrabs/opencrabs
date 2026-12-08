@@ -64,7 +64,18 @@ pub struct Panel {
     pub total: usize,
     pub above: usize,
     pub below: usize,
+    /// The painted child position the highlight stands on, fold rows
+    /// included, so the list's scroll box can bring it back inside the
+    /// viewport (#3341). `None` when no painted row is selected: the
+    /// typed-id row owns the highlight and only paints when `custom_row`
+    /// was passed, in which case its own child position is reported.
+    pub selected_child: Option<usize>,
 }
+
+/// How many catalogue rows the picker paints per window. Both pickers pass
+/// this, so the budget lives in one place instead of two literals drifting
+/// apart (#3341).
+pub const MAX_MODELS: usize = 8;
 
 /// Case-insensitive live filtering, across the model id, provider id and
 /// provider display name, with separators folded (see
@@ -145,7 +156,16 @@ pub fn single_model_pair(rows: &[Row], row: &ProviderRow) -> Option<String> {
 
 /// Build the grouped, windowed panel the GUI renders. The window arithmetic is
 /// the terminal picker's own, including its selection centring and end clamp.
-pub fn panel(rows: &[Row], query: &str, selected: usize, max_models: usize) -> Panel {
+/// `custom_row` says the typed-id row paints below the catalogue rows, so the
+/// child arithmetic can point the scroll box at it when the highlight walks
+/// past the last row (#3180, #3341).
+pub fn panel(
+    rows: &[Row],
+    query: &str,
+    selected: usize,
+    max_models: usize,
+    custom_row: bool,
+) -> Panel {
     let filtered = filtered_rows(rows, query);
     let matched = filtered.len();
     // `selected == matched` means the typed-id row below the list owns the
@@ -176,6 +196,21 @@ pub fn panel(rows: &[Row], query: &str, selected: usize, max_models: usize) -> P
         });
     }
 
+    // The painted order the renderer builds is: the fold-up row when rows
+    // hide above, the windowed rows, the typed-id row when offered, and the
+    // fold-down row. The selection lands on a catalogue row, or on the
+    // typed-id row when `selected == matched`, so either child position is
+    // computable here, where the window was just cut (#3341).
+    let fold_up = usize::from(start > 0);
+    let selected_child = if custom_row && selected >= matched {
+        Some(fold_up + painted.len())
+    } else {
+        painted
+            .iter()
+            .position(|line| matches!(line, PanelRow::Model { selected: true, .. }))
+            .map(|at| at + fold_up)
+    };
+
     Panel {
         search: if query.is_empty() {
             "/ type to filter…".to_string()
@@ -187,6 +222,7 @@ pub fn panel(rows: &[Row], query: &str, selected: usize, max_models: usize) -> P
         total: rows.len(),
         above: start,
         below: matched.saturating_sub(end),
+        selected_child,
     }
 }
 
