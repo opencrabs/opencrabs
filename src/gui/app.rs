@@ -125,7 +125,6 @@ pub(crate) fn run() {
         futures::executor::block_on(sessions::load_topics(
             opencrabs::ui_core::crab_source::CrabSource::local(db_path.clone()),
         ))
-        .map(|state| state.topics)
         .unwrap_or_else(|e| {
             logging::error(&format!("topics load: {e}"));
             Vec::new()

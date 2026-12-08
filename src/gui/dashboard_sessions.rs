@@ -532,8 +532,8 @@ impl Dashboard {
                     return;
                 }
                 match result {
-                    Ok(state) => {
-                        this.sessions.topics = state.topics.into_iter().collect();
+                    Ok(ids) => {
+                        this.sessions.topics = ids.into_iter().collect();
                         after(this, cx);
                     }
                     Err(e) => logging::error(&format!("topics refresh: {e}")),

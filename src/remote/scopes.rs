@@ -73,7 +73,6 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         | "models/list"
         | "models/discover"
         | "cwd/list" => Some(SCOPE_READ),
-        | "session/notify-status" => Some(SCOPE_READ),
         "message/send" | "message/stream" | "tasks/cancel" | "session/notify" => Some(SCOPE_SEND),
         "session/create"
         | "session/rename"

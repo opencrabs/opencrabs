@@ -29,7 +29,7 @@ use opencrabs::db::repository::session::{
 };
 use opencrabs::db::repository::session_favorites::SessionFavoritesRepository;
 use opencrabs::db::repository::{ContentSearchRow, MessageRepository};
-use opencrabs::ui_core::crab_source::{CrabSource, TopicState};
+use opencrabs::ui_core::crab_source::CrabSource;
 use opencrabs::ui_core::rail;
 
 // The menu primitives moved to `menu.rs` (#2613) so the transcript can draw
@@ -1051,15 +1051,12 @@ pub async fn attach_topic(
     .map_err(|e| format!("{e:#}"))
 }
 
-/// Which sessions have topics on and which session each topic belongs to.
-///
-/// Read from the crab the window is pointed at, never from this machine's
-/// database: a paired window used to read the local table, so the flag it drew
-/// was not the host's and enabling topics read back empty (#3317). The local
-/// arm is the same repository read it always was, now behind `CrabSource`.
-pub async fn load_topics(crab: CrabSource) -> Result<TopicState, String> {
+/// Which sessions have topics on. The ids feed the rail's grouping; parents,
+/// the closed set and the icons come with `crab.topic_state()` at the call
+/// sites that draw them.
+pub async fn load_topics(crab: CrabSource) -> Result<Vec<uuid::Uuid>, String> {
     crab.run("topics-fetch", move |crab| async move {
-        crab.topic_state().await
+        crab.topic_state().await.map(|state| state.topics)
     })
     .await
     .map_err(|e| format!("{e:#}"))
@@ -2668,8 +2665,8 @@ mod tests {
         Database, FindMatch, MenuKind, PlanFilter, RailChip, RailFilter, SessionsState,
         accent_bar_visible, chip_order_key, chip_width_at, filter_is_active, fit,
         icon_write_needed, load_sessions, load_topics, merge_find_results, pack_rows, palette,
-        pin_mark, placeholder_colour, placeholder_initial, preview_line, rail_cost,
-        rail_filter_allows, rail_menu_entries, rail_stamp, strip_budgets,
+        pin_mark, placeholder_colour, placeholder_initial, rail_cost, rail_filter_allows,
+        rail_menu_entries, rail_stamp, strip_budgets,
     };
 
     /// Where a row's media slot starts, measured from the rail's left edge.
@@ -2998,8 +2995,7 @@ mod tests {
 
         let local = futures::executor::block_on(load_topics(CrabSource::local(db_path)))
             .expect("the local crab answers from its ledger");
-        assert_eq!(local.topics.len(), 1, "the one flag the seed turned on");
-        assert!(local.parents.is_empty(), "the seed attached no topic");
+        assert_eq!(local.len(), 1, "the one flag the seed turned on");
 
         // Nothing listens on port 1. A read that fell back to this machine's
         // ledger would come back Ok here, so this asserts the fallback is gone.

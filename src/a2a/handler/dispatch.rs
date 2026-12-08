@@ -98,9 +98,6 @@ pub async fn dispatch(
         "models/discover" => {
             models::handle_models_discover(req.id, req.params, agent_service).await
         }
-        // The rail's topic state, `a2a:read`: the tree a paired window draws
-        // from the host's own repository (#3317, #3315).
-        "session/topics" => sessions::handle_topics(req.id, req.params, service_context).await,
         // Session writes, all `a2a:manage` (gated in `a2a::server`).
         "session/create" => {
             session_writes::handle_create(req.id, req.params, &agent_service, service_context).await

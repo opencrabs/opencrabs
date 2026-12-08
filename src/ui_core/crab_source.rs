@@ -31,7 +31,7 @@ use uuid::Uuid;
 
 use crate::db::Database;
 use crate::db::models::{Message, Session};
-use crate::db::repository::{SessionListOptions, SessionRepository};
+use crate::db::repository::SessionListOptions;
 use crate::remote::instance_client::{
     self, EventWatch, RemoteMessage, RemoteSession, SentTask, Target, TaskSnapshot,
 };
@@ -94,15 +94,6 @@ pub struct Transcript {
     pub context_id: Option<String>,
     /// The newest rows, oldest first.
     pub messages: Vec<Message>,
-}
-
-/// The rail's topic state, as either crab answers it (#3317, #3315).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TopicState {
-    /// Sessions with topics switched on.
-    pub topics: Vec<Uuid>,
-    /// (topic, parent) pairs.
-    pub parents: Vec<(Uuid, Uuid)>,
 }
 
 impl CrabSource {
@@ -885,46 +876,6 @@ impl CrabSource {
             Self::Local(local) => local.sessions().await?.merge_topics(parent).await,
             Self::Remote(remote) => {
                 instance_client::merge_topics(&remote.target(), &parent.to_string()).await
-            }
-        }
-    }
-
-    /// Which sessions have topics switched on, and which session each topic
-    /// belongs to: the tree the rail groups by.
-    ///
-    /// Both arms answer from the crab the window is pointed at. The local arm
-    /// reads the same repository the rail always read; the remote arm asks the
-    /// host over `session/topics`, so a paired window draws the host's tree and
-    /// not this machine's (#3317). An id the wire carries that is not a UUID is
-    /// dropped on the way in: the rail cannot open it, so drawing it would be a
-    /// lie.
-    pub async fn topic_state(&self) -> Result<TopicState> {
-        match self {
-            Self::Local(local) => {
-                let service = local.sessions().await?;
-                let repo = SessionRepository::new(service.pool());
-                Ok(TopicState {
-                    topics: repo.topic_enabled_ids().await?,
-                    parents: repo.topic_parents().await?,
-                })
-            }
-            Self::Remote(remote) => {
-                let wire = instance_client::topics(&remote.target()).await?;
-                let mut topics = Vec::with_capacity(wire.topics.len());
-                for id in &wire.topics {
-                    if let Ok(id) = Uuid::parse_str(id) {
-                        topics.push(id);
-                    }
-                }
-                let mut parents = Vec::with_capacity(wire.parents.len());
-                for (child, parent) in &wire.parents {
-                    if let (Ok(child), Ok(parent)) =
-                        (Uuid::parse_str(child), Uuid::parse_str(parent))
-                    {
-                        parents.push((child, parent));
-                    }
-                }
-                Ok(TopicState { topics, parents })
             }
         }
     }

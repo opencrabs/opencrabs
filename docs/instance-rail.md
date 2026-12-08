@@ -37,7 +37,6 @@ following the pick.
 ## Protocol
 
 The read methods, all under `a2a:read`, plus the existing `message/send` for
-Four read methods, all under `a2a:read`, plus the existing `message/send` for
 the composer.
 
 | Method | Params | Answer |
@@ -55,7 +54,6 @@ the composer.
 | `models/list` | optional `sessionId` | `{ provider, model, rows: [{ provider, providerName, model, current }] }` |
 | `models/discover` | optional `sessionId` | the same rows after refreshing from the host's own providers, plus `discovered: [{ provider, providerName, models, error }]` |
 | `cwd/list` | optional `dir`, `sessionId`, `showHidden` | `{ dir, parent, entries: [{ name, path }] }`, the host's directories |
-| `session/topics` | none | `{ topics: [id], parents: [{ child, parent }] }` |
 | `tasks/list` | `limit`, optional `contextId` | `{ tasks: [...] }`, newest first |
 | `tasks/running` | optional `session` | `{ tasks: [{ id, session, label, command, tag, elapsedSecs, output, cancellable }] }`: the detached commands THIS host is running, the command redacted here |
 | `tasks/output` | `session`, `task` | `{ path, text }`: the last 200 lines of one task's output, read and scrubbed on this host |
