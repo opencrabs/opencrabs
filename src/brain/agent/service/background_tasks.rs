@@ -1177,14 +1177,26 @@ pub(super) fn task_repo() -> Option<crate::db::BackgroundTaskRepository> {
     crate::db::global_pool().map(|p| crate::db::BackgroundTaskRepository::new(p.clone()))
 }
 
-/// The hard ceiling on waiting for a detached command's shell (#1984).
+/// The idle ceiling on a detached command's wait (#3350).
 ///
-/// The old wait was unbudgeted: a foregrounded never-exiting command (a dev
-/// server without `&`, a watch loop) held its tracker row open forever, and
-/// every typing tick counting that row pinged into eternity. The ceiling
-/// matches the flow-ticker's 30 minutes: past that no one is still watching
-/// this indicator, and an orphan row must not outlive the session's attention.
+/// #1984 put a 30-minute wall clock on the wait because a foregrounded
+/// never-exiting command (a dev server without `&`, a watch loop) held its
+/// tracker row open forever, and every typing tick counting that row pinged
+/// into eternity. But a wall clock cannot tell a working task from a stuck
+/// one: a build still producing output at minute 31 was stopped and reported
+/// as failed. The clock now measures SILENCE. It resets every time the task's
+/// log grows, so a working task runs as long as it works and only a quiet
+/// one is stopped. Same 30 minutes, different question: not "how long has it
+/// run", but "how long has it said nothing".
 pub(crate) const DETACH_CEILING: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// The absolute backstop behind [`DETACH_CEILING`] (#3350).
+///
+/// A task that keeps producing output resets the idle ceiling forever, and
+/// something that has written for six hours straight is a loop nobody is
+/// reading, not progress. Same scale as [`SURVIVOR_CEILING`], whose doc
+/// already makes the argument.
+pub(crate) const DETACH_ABSOLUTE_CEILING: std::time::Duration = SURVIVOR_CEILING;
 
 /// Run `command` through the platform shell (`cmd /C` on Windows, `sh -c`
 /// elsewhere) in `cwd`, capturing merged stdout+stderr.
@@ -1231,6 +1243,84 @@ fn detached_log_path(session_id: Uuid) -> PathBuf {
             .map(|d| d.as_nanos())
             .unwrap_or_default(),
     ))
+}
+
+/// How a wait on a detached command's shell came to an end (#3350).
+///
+/// The old wait had two endings, the shell's and the ceiling's, read off one
+/// select with `timeout`. The ceiling now has to tell a stuck task from a
+/// working one, and the cancel has to stay a first-class ending rather than a
+/// timeout wrapper, so every ending is its own variant.
+enum DetachWait {
+    /// The shell exited. The status is the command's own.
+    Exited(std::io::Result<std::process::ExitStatus>),
+    /// The idle ceiling expired: no output for a whole ceiling window.
+    CeilingExpired,
+    /// The absolute backstop expired: the task kept producing output past
+    /// [`DETACH_ABSOLUTE_CEILING`], which is loop behavior, not progress.
+    AbsoluteExpired,
+    /// The user stopped the task from the task list.
+    Cancelled,
+}
+
+/// The size of `path` in bytes, or 0 when it does not exist yet. The idle
+/// ceiling reads this once per window: growth means the task said something,
+/// which is what "working" looks like from the outside.
+fn log_size(path: &std::path::Path) -> u64 {
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
+/// Wait on a detached command's shell until one of the [`DetachWait`]
+/// endings (#3350).
+///
+/// The ceiling counts SILENCE, not wall time. Each lap re-reads the log's
+/// size before arming the next deadline, so the deadline is always
+/// "ceiling past the last growth" and a build that prints every minute is
+/// never stopped no matter how long it runs. A task quiet for a whole
+/// ceiling window, or one still writing past the absolute backstop, is
+/// stopped and reported. #1984's wall clock could not tell the two apart and
+/// killed a working build at minute 31.
+///
+/// The tiny ceilings tests use stay honest: the deadline is an absolute
+/// instant, not a poll tick, so a 100ms ceiling fires 100ms after the last
+/// growth rather than drifting.
+async fn wait_detached(
+    child: &mut tokio::process::Child,
+    log_path: &std::path::Path,
+    idle_ceiling: std::time::Duration,
+    absolute_ceiling: std::time::Duration,
+    cancel: Option<std::sync::Arc<tokio::sync::Notify>>,
+) -> DetachWait {
+    let started = tokio::time::Instant::now();
+    let mut last_size = log_size(log_path);
+    let mut idle_deadline = started + idle_ceiling;
+    let absolute_deadline = started + absolute_ceiling;
+    loop {
+        tokio::select! {
+            res = child.wait() => return DetachWait::Exited(res),
+            _ = tokio::time::sleep_until(idle_deadline) => {
+                let size = log_size(log_path);
+                if size > last_size {
+                    // It said something since the last lap: still working.
+                    // `sleep_until` is cancel-safe, so re-entering the select
+                    // with the new deadline drops nothing.
+                    last_size = size;
+                    idle_deadline = tokio::time::Instant::now() + idle_ceiling;
+                } else {
+                    return DetachWait::CeilingExpired;
+                }
+            }
+            _ = tokio::time::sleep_until(absolute_deadline) => {
+                return DetachWait::AbsoluteExpired;
+            }
+            _ = async {
+                match cancel.as_ref() {
+                    Some(signal) => signal.notified().await,
+                    None => std::future::pending().await,
+                }
+            } => return DetachWait::Cancelled,
+        }
+    }
 }
 
 /// [`run_detached`] writing to a log path the caller chose, so the caller can
@@ -1290,43 +1380,25 @@ pub(crate) async fn run_detached_to(
         }
     };
 
-    // A cancel ends the wait the same way the ceiling does. With no signal
-    // to wait on, that arm never resolves.
-    let cancelled = async {
-        match cancel.as_ref() {
-            Some(signal) => signal.notified().await,
-            None => std::future::pending().await,
-        }
-    };
-    let waited = tokio::select! {
-        waited = tokio::time::timeout(ceiling, child.wait()) => Some(waited),
-        _ = cancelled => None,
-    };
-    let Some(waited) = waited else {
-        // The user asked for this one to stop. The shell's own children go
-        // first, while the shell is still their parent and can be asked for
-        // them: killing only the shell would leave the build it started
-        // running, and the row would claim a stop that never happened.
-        if let Some(pid) = child.id() {
-            crate::utils::shell::kill_process_tree(pid);
-        }
-        let _ = child.start_kill();
-        let _ = child.wait().await;
-        let output = format!("{CANCELLED_NOTE}\n{}", read_log_tail(&log_path));
-        let _ = std::fs::remove_file(&log_path);
-        return CmdResult {
-            success: false,
-            code: -1,
-            output,
-        };
-    };
-    let outcome = match waited {
-        Ok(Ok(status)) => CmdResult {
+    // The wait is progress-aware now (#3350): the ceiling counts silence,
+    // the absolute backstop bounds a task that never goes quiet, and the
+    // cancel rides the same select instead of a timeout wrapper.
+    let started = std::time::Instant::now();
+    let outcome = match wait_detached(
+        &mut child,
+        &log_path,
+        ceiling,
+        DETACH_ABSOLUTE_CEILING,
+        cancel,
+    )
+    .await
+    {
+        DetachWait::Exited(Ok(status)) => CmdResult {
             success: status.success(),
             code: status.code().unwrap_or(-1),
             output: read_log_tail(&log_path),
         },
-        Ok(Err(e)) => {
+        DetachWait::Exited(Err(e)) => {
             tracing::error!(
                 target: "background_task",
                 "Background command could not be waited on in {}: {e}",
@@ -1338,20 +1410,64 @@ pub(crate) async fn run_detached_to(
                 output: format!("failed to run: {e}"),
             }
         }
-        Err(_) => {
-            // Ceiling reached. Kill the shell now rather than on drop: the
-            // tracker row closes with this result, so nothing waits on the
-            // dead task any longer. Detached grandchildren (the `nohup` kind
-            // this is for) keep running with their file fd, unbothered.
+        DetachWait::Cancelled => {
+            // The user asked for this one to stop. The shell's own children go
+            // first, while the shell is still their parent and can be asked for
+            // them: killing only the shell would leave the build it started
+            // running, and the row would claim a stop that never happened.
+            if let Some(pid) = child.id() {
+                crate::utils::shell::kill_process_tree(pid);
+            }
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            CmdResult {
+                success: false,
+                code: -1,
+                output: format!("{CANCELLED_NOTE}\n{}", read_log_tail(&log_path)),
+            }
+        }
+        DetachWait::CeilingExpired => {
+            // Idle ceiling reached: the task went silent for a whole window.
+            // Kill the shell now rather than on drop: the tracker row closes
+            // with this result, so nothing waits on the dead task any
+            // longer, and the shell's live children go down with it. Detached
+            // grandchildren (the `nohup` kind this is for) keep running with
+            // their file fd, unbothered.
+            if let Some(pid) = child.id() {
+                crate::utils::shell::kill_process_tree(pid);
+            }
             let _ = child.start_kill();
             let _ = child.wait().await;
             CmdResult {
                 success: false,
                 code: -1,
                 output: format!(
-                    "[detached ceiling reached after {}s; the command was \
-                     stopped and may have been still running]\n{}",
+                    "[detached ceiling reached after {:.0}s; no output for the \
+                     last {}s, so the command was stopped and may have been \
+                     still running]\n{}",
+                    started.elapsed().as_secs_f32(),
                     ceiling.as_secs(),
+                    read_log_tail(&log_path),
+                ),
+            }
+        }
+        DetachWait::AbsoluteExpired => {
+            // The absolute backstop (#3350): a task that kept writing this
+            // long is a loop nobody is reading, not progress.
+            if let Some(pid) = child.id() {
+                crate::utils::shell::kill_process_tree(pid);
+            }
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            CmdResult {
+                success: false,
+                code: -1,
+                output: format!(
+                    "[detached ceiling reached after {:.0}s; the command kept \
+                     producing output for the whole absolute ceiling ({:.0}h), \
+                     which reads as a loop, so it was stopped]\n{}",
+                    started.elapsed().as_secs_f32(),
+                    DETACH_ABSOLUTE_CEILING.as_secs_f32() / 3600.0,
                     read_log_tail(&log_path),
                 ),
             }
