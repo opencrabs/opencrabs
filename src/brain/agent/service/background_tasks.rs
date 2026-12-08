@@ -811,25 +811,62 @@ impl BackgroundTaskManager {
             // Capture ONCE: the log line, the status file and the receipt
             // payload (#15) must all report the same runtime.
             let elapsed_secs = started.elapsed().as_secs_f32();
-            // Exit code and elapsed time, not just a boolean: how long a task
-            // actually took is the only way to tell a correct detach from a
-            // wasteful one, and it was nowhere in the log.
-            tracing::info!(
-                target: "background_task",
-                "Background task '{label}' for session {session_id} finished \
-                 (success={}, exit={}, elapsed={:.1}s)",
-                result.success,
-                result.code,
-                elapsed_secs
-            );
-            // Gap 2 (#1160): rewrite the status file with exit info, so any
-            // reader between process-exit and session-resume sees the
-            // terminal state instead of a forever-running spawn record.
+            this.finish_detached(
+                session_id,
+                task_id,
+                &label,
+                &command,
+                result,
+                elapsed_secs,
+                hook,
+                true,
+            )
+            .await;
+        };
+        spawn_waiter(waiter);
+    }
+
+    /// The shared tail of a detached command's completion (#3350): the finish
+    /// trace, the status file rewrite, the DB clear, the row's removal, the
+    /// finish event, and the delivery (a hook, or the one gated route).
+    ///
+    /// `promoted` is false only for the probe's late-inline race (#3350): the
+    /// command finished inside its probe window but the tool had already been
+    /// told it detached, so the outcome still has to reach the session. No
+    /// row, status file or DB record was ever created for it, so the
+    /// bookkeeping half is skipped and only the delivery runs.
+    #[allow(clippy::too_many_arguments)]
+    async fn finish_detached(
+        self: std::sync::Arc<Self>,
+        session_id: Uuid,
+        task_id: Uuid,
+        label: &str,
+        command: &str,
+        result: CmdResult,
+        elapsed_secs: f32,
+        hook: Option<CompletionHook>,
+        promoted: bool,
+    ) {
+        // Exit code and elapsed time, not just a boolean: how long a task
+        // actually took is the only way to tell a correct detach from a
+        // wasteful one, and it was nowhere in the log.
+        tracing::info!(
+            target: "background_task",
+            "Background task '{label}' for session {session_id} finished \
+             (success={}, exit={}, elapsed={:.1}s)",
+            result.success,
+            result.code,
+            elapsed_secs
+        );
+        // Gap 2 (#1160): rewrite the status file with exit info, so any
+        // reader between process-exit and session-resume sees the
+        // terminal state instead of a forever-running spawn record.
+        if promoted {
             if let Err(e) = WorkStatus::finish_command(
                 &task_id.to_string(),
                 &session_id.to_string(),
-                &label,
-                &command,
+                label,
+                command,
                 CommandExit {
                     success: result.success,
                     code: result.code,
@@ -853,119 +890,656 @@ impl BackgroundTaskManager {
                     "Failed to clear background task '{label}' after completion: {e:#}"
                 );
             }
-            // Clear the indicator BEFORE delivering, not after. The task is
-            // over the moment the process exits, but mark_finished sat behind
-            // the enqueue callback, so the "running" badge outlived the work by
-            // however long delivery took — on a killed task the user saw the
-            // agent confirm it had stopped while the input border still showed
-            // it running.
-            //
-            // Only touches the in-memory map, so moving it earlier cannot
-            // affect what gets delivered.
-            //
-            // #2145: emit the finish through the callback stored on the row,
-            // read BEFORE the row is dropped. This is what updates the row the
-            // start created instead of announcing the outcome as a new
-            // message.
-            //
-            // #2266: the row update is cosmetic, the receipt is functional.
-            // #2218 made the delivery below a fallback that is skipped
-            // whenever a row callback exists, but every interactive surface
-            // registers one for as long as the turn's row lives, so the
-            // receipt became dead code in practice: the agent never learned
-            // the task finished, and the user became the polling layer. The
-            // row settles here AND the completion is delivered below, both
-            // every time. The turn that reports the outcome is the contract,
-            // not a duplicate.
-            // The callback is read first because it lives on the row, but it
-            // fires AFTER the row is gone: a surface that answers the finish
-            // by reading the running roster must not still find the task it is
-            // being told about. Firing first left a window where the badge
-            // outlived the completion, and it was wide enough for a test to
-            // catch it every run (#2676).
-            let finish_cb = this.progress_for(session_id, task_id);
-            this.mark_finished_by_id(session_id, task_id);
-            if let Some(cb) = finish_cb {
-                cb(
-                    session_id,
-                    ProgressEvent::DetachedTaskFinished {
-                        task_id: task_id.to_string(),
-                        label: label.clone(),
-                        success: result.success,
-                        elapsed_secs,
-                    },
+        }
+        // Clear the indicator BEFORE delivering, not after. The task is
+        // over the moment the process exits, but mark_finished sat behind
+        // the enqueue callback, so the "running" badge outlived the work by
+        // however long delivery took. On a killed task the user saw the
+        // agent confirm it had stopped while the input border still showed
+        // it running.
+        //
+        // Only touches the in-memory map, so moving it earlier cannot
+        // affect what gets delivered.
+        //
+        // #2145: emit the finish through the callback stored on the row,
+        // read BEFORE the row is dropped. This is what updates the row the
+        // start created instead of announcing the outcome as a new
+        // message.
+        //
+        // #2266: the row update is cosmetic, the receipt is functional.
+        // #2218 made the delivery below a fallback that is skipped
+        // whenever a row callback exists, but every interactive surface
+        // registers one for as long as the turn's row lives, so the
+        // receipt became dead code in practice: the agent never learned
+        // the task finished, and the user became the polling layer. The
+        // row settles here AND the completion is delivered below, both
+        // every time. The turn that reports the outcome is the contract,
+        // not a duplicate.
+        // The callback is read first because it lives on the row, but it
+        // fires AFTER the row is gone: a surface that answers the finish
+        // by reading the running roster must not still find the task it is
+        // being told about. Firing first left a window where the badge
+        // outlived the completion, and it was wide enough for a test to
+        // catch it every run (#2676).
+        let finish_cb = self.progress_for(session_id, task_id);
+        self.mark_finished_by_id(session_id, task_id);
+        if let Some(cb) = finish_cb {
+            cb(
+                session_id,
+                ProgressEvent::DetachedTaskFinished {
+                    task_id: task_id.to_string(),
+                    label: label.to_string(),
+                    success: result.success,
+                    elapsed_secs,
+                },
+            );
+        }
+        if let Some(hook) = hook {
+            // A hook replaces the generic delivery entirely (#1748): the
+            // rebuild exec-replaces the process on success, so an
+            // in-memory enqueue would be orphaned mid-flight. The hook
+            // delivers its own outcome text through the routes it needs.
+            hook(HookContext {
+                result,
+                elapsed_secs,
+            })
+            .await;
+            return;
+        }
+        // Deliver through the ONE gated route (fork #19): the same
+        // `deliver_to_session` that sub-agent completions and the
+        // session_notify tool use, so channel-ownership, mid-turn and
+        // redirect decisions live in exactly one place instead of being
+        // re-derived per surface. Resolves the owner by SESSION, never by
+        // whichever service executed the command. A channel session
+        // driven from the TUI runs on the TUI's service, and the old
+        // direct-resolve would answer into the TUI and leave the channel
+        // that asked for the work waiting on a reply that never comes
+        // (#940). interrupt=true: a completion is the origin's own
+        // awaited work, exactly like a sub-agent's; it must reach it even
+        // mid-turn (fork #13).
+        let msg = completion_message(
+            &task_id.to_string(),
+            label,
+            command,
+            &result,
+            elapsed_secs,
+        );
+        let outcome = super::session_routes::deliver_to_session(session_id, msg, true);
+        match outcome {
+            super::session_routes::Delivery::Redirected { to } => {
+                tracing::info!(
+                    target: "background_task",
+                    "Background task '{label}' completion for session {session_id} was \
+                     redirected to session {to}, which now owns its channel"
                 );
             }
-            if let Some(hook) = hook {
-                // A hook replaces the generic delivery entirely (#1748): the
-                // rebuild exec-replaces the process on success, so an
-                // in-memory enqueue would be orphaned mid-flight. The hook
-                // delivers its own outcome text through the routes it needs.
-                hook(HookContext {
-                    result,
-                    elapsed_secs,
-                })
-                .await;
+            super::session_routes::Delivery::Parked => {
+                tracing::info!(
+                    target: "background_task",
+                    "Background task '{label}' completion for session {session_id} is \
+                     parked until its channel claims the session"
+                );
+            }
+            super::session_routes::Delivery::NoRoute => {
+                tracing::warn!(
+                    target: "background_task",
+                    "Background task '{label}' completion for session {session_id} had \
+                     nowhere to go; the session will not hear about it"
+                );
+            }
+            super::session_routes::Delivery::RefusedInFlight { .. } => {
+                // Unreachable by construction: interrupt=true is passed
+                // above, so the fork #13 gate cannot refuse. Kept explicit
+                // so a future change to the flag cannot drop the outcome
+                // silently (port seam: upstream's match has no catch-all).
+                tracing::warn!(
+                    target: "background_task",
+                    "Background task '{label}' completion for session {session_id} was \
+                     refused by the mid-turn gate despite interrupt=true"
+                );
+            }
+            super::session_routes::Delivery::Delivered => {}
+        }
+    }
+
+    /// Run `command` through the manager under a probe window (#3350).
+    ///
+    /// The command spawns on this manager's process-lifetime runtime with
+    /// its output landing in files from the first byte. If it finishes
+    /// inside the window the caller gets the result inline, exactly what a
+    /// plain execution would have returned, and nothing else in the system
+    /// ever notices a manager was involved. If it outlives the window it is
+    /// promoted in place: same live process, and the row, status file, DB
+    /// record and start event appear at promotion, so the ordinary detached
+    /// completion reports the outcome later. The chat stays free either
+    /// way, which is the whole point: no command runs to the 600s cap.
+    pub async fn run_probed(
+        self: std::sync::Arc<Self>,
+        session_id: Uuid,
+        cwd: PathBuf,
+        label: String,
+        command: String,
+        env: HashMap<String, String>,
+        progress: Option<ProgressCallback>,
+    ) -> ProbeOutcome {
+        self.run_probed_windowed(
+            PROBE_WINDOW,
+            session_id,
+            cwd,
+            label,
+            command,
+            env,
+            progress,
+        )
+        .await
+    }
+
+    /// [`Self::run_probed`] with the window as a parameter, the seam tests
+    /// need: the real window is ten seconds and a test cannot wait on that.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn run_probed_windowed(
+        self: std::sync::Arc<Self>,
+        probe_window: std::time::Duration,
+        session_id: Uuid,
+        cwd: PathBuf,
+        label: String,
+        command: String,
+        env: HashMap<String, String>,
+        progress: Option<ProgressCallback>,
+    ) -> ProbeOutcome {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let this = std::sync::Arc::clone(&self);
+        spawn_waiter(async move {
+            this.run_probed_inner(
+                probe_window,
+                session_id,
+                cwd,
+                label,
+                command,
+                env,
+                progress,
+                tx,
+            )
+            .await;
+        });
+        // The waiter owns the outcome. A closed channel means the waiter
+        // died before sending (a panic in the spawn path); the only honest
+        // answer left is Detached, the same posture the receipt takes, and
+        // the missing row is how a surface discovers the truth.
+        rx.await.unwrap_or(ProbeOutcome::Detached)
+    }
+
+    /// The probe's body: spawn, wait one window, finish inline or promote.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_probed_inner(
+        self: std::sync::Arc<Self>,
+        probe_window: std::time::Duration,
+        session_id: Uuid,
+        cwd: PathBuf,
+        label: String,
+        command: String,
+        env: HashMap<String, String>,
+        progress: Option<ProgressCallback>,
+        tx: tokio::sync::oneshot::Sender<ProbeOutcome>,
+    ) {
+        use crate::utils::shell::PushShellCommand;
+        use tokio::process::Command;
+
+        let started = std::time::Instant::now();
+        let (shell, shell_arg) = crate::utils::shell::shell_pair();
+        let merged_path = detached_log_path(session_id);
+        let (out_path, err_path) = sibling_stream_logs(&merged_path);
+
+        // Three sinks, opened before the spawn: the merged log is what the
+        // row's live tail reads and what the receipt quotes, the two
+        // per-stream logs are what an inline finish reads back as stdout
+        // and stderr. Files rather than pipes, so a chatty child never
+        // blocks on a full pipe and nothing buffers in memory.
+        let (merged_out, merged_err, out_log, err_log) =
+            match open_probe_logs(&merged_path, &out_path, &err_path) {
+                Ok(handles) => handles,
+                Err(e) => {
+                    let _ = tx.send(ProbeOutcome::Finished(ProbeOutput {
+                        stdout: String::new(),
+                        stderr: format!("failed to launch: {e}"),
+                        code: -1,
+                        success: false,
+                        shell_pid: 0,
+                    }));
+                    return;
+                }
+            };
+
+        let mut cmd = Command::new(shell);
+        cmd.push_shell_command(shell_arg, &command)
+            .current_dir(&cwd)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        for (k, v) in &env {
+            cmd.env(k, v);
+        }
+        cmd.env("OPENCRABS_SESSION_ID", session_id.to_string());
+        // The same pre-exec the inline path uses: a fresh session with no
+        // controlling TTY. It is also what makes the shell its own process
+        // group leader, so the pid learned below anchors survivor adoption
+        // (#3219) exactly as it does for a plain spawn.
+        crate::brain::tools::bash::detach_session_pre_exec(&mut cmd);
+
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = std::fs::remove_file(&merged_path);
+                let _ = std::fs::remove_file(&out_path);
+                let _ = std::fs::remove_file(&err_path);
+                let _ = tx.send(ProbeOutcome::Finished(ProbeOutput {
+                    stdout: String::new(),
+                    stderr: format!("failed to launch: {e}"),
+                    code: -1,
+                    success: false,
+                    shell_pid: 0,
+                }));
                 return;
             }
-            // Deliver through the ONE gated route (fork #19): the same
-            // `deliver_to_session` that sub-agent completions and the
-            // session_notify tool use, so channel-ownership, mid-turn and
-            // redirect decisions live in exactly one place instead of being
-            // re-derived per surface. Resolves the owner by SESSION, never by
-            // whichever service executed the command — a channel session
-            // driven from the TUI runs on the TUI's service, and the old
-            // direct-resolve would answer into the TUI and leave the channel
-            // that asked for the work waiting on a reply that never comes
-            // (#940). interrupt=true: a completion is the origin's own
-            // awaited work, exactly like a sub-agent's; it must reach it even
-            // mid-turn (fork #13).
-            let msg = completion_message(
-                &task_id.to_string(),
-                &label,
-                &command,
-                &result,
-                elapsed_secs,
+        };
+        let shell_pid = child.id().unwrap_or(0);
+
+        // Readers tee every chunk into the merged log and its own stream
+        // log, to EOF. They exist so the pipes drain while the window runs:
+        // without them a child that writes more than a pipe buffer stalls
+        // on write, and the window expires with nothing done.
+        let stdout_reader = spawn_pipe_reader(child.stdout.take(), merged_out, out_log);
+        let stderr_reader = spawn_pipe_reader(child.stderr.take(), merged_err, err_log);
+
+        // Phase 1: the window. `Child::wait` is cancel-safe, so a window
+        // expiry drops the await, never the child.
+        let finished = match tokio::select! {
+            res = child.wait() => Some(res),
+            _ = tokio::time::sleep(probe_window) => None,
+        } {
+            Some(res) => Some(res),
+            None => match child.try_wait() {
+                // The window closed in the same breath the command did:
+                // take the result inline rather than promote a finished
+                // process.
+                Ok(Some(status)) => Some(Ok(status)),
+                Ok(None) => None,
+                Err(e) => Some(Err(e)),
+            },
+        };
+
+        if let Some(res) = finished {
+            // Inline finish: join the readers (they hit EOF when the pipes
+            // close), read the separated streams back, report. No row, no
+            // receipt, no bookkeeping: an ordinary inline command.
+            if let Some(handle) = stdout_reader {
+                let _ = handle.await;
+            }
+            if let Some(handle) = stderr_reader {
+                let _ = handle.await;
+            }
+            let probe = match res {
+                Ok(status) => ProbeOutput {
+                    stdout: read_lossy(&out_path),
+                    stderr: read_lossy(&err_path),
+                    code: status.code().unwrap_or(-1),
+                    success: status.success(),
+                    shell_pid,
+                },
+                Err(e) => {
+                    tracing::error!(
+                        target: "background_task",
+                        "Probed command could not be waited on in {}: {e}",
+                        cwd.display()
+                    );
+                    ProbeOutput {
+                        stdout: String::new(),
+                        stderr: format!("failed to run: {e}"),
+                        code: -1,
+                        success: false,
+                        shell_pid,
+                    }
+                }
+            };
+            let _ = std::fs::remove_file(&merged_path);
+            let _ = std::fs::remove_file(&out_path);
+            let _ = std::fs::remove_file(&err_path);
+            if tx
+                .send(ProbeOutcome::Finished(probe.clone()))
+                .is_err()
+            {
+                // The tool's own await expired a breath before this landed,
+                // and it was already told the command detached. The outcome
+                // must still reach the session, so it rides the ordinary
+                // detached completion. `promoted=false`: no row, status
+                // file or DB record was ever created for this task.
+                let result = CmdResult {
+                    success: probe.success,
+                    code: probe.code,
+                    output: inline_streams_text(&probe.stdout, &probe.stderr),
+                };
+                self.finish_detached(
+                    session_id,
+                    Uuid::new_v4(),
+                    &label,
+                    &command,
+                    result,
+                    started.elapsed().as_secs_f32(),
+                    None,
+                    false,
+                )
+                .await;
+            }
+            return;
+        }
+
+        // Phase 2: promote. The row, the status file, the DB record and
+        // the start event all begin here, so `running_for` counts this
+        // task exactly while it is genuinely detached. During the window
+        // it was still an ordinary inline command, which is why a plain
+        // `sleep 5` beside a detached task stays allowed and a `sleep`
+        // that outlives the window becomes a task the refusal then names
+        // (#2123).
+        let task_id = Uuid::new_v4();
+        let cancel = std::sync::Arc::new(tokio::sync::Notify::new());
+        self.push_row(
+            session_id,
+            RunningTask {
+                task_id,
+                label: label.clone(),
+                command: Some(command.clone()),
+                started: std::time::Instant::now(),
+                progress: progress.clone(),
+                source: TaskSource::Detached,
+                key: None,
+                output: Some(merged_path.clone()),
+                cancel: Some(cancel.clone()),
+            },
+        );
+        // #2145: the start event fires now, at promotion, so the surface
+        // draws the row in the same turn that learns the command detached.
+        if let Some(cb) = progress.as_ref() {
+            cb(
+                session_id,
+                ProgressEvent::DetachedTaskStarted {
+                    task_id: task_id.to_string(),
+                    label: label.clone(),
+                },
             );
-            let outcome = super::session_routes::deliver_to_session(session_id, msg, true);
-            match outcome {
-                super::session_routes::Delivery::Redirected { to } => {
-                    tracing::info!(
-                        target: "background_task",
-                        "Background task '{label}' completion for session {session_id} was \
-                         redirected to session {to}, which now owns its channel"
-                    );
+        }
+        tracing::info!(
+            target: "background_task",
+            "Probed command '{label}' outlived its window for session \
+             {session_id}; detached as task {task_id} (cwd={})",
+            cwd.display()
+        );
+        // Gap 2 (#1160): the status file exists from promotion on, so
+        // tasks_list consumers can see what a detached command IS before
+        // it finishes. Best-effort: never fatal to the command itself.
+        if let Err(e) = WorkStatus::new_command(
+            &task_id.to_string(),
+            &session_id.to_string(),
+            &label,
+            &command,
+        ) {
+            tracing::warn!(
+                target: "background_task",
+                "Could not write detached status for {task_id}: {e}"
+            );
+        }
+        // Persist BEFORE the wait: a restart mid-command must find a row
+        // to report as interrupted, otherwise the session waits forever on
+        // a resume that can no longer come (#763).
+        if let Some(repo) = task_repo() {
+            let cwd_str = cwd.to_string_lossy().to_string();
+            if let Err(e) = repo
+                .record(task_id, session_id, &label, &command, &cwd_str)
+                .await
+            {
+                // Not fatal: the command still runs and still resumes the
+                // session in this process. Only restart accounting is lost.
+                tracing::error!(
+                    target: "background_task",
+                    "Failed to persist background task '{label}': {e:#}"
+                );
+            }
+        }
+
+        let outcome = match wait_detached(
+            &mut child,
+            &merged_path,
+            DETACH_CEILING,
+            DETACH_ABSOLUTE_CEILING,
+            Some(cancel),
+        )
+        .await
+        {
+            DetachWait::Exited(Ok(status)) => CmdResult {
+                success: status.success(),
+                code: status.code().unwrap_or(-1),
+                output: read_log_tail(&merged_path),
+            },
+            DetachWait::Exited(Err(e)) => {
+                tracing::error!(
+                    target: "background_task",
+                    "Probed command could not be waited on in {}: {e}",
+                    cwd.display()
+                );
+                CmdResult {
+                    success: false,
+                    code: -1,
+                    output: format!("failed to run: {e}"),
                 }
-                super::session_routes::Delivery::Parked => {
-                    tracing::info!(
-                        target: "background_task",
-                        "Background task '{label}' completion for session {session_id} is \
-                         parked until its channel claims the session"
-                    );
+            }
+            DetachWait::Cancelled => {
+                if let Some(pid) = child.id() {
+                    crate::utils::shell::kill_process_tree(pid);
                 }
-                super::session_routes::Delivery::NoRoute => {
-                    tracing::warn!(
-                        target: "background_task",
-                        "Background task '{label}' completion for session {session_id} had \
-                         nowhere to go; the session will not hear about it"
-                    );
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                CmdResult {
+                    success: false,
+                    code: -1,
+                    output: format!("{CANCELLED_NOTE}\n{}", read_log_tail(&merged_path)),
                 }
-                super::session_routes::Delivery::RefusedInFlight { .. } => {
-                    // Unreachable by construction: interrupt=true is passed
-                    // above, so the fork #13 gate cannot refuse. Kept explicit
-                    // so a future change to the flag cannot drop the outcome
-                    // silently (port seam: upstream's match has no catch-all).
-                    tracing::warn!(
-                        target: "background_task",
-                        "Background task '{label}' completion for session {session_id} was \
-                         refused by the mid-turn gate despite interrupt=true"
-                    );
+            }
+            DetachWait::CeilingExpired => {
+                if let Some(pid) = child.id() {
+                    crate::utils::shell::kill_process_tree(pid);
                 }
-                super::session_routes::Delivery::Delivered => {}
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                CmdResult {
+                    success: false,
+                    code: -1,
+                    output: format!(
+                        "[detached ceiling reached after {:.0}s; no output for \
+                         the last {}s, so the command was stopped and may have \
+                         been still running]\n{}",
+                        started.elapsed().as_secs_f32(),
+                        DETACH_CEILING.as_secs(),
+                        read_log_tail(&merged_path),
+                    ),
+                }
+            }
+            DetachWait::AbsoluteExpired => {
+                if let Some(pid) = child.id() {
+                    crate::utils::shell::kill_process_tree(pid);
+                }
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                CmdResult {
+                    success: false,
+                    code: -1,
+                    output: format!(
+                        "[detached ceiling reached after {:.0}s; the command \
+                         kept producing output for the whole absolute ceiling \
+                         ({:.0}h), which reads as a loop, so it was stopped]\n{}",
+                        started.elapsed().as_secs_f32(),
+                        DETACH_ABSOLUTE_CEILING.as_secs_f32() / 3600.0,
+                        read_log_tail(&merged_path),
+                    ),
+                }
             }
         };
-        spawn_waiter(waiter);
+        // Join the readers regardless of how the wait ended: the pipes are
+        // closed by the exits above, so EOF is already reached or imminent.
+        if let Some(handle) = stdout_reader {
+            let _ = handle.await;
+        }
+        if let Some(handle) = stderr_reader {
+            let _ = handle.await;
+        }
+        let elapsed_secs = started.elapsed().as_secs_f32();
+        self.finish_detached(
+            session_id,
+            task_id,
+            &label,
+            &command,
+            outcome,
+            elapsed_secs,
+            None,
+            true,
+        )
+        .await;
+        // Best-effort cleanup. On Windows a survivor still holding the file
+        // makes the remove fail, which leaks one temp log rather than
+        // losing the receipt.
+        let _ = std::fs::remove_file(&merged_path);
+        let _ = std::fs::remove_file(&out_path);
+        let _ = std::fs::remove_file(&err_path);
     }
+}
+
+/// The inline result of a probed command that finished inside its window
+/// (#3350). The streams are already text, so the tool needs no second
+/// conversion; `shell_pid` is the process-group anchor the tool's survivor
+/// adoption needs (#3219), exactly what the legacy pipe path learns from
+/// its own spawn.
+#[derive(Debug, Clone)]
+pub struct ProbeOutput {
+    pub stdout: String,
+    pub stderr: String,
+    pub code: i32,
+    pub success: bool,
+    pub shell_pid: u32,
+}
+
+/// What running a probed command came to (#3350).
+#[derive(Debug)]
+pub enum ProbeOutcome {
+    /// It finished inside the window: an ordinary inline command, streams
+    /// and exit code as any plain execution would have reported.
+    Finished(ProbeOutput),
+    /// It outlived the window: it is detached now and reports back on its
+    /// own through the ordinary completion machinery.
+    Detached,
+}
+
+/// Open a probe's three log files in one go: the merged log and its two
+/// per-stream siblings. `Err` means the temp dir is unwritable, which is a
+/// launch failure the same way a detached command's is.
+fn open_probe_logs(
+    merged: &std::path::Path,
+    out: &std::path::Path,
+    err: &std::path::Path,
+) -> std::io::Result<(std::fs::File, std::fs::File, std::fs::File, std::fs::File)> {
+    let merged_file = std::fs::File::create(merged)?;
+    let merged_err_file = merged_file.try_clone()?;
+    let out_file = std::fs::File::create(out)?;
+    let err_file = std::fs::File::create(err)?;
+    Ok((merged_file, merged_err_file, out_file, err_file))
+}
+
+/// The two per-stream logs that sit beside a probe's merged log: the inline
+/// result needs stdout and stderr apart, while the row's live tail reads
+/// the merged one (#3350).
+fn sibling_stream_logs(merged: &std::path::Path) -> (PathBuf, PathBuf) {
+    let file_name = merged
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("probe");
+    let (stem, ext) = match file_name.rsplit_once('.') {
+        Some((stem, ext)) => (stem, ext),
+        None => (file_name, "log"),
+    };
+    let dir = merged
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    (
+        dir.join(format!("{stem}-out.{ext}")),
+        dir.join(format!("{stem}-err.{ext}")),
+    )
+}
+
+/// Tee `pipe` into both sinks, chunk by chunk, until EOF (#3350).
+///
+/// The sinks are plain files and the writes are blocking `std` writes: a
+/// few hundred bytes per chunk to a tmpfs never blocks meaningfully, and
+/// keeping the task out of the async IO layer avoids a second runtime's
+/// executor on every chunk. `None` simply makes a finished task, which
+/// keeps the join sites honest without a branch.
+fn spawn_pipe_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
+    pipe: Option<R>,
+    merged: std::fs::File,
+    separated: std::fs::File,
+) -> Option<tokio::task::JoinHandle<()>> {
+    use std::io::Write;
+    use tokio::io::AsyncReadExt;
+    let mut pipe = pipe?;
+    let mut merged = merged;
+    let mut separated = separated;
+    Some(tokio::spawn(async move {
+        let mut chunk = [0u8; 8192];
+        loop {
+            match pipe.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let _ = merged.write_all(&chunk[..n]);
+                    let _ = separated.write_all(&chunk[..n]);
+                }
+            }
+        }
+    }))
+}
+
+/// Read a small temp log back as text, lossy and empty-on-error (#3350).
+///
+/// Non-UTF8 bytes become replacement characters, the same treatment the
+/// legacy `from_utf8_lossy` path gave them. A missing file (spawn failed,
+/// temp dir cleaned) is an empty string, never an error.
+fn read_lossy(path: &std::path::Path) -> String {
+    match std::fs::read(path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(_) => String::new(),
+    }
+}
+
+/// The receipt text an inline finish reports when the tool had already been
+/// told the command detached (#3350): both streams, in the same shape the
+/// tool's own post-processing would have built. The `CmdResult.output` field
+/// is one string, so the two streams fold into it with the same STDOUT /
+/// STDERR headers the tool uses.
+fn inline_streams_text(stdout: &str, stderr: &str) -> String {
+    let mut text = String::new();
+    if !stdout.is_empty() {
+        text.push_str("STDOUT:\n");
+        text.push_str(stdout);
+    }
+    if !stderr.is_empty() {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str("STDERR:\n");
+        text.push_str(stderr);
+    }
+    if text.is_empty() {
+        text.push_str("(no output)");
+    }
+    text
 }
 
 /// The runtime a detached command's waiter lives on, created once for the
@@ -1197,6 +1771,17 @@ pub(crate) const DETACH_CEILING: std::time::Duration = std::time::Duration::from
 /// reading, not progress. Same scale as [`SURVIVOR_CEILING`], whose doc
 /// already makes the argument.
 pub(crate) const DETACH_ABSOLUTE_CEILING: std::time::Duration = SURVIVOR_CEILING;
+
+/// How long an auto-mode command runs inline before it detaches itself
+/// (#3350).
+///
+/// The window is the whole mechanical test. A command that finishes inside
+/// it is an ordinary inline command, and one that outlives it is detached
+/// instead of blocking the tool call toward the 600s cap. No command-name
+/// list can be complete, so the behavior decides, and ten seconds is short
+/// enough that the chat stays effectively free and long enough that `ls`
+/// and `grep` never pay for a handoff.
+pub(crate) const PROBE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Run `command` through the platform shell (`cmd /C` on Windows, `sh -c`
 /// elsewhere) in `cwd`, capturing merged stdout+stderr.
