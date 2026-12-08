@@ -365,14 +365,17 @@ pub fn render(cx: &mut Context<Dashboard>, view: ModelPickerView<'_>) -> Rendere
     // would only ever see one wrapper child. The arrows, the fold rows and a
     // click all ask the handle for the selected child, and gpui measures the
     // child bounds on the next prepaint and scrolls the minimum that brings
-    // the row fully inside. `h_full` gives the box a definite height under
-    // the standalone card's `flex_1` wrapper so it can clip; in the wizard
-    // the wrapper is content-sized, so the percent resolves to auto and the
-    // box stays transparent until the wizard budgets its own height.
+    // the row fully inside. The id makes the div stateful, which is what
+    // `overflow_y_scroll` and `track_scroll` hang off. `h_full` gives the box
+    // a definite height under the standalone card's `flex_1` wrapper so it
+    // can clip; in the wizard the wrapper is content-sized, so the percent
+    // resolves to auto and the box stays transparent until the wizard
+    // budgets its own height.
     let list = list
+        .id("models-rows")
         .h_full()
         .overflow_y_scroll()
-        .track_scroll(models_scroll);
+        .track_scroll(view.models_scroll);
     let mut results = div()
         .id(if onboarding {
             "onboard-models"

@@ -59,7 +59,7 @@ fn the_row_list_is_the_tracked_scroll_box() {
     // the direct children of the tracked div and a wrapper has exactly one.
     let flat = squeezed(PICKER);
     assert!(
-        flat.contains("letlist=list.h_full().overflow_y_scroll().track_scroll(models_scroll);"),
+        flat.contains("letlist=list.id(\"models-rows\").h_full().overflow_y_scroll().track_scroll(view.models_scroll);"),
         "the model list must own the tracked scroll, not the card (#3341)"
     );
     assert!(

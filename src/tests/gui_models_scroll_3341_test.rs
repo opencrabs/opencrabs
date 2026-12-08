@@ -93,7 +93,7 @@ fn the_row_list_is_the_tracked_scroll_box() {
          selected_child cannot see the typed-id row (#3341)"
     );
     assert!(
-        flat.contains("letlist=list.h_full().overflow_y_scroll().track_scroll(models_scroll);"),
+        flat.contains("letlist=list.id(\"models-rows\").h_full().overflow_y_scroll().track_scroll(view.models_scroll);"),
         "the row list must own the tracked scroll, or scroll_to_item only \
          ever sees the one wrapper child (#3341)"
     );
