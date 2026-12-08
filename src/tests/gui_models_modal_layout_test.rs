@@ -10,6 +10,12 @@
 const MODAL: &str = include_str!("../gui/models_modal.rs");
 const PICKER: &str = include_str!("../gui/model_picker.rs");
 
+/// Method chains survive rustfmt line breaks: all whitespace folds away,
+/// so a pin matches the token sequence no matter how the chain is wrapped.
+fn squeezed(src: &str) -> String {
+    src.split_whitespace().collect::<String>()
+}
+
 /// Only the body builder, so a guard cannot be satisfied by a `overflow_hidden`
 /// somewhere else in the file.
 fn body_row() -> &'static str {
