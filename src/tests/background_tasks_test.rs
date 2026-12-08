@@ -86,7 +86,7 @@ fn survivor_label_scrubs_a_credential_from_the_command_line() {
         "label leaked the key: {label}"
     );
     assert!(
-        label.contains("***") || label.contains(":<redacted>") || label.contains("redacted"),
+        label.contains("[REDACTED]"),
         "label: {label}"
     );
 }
