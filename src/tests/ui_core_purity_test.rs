@@ -6,7 +6,7 @@
 //! reads every source file in the module and fails on the first hit.
 
 /// Every source file in `ui_core`, with its contents.
-fn sources() -> [(&'static str, &'static str); 51] {
+fn sources() -> [(&'static str, &'static str); 55] {
     [
         ("ui_core/actions.rs", include_str!("../ui_core/actions.rs")),
         (
