@@ -63,6 +63,10 @@ pub struct SessionsState {
     /// Whether the field is taking keystrokes. The bar is only drawn while it
     /// is, so an unsearched rail looks the way it always did.
     pub filter_active: bool,
+    /// Whether the five nav cards under the brand are folded down to just
+    /// "+ New" (#3338). The choice is the user's and is written to the layout
+    /// file, so a folded column stays folded across a restart.
+    pub rail_nav_collapsed: bool,
     /// Pinned sessions, straight from the `session_favorites` sidecar the TUI
     /// writes (`SessionService::favorite_session`). Same table, same ids, so
     /// pinning in one surface shows up in the other on its next fetch. A set,
@@ -2182,24 +2186,10 @@ pub fn on_click(
     row.on_click(handler)
 }
 
-const RAIL_MENU_SVG: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/src/assets/rail-menu.svg"
-));
-
 const RAIL_SIDEBAR_SVG: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/src/assets/rail-sidebar.svg"
 ));
-
-/// The rail header's menu button (#2969). Three dots rather than the funnel the
-/// header carried before: the funnel named one of the things the menu holds
-/// (the plan filter) and read as a search affordance for everything else. An
-/// embedded vector stays crisp at any size and takes the palette colour the
-/// same way the orientation icon does.
-pub fn menu_icon(size: f32, colour: u32) -> impl IntoElement {
-    rail_glyph(RAIL_MENU_SVG, size, colour)
-}
 
 /// The rail header's sidebar toggle (#2969): the panel outline every editor
 /// draws for the same control.
@@ -2207,16 +2197,190 @@ pub fn sidebar_icon(size: f32, colour: u32) -> impl IntoElement {
     rail_glyph(RAIL_SIDEBAR_SVG, size, colour)
 }
 
+const RAIL_PLUS_SVG: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/assets/rail-plus.svg"
+));
+
+const RAIL_SEARCH_SVG: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/assets/rail-search.svg"
+));
+
+const RAIL_PROJECTS_SVG: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/assets/rail-projects.svg"
+));
+
+const RAIL_FILES_SVG: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/assets/rail-files.svg"
+));
+
+const RAIL_CLOCK_SVG: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/assets/rail-clock.svg"
+));
+
+const RAIL_CHEVRON_SVG: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/assets/rail-chevron.svg"
+));
+
+const RAIL_FILTER_SVG: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/assets/rail-filter.svg"
+));
+
+/// The "+ New" glyph on the rail's first nav row (#3338).
+pub fn plus_icon(size: f32, colour: u32) -> impl IntoElement {
+    rail_glyph(RAIL_PLUS_SVG, size, colour)
+}
+
+/// The Search row's magnifier (#3338).
+pub fn search_icon(size: f32, colour: u32) -> impl IntoElement {
+    rail_glyph(RAIL_SEARCH_SVG, size, colour)
+}
+
+/// The Projects row's folder (#3338).
+pub fn projects_icon(size: f32, colour: u32) -> impl IntoElement {
+    rail_glyph(RAIL_PROJECTS_SVG, size, colour)
+}
+
+/// The Files row's page (#3338).
+pub fn files_icon(size: f32, colour: u32) -> impl IntoElement {
+    rail_glyph(RAIL_FILES_SVG, size, colour)
+}
+
+/// The Schedules row's clock (#3338).
+pub fn clock_icon(size: f32, colour: u32) -> impl IntoElement {
+    rail_glyph(RAIL_CLOCK_SVG, size, colour)
+}
+
+/// The Recents heading's funnel (#3338): the door to the plan chips the header
+/// menu used to hold. It is the glyph the header carried before #2969, back on
+/// the row it names.
+pub fn filter_icon(size: f32, colour: u32) -> impl IntoElement {
+    rail_glyph(RAIL_FILTER_SVG, size, colour)
+}
+
+/// The nav fold chevron (#3338): down while folded, up while open. The `Img`
+/// element in this gpui carries no transform, so the open state flips the path
+/// instead of rotating the asset.
+pub fn chevron_icon(size: f32, colour: u32, open: bool) -> impl IntoElement {
+    let mut svg = String::from_utf8_lossy(RAIL_CHEVRON_SVG).into_owned();
+    if open {
+        svg = svg.replace("M6.5 9.5l5.5 5.5 5.5-5.5", "M6.5 14.5l5.5-5.5 5.5 5.5");
+    }
+    svg = svg.replace("#8a8a8a", &format!("#{colour:06x}"));
+    rail_glyph_owned(svg.into_bytes(), size)
+}
+
 /// One embedded rail glyph in `colour`, sized in rems.
-fn rail_glyph(source: &[u8], size: f32, colour: u32) -> impl IntoElement {
+fn rail_glyph(source: &'static [u8], size: f32, colour: u32) -> impl IntoElement {
     let svg = String::from_utf8_lossy(source)
         .replace("#8a8a8a", &format!("#{colour:06x}"))
         .into_bytes();
+    rail_glyph_owned(svg, size)
+}
+
+/// The same glyph from bytes built at runtime, for the one asset whose path
+/// changes with state (the nav chevron).
+fn rail_glyph_owned(svg: Vec<u8>, size: f32) -> impl IntoElement {
     img(Arc::new(Image::from_bytes(ImageFormat::Svg, svg)))
         .w(rems(size))
         .h(rems(size))
         .flex_none()
         .object_fit(ObjectFit::Contain)
+}
+
+/// The ink a nav row draws its glyph in (#3338). One function for the row and
+/// for the glyph the view hands it, so the two cannot drift apart.
+pub fn nav_row_ink(primary: bool, enabled: bool) -> u32 {
+    let shown = palette::current();
+    if !enabled {
+        shown.text_faint
+    } else if primary {
+        shown.text
+    } else {
+        shown.text_muted
+    }
+}
+
+/// One door in the rail's top block (#3338): a glyph, a label, and whatever the
+/// view attaches to it.
+///
+/// `primary` is the "+ New" row, the one action a new user reaches for, so it
+/// wears `panel_hi` and reads as a control rather than a label. The other four
+/// stay flat and quiet, the same language the cards below speak. `enabled`
+/// false dims the row and takes its pointer: a door whose screen has nothing to
+/// show is worse than a door that says so.
+pub fn nav_row(
+    id: &'static str,
+    glyph: impl IntoElement,
+    label: &'static str,
+    primary: bool,
+    enabled: bool,
+) -> Stateful<Div> {
+    let shown = palette::current();
+    let mut row = div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .w_full()
+        .px_2()
+        .py_1()
+        .rounded_sm()
+        .text_sm()
+        .text_color(rgb(nav_row_ink(primary, enabled)));
+    if primary && enabled {
+        row = row.bg(rgb(shown.panel_hi));
+    }
+    if enabled {
+        row = row.cursor_pointer().hover(|d| d.bg(rgb(shown.panel_hi)));
+    }
+    row.child(glyph).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .child(SharedString::from(label)),
+    )
+}
+
+/// The heading over the session cards (#3338): names the list under it and
+/// holds the funnel that opens the plan chips, which is the job the header's
+/// three-dot menu did before it.
+fn recents_heading(funnel: Option<AnyElement>) -> Stateful<Div> {
+    let shown = palette::current();
+    let mut row = div()
+        .id("rail-recents")
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .gap_1()
+        .w_full()
+        .px_2()
+        .pt_2()
+        .pb_1()
+        .text_xs()
+        .text_color(rgb(shown.text_muted))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(SharedString::from("Recents")),
+        );
+    if let Some(funnel) = funnel {
+        row = row.child(funnel);
+    }
+    row
 }
 
 /// One chip of the rail filter menu (#2719). Pure styling: the view attaches
@@ -2282,9 +2446,27 @@ pub struct BrandCrabs {
     pub list: Option<AnyElement>,
 }
 
-/// The rail column: header and error slot from the head, then the caller's
-/// prebuilt rows (each already carrying its click handler). Stateful, because
-/// the scroll container needs an element id.
+/// The rail's chrome above the rows (#3338): the nav cards under the brand, the
+/// Recents heading's funnel, and the filter chips the funnel opens. Built by the
+/// view, because each part carries a listener; seated here, because the column's
+/// order and its padding are the rail's.
+#[derive(Default)]
+pub struct RailChrome {
+    /// The nav rows, already carrying their handlers: "+ New" always, the four
+    /// under it only while the column is unfolded.
+    pub nav: Vec<AnyElement>,
+    /// Whether the nav block is folded (#3338). A folded block is one row tall
+    /// and pays one row's gap below it, not two.
+    pub nav_collapsed: bool,
+    /// The funnel on the Recents heading: the door to the plan chips.
+    pub funnel: Option<AnyElement>,
+    /// The filter chips themselves, painted under the heading while open.
+    pub filter_control: Option<AnyElement>,
+}
+
+/// The rail column: the brand row, the nav cards and the Recents heading with
+/// its chips, then the caller's prebuilt rows (each already carrying its click
+/// handler). Stateful, because the scroll container needs an element id.
 pub fn rail(
     head: &RailHead,
     // Not `Stateful<Div>`: a row that waits on a plan is wrapped in the ring
@@ -2296,9 +2478,9 @@ pub fn rail(
     // The brand row's buttons (#2969) and crabs (#3250), built by the view
     // with their handlers.
     brand: RailBrand,
-    // The filter menu (#2719), built by the view with its click handlers and
-    // pinned to the top-right of the rail. None until the view supplies it.
-    filter_control: Option<AnyElement>,
+    // The nav cards, the Recents heading's funnel and the filter chips
+    // (#2719, #3338), built by the view with their click handlers.
+    chrome: RailChrome,
 ) -> Stateful<Div> {
     let RailBrand { actions, crabs } = brand;
     let (logo, crab_list) = match crabs {
@@ -2324,9 +2506,33 @@ pub fn rail(
         col = col.child(list);
     }
 
-    // The filter menu rides top-right, just under the brand (#2719). The
-    // element carries its own gaps and clicks; the rail only seats it.
-    if let Some(control) = filter_control {
+    // The nav cards (#3338): the five doors a new user reaches for, one row
+    // while folded. The block pays its own inset so a row's hover paints to the
+    // same edge a card's does.
+    if !chrome.nav.is_empty() {
+        let mut block = div()
+            .id("rail-nav")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap_0p5()
+            .w_full()
+            .px_2()
+            .pt_2()
+            .pb(px(if chrome.nav_collapsed { 0.0 } else { 4.0 }));
+        for row in chrome.nav {
+            block = block.child(row);
+        }
+        col = col.child(block);
+    }
+
+    // The Recents heading (#3338) names the list under it and holds the funnel
+    // that opens the plan chips, the job the header's three-dot menu did before.
+    col = col.child(recents_heading(chrome.funnel));
+
+    // The chips ride under the heading they belong to (#2719), right-aligned so
+    // the panel reads as the heading's own menu.
+    if let Some(control) = chrome.filter_control {
         col = col.child(div().px_2().pb_1().flex().justify_end().child(control));
     }
 
@@ -4287,18 +4493,20 @@ mod tests {
             control.contains("if !self.frame.filter_open {"),
             "the chip row paints only while the panel is open"
         );
-        // #2969 moved the button into the header row and kept the panel here,
-        // so the accent rule is asserted on the button that now wears it.
+        // #2969 moved the button into the header row and kept the panel here.
+        // #3338 retired the three-dot menu, so the funnel on the Recents
+        // heading is the door now, and it is the control the accent rule binds
+        // to.
         let buttons = rail_source
-            .split("fn header_buttons(&self, cx: &mut Context<Self>) -> AnyElement {")
+            .split("fn funnel_button(&self, cx: &mut Context<Self>) -> AnyElement {")
             .nth(1)
-            .expect("header buttons block")
+            .expect("funnel button block")
             .split("fn filter_control(")
             .next()
-            .expect("buttons before the panel");
+            .expect("the funnel before the panel");
         assert!(
-            buttons.contains("sessions::filter_is_active(&rail_filter)"),
-            "the menu button wears the accent while a non-default filter hides rows"
+            buttons.contains("sessions::filter_is_active(&self.frame.filter)"),
+            "the funnel wears the accent while a non-default filter hides rows"
         );
         let toggle = include_str!("dashboard_rail.rs")
             .split("pub(crate) fn rail_toggle_filter_menu(")
@@ -4313,7 +4521,7 @@ mod tests {
         );
         assert!(
             buttons.contains("dash.rail_toggle_filter_menu(cx)"),
-            "and the header button in the view is what asks for it"
+            "and the funnel in the view is what asks for it"
         );
         let rail_set_source = include_str!("dashboard_rail.rs");
         let state_source = include_str!("sessions.rs");

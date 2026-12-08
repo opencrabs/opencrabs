@@ -20,6 +20,43 @@ impl Dashboard {
         rows
     }
 
+    /// Bring the list's scroll box back in step with the selection (#3341).
+    /// The arrows, the fold rows and a click all move
+    /// [`Self::models_index`], and the painted list holds more children than
+    /// the viewport once provider headers and the fold rows join the window,
+    /// so the highlight could sit below the clip line with nothing scrolling
+    /// it back. The helper cuts the same pure panel the renderer paints and
+    /// asks the tracked handle for the child the highlight stands on; gpui
+    /// scrolls the minimum on the next prepaint. Reads the same inputs the
+    /// standalone screen feeds the renderer, so the position matches the
+    /// frame that lands.
+    pub(crate) fn scroll_models_to_selection(&mut self) {
+        if self.screen != Screen::Models {
+            return;
+        }
+        let visible = self.visible_model_rows();
+        let query = self.models_query.text().to_string();
+        let provider = self.models_provider.clone().or_else(|| {
+            let target = self.models_session.or(self.chat_session);
+            agent_bridge::bridge().map(|bridge| match target {
+                Some(sid) => bridge.service.provider_name_for_session(sid),
+                None => bridge.service.provider_name(),
+            })
+        });
+        let custom_row =
+            models::manual_pair(&query, provider.as_deref().unwrap_or_default()).is_some();
+        let panel = models::panel(
+            &visible,
+            &query,
+            self.models_index,
+            models::MAX_MODELS,
+            custom_row,
+        );
+        if let Some(child) = panel.selected_child {
+            self.models_scroll.scroll_to_item(child);
+        }
+    }
+
     /// `/models` with no argument opens the picker. With an argument it is the
     /// switch the terminal performs, and no screen opens: the reply is the
     /// answer, exactly like the terminal's.
@@ -93,6 +130,7 @@ impl Dashboard {
             .iter()
             .position(|row| row.current)
             .unwrap_or(0);
+        self.scroll_models_to_selection();
         self.sessions.rail_menu = None;
         self.start_models_fetch();
         self.refocus_screen();
@@ -391,6 +429,7 @@ impl Dashboard {
                     .position(|row| Some(row.pair()) == selected)
                     .or_else(|| visible.iter().position(|row| row.current))
                     .unwrap_or_else(|| self.models_index.min(visible.len().saturating_sub(1)));
+                self.scroll_models_to_selection();
             }
         }
         self.start_models_fetch();
@@ -506,8 +545,14 @@ impl Dashboard {
         };
         let mut query_changed = false;
         match ev.keystroke.key.as_str() {
-            "up" => self.models_index = self.models_index.saturating_sub(1),
-            "down" => self.models_index = (self.models_index + 1).min(walk_last),
+            "up" => {
+                self.models_index = self.models_index.saturating_sub(1);
+                self.scroll_models_to_selection();
+            }
+            "down" => {
+                self.models_index = (self.models_index + 1).min(walk_last);
+                self.scroll_models_to_selection();
+            }
             "enter" => {
                 let pair = if custom_pair.is_some() && self.models_index > last {
                     custom_pair.clone()
@@ -533,6 +578,7 @@ impl Dashboard {
                 } else {
                     self.models_query.clear();
                     self.models_index = 0;
+                    self.scroll_models_to_selection();
                 }
                 return true;
             }
@@ -609,6 +655,7 @@ impl Dashboard {
                 };
                 self.models_query.type_char(ch);
                 self.models_index = 0;
+                self.scroll_models_to_selection();
                 query_changed = true;
             }
         }

@@ -23,6 +23,7 @@ fn single_pane(chat: Option<Uuid>, focus: Option<Uuid>) -> SavedLayout {
         chat,
         window: None,
         rail_open: Some(true),
+        nav_collapsed: None,
     }
 }
 

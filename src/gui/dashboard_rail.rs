@@ -57,6 +57,16 @@ impl Dashboard {
         cx.notify();
     }
 
+    /// Fold or unfold the five nav cards under the brand (#3338). Folded, the
+    /// block is "+ New" and its chevron alone; the choice is written down so a
+    /// column folded before a restart stays folded, the same way a closed rail
+    /// does (#3105).
+    pub(crate) fn rail_toggle_nav(&mut self, cx: &mut Context<Self>) {
+        self.sessions.rail_nav_collapsed = !self.sessions.rail_nav_collapsed;
+        self.persist_layout();
+        cx.notify();
+    }
+
     /// The context-menu popover for one rail row (or topic chip), built only
     /// when that id's menu is open. Shared by full rows and chips so a chip's
     /// right-click offers the same pin / rename / split / delete picks.
@@ -917,6 +927,11 @@ impl Dashboard {
             filter_open: self.sessions.rail_filter_open,
             // The crabs under the logo, behind the gate (#3178, #3250).
             crabs: self.crab_list_frame(),
+            // The fold and the Files door's state (#3338). Both are in the
+            // frame because the rail is cached: a field it does not carry is a
+            // repaint that never comes.
+            nav_collapsed: self.sessions.rail_nav_collapsed,
+            files_enabled: self.chat_session.is_some(),
         }
     }
 }

@@ -375,6 +375,7 @@ pub mod gui_accent_test;
 pub mod gui_accent_wheel_test;
 pub mod gui_bang_output_session_3160_test;
 pub mod gui_cancel_test;
+pub mod gui_cd_scroll_3342_test;
 pub mod gui_chat_align_test;
 pub mod gui_chat_menu_2480_test;
 pub mod gui_clickable_links_test;
@@ -1423,6 +1424,7 @@ pub mod voice_local_tts_test;
 #[cfg(feature = "local-stt")]
 pub mod voice_local_whisper_test;
 pub mod voice_service_test;
+pub mod voice_spoken_block_test;
 pub mod voice_text_cleanup_test;
 pub mod whatsapp_ban_visibility_test;
 pub mod whatsapp_blocklist_test;
@@ -1484,6 +1486,7 @@ pub mod agent_config_off_stack_2661_test;
 pub mod gui_layout_boot_test;
 
 pub mod gui_models_scope_3035_test;
+pub mod gui_models_scroll_3341_test;
 pub mod tool_runtime_shape_2975_test;
 
 pub mod gui_completed_plan_append_3142_test;

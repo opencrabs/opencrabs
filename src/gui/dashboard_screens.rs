@@ -134,6 +134,21 @@ impl Dashboard {
         cx.notify();
     }
 
+    /// Open Mission Control on a named panel (#3338). The rail's Schedules card
+    /// lands on the schedule list, not on Inbox: the card names one of the four
+    /// panels, and a door that opens somewhere else is a door that lies.
+    ///
+    /// The panel is set before the screen is entered, so the entry path (the
+    /// fetch, the clamp, the focus handoff) stays one function.
+    pub(crate) fn open_mission_control_panel(
+        &mut self,
+        panel: crate::mission_control::Panel,
+        cx: &mut Context<Self>,
+    ) {
+        self.mc_nav.panel = panel;
+        self.open_mission_control(cx);
+    }
+
     /// Read the Mission Control snapshot on the bridge's DB thread and apply
     /// it only if the screen is still asking for that same window; a stale
     /// read paints nothing.
@@ -951,6 +966,9 @@ impl Dashboard {
         self.cd_selected = 0;
         self.cd_session = Some(session);
         self.cd_refresh(cx);
+        // The keyboard's row stays in view on every re-list (#3342). The
+        // remote arm fills the rows later, so it follows again on arrival.
+        self.cd_follow_selection();
         self.screen = Screen::DirectoryPicker;
         // The screen takes the keyboard, the same rule as Themes: on this
         // screen the arrows walk the list, so a stale editor focus would
@@ -1035,6 +1053,7 @@ impl Dashboard {
         };
         self.cd_selected = 0;
         self.cd_refresh(cx);
+        self.cd_follow_selection();
         cx.notify();
     }
 
@@ -1044,6 +1063,7 @@ impl Dashboard {
         self.cd_show_hidden = !self.cd_show_hidden;
         self.cd_selected = 0;
         self.cd_refresh(cx);
+        self.cd_follow_selection();
         cx.notify();
     }
 
@@ -1098,6 +1118,7 @@ impl Dashboard {
                         this.cd_entries = rows;
                         this.cd_parent = listing.parent;
                         this.cd_selected = 0;
+                        this.cd_follow_selection();
                         this.cd_error = None;
                     }
                     Err(e) => {
@@ -1163,6 +1184,18 @@ impl Dashboard {
             });
         })
         .detach();
+    }
+
+    /// Keep the keyboard's row in view (#3342): the handle tracks the row
+    /// list itself, so gpui measures the selected child and scrolls the
+    /// minimum that brings it fully inside. Every re-list lands here too:
+    /// open, descend and the hidden toggle reset the selection to the top,
+    /// and a handle keeps its offset across all three, so without this the
+    /// next directory would open already scrolled, sometimes past its end.
+    pub(crate) fn cd_follow_selection(&mut self) {
+        let last = self.cd_entries.len().saturating_sub(1);
+        let current = self.cd_selected.min(last);
+        self.cd_scroll.scroll_to_item(current);
     }
 
     /// ctrl+h, or Cmd+? on a Mac: the key reference, the window's door to the

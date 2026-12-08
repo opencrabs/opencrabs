@@ -47,6 +47,7 @@ pub mod restart_recovery;
 pub(crate) mod session_cwd;
 pub(crate) mod session_routes;
 pub(crate) mod shutdown;
+pub(crate) mod spoken_block;
 pub(crate) mod tool_loop;
 pub(crate) mod tool_repeat;
 pub(crate) mod truncation;

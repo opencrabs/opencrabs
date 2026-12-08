@@ -1592,6 +1592,10 @@ impl AgentService {
         // directly), so the reminder is context-only and never piles up (#571
         // follow-up).
         let brain_dir = self.brain_workspace_path();
+        // #3344: captured here because `user_message` is consumed further down
+        // the turn, and the settle point needs to know whether the reply owes
+        // the speaker a block.
+        let voice_turn = crate::channels::voice::spoken::is_voice_turn(&user_message);
         let context_user_message =
             Self::augment_user_message(session_id, &user_message, brain_dir.as_deref()).await;
         let user_msg = Self::build_user_message(&context_user_message);
@@ -9216,6 +9220,29 @@ impl AgentService {
                 .await
             {
                 tracing::warn!("Failed to persist Sources footer to DB: {}", e);
+            }
+        }
+
+        // #3344: the block is what gets read aloud, and a voice turn that
+        // closed without one is voiced from its first paragraph instead. Ask
+        // once, here, so every surface inherits the block and none of them
+        // learns that a retry happened. A model that misses twice still falls
+        // back, and #3343 keeps that fallback speakable.
+        if voice_turn && super::spoken_block::needs_repair(&final_text) {
+            match self
+                .repair_spoken_block(session_id, &model_name, &final_text, cancel_token.as_ref())
+                .await
+            {
+                Some(block) => {
+                    tracing::info!(
+                        chars = block.chars().count(),
+                        "voice turn: repaired a missing spoken block"
+                    );
+                    final_text = super::spoken_block::with_block(&final_text, &block);
+                }
+                None => tracing::warn!(
+                    "voice turn closed without a spoken block; the sanitized first paragraph will be spoken"
+                ),
             }
         }
 

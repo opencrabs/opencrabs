@@ -115,3 +115,45 @@ fn the_split_pick_closes_the_rail_it_opened() {
         "and only that opening is undone, so a rail the user opened stays"
     );
 }
+
+/// The nav fold is part of what a restart restores (#3338). The rail's own
+/// open-or-closed state already came back; the five cards under it did not, so
+/// a column folded to `+ New` unfolded itself on every launch. The boot reads
+/// the saved value instead of a literal, and the one transition the chevron
+/// walks is what writes it.
+#[test]
+fn the_boot_reads_the_saved_nav_fold_instead_of_a_literal() {
+    assert!(
+        DASHBOARD.contains("saved_nav_collapsed.unwrap_or(false)"),
+        "the cards open only when the file has no fold recorded"
+    );
+    assert!(
+        !DASHBOARD.contains("rail_nav_collapsed: true,"),
+        "a hardcoded folded column would hide four doors on a first run"
+    );
+    assert!(
+        LAYOUT_STORE.contains("pub nav_collapsed: Option<bool>,"),
+        "the saved layout carries the fold"
+    );
+}
+
+#[test]
+fn every_nav_fold_writes_the_choice_down() {
+    // Assembled at run time so a contiguous copy of the needle does not sit in
+    // a file that other scans read.
+    let write = ["self.", "persist_layout();"].concat();
+    let transition = include_str!("../gui/dashboard_rail.rs");
+    let body = transition
+        .split("pub(crate) fn rail_toggle_nav")
+        .nth(1)
+        .and_then(|tail| tail.split("fn ").next())
+        .expect("the nav fold transition");
+    assert!(
+        body.contains(&write),
+        "the chevron's one transition writes the fold"
+    );
+    assert!(
+        body.contains("self.sessions.rail_nav_collapsed = !self.sessions.rail_nav_collapsed;"),
+        "and it flips the flag the frame reads"
+    );
+}

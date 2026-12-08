@@ -209,8 +209,10 @@ impl Dashboard {
     /// divider drag, a caret move, a conversation switch, a rail toggle. The
     /// chat's own leaf goes with it, so a launch knows which pane was the
     /// window's transcript (#2689), the frame goes with it too, so a restart
-    /// does not re-centre a window the user placed (#3082), and the rail goes
-    /// with it, so a sidebar closed before a restart opens closed (#3105).
+    /// does not re-centre a window the user placed (#3082), the rail goes
+    /// with it, so a sidebar closed before a restart opens closed (#3105), and
+    /// the fold goes with it, so a column folded before a restart stays folded
+    /// (#3338).
     pub(crate) fn persist_layout(&self) {
         layout_store::save(
             &layout_store::path(),
@@ -219,6 +221,7 @@ impl Dashboard {
             self.chat_session,
             self.window_frame,
             self.rail_open,
+            self.sessions.rail_nav_collapsed,
         );
     }
 

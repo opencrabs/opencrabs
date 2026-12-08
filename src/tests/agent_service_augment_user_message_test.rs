@@ -89,3 +89,42 @@ async fn a_typed_turn_never_carries_the_spoken_rule() {
         "a typed turn was handed the spoken rule: {augmented}"
     );
 }
+
+/// #3345: the rule also rides at the end of the prompt.
+///
+/// A report between the instruction and the answer is where the block gets
+/// skipped, so the last thing the model reads before answering is the same
+/// requirement in one line.
+#[tokio::test]
+async fn a_voice_turn_ends_with_the_spoken_reminder() {
+    use crate::channels::voice::spoken::SPOKEN_REMINDER;
+    use crate::config::profile::with_home_override_async;
+    let dir = TempDir::new().unwrap();
+    let session_id = Uuid::new_v4();
+    let augmented = with_home_override_async(
+        dir.path().to_path_buf(),
+        AgentService::augment_user_message(session_id, "[voice note] turn it up", None),
+    )
+    .await;
+    assert!(
+        augmented.ends_with(SPOKEN_REMINDER),
+        "the reminder must be the last thing the model reads: {augmented}"
+    );
+}
+
+/// The reminder is voice-only, same as the instruction it repeats.
+#[tokio::test]
+async fn a_typed_turn_ends_without_the_reminder() {
+    use crate::config::profile::with_home_override_async;
+    let dir = TempDir::new().unwrap();
+    let session_id = Uuid::new_v4();
+    let augmented = with_home_override_async(
+        dir.path().to_path_buf(),
+        AgentService::augment_user_message(session_id, "turn it up", None),
+    )
+    .await;
+    assert!(
+        !augmented.contains("REMINDER, voice turn"),
+        "a typed turn was handed the reminder: {augmented}"
+    );
+}

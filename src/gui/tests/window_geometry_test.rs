@@ -32,7 +32,7 @@ fn vertical_maximization_keeps_the_normal_bounds_in_the_file() {
 
     let dir = tempfile::tempdir().expect("temporary layout directory");
     let path = dir.path().join("gui_layout.json");
-    save(&path, None, None, None, Some(observed), true);
+    save(&path, None, None, None, Some(observed), true, false);
     let loaded = load(&path).expect("saved vertical-maximized frame");
     assert_eq!(loaded.window, Some(observed));
 
@@ -55,7 +55,7 @@ fn an_ordinary_resize_replaces_the_saved_bounds() {
 
     let dir = tempfile::tempdir().expect("temporary layout directory");
     let path = dir.path().join("gui_layout.json");
-    save(&path, None, None, None, Some(observed), true);
+    save(&path, None, None, None, Some(observed), true, false);
     assert_eq!(load(&path).and_then(|saved| saved.window), Some(expected));
 }
 

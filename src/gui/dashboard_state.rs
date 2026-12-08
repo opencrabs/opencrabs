@@ -611,6 +611,10 @@ pub(crate) struct Dashboard {
     pub(crate) cd_dir: std::path::PathBuf,
     pub(crate) cd_entries: Vec<std::path::PathBuf>,
     pub(crate) cd_selected: usize,
+    /// Scroll follow for the picker's row list (#3342): the handle tracks the
+    /// row-holding div, the arrows and every re-list ask it to bring the
+    /// keyboard's row into view.
+    pub(crate) cd_scroll: gpui::ScrollHandle,
     pub(crate) cd_show_hidden: bool,
     /// The paired crab whose tree the open picker is browsing (#3312), and
     /// the two states a wire read adds to a listing that used to be a
@@ -643,6 +647,11 @@ pub(crate) struct Dashboard {
     pub(crate) models_query: TextField,
     /// The row the arrows stand on.
     pub(crate) models_index: usize,
+    /// The model list's scroll box (#3341). The arrows move
+    /// [`Self::models_index`], and this handle brings the painted child the
+    /// selection stands on back inside the viewport, so the highlight can
+    /// never live below the clip line while the offset stays put.
+    pub(crate) models_scroll: ScrollHandle,
     /// The provider the models screen's list marks. A click sets it and moves
     /// the model cursor to that provider's first visible model.
     pub(crate) models_provider: Option<String>,

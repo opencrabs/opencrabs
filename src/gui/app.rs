@@ -162,7 +162,7 @@ pub(crate) fn run() {
             })
             .into_iter()
             .collect();
-    let sessions_state = match session_list {
+    let mut sessions_state = match session_list {
         Ok(items) => sessions::SessionsState {
             items,
             favorites: favorites.clone(),
@@ -180,6 +180,7 @@ pub(crate) fn run() {
             filter_active: false,
             rail_filter: sessions::RailFilter::default(),
             rail_filter_open: false,
+            rail_nav_collapsed: false,
             plan_progress: HashMap::new(),
             content_matches: HashMap::new(),
         },
@@ -200,6 +201,7 @@ pub(crate) fn run() {
             filter_active: false,
             rail_filter: sessions::RailFilter::default(),
             rail_filter_open: false,
+            rail_nav_collapsed: false,
             plan_progress: HashMap::new(),
             content_matches: HashMap::new(),
         },
@@ -217,6 +219,11 @@ pub(crate) fn run() {
     // frame: the first paint already has to know, and a rail the user closed
     // must not flash open and then shut on every launch.
     let saved_rail_open = saved_layout.as_ref().and_then(|saved| saved.rail_open);
+    // Whether the rail's nav cards were folded (#3338). Read beside the rail's
+    // open state and for the same reason: the first paint already has to know,
+    // and a column the user folded must not flash open and then fold shut.
+    let saved_nav_collapsed = saved_layout.as_ref().and_then(|saved| saved.nav_collapsed);
+    sessions_state.rail_nav_collapsed = saved_nav_collapsed.unwrap_or(false);
 
     // Chat is the default screen: the conversation the user was in opens on
     // launch, and a first run opens the newest. The usage ledger is something
@@ -716,11 +723,13 @@ pub(crate) fn run() {
                         cd_error: None,
                         cd_parent: false,
                         cd_selected: 0,
+                        cd_scroll: ScrollHandle::new(),
                         cd_show_hidden: false,
                         cd_session: None,
                         models_rows: Vec::new(),
                         models_query: TextField::new(),
                         models_index: 0,
+                        models_scroll: ScrollHandle::new(),
                         models_provider: None,
                         models_session: None,
                         models_switching: None,
