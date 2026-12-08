@@ -8,6 +8,32 @@
 use super::*;
 
 impl Dashboard {
+    /// Refuse a local-only action while a paired crab is on screen (#3314).
+    ///
+    /// `/restart`, `/evolve`, `/whisper` and the daemon chip all reach for this
+    /// machine's process, binary or service. With a remote crab in the panel
+    /// that is the wrong machine, and doing it quietly is how a person "updates
+    /// the remote" and finds their laptop restarted instead. One line names
+    /// what is refused and where the window is pointed; `true` means nothing
+    /// else should run.
+    pub(crate) fn remote_blocks_local(&mut self, what: &str, cx: &mut Context<Self>) -> bool {
+        let Some(remote) = self.crab.as_remote() else {
+            return false;
+        };
+        let who = self
+            .instances
+            .selected_host_id()
+            .and_then(|id| self.instances.get(id))
+            .map(|entry| entry.label().to_string())
+            .unwrap_or_else(|| remote.host_id.clone());
+        self.turn.live.notices.push(format!(
+            "{what} acts on this machine only, and the window is on {who}. \
+             Switch to This crab to run it."
+        ));
+        cx.notify();
+        true
+    }
+
     /// Run a submitted command, or say why it does not run here.
     ///
     /// The reading is `commands::parse_command`, which is pure and unit
@@ -63,7 +89,7 @@ impl Dashboard {
                 }
             }
             commands::GuiAction::OpenSettings => {
-                if !self.settings_open {
+                if !self.remote_blocks_local("/settings", cx) && !self.settings_open {
                     self.toggle_settings(cx);
                 }
             }
@@ -84,7 +110,11 @@ impl Dashboard {
             commands::GuiAction::NewSession => self.new_conversation(cx),
             commands::GuiAction::StopTurn => self.stop_turn(cx),
             commands::GuiAction::OpenSessions => self.toggle_rail(cx),
-            commands::GuiAction::OpenModels => self.open_models(arg, session, cx),
+            commands::GuiAction::OpenModels => {
+                if !self.remote_blocks_local("/models", cx) {
+                    self.open_models(arg, session, cx);
+                }
+            }
             commands::GuiAction::OpenSkills => self.open_skills(cx),
             commands::GuiAction::OpenProjects => self.open_projects(cx),
             commands::GuiAction::OpenTasks => {
@@ -102,10 +132,17 @@ impl Dashboard {
                     }
                 }
             }
-            commands::GuiAction::OpenOnboard(name) => self.open_onboard(name, arg, cx),
+            commands::GuiAction::OpenOnboard(name) => {
+                if !self.remote_blocks_local(name, cx) {
+                    self.open_onboard(name, arg, cx);
+                }
+            }
             commands::GuiAction::Text(command) => self.run_text_command(command, arg, session, cx),
             commands::GuiAction::Quit => cx.quit(),
             commands::GuiAction::Evolve => {
+                if self.remote_blocks_local("/evolve", cx) {
+                    return;
+                }
                 let session = self.chat_session.unwrap_or_else(Uuid::nil);
                 self.turn
                     .live
@@ -130,6 +167,14 @@ impl Dashboard {
         session: Option<Uuid>,
         cx: &mut Context<Self>,
     ) {
+        if let Some(what) = text_commands::local_only(command) {
+            // `/cd`, `/restart`, `/whisper` and `/profiles` all name this
+            // machine (#3314). A window on a paired crab says so instead of
+            // answering about a machine the panel is not drawing.
+            if self.remote_blocks_local(what, cx) {
+                return;
+            }
+        }
         use text_commands::TextCommand as C;
         let arg = arg.unwrap_or_default();
         match command {

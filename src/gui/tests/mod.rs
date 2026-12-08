@@ -23,6 +23,7 @@ mod onboard_voice_test;
 mod plan_strip_test;
 mod pool_door_test;
 mod prompt_files_test;
+mod remote_local_gate_test;
 mod remote_panel_test;
 mod session_restore_test;
 mod settings_paste_test;

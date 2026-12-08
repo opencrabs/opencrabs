@@ -115,6 +115,21 @@ pub fn name(command: TextCommand) -> &'static str {
     }
 }
 
+/// The commands that only ever act on the machine the window runs on, so a
+/// crab swap cannot answer them (#3314): with a paired crab on screen,
+/// `/restart`, `/whisper`, `/profiles` and `/cd` run here and the person reads
+/// a result about a machine that is not the one the panel is drawing. `None`
+/// means the command follows whatever the window is looking at.
+pub fn local_only(command: TextCommand) -> Option<&'static str> {
+    match command {
+        TextCommand::Restart => Some("/restart"),
+        TextCommand::Whisper => Some("/whisper"),
+        TextCommand::Profiles => Some("/profiles"),
+        TextCommand::Cd => Some("/cd"),
+        _ => None,
+    }
+}
+
 /// What `/whisper` says once the floating mic is up.
 ///
 /// The words are the terminal's: the same install, the same window that

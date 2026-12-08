@@ -289,6 +289,30 @@ pub fn gui_commands() -> impl Iterator<Item = &'static SlashCommand> {
     SLASH_COMMANDS.iter().chain(GUI_ONLY_COMMANDS)
 }
 
+/// Commands that only ever act on the machine the frontend runs on (#3314).
+///
+/// The window dims these while a paired crab is on screen and refuses them on
+/// Enter: `/restart` cycles this process, `/evolve` swaps this binary,
+/// `/whisper` installs a local helper, and the onboarding steps write this
+/// machine's config. Running them under another crab's name is the bug the
+/// gate exists to stop.
+pub fn is_local_only(name: &str) -> bool {
+    matches!(
+        name,
+        "/restart"
+            | "/evolve"
+            | "/onboard"
+            | "/settings"
+            | "/models"
+            | "/cd"
+            | "/whisper"
+            | "/profiles"
+            | "/daemon"
+            | "/channels"
+            | "/voice"
+    )
+}
+
 /// The commands the Help Center prints: everything this window runs, in table
 /// order, with the description that goes beside each name.
 ///

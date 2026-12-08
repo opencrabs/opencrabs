@@ -4195,6 +4195,9 @@ impl Render for Dashboard {
                     view: cx.entity().downgrade(),
                     paint: self.finder_paint.clone(),
                     voice: self.seeker_voice_view(cx),
+                    // The rows read the crab the window is on, so a local-only
+                    // command prints dimmed instead of running here (#3314).
+                    remote: self.crab.as_remote().is_some(),
                 },
                 handlers,
                 chip,

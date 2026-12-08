@@ -237,6 +237,12 @@ impl Dashboard {
         // Uppercase L opens the log viewer, because lowercase `l` cycles the
         // panels, exactly as the terminal binds it (#1528).
         if ks.modifiers.shift && ks.key == "l" {
+            // The log viewer reads this machine's log file. With a paired crab
+            // on screen the window says so instead of opening the wrong tail
+            // (#3314).
+            if self.remote_blocks_local("The log viewer", cx) {
+                return;
+            }
             let mut viewer = LogViewerState::open();
             // Land on the newest entries: the thing just reproduced is at the
             // end of the file, not the start of the window.
