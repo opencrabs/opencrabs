@@ -1580,6 +1580,22 @@ const WHISPERCRABS_RECHECK_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 /// dialog; the cached binary is used instead.
 const WHISPERCRABS_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Ceiling for the asset download (#3303).
+///
+/// `reqwest`'s `.timeout()` bounds the whole exchange *including the body
+/// read*, so the lookup's 5 s ceiling cannot be reused here: the archive is
+/// ~27 MB and a slow line needs minutes for it. Under the old client-wide
+/// 5 s deadline the body was cut mid-stream and `reqwest` surfaced the cut as
+/// a `Decode` error, which read like a corrupt response rather than a
+/// timeout. Ten minutes leaves room for a 45 KB/s line and still fails a
+/// genuinely dead connection.
+const WHISPERCRABS_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// The release endpoint, kept in one place so the installer is testable
+/// against a local server.
+const WHISPERCRABS_RELEASE_API: &str =
+    "https://api.github.com/repos/adolfousier/whispercrabs/releases/latest";
+
 /// Should the cached binary be replaced? Pure: no network, no filesystem.
 ///
 /// `path_ok` is [`helper_binary_is_usable`]'s answer, so a missing, empty or
@@ -1820,9 +1836,17 @@ fn whispercrabs_platform_os() -> Result<&'static str> {
 }
 
 /// Latest WhisperCrabs release, with the dialog-friendly timeout.
-async fn fetch_latest_whispercrabs_release(client: &reqwest::Client) -> Result<serde_json::Value> {
+///
+/// The ceiling rides on the request, not the client: the shared client sets
+/// none on purpose (#2843), and the same client then serves the download,
+/// which needs minutes rather than seconds (#3303).
+async fn fetch_latest_whispercrabs_release(
+    client: &reqwest::Client,
+    api_url: &str,
+) -> Result<serde_json::Value> {
     let release: serde_json::Value = client
-        .get("https://api.github.com/repos/adolfousier/whispercrabs/releases/latest")
+        .get(api_url)
+        .timeout(WHISPERCRABS_LOOKUP_TIMEOUT)
         .header("User-Agent", "opencrabs")
         .send()
         .await?
@@ -1830,6 +1854,28 @@ async fn fetch_latest_whispercrabs_release(client: &reqwest::Client) -> Result<s
         .json()
         .await?;
     Ok(release)
+}
+
+/// Download the release archive, with the ceiling a body this size needs.
+///
+/// The timeout is on the request, so it covers the body read too: that is the
+/// whole point. `reqwest`'s `.timeout()` bounds the complete exchange, so a
+/// client-wide 5 s deadline cut a 27 MB body mid-stream and reported the cut
+/// as a `Decode` error (#3303).
+async fn download_whispercrabs_asset(
+    client: &reqwest::Client,
+    url: &str,
+) -> reqwest::Result<Vec<u8>> {
+    Ok(client
+        .get(url)
+        .timeout(WHISPERCRABS_DOWNLOAD_TIMEOUT)
+        .header("User-Agent", "opencrabs")
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?
+        .to_vec())
 }
 
 /// Return the path to a current WhisperCrabs binary, downloading it when the
@@ -1852,6 +1898,28 @@ pub async fn ensure_whispercrabs() -> Result<PathBuf> {
         .join(WHISPERCRABS_BIN);
     migrate_legacy_whispercrabs(&legacy, &binary_path, &tag_path)?;
 
+    ensure_whispercrabs_in(
+        crate::utils::http::shared(),
+        &bin_dir,
+        WHISPERCRABS_RELEASE_API,
+    )
+    .await
+}
+
+/// [`ensure_whispercrabs`] over an explicit client, install dir and release
+/// endpoint, so the installer can run against a local server in tests.
+///
+/// `client` must carry no client-wide deadline: the lookup and the download
+/// need very different ceilings, so each request sets its own (#3303).
+pub(crate) async fn ensure_whispercrabs_in(
+    client: &reqwest::Client,
+    bin_dir: &Path,
+    api_url: &str,
+) -> Result<PathBuf> {
+    std::fs::create_dir_all(bin_dir)?;
+    let binary_path = bin_dir.join(WHISPERCRABS_BIN);
+    let tag_path = bin_dir.join(WHISPERCRABS_TAG_FILE);
+
     let cached_tag = read_installed_tag(&tag_path);
     let path_ok = helper_binary_is_usable(&binary_path);
     let last_check = std::fs::metadata(&tag_path).and_then(|m| m.modified()).ok();
@@ -1864,13 +1932,7 @@ pub async fn ensure_whispercrabs() -> Result<PathBuf> {
         return Ok(binary_path);
     }
 
-    // The lookup and the download share this client, and the ceiling is a
-    // client-level setting, so the slot builds it once.
-    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    let client =
-        crate::utils::http::cached_client(&CLIENT, |b| b.timeout(WHISPERCRABS_LOOKUP_TIMEOUT));
-
-    let release = match fetch_latest_whispercrabs_release(client).await {
+    let release = match fetch_latest_whispercrabs_release(client, api_url).await {
         Ok(release) => release,
         Err(e) => {
             // Offline is not an install failure: a usable cache still works.
@@ -1916,14 +1978,24 @@ pub async fn ensure_whispercrabs() -> Result<PathBuf> {
         .ok_or_else(|| anyhow::anyhow!("No WhisperCrabs release asset matching '{pattern}'"))?
         .to_string();
 
-    let bytes = client
-        .get(&download_url)
-        .header("User-Agent", "opencrabs")
-        .send()
-        .await?
-        .error_for_status()?
-        .bytes()
-        .await?;
+    let bytes = match download_whispercrabs_asset(client, &download_url).await {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            // A failed download must not strand a user who already has a
+            // working helper: a stale-but-usable cache beats an error dialog,
+            // and the next launch retries (#3303).
+            if path_ok {
+                tracing::warn!(
+                    error = %e,
+                    "WhisperCrabs: download failed, keeping the cached binary"
+                );
+                return Ok(binary_path);
+            }
+            return Err(anyhow::Error::new(e).context(format!(
+                "WhisperCrabs download from {download_url} failed and no usable binary is cached"
+            )));
+        }
+    };
 
     // Staging lives inside `bin_dir` so the final move is a same-filesystem
     // rename, and a failed extract never touches the working binary.
@@ -1934,7 +2006,7 @@ pub async fn ensure_whispercrabs() -> Result<PathBuf> {
         let _ = std::fs::remove_dir_all(&staging);
         return Err(e);
     }
-    let installed = install_staged_helpers(&staging, &bin_dir);
+    let installed = install_staged_helpers(&staging, bin_dir);
     let _ = std::fs::remove_dir_all(&staging);
     installed?;
 
