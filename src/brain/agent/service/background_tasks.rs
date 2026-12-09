@@ -958,13 +958,7 @@ impl BackgroundTaskManager {
         // (#940). interrupt=true: a completion is the origin's own
         // awaited work, exactly like a sub-agent's; it must reach it even
         // mid-turn (fork #13).
-        let msg = completion_message(
-            &task_id.to_string(),
-            label,
-            command,
-            &result,
-            elapsed_secs,
-        );
+        let msg = completion_message(&task_id.to_string(), label, command, &result, elapsed_secs);
         let outcome = super::session_routes::deliver_to_session(session_id, msg, true);
         match outcome {
             super::session_routes::Delivery::Redirected { to } => {
@@ -1023,16 +1017,8 @@ impl BackgroundTaskManager {
         env: HashMap<String, String>,
         progress: Option<ProgressCallback>,
     ) -> ProbeOutcome {
-        self.run_probed_windowed(
-            PROBE_WINDOW,
-            session_id,
-            cwd,
-            label,
-            command,
-            env,
-            progress,
-        )
-        .await
+        self.run_probed_windowed(PROBE_WINDOW, session_id, cwd, label, command, env, progress)
+            .await
     }
 
     /// [`Self::run_probed`] with the window as a parameter, the seam tests
@@ -1206,10 +1192,7 @@ impl BackgroundTaskManager {
             let _ = std::fs::remove_file(&merged_path);
             let _ = std::fs::remove_file(&out_path);
             let _ = std::fs::remove_file(&err_path);
-            if tx
-                .send(ProbeOutcome::Finished(probe.clone()))
-                .is_err()
-            {
+            if tx.send(ProbeOutcome::Finished(probe.clone())).is_err() {
                 // The tool's own await expired a breath before this landed,
                 // and it was already told the command detached. The outcome
                 // must still reach the session, so it rides the ordinary

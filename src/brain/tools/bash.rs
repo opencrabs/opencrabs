@@ -641,8 +641,7 @@ impl Tool for BashTool {
         };
 
         if let Some(ProbeOutcome::Detached) = probed {
-            let label =
-                crate::brain::agent::service::background_tasks::short_label(&input.command);
+            let label = crate::brain::agent::service::background_tasks::short_label(&input.command);
             tracing::info!(
                 target: "background_task",
                 "Detached '{label}' for session {} past the probe window",
@@ -1075,10 +1074,7 @@ fn finish_inline(
 
     Ok(result
         .with_metadata("exit_code".to_string(), exit_code.to_string())
-        .with_metadata(
-            "working_dir".to_string(),
-            working_dir.display().to_string(),
-        ))
+        .with_metadata("working_dir".to_string(), working_dir.display().to_string()))
 }
 
 /// RTK metrics tracking: record that the command was rewritten (#3350).
@@ -1115,7 +1111,12 @@ async fn record_rtk_savings(input: &BashInput, stdout: &str, stderr: &str, was_r
 
 /// No-op twin so callers need no cfg gate (#3350).
 #[cfg(not(feature = "rtk"))]
-async fn record_rtk_savings(_input: &BashInput, _stdout: &str, _stderr: &str, _was_rewritten: bool) {
+async fn record_rtk_savings(
+    _input: &BashInput,
+    _stdout: &str,
+    _stderr: &str,
+    _was_rewritten: bool,
+) {
 }
 
 /// The receipt a detached command hands back instead of its output (#3350).

@@ -29,7 +29,10 @@ fn a_quoted_opener_still_opens_and_a_quoted_lookalike_does_not() {
     let ranges = heredoc_body_ranges(cmd);
     assert_eq!(ranges.len(), 1, "the lookalike opens nothing: {ranges:?}");
     let body = &cmd[ranges[0].clone()];
-    assert!(body.starts_with("body"), "the body starts at body: {body:?}");
+    assert!(
+        body.starts_with("body"),
+        "the body starts at body: {body:?}"
+    );
 }
 
 #[test]
