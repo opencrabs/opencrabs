@@ -31,7 +31,11 @@ impl Store {
             // all store access removes that race. A personal bot's WhatsApp
             // throughput is tiny, so one connection costs nothing.
             .builder(Runtime::Tokio1)
-            .map_err(|e| StoreError::Connection(e.to_string().into()))?
+            // deadpool_sqlite's ConfigError is an alias for Infallible: the
+            // builder cannot fail, so there is no error to map. Eliminate the
+            // uninhabited case instead of calling methods on a value that can
+            // never exist (1.100 unreachable-call lint).
+            .unwrap_or_else(|e| match e {})
             .max_size(1)
             .post_create(Hook::async_fn(|conn, _| {
                 Box::pin(async move {

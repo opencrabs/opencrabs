@@ -1274,10 +1274,7 @@ impl Onboard {
                 self.set_stt_provider(provider);
                 // Transcription is done: speech is next. The row model is
                 // rebuilt by the set above, so the index is looked up again.
-                if !self.focus_voice_section(1) {
-                    return true;
-                }
-                false
+                !self.focus_voice_section(1)
             }
             ChoiceRow::Model(index) => {
                 self.request_stt_model(index);
@@ -1288,10 +1285,7 @@ impl Onboard {
                 // An engine with no voices has nothing left to ask, so Enter
                 // finishes the step rather than parking on a row that cannot
                 // move. One that has them walks straight into its list.
-                if !self.focus_voice_list() {
-                    return true;
-                }
-                false
+                !self.focus_voice_list()
             }
             ChoiceRow::Voice(index) => {
                 // Enter on the voice the step already picked finishes instead

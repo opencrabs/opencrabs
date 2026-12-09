@@ -102,7 +102,6 @@ toml_edit = "0.25"
 serde_ignored = "0.1"
 
 # Configuration
-config = "0.15"
 dirs = "6.0"
 
 # HTTP & LLM Clients

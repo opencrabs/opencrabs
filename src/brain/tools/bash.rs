@@ -4,7 +4,7 @@
 
 use super::error::{Result, ToolError, expand_tilde};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
-use crate::utils::long_command::Detach;
+use crate::brain::agent::service::background_tasks::ProbeOutcome;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -136,7 +136,7 @@ pub(crate) fn evaluate_blocklist(blocklist: &TomlBlocklist, command: &str) -> Op
 /// program either errors out cleanly or falls back to a non-TTY path
 /// (e.g. SSH consults `SSH_ASKPASS`). The TUI is never touched.
 #[cfg(unix)]
-fn detach_session_pre_exec(cmd: &mut Command) {
+pub(crate) fn detach_session_pre_exec(cmd: &mut Command) {
     unsafe {
         cmd.pre_exec(|| {
             if libc::setsid() == -1 {
@@ -148,7 +148,7 @@ fn detach_session_pre_exec(cmd: &mut Command) {
 }
 
 #[cfg(not(unix))]
-fn detach_session_pre_exec(_cmd: &mut Command) {
+pub(crate) fn detach_session_pre_exec(_cmd: &mut Command) {
     // No-op on Windows — the TTY-bleed problem doesn't apply (different
     // console model) and pre_exec is a Unix-only API.
 }
@@ -538,58 +538,13 @@ impl Tool for BashTool {
                     input.command.clone(),
                     context.progress_callback.clone(),
                 );
-                return Ok(ToolResult::success(format!(
-                    "Started in the background: {label}\n\nThis is a long-running task, so it \
-                     is running detached. It reports back on its own: the completion is \
-                     delivered to this session when it finishes, and the agent turn reports \
-                     the outcome. The task row also settles in place on surfaces that draw \
-                     rows, and the full output is in the task status file that tasks_list \
-                     reads. No need to poll or wait. Do other independent work meanwhile if \
-                     there is any."
-                )));
+                return Ok(ToolResult::success(detach_receipt(&label, false)));
             }
             None => {
-                if let Some(ref mgr) = context.background_manager
-                    && !is_sudo
-                    && nesting_ok
-                {
-                    match crate::utils::long_command::classify(&input.command) {
-                        Detach::Yes { marker } => {
-                            let label = crate::brain::agent::service::background_tasks::short_label(
-                                &input.command,
-                            );
-                            tracing::info!(
-                                target: "background_task",
-                                "Detaching '{label}' for session {}: '{marker}' starts a command",
-                                context.session_id
-                            );
-                            mgr.clone().spawn_command(
-                                context.session_id,
-                                context.working_directory.clone(),
-                                label.clone(),
-                                input.command.clone(),
-                                context.progress_callback.clone(),
-                            );
-                            return Ok(ToolResult::success(format!(
-                                "Started in the background: {label}\n\nThis is a long-running task, so it \
-                                 is running detached. It reports back on its own: the completion is \
-                                 delivered to this session when it finishes, and the agent turn reports \
-                                 the outcome. The task row also settles in place on surfaces that draw \
-                                 rows, and the full output is in the task status file that tasks_list \
-                                 reads. No need to poll or wait. Do other independent work meanwhile if \
-                                 there is any."
-                            )));
-                        }
-                        // Worth a line: the command looks long to a reader, and the
-                        // reason it ran inline is not visible anywhere else.
-                        Detach::Mentioned { marker } => tracing::debug!(
-                            target: "background_task",
-                            "Running inline: '{marker}' appears only as data (heredoc body or quoted \
-                             argument), not as a command"
-                        ),
-                        Detach::No => {}
-                    }
-                }
+                // #3350: the auto-detect vocabulary is gone. The command
+                // below runs under a probe and detaches itself the moment
+                // it outlives the window, so there is nothing to classify
+                // here any more.
             }
         }
 
@@ -624,10 +579,94 @@ impl Tool for BashTool {
         // tool returns.
         let survivor_anchor = std::sync::atomic::AtomicU32::new(0);
 
-        // Execute command with timeout — use piped stdin for sudo password
+        // Execute command with timeout; piped stdin carries the sudo password.
         // RTK rewrite tracking (hoisted from normal-execution branch)
         #[cfg(feature = "rtk")]
         let mut rtk_was_rewritten = false;
+
+        // RTK rewriting: if the rtk feature is enabled and RTK is available,
+        // try to rewrite the command to save tokens (60-90% reduction).
+        // Hoisted above the probe: the probed path runs the same rewritten
+        // command, and a command that detaches keeps the rewrite too.
+        #[cfg(feature = "rtk")]
+        let execution_command = if crate::rtk::is_rtk_available().await {
+            match crate::rtk::rewrite_command(&input.command).await {
+                Some(result) => {
+                    tracing::debug!(
+                        "RTK rewrote command: '{}' -> '{}'",
+                        input.command,
+                        result.rewritten_command
+                    );
+                    rtk_was_rewritten = result.was_rewritten;
+                    result.rewritten_command
+                }
+                None => input.command.clone(),
+            }
+        } else {
+            input.command.clone()
+        };
+
+        #[cfg(not(feature = "rtk"))]
+        let execution_command = input.command.clone();
+
+        // #3350: auto-mode commands run under a probe. The command spawns on
+        // the background manager's process-lifetime runtime; if it finishes
+        // inside the window the result comes back and this call continues
+        // exactly like a plain execution, and if it outlives the window the
+        // live process is promoted and this call returns the receipt at
+        // once. The carve-outs keep their own paths: sudo needs the inline
+        // password flow, ssh needs the auth probe, background: true
+        // detaches up front, and background: false and pure workers run
+        // inline on purpose.
+        let probed = if let Some(mgr) = context.background_manager.as_ref()
+            && input.background.is_none()
+            && !is_sudo
+            && nesting_ok
+            && parse_ssh_invocation(&input.command).is_none()
+        {
+            Some(
+                mgr.clone()
+                    .run_probed(
+                        context.session_id,
+                        working_dir.clone(),
+                        crate::brain::agent::service::background_tasks::short_label(&input.command),
+                        execution_command.clone(),
+                        context.env_vars.clone(),
+                        context.progress_callback.clone(),
+                    )
+                    .await,
+            )
+        } else {
+            None
+        };
+
+        if let Some(ProbeOutcome::Detached) = probed {
+            let label = crate::brain::agent::service::background_tasks::short_label(&input.command);
+            tracing::info!(
+                target: "background_task",
+                "Detached '{label}' for session {} past the probe window",
+                context.session_id
+            );
+            return Ok(ToolResult::success(detach_receipt(&label, true)));
+        }
+
+        if let Some(ProbeOutcome::Finished(p)) = probed {
+            // The probe ran it to completion inside the window: the same
+            // post-processing a plain spawn would get.
+            #[cfg(feature = "rtk")]
+            record_rtk_savings(&input, &p.stdout, &p.stderr, rtk_was_rewritten).await;
+            return finish_inline(
+                context,
+                &input,
+                &working_dir,
+                p.stdout,
+                p.stderr,
+                p.code,
+                p.success,
+                p.shell_pid,
+                is_sudo,
+            );
+        }
 
         let output = if let Some(password) = sudo_password {
             // Ask sudo to read the password from stdin and keep its own prompt
@@ -856,30 +895,9 @@ impl Tool for BashTool {
             // open /dev/tty directly (ssh prompt, sudo getpass) cannot
             // steal the user's keyboard or corrupt the TUI.
 
-            // RTK rewriting: if the rtk feature is enabled and RTK is available,
-            // try to rewrite the command to save tokens (60-90% reduction).
-            #[cfg(feature = "rtk")]
-            let execution_command = if crate::rtk::is_rtk_available().await {
-                match crate::rtk::rewrite_command(&input.command).await {
-                    Some(result) => {
-                        tracing::debug!(
-                            "RTK rewrote command: '{}' -> '{}'",
-                            input.command,
-                            result.rewritten_command
-                        );
-                        rtk_was_rewritten = result.was_rewritten;
-                        result.rewritten_command
-                    }
-                    None => input.command.clone(),
-                }
-            } else {
-                input.command.clone()
-            };
-
-            #[cfg(not(feature = "rtk"))]
-            let execution_command = input.command.clone();
-
             // Tree-kill anchor for the timeout arm (H-02).
+            // The command text is `execution_command`, already computed (RTK
+            // rewrite) above the probe this arm never runs.
             let exec_child_pid = std::sync::atomic::AtomicU32::new(0);
             let command_future = async {
                 use crate::utils::shell::PushShellCommand;
@@ -933,130 +951,196 @@ impl Tool for BashTool {
         let stdout = String::from_utf8_lossy(&output.stdout).to_string();
         let stderr = String::from_utf8_lossy(&output.stderr).to_string();
         let exit_code = output.status.code().unwrap_or(-1);
-
-        // #3219: the shell for this call has been waited on by now, so the
-        // only members still in its process group are work it backgrounded
-        // itself. Adopt them: a row per process while they run, one receipt
-        // when they are gone, owned by the process-lifetime runtime so both
-        // survive the turn and the CLI exit. Silent when nothing was left
-        // behind, which is the ordinary case. The timeout arm never reaches
-        // here: it returns early after killing the tree, so there is nothing
-        // left to adopt.
-        if let Some(mgr) = context.background_manager.as_ref() {
-            let shell_pid = survivor_anchor.load(std::sync::atomic::Ordering::Relaxed);
-            if shell_pid != 0 {
-                std::sync::Arc::clone(mgr).adopt_survivors(
-                    context.session_id,
-                    &input.command,
-                    shell_pid,
-                );
-            }
-        }
-
-        // RTK metrics tracking: record that the command was rewritten.
-        // We can't measure "original" tokens without running the command twice,
-        // so we record the filtered output size. RTK's own `gain` command tracks
-        // the actual savings vs what the unfiltered output would have been.
         #[cfg(feature = "rtk")]
-        {
-            if rtk_was_rewritten {
-                let filtered_output = format!("{}\n{}", stdout, stderr);
-                let filtered_tokens = filtered_output.split_whitespace().count();
-
-                let savings = crate::rtk::TokenSavings {
-                    command: input.command.clone(),
-                    rewritten_command: format!("rtk {}", input.command),
-                    original_tokens: 0,
-                    filtered_tokens,
-                    tokens_saved: 0,
-                    savings_percent: 0.0,
-                    timestamp: chrono::Utc::now(),
-                };
-
-                crate::rtk::global_tracker().record_savings(savings).await;
-
-                tracing::info!(
-                    "RTK rewrote command ({} filtered tokens): {}",
-                    filtered_tokens,
-                    input.command
-                );
-            }
-        }
-
-        // Build output message
-        let mut result_text = String::new();
-
-        if !stdout.is_empty() {
-            result_text.push_str("STDOUT:\n");
-            result_text.push_str(&stdout);
-        }
-
-        if !stderr.is_empty() {
-            if !result_text.is_empty() {
-                result_text.push_str("\n\n");
-            }
-            result_text.push_str("STDERR:\n");
-            result_text.push_str(&stderr);
-        }
-
-        if result_text.is_empty() {
-            result_text = "(no output)".to_string();
-        }
-
-        // grep/rg exit 1 with nothing on stderr means "no line matched" — a
-        // successful search with zero results, not a command failure (real
-        // errors surface as exit 2+ and/or stderr output). Treating that as a
-        // failure inflated the bash failure rate with search noise (#663).
-        let search_no_match = is_search_no_match(&input.command, exit_code, &stderr);
-        let success = output.status.success() || search_no_match;
-
-        if search_no_match && result_text == "(no output)" {
-            result_text = "(no matches found)".to_string();
-        }
-
-        // A surface with no dialog (a channel, the daemon) cannot answer sudo's
-        // prompt, so the command dies on "a password is required" and the turn
-        // ends with nowhere to go. Name the one-time fix in the error instead of
-        // leaving the user to guess (#2157).
-        if is_sudo
-            && !success
-            && context.sudo_callback.is_none()
-            && looks_like_sudo_password_failure(&stderr)
-        {
-            result_text.push_str("\n\n");
-            result_text.push_str(sudo_access_hint_cached());
-        }
-
-        // Record the outcome so a follow-up call with the exact same
-        // command can be short-circuited by Layer 3 instead of re-running.
-        let error_snippet = if !success {
-            Some(result_text.chars().take(300).collect::<String>())
-        } else {
-            None
-        };
-        record_bash_outcome(
-            context.session_id,
-            input.command.clone(),
-            !success,
-            error_snippet,
-        );
-
-        let result = if success {
-            ToolResult::success(result_text)
-        } else {
-            ToolResult {
-                success: false,
-                output: result_text,
-                error: Some(format!("Command exited with code {}", exit_code)),
-                metadata: std::collections::HashMap::new(),
-                images: Vec::new(),
-            }
-        };
-
-        Ok(result
-            .with_metadata("exit_code".to_string(), exit_code.to_string())
-            .with_metadata("working_dir".to_string(), working_dir.display().to_string()))
+        record_rtk_savings(&input, &stdout, &stderr, rtk_was_rewritten).await;
+        finish_inline(
+            context,
+            &input,
+            &working_dir,
+            stdout,
+            stderr,
+            exit_code,
+            output.status.success(),
+            survivor_anchor.load(std::sync::atomic::Ordering::Relaxed),
+            is_sudo,
+        )
     }
+}
+
+/// The post-processing every inline finish shares, probe or plain (#3350).
+///
+/// The survivor adoption, the output message build, the search-no-match
+/// softening, the sudo hint and the outcome record all live here, so a
+/// command that ran under the probe and one that ran on the plain pipe path
+/// produce exactly the same tool result. `shell_pid` is the shell's pid:
+/// from the anchor atomic on the plain path, from the probe output on the
+/// probed one. Returns instead of ending the arm, so the tool result is
+/// built in exactly one place.
+#[allow(clippy::too_many_arguments)]
+fn finish_inline(
+    context: &ToolExecutionContext,
+    input: &BashInput,
+    working_dir: &std::path::Path,
+    stdout: String,
+    stderr: String,
+    exit_code: i32,
+    shell_success: bool,
+    shell_pid: u32,
+    is_sudo: bool,
+) -> Result<ToolResult> {
+    // #3219: the shell for this call has been waited on by now, so the
+    // only members still in its process group are work it backgrounded
+    // itself. Adopt them: a row per process while they run, one receipt
+    // when they are gone, owned by the process-lifetime runtime so both
+    // survive the turn and the CLI exit. Silent when nothing was left
+    // behind, which is the ordinary case. The timeout arm never reaches
+    // here: it returns early after killing the tree, so there is nothing
+    // left to adopt.
+    if let Some(mgr) = context.background_manager.as_ref()
+        && shell_pid != 0
+    {
+        std::sync::Arc::clone(mgr).adopt_survivors(context.session_id, &input.command, shell_pid);
+    }
+
+    // Build output message
+    let mut result_text = String::new();
+
+    if !stdout.is_empty() {
+        result_text.push_str("STDOUT:\n");
+        result_text.push_str(&stdout);
+    }
+
+    if !stderr.is_empty() {
+        if !result_text.is_empty() {
+            result_text.push_str("\n\n");
+        }
+        result_text.push_str("STDERR:\n");
+        result_text.push_str(&stderr);
+    }
+
+    if result_text.is_empty() {
+        result_text = "(no output)".to_string();
+    }
+
+    // grep/rg exit 1 with nothing on stderr means "no line matched": a
+    // successful search with zero results, not a command failure (real
+    // errors surface as exit 2+ and/or stderr output). Treating that as a
+    // failure inflated the bash failure rate with search noise (#663).
+    let search_no_match = is_search_no_match(&input.command, exit_code, &stderr);
+    let success = shell_success || search_no_match;
+
+    if search_no_match && result_text == "(no output)" {
+        result_text = "(no matches found)".to_string();
+    }
+
+    // A surface with no dialog (a channel, the daemon) cannot answer sudo's
+    // prompt, so the command dies on "a password is required" and the turn
+    // ends with nowhere to go. Name the one-time fix in the error instead of
+    // leaving the user to guess (#2157).
+    if is_sudo
+        && !success
+        && context.sudo_callback.is_none()
+        && looks_like_sudo_password_failure(&stderr)
+    {
+        result_text.push_str("\n\n");
+        result_text.push_str(sudo_access_hint_cached());
+    }
+
+    // Record the outcome so a follow-up call with the exact same
+    // command can be short-circuited by Layer 3 instead of re-running.
+    let error_snippet = if !success {
+        Some(result_text.chars().take(300).collect::<String>())
+    } else {
+        None
+    };
+    record_bash_outcome(
+        context.session_id,
+        input.command.clone(),
+        !success,
+        error_snippet,
+    );
+
+    let result = if success {
+        ToolResult::success(result_text)
+    } else {
+        ToolResult {
+            success: false,
+            output: result_text,
+            error: Some(format!("Command exited with code {}", exit_code)),
+            metadata: std::collections::HashMap::new(),
+            images: Vec::new(),
+        }
+    };
+
+    Ok(result
+        .with_metadata("exit_code".to_string(), exit_code.to_string())
+        .with_metadata("working_dir".to_string(), working_dir.display().to_string()))
+}
+
+/// RTK metrics tracking: record that the command was rewritten (#3350).
+///
+/// We can't measure "original" tokens without running the command twice, so
+/// we record the filtered output size. RTK's own `gain` command tracks the
+/// actual savings vs what the unfiltered output would have been.
+#[cfg(feature = "rtk")]
+async fn record_rtk_savings(input: &BashInput, stdout: &str, stderr: &str, was_rewritten: bool) {
+    if !was_rewritten {
+        return;
+    }
+    let filtered_output = format!("{}\n{}", stdout, stderr);
+    let filtered_tokens = filtered_output.split_whitespace().count();
+
+    let savings = crate::rtk::TokenSavings {
+        command: input.command.clone(),
+        rewritten_command: format!("rtk {}", input.command),
+        original_tokens: 0,
+        filtered_tokens,
+        tokens_saved: 0,
+        savings_percent: 0.0,
+        timestamp: chrono::Utc::now(),
+    };
+
+    crate::rtk::global_tracker().record_savings(savings).await;
+
+    tracing::info!(
+        "RTK rewrote command ({} filtered tokens): {}",
+        filtered_tokens,
+        input.command
+    );
+}
+
+/// No-op twin so callers need no cfg gate (#3350).
+#[cfg(not(feature = "rtk"))]
+async fn record_rtk_savings(
+    _input: &BashInput,
+    _stdout: &str,
+    _stderr: &str,
+    _was_rewritten: bool,
+) {
+}
+
+/// The receipt a detached command hands back instead of its output (#3350).
+///
+/// `probed` is the auto-mode case: the command was still running when the
+/// probe window closed, so it detached instead of holding this tool call
+/// open toward the 600s cap. The explicit `background: true` case says the
+/// same thing with its own first line. The tail is identical on purpose: the
+/// agent gets one contract for "this is running detached now" no matter how
+/// it got there.
+fn detach_receipt(label: &str, probed: bool) -> String {
+    let lead = if probed {
+        "The command was still running when the probe window closed, so it \
+         detached instead of holding this tool call open."
+    } else {
+        "This is a long-running task, so it is running detached."
+    };
+    format!(
+        "Started in the background: {label}\n\n{lead} It reports back on its own: the \
+         completion is delivered to this session when it finishes, and the agent turn \
+         reports the outcome. The task row also settles in place on surfaces that draw \
+         rows, and the full output is in the task status file that tasks_list reads. \
+         No need to poll or wait. Do other independent work meanwhile if there is any."
+    )
 }
 
 /// Whether a non-zero bash exit is a benign "search found no matches" rather

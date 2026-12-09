@@ -1,76 +1,66 @@
-//! Which commands detach (#722) and which only look like they
-//! should. A marker in a heredoc body or a quoted argument is data: detaching
-//! on it ends the turn on a command that takes milliseconds, and every
-//! completion comes back as an injected message that starts another turn.
+//! Heredoc body scanning (#2157, #3350). The marker vocabulary that used to
+//! live beside these helpers is gone: detachment is decided by a runtime
+//! probe now, so what remains is exactly what the sudo rewrite needs.
 
-use crate::utils::long_command::{Detach, classify, is_known_long};
+use crate::utils::long_command::heredoc_body_ranges;
 
 #[test]
-fn known_long_matches_the_named_cases() {
-    assert!(is_known_long("cargo test --all-features"));
-    assert!(is_known_long("cd ~/proj && cargo build --release"));
-    assert!(is_known_long("npx remotion render Main out/x.mp4"));
-    assert!(is_known_long("gh run watch 12345"));
-    // Ordinary quick commands are not backgrounded.
-    assert!(!is_known_long("ls -la"));
-    assert!(!is_known_long("git status"));
-    assert!(!is_known_long("cat README.md"));
+fn a_heredoc_body_is_one_range_through_the_delimiter_line() {
+    let cmd = "cat > /tmp/note.md <<'EOF'\nfirst line\nsecond line\nEOF\necho done";
+    let ranges = heredoc_body_ranges(cmd);
+    assert_eq!(ranges.len(), 1, "one heredoc, one range: {ranges:?}");
+    let body = &cmd[ranges[0].clone()];
+    assert!(
+        body.starts_with("first line"),
+        "the range opens at the first body line, not at the opener: {body:?}"
+    );
+    assert!(
+        body.ends_with("EOF\n"),
+        "the delimiter line that closes it belongs to the range: {body:?}"
+    );
+    assert!(!body.contains("cat >"), "the opener is not in the range");
 }
 
 #[test]
-fn markers_in_command_position_still_background() {
-    assert!(is_known_long("cargo test --all-features --lib plan_tool"));
-    assert!(is_known_long("cargo fmt; echo done; cargo clippy --locked"));
-    assert!(is_known_long("W=$(cargo clippy --all-features 2>&1)"));
-    assert!(is_known_long("cargo fmt\ncargo test --lib"));
-    assert!(is_known_long("for f in a b; do cargo test --lib; done"));
-    assert!(is_known_long("time cargo build --release"));
-}
-
-#[test]
-fn a_marker_that_is_only_mentioned_runs_inline() {
-    // Heredoc body: the report names the command, the shell never runs it.
-    assert!(!is_known_long(
-        "cat > /tmp/note.md <<'EOF'\nRun cargo test --all-features to verify.\nEOF"
-    ));
-    // A marker alone on a body line must not read as a command position.
-    assert!(!is_known_long(
-        "cat >> src/tests/x.rs <<'RUST'\ncargo test --lib\nRUST"
-    ));
-    // Quoted grep pattern.
-    assert!(!is_known_long(
-        "grep -c -i \"cargo test\\|cargo clippy\" src/tests/x.rs"
-    ));
-    // Interpreter heredoc whose body inserts the phrase into a source file.
-    assert!(!is_known_long(
-        "python3 - <<'PY'\ns = \"cargo clippy --all-features\"\nPY"
-    ));
-    // An unquoted heredoc body is still a body.
-    assert!(!is_known_long("cat > x <<EOF\ncargo build --release\nEOF"));
-    // Echoed text, quoted.
-    assert!(!is_known_long("echo \"cargo build --release\""));
+fn a_quoted_opener_still_opens_and_a_quoted_lookalike_does_not() {
+    // `<<` inside a quoted string is not shell syntax: no body opens there,
+    // so a later real heredoc is still found from its own line on.
+    let cmd = "echo \"see <<EOF\" for docs\ncat > x <<EOF\nbody\nEOF";
+    let ranges = heredoc_body_ranges(cmd);
+    assert_eq!(ranges.len(), 1, "the lookalike opens nothing: {ranges:?}");
+    let body = &cmd[ranges[0].clone()];
+    assert!(
+        body.starts_with("body"),
+        "the body starts at body: {body:?}"
+    );
 }
 
 #[test]
 fn a_here_string_is_not_a_heredoc() {
-    // `<<<` feeds a word to stdin; nothing after it opens a body, so a marker
-    // on a later line is ordinary shell code again.
-    assert!(is_known_long("cat <<< hello\ncargo test --lib"));
+    // `<<<` feeds a word to stdin; nothing after it opens a body, so the
+    // lines that follow are ordinary shell code, not a range.
+    let cmd = "cat <<< hello\necho next";
+    assert!(
+        heredoc_body_ranges(cmd).is_empty(),
+        "a here-string opens no body"
+    );
 }
 
 #[test]
-fn classify_reports_why_a_command_ran_inline() {
-    assert_eq!(
-        classify("cargo test --lib"),
-        Detach::Yes {
-            marker: "cargo test"
-        }
-    );
-    assert_eq!(
-        classify("echo \"cargo test --lib\""),
-        Detach::Mentioned {
-            marker: "cargo test"
-        }
-    );
-    assert_eq!(classify("git status"), Detach::No);
+fn an_unterminated_heredoc_runs_to_the_end() {
+    // The shell reads it that way too; a range that stops early would let a
+    // rewrite touch bytes that are actually data.
+    let cmd = "cat > x <<EOF\nnever closed\necho not a command";
+    let ranges = heredoc_body_ranges(cmd);
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].end, cmd.len(), "it runs to the end of the input");
+}
+
+#[test]
+fn two_heredocs_are_two_ranges() {
+    let cmd = "cat > a <<A\nbody a\nA\ncat > b <<B\nbody b\nB\necho done";
+    let ranges = heredoc_body_ranges(cmd);
+    assert_eq!(ranges.len(), 2, "each heredoc is its own range: {ranges:?}");
+    assert!(cmd[ranges[0].clone()].contains("body a"));
+    assert!(cmd[ranges[1].clone()].contains("body b"));
 }
