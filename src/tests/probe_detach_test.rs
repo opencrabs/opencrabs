@@ -23,6 +23,7 @@ fn mgr() -> Arc<BackgroundTaskManager> {
 
 #[tokio::test]
 async fn a_fast_command_finishes_inside_the_window() {
+    let started = std::time::Instant::now();
     let outcome = mgr()
         .run_probed_windowed(
             Duration::from_millis(1000),
@@ -34,6 +35,7 @@ async fn a_fast_command_finishes_inside_the_window() {
             None,
         )
         .await;
+    let elapsed = started.elapsed();
     match outcome {
         ProbeOutcome::Finished(p) => {
             assert!(p.success, "echo exits 0: {p:?}");
@@ -47,6 +49,13 @@ async fn a_fast_command_finishes_inside_the_window() {
             panic!("echo finishes in milliseconds; a 1s window must catch it inline")
         }
     }
+    // Ratio control for a_slow_command_detaches: the fast call is bounded
+    // by the COMMAND (milliseconds), the slow call by the WINDOW (200ms
+    // of a 2s run). If both ever wait out the command, the seam is gone.
+    assert!(
+        elapsed < Duration::from_millis(1000),
+        "echo returns at its own exit, well inside the 1s window: {elapsed:?}"
+    );
 }
 
 #[tokio::test]
@@ -95,6 +104,7 @@ async fn a_slow_command_detaches() {
     // Detached right away, the chat is free, and the completion arrives
     // later through the ordinary machinery (here: a session with no route,
     // which only logs).
+    let started = std::time::Instant::now();
     let outcome = mgr()
         .run_probed_windowed(
             Duration::from_millis(200),
@@ -106,9 +116,22 @@ async fn a_slow_command_detaches() {
             None,
         )
         .await;
+    let elapsed = started.elapsed();
     assert!(
         matches!(outcome, ProbeOutcome::Detached),
         "a 2s sleep outlives a 200ms window: {outcome:?}"
+    );
+    // The contract is the clock, not just the variant: the call returns at
+    // the window, never at the command's exit. The regression this pins
+    // sent nothing on promotion, so the oneshot only closed when the whole
+    // 2s run finished and the tool stayed locked for all of it (#3350).
+    assert!(
+        elapsed >= Duration::from_millis(200),
+        "Detached cannot arrive before the window closes: {elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_millis(1200),
+        "the call returns at the window, not at the command's 2s exit: {elapsed:?}"
     );
 }
 
