@@ -5,8 +5,8 @@
 //! client and the store carry their own tests next to the code that parses.
 
 use crate::dashboard_instances::{
-    PairingForm, RemoteState, RemoteView, ShareTunnel, ShareView, apply_tunnel, pair_link,
-    parse_pair_link,
+    PairingForm, RemoteState, RemoteView, ShareTunnel, ShareView, apply_tunnel, follow_reads_tail,
+    pair_link, parse_pair_link, remote_stream_repaint_due,
 };
 use opencrabs::config::A2aConfig;
 use opencrabs::ui_core::text_field::TextField;
@@ -958,4 +958,55 @@ fn a_new_conversation_follows_the_crab_on_screen() {
         cmds.contains("GuiAction::NewSession => self.new_conversation(cx)"),
         "/new has to follow the crab too"
     );
+}
+
+#[test]
+fn a_streamed_step_waits_for_the_paced_tick() {
+    // #3308: a token stream repainted the window on every 50 ms tick, which
+    // left the composer no frames to echo a keystroke. A folded step paints
+    // only on the tick the local spinner paints on.
+    for tick in 1..crate::rail_activity::BUSY_REPAINT_TICKS {
+        assert!(!remote_stream_repaint_due(true, false, tick), "tick {tick}");
+    }
+    assert!(remote_stream_repaint_due(
+        true,
+        false,
+        crate::rail_activity::BUSY_REPAINT_TICKS
+    ));
+}
+
+#[test]
+fn nothing_pending_paints_nothing_on_a_due_tick() {
+    assert!(!remote_stream_repaint_due(false, false, 0));
+    assert!(!remote_stream_repaint_due(
+        false,
+        false,
+        crate::rail_activity::BUSY_REPAINT_TICKS
+    ));
+}
+
+#[test]
+fn an_ended_turn_or_an_approval_paints_at_once() {
+    // A tail reload, an ended turn or an approval card changes what the panel
+    // holds, so it never waits for the paced tick.
+    assert!(remote_stream_repaint_due(false, true, 1));
+    assert!(remote_stream_repaint_due(true, true, 3));
+}
+
+#[test]
+fn an_open_stream_spares_the_follow_its_tail_reads() {
+    // #3308: the follow loop re-read the whole tail every 3 s even while the
+    // event stream was drawing the same turn, and every read replaced the
+    // transcript under the live answer.
+    for tick in 0..8 {
+        assert!(!follow_reads_tail(tick, true), "tick {tick}");
+    }
+}
+
+#[test]
+fn without_a_stream_the_follow_reads_every_other_tick() {
+    assert!(follow_reads_tail(0, false));
+    assert!(!follow_reads_tail(1, false));
+    assert!(follow_reads_tail(2, false));
+    assert!(!follow_reads_tail(3, false));
 }
