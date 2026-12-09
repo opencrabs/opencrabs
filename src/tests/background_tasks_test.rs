@@ -85,10 +85,7 @@ fn survivor_label_scrubs_a_credential_from_the_command_line() {
         !label.contains("sk-abcdefghij0123456789"),
         "label leaked the key: {label}"
     );
-    assert!(
-        label.contains("[REDACTED]"),
-        "label: {label}"
-    );
+    assert!(label.contains("[REDACTED]"), "label: {label}");
 }
 
 #[test]
