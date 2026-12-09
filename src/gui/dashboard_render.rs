@@ -269,7 +269,13 @@ impl Render for Dashboard {
         // depends on what the session is bound to, so the lookup is a DB read
         // and runs once per selection, off the paint path; the strip itself
         // then only stats the file.
-        if self.plan_for != self.chat_session {
+        // Over a paired crab the strip is the host's conversation (#3321): its
+        // document arrived with the panel, so the local DB lookup must not
+        // overwrite it with this machine's plan for a session id that is not
+        // even the one on screen.
+        if self.instance_remote_open() {
+            self.plan_for = None;
+        } else if self.plan_for != self.chat_session {
             self.plan_for = self.chat_session;
             match self.chat_session {
                 Some(sid) => {
@@ -715,6 +721,9 @@ impl Render for Dashboard {
                     f32::from(window.rem_size()),
                     fold_handlers,
                     transcript::ViewHooks {
+                        // This transcript is this machine's: its rows name local
+                        // paths, so a tile may decode them (#3320).
+                        remote: false,
                         attachments: attachment_handlers,
                         drag: Some(self.copy_drag.clone()),
                         wheel: Some(wheel),
@@ -812,15 +821,23 @@ impl Render for Dashboard {
                         // kept naming the pair it started with (#2634). The
                         // raw model travels; the chip shortens it to the name
                         // a click changes (#3290).
-                        let model = match agent_bridge::bridge() {
-                            Some(b) => match self.chat_session {
-                                Some(sid) => {
-                                    let (_, model) = b.service.provider_pair_for_session(sid);
-                                    model
-                                }
-                                None => b.service.provider_model(),
-                            },
-                            None => "-".to_string(),
+                        // #3313: the pair answering a remote conversation is
+                        // the crab's, read from its facts. Asking the local
+                        // bridge named this machine's last pick, which is the
+                        // same class of bug the footer's place had.
+                        let model = if let Some(facts) = self.remote_facts() {
+                            facts.model.clone().unwrap_or_default()
+                        } else {
+                            match agent_bridge::bridge() {
+                                Some(b) => match self.chat_session {
+                                    Some(sid) => {
+                                        let (_, model) = b.service.provider_pair_for_session(sid);
+                                        model
+                                    }
+                                    None => b.service.provider_model(),
+                                },
+                                None => "-".to_string(),
+                            }
                         };
                         // The session name leads, as in the TUI footer. The row
                         // across the top that used to carry it was removed

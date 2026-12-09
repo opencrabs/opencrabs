@@ -102,8 +102,11 @@ fn the_player_is_drawn_above_the_words() {
         .find("if !text.trim().is_empty() && (voice.is_none() || transcript_open) {")
         .expect("the words are drawn behind the fold");
     assert!(player < prose, "the player comes first");
+    // rustfmt may wrap the call across lines, so pin on the flattened text:
+    // the receiver and the argument stay one expression, only the breaks move.
+    let flat: String = bubble.chars().filter(|c| !c.is_whitespace()).collect();
     assert_eq!(
-        bubble.matches("history_attachments(&paths").count(),
+        flat.matches("history_attachments(&paths").count(),
         2,
         "one call above the words and one below, never both on the same row"
     );

@@ -599,6 +599,12 @@ pub(crate) struct Dashboard {
     pub(crate) settings_scroll: ScrollHandle,
     pub(crate) settings_status: Option<String>,
     pub(crate) settings_secret: Option<(usize, String)>,
+    /// The remote crab whose settings the modal is showing (#3310). `None`
+    /// means this machine's own config, which is the only case that also
+    /// writes keys.toml; a paired crab answers through `config/get` and
+    /// `config/set`, and its credentials section stays out of reach on
+    /// purpose (no key ever crosses the wire).
+    pub(crate) settings_crab: Option<opencrabs::ui_core::crab_source::CrabSource>,
     /// The /cd picker's browse state (#2527): the directory on screen, its
     /// subdirectories read at open and on every descend, the row the
     /// keyboard stands on, and whether dotfile directories are listed.
@@ -610,6 +616,18 @@ pub(crate) struct Dashboard {
     /// keyboard's row into view.
     pub(crate) cd_scroll: gpui::ScrollHandle,
     pub(crate) cd_show_hidden: bool,
+    /// The paired crab whose tree the open picker is browsing (#3312), and
+    /// the two states a wire read adds to a listing that used to be a
+    /// synchronous `read_dir`: one frame paints "reading" instead of an empty
+    /// list, and one paints the host's refusal instead of "no subdirectories".
+    /// `None` in `cd_host` means this machine's disk, which is read in place.
+    pub(crate) cd_host: Option<String>,
+    pub(crate) cd_loading: bool,
+    pub(crate) cd_error: Option<String>,
+    /// True when the host says a level above the shown directory exists, so
+    /// the `..` row is a row and the climb is one `parent()` rather than a
+    /// path with dots in it sent back over the wire.
+    pub(crate) cd_parent: bool,
     /// The session the open picker is about. Pinned when the screen opens,
     /// because a split window's caret leaf is not the chat leaf: reading
     /// `chat_session` at either end sent the change to the conversation the
@@ -708,6 +726,24 @@ pub(crate) struct Dashboard {
     /// file it came from once that file was found. Re-read on a one-second
     /// tick, the same cadence the strip's elapsed time moves at.
     pub(crate) task_tails: HashMap<Uuid, TaskTail>,
+    /// The roster a PAIRED crab last answered with, and when (#3323). The
+    /// commands run on the host, so the strip, the card, the detail and the
+    /// rail all read this cache: one fetch per tick feeds every surface, and
+    /// no frame waits on a socket for a list it could have had a moment ago.
+    pub(crate) remote_tasks: Vec<opencrabs::remote::instance_client::RemoteBackgroundTask>,
+    /// When that roster was read. The host measured each task's seconds at
+    /// its own moment, so the window adds this answer's age to them instead
+    /// of pretending two clocks agree.
+    pub(crate) remote_tasks_at: Option<std::time::Instant>,
+    /// The last thing the host said when the roster could not be read. Kept
+    /// so a paired crab that stopped answering can be named in the card
+    /// instead of leaving the reader to guess why it went empty.
+    pub(crate) remote_tasks_error: Option<String>,
+    /// The last output read for an open REMOTE task, keyed by task id, with
+    /// the host's path beside it (#3323). A separate map from `task_tails`
+    /// because one holds a file this process can open and the other holds a
+    /// path from another machine.
+    pub(crate) remote_task_tails: HashMap<Uuid, task_strip::RemoteTaskTail>,
     /// The task a copy drag just took the command of, and when (#3209). The
     /// card repaints while tasks run, so the lit row goes out on its own a
     /// moment later, with no timer of its own.
@@ -795,10 +831,13 @@ pub(crate) struct Dashboard {
     /// than on the tick it arrived, so a token stream costs five window
     /// repaints a second instead of twenty.
     pub(crate) remote_paint_pending: bool,
-    /// Whether the rail is on at all (#3178). Read once from the config when
-    /// the window opens, because the mount and the probe loop are both decided
-    /// there: the settings row therefore carries the restart chip.
+    /// Whether the rail is on at all (#3178). Read at boot and then kept in
+    /// step with `[gui] instance_rail` by the config reload (#3318): the
+    /// settings toggle applies without a relaunch.
     pub(crate) instance_rail: bool,
+    /// Whether the probe loop was already started, so a reload that turns the
+    /// rail on twice never runs two loops over the same crabs (#3318).
+    pub(crate) instance_probe_spawned: bool,
     /// Whether the crabs are unfolded under the rail's logo (#3250).
     pub(crate) crab_list_open: bool,
     /// The pairing form, and with it whether the form is open at all.

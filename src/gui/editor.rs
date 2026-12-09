@@ -218,106 +218,9 @@ fn message_with_markers(text: &str, attachments: &[Attachment]) -> String {
     payload
 }
 
-/// Where the attachment markers at the end of this text begin, if it has any
-/// (#3092).
-///
-/// A marker is an attachment only where the send path put it: appended after
-/// the words. `words <<IMG:..>> <<IMG:..>>` is two files and
-/// `I quoted <<AUD:/x.ogg>> in this sentence` is none. Reading every marker
-/// anywhere in the body made a reply that quoted one draw a player for a clip it
-/// never sent, and a quote shortened with an ellipsis then opened nothing when
-/// pressed. The tail is read from the end, so a run of markers is found without
-/// knowing how many there are.
-///
-/// The tail is taken per LINE rather than per body: see `attachment_spans`, which
-/// is what callers use. A queued message is spliced onto the one before it with a
-/// newline, and its markers end its own line rather than the whole body (#3099).
-fn trailing_markers(text: &str) -> Option<usize> {
-    let trimmed = text.trim_end();
-    let mut start = trimmed.len();
-    while let Some(head) = trimmed.get(..start) {
-        let head = head.trim_end();
-        if !head.ends_with(">>") {
-            break;
-        }
-        let Some(open) = head.rfind("<<") else {
-            break;
-        };
-        let Some(close) = head.len().checked_sub(2) else {
-            break;
-        };
-        let Some(marker) = head.get(open + 2..close) else {
-            break;
-        };
-        let Some((kind, path)) = marker.split_once(':') else {
-            break;
-        };
-        if !(kind == "IMG" || kind == "VID" || kind == "AUD") || path.is_empty() {
-            break;
-        }
-        start = open;
-    }
-    (start < trimmed.len()).then_some(start)
-}
-
-/// Where each line's own attachment markers begin, as byte offsets into `text`.
-///
-/// A body is not always one authored line. A message typed while a turn is
-/// running is spliced onto the one before it with a newline
-/// (`QueuedUserMessage::join`), and a background task's notice is appended the
-/// same way, so a stored body reads `words <<AUD:..>>\n🔧 notice`. Every one of
-/// those entries still ends with its own markers, but only the last entry is the
-/// end of the BODY, and reading the body's tail left every earlier marker in
-/// place: the bubble printed a raw `<<AUD:...>>` for a clip whose player was
-/// drawn beside it, once per joined message (#3099).
-///
-/// Reading line by line keeps #3092 whole: a marker quoted inside a sentence has
-/// words after it on its own line, so it is still not an attachment.
-fn attachment_spans(text: &str) -> Vec<Range<usize>> {
-    let mut spans = Vec::new();
-    let mut offset = 0usize;
-    for line in text.split_inclusive('\n') {
-        if let Some(start) = trailing_markers(line) {
-            // `trim_end` drops the line's newline (and a `\r` before it), which
-            // is exactly where the run stops counting as the line's tail.
-            spans.push(offset + start..offset + line.trim_end().len());
-        }
-        offset += line.len();
-    }
-    spans
-}
-
-/// The paths carried by `<<IMG:...>>` / `<<VID:...>>` / `<<AUD:...>>` markers in
-/// a message.
-/// Pure string work so it is testable without a window, and shared with the
-/// send path that tracks each attachment against the session.
-pub fn marker_paths(text: &str) -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    for span in attachment_spans(text) {
-        let Some(mut rest) = text.get(span) else {
-            continue;
-        };
-        while let Some(start) = rest.find("<<") {
-            let Some(after) = rest.get(start + 2..) else {
-                break;
-            };
-            let Some(end) = after.find(">>") else {
-                break;
-            };
-            let Some(marker) = after.get(..end) else {
-                break;
-            };
-            if let Some((kind, path)) = marker.split_once(':')
-                && (kind == "IMG" || kind == "VID" || kind == "AUD")
-                && !path.is_empty()
-            {
-                paths.push(PathBuf::from(path));
-            }
-            rest = after.get(end + 2..).unwrap_or_default();
-        }
-    }
-    paths
-}
+// The marker scan lives in `opencrabs::ui_core::attachments` so the sender, the
+// transcript and the A2A upload path read a body the same way (#3319).
+pub(crate) use opencrabs::ui_core::attachments::{attachment_spans, marker_paths};
 
 /// Split a message's first `<<AUD:...>>` marker off its words (#3044).
 ///
@@ -632,6 +535,13 @@ pub struct Editor {
     /// the preview under the row is where it lives, and Enter is what puts it on
     /// the wire.
     voice_draft: Option<VoiceDraft>,
+    /// The crab this field sends to, when it is another machine (#3322).
+    ///
+    /// Set by the window whenever the crab on screen changes, because the STT
+    /// chain that hears a take is the HOST's: `providers.stt` and the key
+    /// behind it never leave the other box. `None` means this machine's own
+    /// chain, which is the whole story when no pair is open.
+    voice_crab: Option<opencrabs::ui_core::crab_source::CrabSource>,
 }
 
 /// A transcribed take waiting to be sent (#3044).
@@ -651,6 +561,11 @@ pub(crate) struct VoiceDraft {
     /// The take's own peaks, so the preview draws the shape that was recorded
     /// instead of a pattern invented for it.
     pub(crate) levels: Vec<f32>,
+    /// The path the sent marker must name, when the clip was heard by a paired
+    /// crab (#3322). `clip` is this machine's copy and stays the thing the
+    /// preview plays; the crab cannot open a file in this machine's `voice/`
+    /// folder, so the message names the copy IT wrote.
+    pub(crate) wire: Option<PathBuf>,
 }
 
 /// What the agent is told about a message that began as speech (#3044).
@@ -869,6 +784,7 @@ impl Editor {
             voice_levels: Vec::new(),
             voice_block: None,
             voice_draft: None,
+            voice_crab: None,
         }
     }
 
@@ -1097,8 +1013,18 @@ impl Editor {
                             );
                         }
                         Ok(recording) => {
-                            self.voice_transcription =
-                                Some(voice_input::Transcription::start(recording, self.session));
+                            // The crab that will send this message also hears
+                            // it (#3322): the STT chain is assembled from the
+                            // host's `providers.stt`, so a take transcribed
+                            // here was heard by whichever engine this box has.
+                            self.voice_transcription = Some(match self.voice_crab.clone() {
+                                Some(crab) => voice_input::Transcription::start_remote(
+                                    recording,
+                                    self.session,
+                                    crab,
+                                ),
+                                None => voice_input::Transcription::start(recording, self.session),
+                            });
                         }
                         Err(message) => {
                             // The device failed, so there is nothing left to
@@ -1227,6 +1153,7 @@ impl Editor {
             clip,
             seconds: spoken.seconds,
             levels,
+            wire: spoken.wire,
         });
         // The chord already said what it wanted (#3092). The draft is parked
         // first and spent second, so the one send path stays the only send
@@ -1736,6 +1663,16 @@ impl Editor {
         self.session = session;
     }
 
+    /// Point this field's microphone at the crab it sends to (#3322).
+    ///
+    /// The window calls this whenever the crab on screen changes, so a take is
+    /// heard by the machine that will answer it. `None` means this machine's
+    /// own chain: the same field is used when no pair is open, and stealing the
+    /// local engine's take to route it nowhere would be worse than recording.
+    pub fn set_voice_crab(&mut self, crab: Option<opencrabs::ui_core::crab_source::CrabSource>) {
+        self.voice_crab = crab;
+    }
+
     /// The hint an empty field shows: the two keys that act on the field
     /// itself (#3102).
     ///
@@ -2074,7 +2011,11 @@ impl Editor {
             }
             payload.push_str(&draft.text);
             payload.push(' ');
-            payload.push_str(&format!("<<AUD:{}>>", draft.clip.display()));
+            // A take heard by a paired crab names the host's copy (#3322):
+            // the clip in this machine's `voice/` folder is the preview's,
+            // and the marker has to be a path the crab can open.
+            let named = draft.wire.as_ref().unwrap_or(&draft.clip);
+            payload.push_str(&format!("<<AUD:{}>>", named.display()));
             crate::logging::info(&format!(
                 "voice capture: sent {:.1}s take, {}",
                 draft.seconds,

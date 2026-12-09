@@ -19,6 +19,51 @@ impl Dashboard {
         self.settings_cursor = 0;
         self.settings_scroll.scroll_to_item(0);
         self.settings_secret = None;
+        // #3310: with a paired crab on screen the table is that crab's, not
+        // this machine's. The rows come over `config/get`, so they land a
+        // beat after the modal opens; until then the table stays empty rather
+        // than painting this machine's values, which is exactly the lie the
+        // issue is about.
+        if self.crab.host_id().is_some() {
+            let crab = self.crab.clone();
+            let host = crab.host_id().unwrap_or("this crab").to_string();
+            self.settings_crab = Some(crab.clone());
+            self.settings_values = Vec::new();
+            self.settings_creds = Vec::new();
+            self.settings_status = Some(format!("reading {host}'s config\u{2026}"));
+            self.settings_open = true;
+            self.refocus_overlay();
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                let read = crab
+                    .clone()
+                    .run("settings-config", move |crab| async move {
+                        crab.settings().await
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    match read {
+                        Ok(settings) => {
+                            this.settings_values = settings_view::values_from_json(&settings);
+                            this.settings_status = None;
+                        }
+                        // A write surface we can talk to but a config we
+                        // cannot read: say so and leave the table empty. A
+                        // fallback to local rows would flip the very setting
+                        // the modal claims to show.
+                        Err(e) => {
+                            this.settings_values = Vec::new();
+                            this.settings_status =
+                                Some(format!("could not read {host}'s config: {e}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+        self.settings_crab = None;
         self.settings_status = match Config::load() {
             Ok(config) => {
                 self.settings_values = settings_view::current_values(&config);
@@ -41,6 +86,9 @@ impl Dashboard {
     pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_open = false;
         self.settings_secret = None;
+        // A closed modal owns no crab: the next open decides again whose
+        // table it shows (#3310).
+        self.settings_crab = None;
         self.refocus_overlay();
         cx.notify();
     }
@@ -63,6 +111,63 @@ impl Dashboard {
         let Some(spec) = settings_view::SPECS.get(index) else {
             return;
         };
+        // #3310: a paired crab's row is written on that crab, over
+        // `config/set`/`config/remove`. The write lands in the host's file
+        // and the host answers with what the file now holds, which is what
+        // the row repaints with: the modal never shows its own guess.
+        if let Some(crab) = self.settings_crab.clone() {
+            let Some(wire) = settings_view::wire_write(spec, &value) else {
+                return;
+            };
+            let section = spec.section;
+            let key = spec.key;
+            self.settings_status = Some(format!("saving {section}.{key}\u{2026}"));
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                let written = crab
+                    .clone()
+                    .run("settings-write", move |crab| async move {
+                        match wire {
+                            settings_view::WireWrite::Set { value, string_mode } => {
+                                crab.settings_set(section, key, &value, string_mode).await
+                            }
+                            settings_view::WireWrite::Remove => {
+                                crab.settings_remove(section, key).await
+                            }
+                        }
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    let Some(spec) = settings_view::SPECS.get(index) else {
+                        return;
+                    };
+                    match written {
+                        Ok(raw) => {
+                            let shown = settings_view::value_from_json(spec, Some(&raw));
+                            let text = settings_view::value_label(&shown);
+                            this.settings_status = Some(match spec.restart {
+                                true => format!(
+                                    "saved {}.{} = {text}; restart that crab to apply",
+                                    spec.section, spec.key
+                                ),
+                                false => format!("saved {}.{} = {text}", spec.section, spec.key),
+                            });
+                            if let Some(slot) = this.settings_values.get_mut(index) {
+                                *slot = shown;
+                            }
+                        }
+                        Err(e) => {
+                            this.settings_status = Some(format!("write failed: {e}"));
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+        // The local crab's own file: the same locked, revalidating write the
+        // modal has always made.
         let Some(op) = settings_view::write_op(spec, &value) else {
             return;
         };
@@ -300,6 +405,27 @@ impl Dashboard {
         }
 
         let mut body: Vec<AnyElement> = Vec::new();
+        // #3310: a paired crab's table says whose it is. Without the line
+        // the rows look like this machine's, which is the confusion the
+        // issue is about.
+        if let Some(host) = self.settings_crab.as_ref().and_then(|crab| crab.host_id()) {
+            body.push(
+                text(format!("settings of {host}"), Size::Sm, shown.text_muted).into_any_element(),
+            );
+            if active == settings_view::SettingsSection::Credentials {
+                // No key crosses the wire: the host answers `config/get`
+                // with the settings, never with the secrets, and there is no
+                // method to write one either.
+                body.push(
+                    text(
+                        "api keys stay on that host; they never cross the wire",
+                        Size::Sm,
+                        shown.text_faint,
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
         let rows = settings_view::section_rows(active, setting_count, cred_count);
         if rows.is_empty() {
             body.push(

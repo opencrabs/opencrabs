@@ -655,8 +655,11 @@ impl Dashboard {
         {
             let dashboard = cx.entity().downgrade();
             pane_copy.set_open_target_listener(Rc::new(move |target, cx| {
+                // A pane holds a session of this machine even while a paired
+                // crab owns the conversation column, so its rows keep opening
+                // local files (#3320).
                 if dashboard
-                    .update(cx, |this, cx| this.open_transcript_target(target, cx))
+                    .update(cx, |this, cx| this.open_local_target(target, cx))
                     .is_err()
                 {
                     logging::info("transcript link: window is gone");
@@ -1013,6 +1016,14 @@ impl Dashboard {
     /// disagreement read as a directory that changed on every restart
     /// (#3305).
     pub(crate) fn footer_place(&mut self) -> (String, String) {
+        // #3313: with a paired crab's conversation on screen, the place and the
+        // branch are the crab's facts. Reading the local bridge here named this
+        // machine, which is what the footer said under a remote session.
+        if let Some(facts) = self.remote_facts() {
+            let dir = std::path::Path::new(&facts.working_directory);
+            let branch = facts.branch.clone().unwrap_or_else(|| "-".to_string());
+            return (tilde_path(dir), branch);
+        }
         let session = self.focused_pane();
         let dir = match agent_bridge::bridge() {
             Some(bridge) => match session {

@@ -131,6 +131,12 @@ pub(crate) struct Spoken {
     pub(crate) text: String,
     pub(crate) audio: Option<PathBuf>,
     pub(crate) seconds: f32,
+    /// The path the SENT marker must name, when it is not [`Self::audio`]
+    /// (#3322). A take heard by a paired crab left its clip on the other
+    /// machine: `audio` stays this machine's copy, which is what the preview
+    /// under the composer plays, and `wire` is the host's path, which is what
+    /// the message has to name for the crab to be able to open it.
+    pub(crate) wire: Option<PathBuf>,
 }
 
 /// One recording in flight.
@@ -253,6 +259,26 @@ impl Transcription {
         Self::spawn(move || transcribe(recording, session))
     }
 
+    /// Send a take to the crab on screen, whose chains it is (#3322).
+    ///
+    /// A window driving another machine's crab has no STT of its own: the
+    /// provider, the model and the key all live in the HOST's config, so a
+    /// take transcribed here was heard by whichever chain this box happened to
+    /// have, which on a laptop is none. The words come back from
+    /// `voice/transcribe` together with the path the host wrote the clip to.
+    ///
+    /// Both halves are kept on purpose. The local copy is what the preview
+    /// under the composer plays and what the waveform under it was drawn from;
+    /// the host's path is what the SENT marker has to name, because the crab
+    /// cannot open a file in this machine's `voice/` folder.
+    pub(crate) fn start_remote(
+        recording: Recording,
+        session: Option<Uuid>,
+        crab: opencrabs::ui_core::crab_source::CrabSource,
+    ) -> Self {
+        Self::spawn(move || transcribe_over_the_wire(recording, session, crab))
+    }
+
     /// The same worker, told not to keep the audio (#3044).
     ///
     /// The Seeker dictates a search query, not a message: the words go into
@@ -315,6 +341,64 @@ fn transcribe(recording: Recording, session: Option<Uuid>) -> Result<Spoken, Str
         text,
         audio,
         seconds,
+        wire: None,
+    })
+}
+
+/// Hear one take with the crab on screen and keep the path it wrote (#3322).
+///
+/// Same order as the local path: a take nobody could transcribe becomes no
+/// message, so a failure here returns before anything is saved. The clip is
+/// then kept twice, deliberately: this machine's copy for the preview and the
+/// player, and the host's copy (already written there by `voice/transcribe`)
+/// for the marker the message will carry.
+fn transcribe_over_the_wire(
+    recording: Recording,
+    session: Option<Uuid>,
+    crab: opencrabs::ui_core::crab_source::CrabSource,
+) -> Result<Spoken, String> {
+    // Taken apart before the wire: the bytes go to the crab, the samples stay
+    // here for the preview, and a partial move inside an `async move` block is
+    // not a thing to leave to capture analysis.
+    let Recording { wav, pcm } = recording;
+    let seconds = pcm.len() as f32 / TARGET_RATE as f32;
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let name = format!("take-{millis}.wav");
+    // A runtime of its own: this is a capture thread with no reactor, and the
+    // call is a POST to the other machine.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("the transcription runtime would not start: {e}"))?;
+    let (host_path, text) = runtime
+        .block_on(async move { crab.hear_take(&name, wav).await })
+        .map_err(|e| format!("{e:#}"))?;
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return Err(
+            "the crab heard nothing in this take: check the microphone level and try again"
+                .to_string(),
+        );
+    }
+    let audio = match save_voice_note(&pcm, session) {
+        Ok(path) => Some(path),
+        Err(reason) => {
+            logging::error(&format!("voice capture: {reason}"));
+            None
+        }
+    };
+    logging::info(&format!(
+        "voice capture: {seconds:.1}s heard by the paired crab as {} character(s)",
+        text.chars().count(),
+    ));
+    Ok(Spoken {
+        text,
+        audio,
+        seconds,
+        wire: Some(host_path),
     })
 }
 
@@ -335,6 +419,7 @@ fn transcribe_words(recording: Recording) -> Result<Spoken, String> {
         text,
         audio: None,
         seconds,
+        wire: None,
     })
 }
 

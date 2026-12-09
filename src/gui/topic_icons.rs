@@ -647,52 +647,13 @@ pub fn picture(bytes: &'static [u8], size: f32) -> impl IntoElement {
     .object_fit(ObjectFit::Contain)
 }
 
-/// The prefix a custom image icon writes in front of its stored filename
-/// (#2790). The file itself lives under `gui-icons/` in the OpenCrabs home;
-/// only a bare filename is ever stored, so a value can never name a path
-/// outside the store.
-pub const IMG_PREFIX: &str = "img:";
-
-/// The stored value for a custom image filename, e.g. `img:<uuid>.png`.
-pub fn img_store_name(filename: &str) -> String {
-    format!("{IMG_PREFIX}{filename}")
-}
-
-/// The directory custom icon images live in: `gui-icons/` under the
-/// OpenCrabs home.
-pub fn image_store_dir() -> std::path::PathBuf {
-    opencrabs::config::opencrabs_home().join("gui-icons")
-}
-
-/// Resolve a stored `img:` value to its file path, or `None` when the value
-/// is not an image reference or names anything but a bare filename. Path
-/// separators and `..` are refused, so a stored value can never escape the
-/// store (#2790).
-pub fn stored_image_path(stored: &str) -> Option<std::path::PathBuf> {
-    let name = stored.strip_prefix(IMG_PREFIX)?;
-    if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
-        return None;
-    }
-    Some(image_store_dir().join(name))
-}
-
-/// The extensions GPUI can decode for a custom icon (#2790).
-pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "tiff", "svg"];
-
-/// The largest file the icon picker accepts: 5MB (#2790).
-pub const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
-
-/// Whether a picked file can become an icon: a decodable extension and a
-/// size under the cap. Pure, so the picker's refusal rules are testable
-/// without a window.
-pub fn image_pick_allowed(path: &std::path::Path, bytes: u64) -> bool {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase());
-    let known = ext.is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.as_str()));
-    known && bytes <= MAX_IMAGE_BYTES
-}
+// The store's rules do not live here: a host answering `session/topics` for a
+// peer resolves the same stored value, from the library, and two copies of the
+// escape guard drift (#3315). Re-exported so every call site in the window
+// keeps naming `topic_icons::…`.
+pub use opencrabs::ui_core::icon_store::{
+    IMG_PREFIX, image_pick_allowed, image_store_dir, img_store_name, stored_image_path,
+};
 
 /// The GPUI format a stored image filename decodes as, from its extension.
 pub fn image_format(filename: &str) -> Option<ImageFormat> {
@@ -728,6 +689,10 @@ pub fn cached_picture(image: Arc<Image>, size: f32) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // The ratchet names live behind the re-export's slimmed list: the tests
+    // reach for them by their own path instead of dragging the bin crate's
+    // dead surface back.
+    use opencrabs::ui_core::icon_store::MAX_IMAGE_BYTES;
 
     /// The img scheme round-trips: a stored filename resolves back to the
     /// same bare name under the store, and nothing else does (#2790).

@@ -107,6 +107,15 @@ pub(crate) struct RemotePanelFrame {
     /// loses it. This is the window's own mark, which is what makes a remote
     /// answer acknowledge a copy exactly as a local one does.
     pub(crate) copied: Option<uuid::Uuid>,
+    /// The context window the crab's model was built for (#3313), and how much
+    /// of it the session has used. The gauge used to say zero because the panel
+    /// hardcoded it; both numbers are the crab's own.
+    pub(crate) ctx_max: u32,
+    pub(crate) ctx_used: Option<u32>,
+    /// The crab is reading the answer aloud right now (#3322). The card says
+    /// it, because a spoken question that got a text answer is a thing the
+    /// reader has to be able to explain to themselves.
+    pub(crate) speaking: bool,
 }
 
 /// The hooks a read-only transcript needs.
@@ -123,6 +132,9 @@ fn read_only_hooks(
     copy: HashMap<uuid::Uuid, transcript::ClickHandler>,
     copied: Option<uuid::Uuid>,
     following: bool,
+    ctx_max: u32,
+    ctx_used: Option<u32>,
+    speaking: bool,
 ) -> transcript::ViewHooks {
     transcript::ViewHooks {
         attachments: HashMap::new(),
@@ -133,8 +145,8 @@ fn read_only_hooks(
         message_press: HashMap::new(),
         selection: None,
         menu_dismiss: None,
-        ctx_used: None,
-        ctx_max: 0,
+        ctx_used,
+        ctx_max,
         live_click: None,
         live_press: HashMap::new(),
         live_edit: HashMap::new(),
@@ -145,7 +157,9 @@ fn read_only_hooks(
         copy,
         copied,
         edit_row: None,
-        voice_pending: false,
+        // #3322: was hardcoded off, which is why a take sent to a paired crab
+        // never showed the card that says its answer is being spoken.
+        voice_pending: speaking,
         // The reader's place on the transcript's own rule (#2685). A remote
         // follows its bottom exactly like a local one: the answer to a send
         // lands at the end of the conversation, which is where the reader is
@@ -155,6 +169,10 @@ fn read_only_hooks(
         // The read-only remote transcript carries no composer strips of its
         // own, so nothing is handed over to scroll with the turns.
         trailing: Vec::new(),
+        // These rows name files on the crab's disk, so their tiles may not
+        // decode this machine's copy of that path and their links may not
+        // resolve against it (#3320).
+        remote: true,
     }
 }
 
@@ -289,7 +307,14 @@ pub(crate) fn view(
             measure,
             rem_size,
             handlers,
-            read_only_hooks(copy, frame.copied, frame.following),
+            read_only_hooks(
+                copy,
+                frame.copied,
+                frame.following,
+                frame.ctx_max,
+                frame.ctx_used,
+                frame.speaking,
+            ),
         )
         .into_any_element(),
         None => {

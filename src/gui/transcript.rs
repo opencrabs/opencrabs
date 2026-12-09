@@ -3203,6 +3203,7 @@ fn bubble(
     full: bool,
     open: Option<&ClickHandler>,
     voice_pending: bool,
+    remote: bool,
 ) -> Div {
     // The cut happens on the raw source, before anything walks it (#2805): a
     // folded working-out body reads its first rows and the rest is one click
@@ -3312,7 +3313,12 @@ fn bubble(
         .is_some_and(|key| transcript_is_open(key));
     // The player goes first, because it is the thing the row is about.
     if voice.is_some() && !paths.is_empty() {
-        col = col.child(history_attachments(&paths, attachment_width, handlers));
+        col = col.child(history_attachments(
+            &paths,
+            attachment_width,
+            handlers,
+            remote,
+        ));
     }
     if let Some(key) = &transcript {
         col = col.child(transcript_toggle(key, transcript_open));
@@ -3366,7 +3372,12 @@ fn bubble(
         col = col.child(folded_document_cell(fold, open));
     }
     if voice.is_none() && !paths.is_empty() {
-        col = col.child(history_attachments(&paths, attachment_width, handlers));
+        col = col.child(history_attachments(
+            &paths,
+            attachment_width,
+            handlers,
+            remote,
+        ));
     }
     // The clip for this answer is still being made (#3092), so the row holds the
     // block it will land in: the same glass at the same size, drawn in the same
@@ -3492,6 +3503,7 @@ fn forward_block(
     handlers: &HashMap<String, ClickHandler>,
     selection: Option<&SelectionContext>,
     full: bool,
+    remote: bool,
 ) -> Div {
     // A forwarded non-answer body carries the same excerpt rule (#2805): a
     // pasted report is exactly the shape that made a frame expensive, so the
@@ -3554,7 +3566,12 @@ fn forward_block(
         ));
     }
     if !paths.is_empty() {
-        col = col.child(history_attachments(&paths, attachment_width, handlers));
+        col = col.child(history_attachments(
+            &paths,
+            attachment_width,
+            handlers,
+            remote,
+        ));
     }
     if hidden > 0 {
         col = col.child(
@@ -3697,6 +3714,7 @@ fn history_attachments(
     paths: &[std::path::PathBuf],
     content_width: f32,
     handlers: &HashMap<String, ClickHandler>,
+    remote: bool,
 ) -> Div {
     if paths.is_empty() {
         return div();
@@ -3704,9 +3722,17 @@ fn history_attachments(
     // Audio gets its own horizontal rows. Square planning applies only to the
     // remaining images, videos and documents, so mixed messages keep both
     // kinds of preview without squeezing a player into a thumbnail (#3054).
-    let (audio, files): (Vec<_>, Vec<_>) = paths
-        .iter()
-        .partition(|path| Attachment::for_display((*path).to_path_buf()).is_audio());
+    //
+    // A paired crab's clip is a file over there (#3320): the player decodes the
+    // path it is handed, which on this machine is a stranger's file or nothing
+    // at all, so the clip draws as a glyph tile with the rest.
+    let (audio, files): (Vec<_>, Vec<_>) = if remote {
+        (Vec::new(), paths.iter().collect())
+    } else {
+        paths
+            .iter()
+            .partition(|path| Attachment::for_display((*path).to_path_buf()).is_audio())
+    };
     let mut strip = div()
         .flex()
         .flex_col()
@@ -3768,12 +3794,12 @@ fn history_attachments(
                 // Cloned, not taken: the same file can appear in more than one
                 // message, and every tile of it must open it.
                 match handlers.get(&key).cloned() {
-                    Some(handler) => attachment_cell(path, side)
+                    Some(handler) => attachment_cell(path, side, remote)
                         .id(SharedString::from(format!("attachment-{key}")))
                         .cursor_pointer()
                         .on_click(move |event, window, cx| handler(event, window, cx))
                         .into_any_element(),
-                    None => attachment_cell(path, side).into_any_element(),
+                    None => attachment_cell(path, side, remote).into_any_element(),
                 }
             } else {
                 fold_cell(plan.folded, side)
@@ -3787,9 +3813,13 @@ fn history_attachments(
 
 /// One non-audio attachment: the picture or kind glyph in a square box, with
 /// the file name under it. The box owns the size, not the caption.
-fn attachment_cell(path: &std::path::Path, side: f32) -> Div {
+fn attachment_cell(path: &std::path::Path, side: f32, remote: bool) -> Div {
     let attachment = Attachment::for_display(path.to_path_buf());
-    let tile: AnyElement = if attachment.is_image() {
+    // A paired crab's tile states the kind, never the bytes (#3320):
+    // `thumbs::picture` would decode whatever sits at that path on THIS disk
+    // and `FileFacts::probe` would stat it, which is a read of a file that has
+    // nothing to do with the row.
+    let tile: AnyElement = if attachment.is_image() && !remote {
         div()
             .w(px(side))
             .h(px(side))
@@ -3810,7 +3840,11 @@ fn attachment_cell(path: &std::path::Path, side: f32) -> Div {
         // thumbnail would have shown: the kind by its glyph, then how big it
         // is and the day it changed. One `stat`, on the same pass that already
         // loads the images beside it.
-        let caption = crate::preview::FileFacts::probe(path).tile_caption();
+        let caption = if remote {
+            None
+        } else {
+            crate::preview::FileFacts::probe(path).tile_caption()
+        };
         let mut boxed = div()
             .flex()
             .flex_col()
@@ -3828,6 +3862,10 @@ fn attachment_cell(path: &std::path::Path, side: f32) -> Div {
             .text_lg()
             .child(if attachment.is_video {
                 "\u{1f3ac}"
+            } else if attachment.is_audio() {
+                "\u{1f3a4}"
+            } else if attachment.is_image() {
+                "\u{1f5bc}"
             } else {
                 "\u{1f4c4}"
             });
@@ -4829,6 +4867,9 @@ struct RowMode<'a> {
     open: Option<&'a ClickHandler>,
     /// This row carries the clip of the turn that just settled (#3092).
     voice_pending: bool,
+    /// The transcript belongs to a paired crab, so its attachment paths name
+    /// another machine's disk (#3320).
+    remote: bool,
 }
 
 /// One block, drawn. The fold decides WHETHER a block renders; this decides
@@ -4845,6 +4886,7 @@ fn block_view(
         full,
         open,
         voice_pending,
+        remote,
     } = mode;
     match block {
         Block::Msg {
@@ -4864,6 +4906,7 @@ fn block_view(
             // A forwarded message the reader sent keeps the same rule as his
             // own rows: no cut (#3053).
             full || role == "user",
+            remote,
         ),
         Block::Msg {
             role,
@@ -4883,6 +4926,7 @@ fn block_view(
             full,
             open,
             voice_pending,
+            remote,
         ),
         Block::Thinking { content } => thinking_block(content, false),
         Block::Tools { calls } => tools_block(calls, selection),
@@ -5083,6 +5127,7 @@ fn live_block(
     content_width: f32,
     row_cap: f32,
     handlers: &HashMap<String, ClickHandler>,
+    remote: bool,
 ) -> Option<AnyElement> {
     let text = block_text(block);
     let d = drag.filter(|_| !text.trim().is_empty())?;
@@ -5110,6 +5155,7 @@ fn live_block(
                     // A live turn has no clip in flight: the reply is still
                     // being written (#3092).
                     voice_pending: false,
+                    remote,
                 },
             ),
         )
@@ -5187,23 +5233,28 @@ struct LiveInteraction<'a> {
 
 /// The body of one of the user's own live rows, or the field that replaces it
 /// while its rewrite is open (#2925).
+///
+/// The rewrite that replaces this row belongs to ONE slot, so the caller
+/// hands over the row that matches its slot and the function does not have to
+/// be told which slot it is drawing: eight arguments became seven, and the
+/// seventh is a value instead of a rule.
 fn live_row_body(
-    slot: LiveSlot,
     drag: Option<&Rc<CopyDrag>>,
     block: &Block,
     content_width: f32,
     row_cap: f32,
     handlers: &HashMap<String, ClickHandler>,
     edit_row: Option<&InlineEditView>,
+    remote: bool,
 ) -> AnyElement {
-    if let Some(editing) = edit_row.filter(|editing| editing.id == live_edit_id(slot)) {
+    if let Some(editing) = edit_row {
         return inline_edit_box(editing).into_any_element();
     }
     // A live turn stays on screen often enough, and for long enough, that its
     // text has to copy like any other: while the transcript is short of a
     // finished turn the live card is the only copy of the answer the user can
     // see, so it is the only copy there is to drag.
-    match live_block(drag, block, content_width, row_cap, handlers) {
+    match live_block(drag, block, content_width, row_cap, handlers, remote) {
         Some(row) => row,
         None => block_view(
             block,
@@ -5215,6 +5266,7 @@ fn live_row_body(
                 full: true,
                 open: None,
                 voice_pending: false,
+                remote,
             },
         )
         .into_any_element(),
@@ -5312,6 +5364,7 @@ fn live_view(
     live_click: Option<&ClickHandler>,
     handlers: &HashMap<String, ClickHandler>,
     interaction: LiveInteraction<'_>,
+    remote: bool,
 ) -> Div {
     let LiveInteraction {
         drag,
@@ -5334,13 +5387,13 @@ fn live_view(
         col = col.child(live_user_row(
             LiveSlot::Question,
             live_row_body(
-                LiveSlot::Question,
                 drag,
                 &block,
                 content_width,
                 row_cap,
                 handlers,
-                edit_row,
+                edit_row.filter(|editing| editing.id == live_edit_id(LiveSlot::Question)),
+                remote,
             ),
             press.get(&LiveRow::User(LiveSlot::Question)),
             edit.get(&LiveSlot::Question),
@@ -5375,13 +5428,13 @@ fn live_view(
         col = col.child(live_user_row(
             slot,
             live_row_body(
-                slot,
                 drag,
                 &block,
                 content_width,
                 row_cap,
                 handlers,
-                edit_row,
+                edit_row.filter(|editing| editing.id == live_edit_id(slot)),
+                remote,
             ),
             press.get(&LiveRow::User(slot)),
             edit.get(&slot),
@@ -5426,7 +5479,7 @@ fn live_view(
             forward: None,
         };
         col = col.child(
-            match live_block(drag, &block, content_width, row_cap, handlers) {
+            match live_block(drag, &block, content_width, row_cap, handlers, remote) {
                 Some(row) => row,
                 None => block_view(
                     &block,
@@ -5438,6 +5491,7 @@ fn live_view(
                         full: true,
                         open: None,
                         voice_pending: false,
+                        remote,
                     },
                 )
                 .into_any_element(),
@@ -6493,6 +6547,10 @@ pub struct ViewHooks {
     /// the window's chat and every split leaf mint these now: a pane owns its
     /// rows, so it owns their pencils and opens the field in its own row.
     pub edit: HashMap<uuid::Uuid, ClickHandler>,
+    /// Whether these rows come from another machine (#3320). A paired crab's
+    /// messages name ITS paths, so a tile may not decode one and a link may not
+    /// resolve one against this disk: the row states the kind and the name.
+    pub remote: bool,
     /// The copy behind one stored assistant row (#2750), keyed by message id.
     /// One click puts that answer's stored markdown source on the clipboard,
     /// with no menu in the way.
@@ -6793,6 +6851,7 @@ pub fn view(
         following,
         voice_pending,
         trailing,
+        remote,
     } = hooks;
     if let Some(d) = &drag {
         d.texts.borrow_mut().clear();
@@ -6975,6 +7034,7 @@ pub fn view(
                 // A marker is not a message: it has no body to fold (#3064).
                 open: None,
                 voice_pending: false,
+                remote,
             },
         ));
     }
@@ -7125,6 +7185,7 @@ pub fn view(
                                 // that just settled, which is the newest one
                                 // drawn (#3092).
                                 voice_pending: voice_pending && ti == last && answer_at == Some(i),
+                                remote,
                             },
                         ),
                     }
@@ -7141,6 +7202,7 @@ pub fn view(
                             full: full_body,
                             open: open_click,
                             voice_pending: voice_pending && ti == last && answer_at == Some(i),
+                            remote,
                         },
                     ),
                 },
@@ -7272,6 +7334,7 @@ pub fn view(
                 edit: &live_edit,
                 edit_row: edit_row.as_ref(),
             },
+            remote,
         ));
     }
     // Releasing the mouse ends the drag and copies the selected range (#2383,
@@ -7979,7 +8042,11 @@ mod tests {
         assert!(bubble.contains(".py(px(MESSAGE_PAD_Y))"));
         assert!(bubble.contains("glass_fill(message_surface(role))"));
         assert!(bubble.contains("(max_width - 2.0 * MESSAGE_PAD_X).max(0.0)"));
-        assert!(bubble.contains("history_attachments(&paths, attachment_width, handlers)"));
+        // The call carries the remote flag now, so rustfmt writes it across
+        // lines; the pin compares the source with its whitespace collapsed, or
+        // it reads as a broken renderer when only the layout moved.
+        let flat: String = bubble.split_whitespace().collect();
+        assert!(flat.contains("history_attachments(&paths,attachment_width,handlers,remote"));
         const {
             assert!(USER_TEXT_SIZE > PLAIN_TEXT_SIZE);
         }

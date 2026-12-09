@@ -1259,6 +1259,123 @@ impl Config {
         Self::load()
     }
 
+    /// The `(section, key)` pairs the desktop's settings table owns (#3310).
+    /// This list is the wire contract for `config/get`, `config/set` and
+    /// `config/remove`: nothing outside it leaves the host or gets written.
+    ///
+    /// It mirrors `settings_view::SPECS` on purpose, and
+    /// `remote_settings_keys_match_the_modal` fails if the two drift — an
+    /// extra key here is a config leak, a missing one is a row the modal
+    /// paints from a host that cannot answer it.
+    pub const REMOTE_VISIBLE_KEYS: &'static [(&'static str, &'static str)] = &[
+        ("agent", "approval_policy"),
+        ("agent", "notify_on_plan_completed"),
+        ("agent", "notify_on_turn_failed"),
+        ("agent", "redact_sensitive_data"),
+        ("agent", "redact_group"),
+        ("agent", "redact_dm"),
+        ("agent", "lazy_tools"),
+        ("agent", "thinking_loop_timeout_secs"),
+        ("agent", "time_marker_interval_secs"),
+        ("agent", "debug_logs"),
+        ("gui", "instance_rail"),
+        ("memory", "vector_enabled"),
+        ("memory", "sweep_interval_secs"),
+        ("memory", "backfill_interval_secs"),
+        ("memory", "external_allowed_in_shared"),
+        ("memory", "internal_allowed_in_shared"),
+    ];
+
+    /// The settings a peer's desktop table may paint, as a flat
+    /// `{section: {key: value}}` object (#3310). This is the whole config
+    /// read surface on the wire: keys outside the table the desktop draws —
+    /// paths, provider blobs, gateway internals — are not on it, so pairing
+    /// to a crab cannot become a way to dump a host's config.
+    ///
+    /// Sections with no visible key answer as an empty object rather than
+    /// being dropped, so the client can tell "section exists, nothing here"
+    /// from a section the host does not know.
+    pub fn remote_visible(&self) -> serde_json::Value {
+        let mut out = serde_json::Map::new();
+        for &(section, key) in Self::REMOTE_VISIBLE_KEYS {
+            let entry = out
+                .entry(section.to_string())
+                .or_insert_with(|| serde_json::json!({}));
+            if let Some(section_map) = entry.as_object_mut() {
+                section_map.insert(
+                    key.to_string(),
+                    serde_json::to_value(self.get_visible(section, key)).unwrap_or_default(),
+                );
+            }
+        }
+        serde_json::Value::Object(out)
+    }
+
+    /// Is `section.key` inside the desktop table's set? A key with no row the
+    /// modal can paint cannot be answered by it either, so it is refused
+    /// before the file is touched: the same table the read surface serves
+    /// decides both directions.
+    pub fn remote_settable(section: &str, key: &str) -> bool {
+        Self::REMOTE_VISIBLE_KEYS
+            .iter()
+            .any(|(s, k)| *s == section && *k == key)
+    }
+
+    /// One visible key's live value, read back after a write so the modal
+    /// paints what the file holds, not what it asked for (#3310). `None` when
+    /// the key is absent (a default-cycled `Option<bool>` at its default) or
+    /// the config cannot be re-read; both paint as "no value".
+    pub fn read_visible_key(section: &str, key: &str) -> Option<serde_json::Value> {
+        let visible = Self::load().ok()?.remote_visible();
+        visible.get(section).and_then(|s| s.get(key)).cloned()
+    }
+
+    /// The one key's value as the loaded config holds it. This match is the
+    /// mirror of `settings_view::current_values`: adding a key to
+    /// `REMOTE_VISIBLE_KEYS` without extending both is caught by the visible
+    /// keys test, which walks the wire shape against the modal's readers.
+    fn get_visible(&self, section: &str, key: &str) -> serde_json::Value {
+        match (section, key) {
+            ("agent", "approval_policy") => serde_json::json!(self.agent.approval_policy),
+            ("agent", "notify_on_plan_completed") => {
+                serde_json::json!(self.agent.notify_on_plan_completed)
+            }
+            ("agent", "notify_on_turn_failed") => {
+                serde_json::json!(self.agent.notify_on_turn_failed)
+            }
+            ("agent", "redact_sensitive_data") => {
+                serde_json::json!(self.agent.redact_sensitive_data)
+            }
+            ("agent", "redact_group") => serde_json::json!(self.agent.redact_group),
+            ("agent", "redact_dm") => serde_json::json!(self.agent.redact_dm),
+            ("agent", "lazy_tools") => serde_json::json!(self.agent.lazy_tools),
+            ("agent", "thinking_loop_timeout_secs") => {
+                serde_json::json!(self.agent.thinking_loop_timeout_secs)
+            }
+            ("agent", "time_marker_interval_secs") => {
+                serde_json::json!(self.agent.time_marker_interval_secs)
+            }
+            ("agent", "debug_logs") => serde_json::json!(self.agent.debug_logs),
+            ("gui", "instance_rail") => serde_json::json!(self.gui.instance_rail),
+            ("memory", "vector_enabled") => serde_json::json!(self.memory.vector_enabled),
+            ("memory", "sweep_interval_secs") => {
+                serde_json::json!(self.memory.sweep_interval_secs)
+            }
+            ("memory", "backfill_interval_secs") => {
+                serde_json::json!(self.memory.backfill_interval_secs)
+            }
+            ("memory", "external_allowed_in_shared") => {
+                serde_json::json!(self.memory.external_allowed_in_shared)
+            }
+            ("memory", "internal_allowed_in_shared") => {
+                serde_json::json!(self.memory.internal_allowed_in_shared)
+            }
+            // Unreachable while `remote_settable` guards the writes and the
+            // visible-keys test keeps the two lists in step.
+            _ => serde_json::Value::Null,
+        }
+    }
+
     /// Write a key-value pair into the system config.toml using TOML merge.
     ///
     /// `section` is a dotted path like "agent" or "providers.tts.local".

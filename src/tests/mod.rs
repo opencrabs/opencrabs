@@ -565,6 +565,32 @@ pub mod remote_route_store_test;
 pub mod remote_routes_test;
 pub mod remote_scopes_test;
 pub mod remote_session_read_parity_test;
+// The model catalogue a paired peer reads and switches on the host (#3311).
+pub mod remote_models_surface_test;
+// The settings surface a paired peer may read and write (#3310).
+pub mod remote_settings_surface_test;
+// The directory tree a paired peer browses and cd's into (#3312).
+pub mod remote_cd_surface_test;
+// The topic grouping a paired peer reads (#3315).
+pub mod remote_topics_surface_test;
+// The channel chip and mission control across a crab swap (#3316).
+pub mod remote_chip_swap_test;
+// An attachment reaches a paired crab as bytes, not as a local path (#3319).
+pub mod remote_attachments_surface_test;
+// A paired crab's previews and plan strip come over the wire (#3321).
+pub mod remote_preview_plan_surface_test;
+// The preview line a paired peer reads for its rail rows (#3335).
+pub mod remote_previews_wire_test;
+// Mission control refuses a paired crab's read instead of showing this ledger (#3336).
+pub mod remote_mission_control_refusal_test;
+// The usage period tabs refuse a paired crab's read instead of showing this spend (#3339).
+pub mod remote_usage_tab_refusal_test;
+// The microphone and the speaker of a paired window (#3322).
+pub mod remote_voice_surface_test;
+// A remote row's tile and link never read, decode or open this disk (#3320).
+pub mod remote_tiles_links_surface_test;
+// The running commands of a paired crab reach the strip, card, detail and rail (#3323).
+pub mod remote_tasks_surface_test;
 // The local/remote crab switch answers the same for one ledger (#3245).
 pub mod crab_source_parity_test;
 // The window's half of a remote tool approval (#3251).

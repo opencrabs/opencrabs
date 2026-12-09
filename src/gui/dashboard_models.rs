@@ -72,6 +72,17 @@ impl Dashboard {
         // explicit act each time, never a setting that survives the picker.
         self.models_scope_all = false;
         self.models_apply_confirm = None;
+        // #3311: with a paired crab on screen the catalogue is that crab's.
+        // Reading this machine's `agent_bridge` here listed THIS box's
+        // providers and marked THIS box's pair, so the picker offered pairs
+        // the host did not have and hid the ones it did. The host answers
+        // `models/list`, so the rows land a beat after the screen opens;
+        // until then the list stays empty rather than painting another
+        // machine's catalogue.
+        if self.crab.host_id().is_some() {
+            self.open_remote_models(arg, target, cx);
+            return;
+        }
         // The catalogue is read once, here, so a frame never walks it. A pane
         // carries its own pair, so the picker marks that pair rather than the
         // window's when the command came from a split.
@@ -124,6 +135,160 @@ impl Dashboard {
         self.start_models_fetch();
         self.refocus_screen();
         cx.notify();
+    }
+
+    /// `/models` against a paired crab (#3311).
+    ///
+    /// The screen opens on an empty list and the host's catalogue arrives
+    /// over `models/list`: a frame never waits on the wire, and the list is
+    /// never this machine's. A typed `/models <pair>` answers in the
+    /// conversation and opens no screen, the same as the local path.
+    fn open_remote_models(
+        &mut self,
+        arg: Option<String>,
+        target: Option<Uuid>,
+        cx: &mut Context<Self>,
+    ) {
+        let crab = self.crab.clone();
+        let host = crab.host_id().unwrap_or("this crab").to_string();
+        if let Some(arg) = arg {
+            let (pair_arg, scope_all) = match arg.trim().strip_suffix(" all") {
+                Some(rest) if !rest.trim().is_empty() => (rest.trim(), true),
+                _ => (arg.trim(), false),
+            };
+            if scope_all {
+                // An all-sessions write asks how many sessions it changes
+                // before it changes them (#3035), and that count is this
+                // machine's agent's business. Over the wire there is no count
+                // to show, so the bulk write is refused rather than done
+                // blind.
+                self.turn.live.notices.push(
+                    "An all-sessions switch needs a count of what it changes, and a paired crab cannot report one. Switch one session at a time.".to_string(),
+                );
+                cx.notify();
+                return;
+            }
+            self.switch_model(pair_arg.to_string(), cx);
+            return;
+        }
+        self.models_query.clear();
+        self.models_rows = Vec::new();
+        self.models_fetch_error = None;
+        self.models_fetching = true;
+        self.screen = Screen::Models;
+        self.models_provider = None;
+        self.models_index = 0;
+        self.sessions.rail_menu = None;
+        self.refocus_screen();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let read = crab
+                .clone()
+                .run("models-list", move |crab| async move {
+                    crab.models(target, None).await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.models_fetching = false;
+                match read {
+                    Ok(remote) => {
+                        this.models_rows = remote
+                            .rows
+                            .into_iter()
+                            .map(|row| models::Row {
+                                provider: row.provider,
+                                provider_name: row.provider_name,
+                                model: row.model,
+                                current: row.current,
+                            })
+                            .collect();
+                        this.models_fetch_error = None;
+                        // The list opens on the pair answering on the host, so
+                        // the marked row and the cursor agree from the first
+                        // painted frame.
+                        this.models_provider = this
+                            .models_rows
+                            .iter()
+                            .find(|row| row.current)
+                            .map(|row| row.provider.clone());
+                        this.models_index = this
+                            .visible_model_rows()
+                            .iter()
+                            .position(|row| row.current)
+                            .unwrap_or(0);
+                    }
+                    Err(e) => {
+                        this.models_fetch_error =
+                            Some(format!("could not read {host}'s models: {e}"));
+                    }
+                }
+                cx.notify();
+            });
+            // The picker discovers on open, and discovery over the wire is the
+            // host's own fetch: its keys, its endpoints (#3311). The host
+            // answers what each provider said, and the rows are merged with
+            // the same `replace_provider` the local lane uses, so a fetched
+            // list cannot be shaped differently because it came from afar.
+            let discovered = crab
+                .clone()
+                .run("models-discover", move |crab| async move {
+                    crab.models_discover(target).await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.models_fetching = false;
+                match discovered {
+                    Ok((_, outcomes)) => {
+                        let current = this
+                            .models_rows
+                            .iter()
+                            .find(|row| row.current)
+                            .map(|row| (row.provider.clone(), row.model.clone()));
+                        let current = current
+                            .as_ref()
+                            .map(|(provider, model)| (provider.as_str(), model.as_str()));
+                        for outcome in outcomes {
+                            if !outcome.models.is_empty() {
+                                models::replace_provider(
+                                    &mut this.models_rows,
+                                    &outcome.provider,
+                                    &outcome.provider_name,
+                                    &outcome.models,
+                                    current,
+                                );
+                            }
+                            if let Some(error) = outcome.error {
+                                let error = format!("{}: {error}", outcome.provider_name);
+                                this.models_fetch_error =
+                                    Some(match this.models_fetch_error.take() {
+                                        Some(previous) => format!("{previous}; {error}"),
+                                        None => error,
+                                    });
+                            }
+                        }
+                        this.models_provider = this
+                            .models_rows
+                            .iter()
+                            .find(|row| row.current)
+                            .map(|row| row.provider.clone());
+                        this.models_index = this
+                            .visible_model_rows()
+                            .iter()
+                            .position(|row| row.current)
+                            .unwrap_or(this.models_index);
+                    }
+                    Err(e) => {
+                        // A crab too old to discover still answers the saved
+                        // catalogue, so the failure is a line beside the list,
+                        // not a reason to empty it.
+                        this.models_fetch_error =
+                            Some(format!("could not refresh {host}'s models: {e}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Reset the one picker catalogue used by `/models` and Brain Fuel. The
@@ -1151,6 +1316,14 @@ impl Dashboard {
             logging::debug("model switch already in flight");
             return;
         }
+        // #3311: a paired crab's pair is switched ON THAT CRAB, over
+        // `models/switch`. The local path below would have switched this
+        // machine's session while the window showed the other one, and its
+        // answer would have come from this machine's agent.
+        if self.crab.host_id().is_some() {
+            self.switch_remote_model(pair, session, cx);
+            return;
+        }
         let Some(bridge) = agent_bridge::bridge() else {
             self.push_session_notice(
                 session,
@@ -1163,6 +1336,88 @@ impl Dashboard {
         self.models_switching = Some(session);
         agent_bridge::spawn_switch_model(bridge.service.clone(), session, pair, self.sink.clone());
         cx.notify();
+    }
+
+    /// Switch a paired crab's session to one pair, over the wire (#3311).
+    ///
+    /// The host answers with the pair IT now reports, and the picker repaints
+    /// from that answer rather than from its own guess: a host that repaired
+    /// the catalogue spelling (#2289) or fell back to another provider would
+    /// otherwise be painted as if it had obeyed.
+    fn switch_remote_model(&mut self, pair: String, session: Uuid, cx: &mut Context<Self>) {
+        let (provider, model) = match self.models_rows.iter().find(|row| row.pair() == pair) {
+            Some(row) => (row.provider.clone(), row.model.clone()),
+            // A typed pair that is not in the list still names a provider and
+            // a model; the host refuses it if it does not know the provider.
+            None => match pair.split_once('/') {
+                Some((provider, model)) => (provider.to_string(), model.to_string()),
+                None => {
+                    self.turn
+                        .live
+                        .notices
+                        .push("Name the pair as provider/model.".to_string());
+                    cx.notify();
+                    return;
+                }
+            },
+        };
+        let crab = self.crab.clone();
+        let host = crab.host_id().unwrap_or("this crab").to_string();
+        let pair_label = format!("{provider}/{model}");
+        let call_provider = provider.clone();
+        let call_model = model.clone();
+        self.models_switching = Some(session);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let switched = crab
+                .clone()
+                .run("models-switch", move |crab| async move {
+                    crab.models_switch(session, &call_provider, &call_model, false)
+                        .await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.models_switching = None;
+                match switched {
+                    Ok(answer) => {
+                        this.mark_current_pair(&answer.provider, &answer.model);
+                    }
+                    Err(e) => {
+                        this.turn
+                            .live
+                            .notices
+                            .push(format!("{host} refused the switch to {pair_label}: {e}"));
+                    }
+                }
+                cx.notify();
+            });
+            // The footer chip and the context gauge read the host's facts, and
+            // a switch moves both (#3313). Reloading the tail is what
+            // refreshes them.
+            let _ = this.update(cx, |this, cx| {
+                this.reload_remote_tail(session, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Mark the pair the host reports as answering, in the list the picker
+    /// paints (#3311). The row that held the pair keeps its place; only the
+    /// marks move, because the host's catalogue does not change on a switch.
+    fn mark_current_pair(&mut self, provider: &str, model: &str) {
+        for row in self.models_rows.iter_mut() {
+            row.current = row.provider == provider && row.model == model;
+        }
+        self.models_provider = self
+            .models_rows
+            .iter()
+            .find(|row| row.current)
+            .map(|row| row.provider.clone());
+        self.models_index = self
+            .visible_model_rows()
+            .iter()
+            .position(|row| row.current)
+            .unwrap_or(self.models_index);
     }
 
     /// One pick, routed by the picker's scope (#3035).
@@ -1185,6 +1440,18 @@ impl Dashboard {
     /// window ask. A prompt that cannot say how many sessions it changes is a
     /// prompt nobody can answer.
     fn begin_scope_all(&mut self, pair: String, cx: &mut Context<Self>) {
+        // #3311: the all-sessions write counts what it changes before it
+        // changes them (#3035), and the count comes from this machine's
+        // agent. Over the wire there is no count to show, so the scope is
+        // refused and reset rather than applied blind.
+        if self.crab.host_id().is_some() {
+            self.models_scope_all = false;
+            self.turn.live.notices.push(
+                "A paired crab cannot report how many sessions an all-sessions switch would change, so the bulk switch is off. Switch one session at a time.".to_string(),
+            );
+            cx.notify();
+            return;
+        }
         let Some(session) = self.models_session.or_else(|| self.focused_pane()) else {
             self.turn.live.notices.push(
                 "No conversation is open, so there is nothing to switch. Type /new first."

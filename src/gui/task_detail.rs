@@ -88,6 +88,14 @@ pub(crate) struct TaskDetail {
     /// output. The view repaints on its own beat while it is open, so the
     /// copied mark goes out on its own, with no timer of its own.
     pub(crate) copied_at: Option<Instant>,
+    /// The task runs on a PAIRED crab, not here (#3323): its output is read
+    /// over the wire and `path` stays empty, because a path from another
+    /// machine is a name this process cannot open. The host's path rides in
+    /// `remote_path` for the subtitle, so a reader can go and look at the
+    /// file on the machine that owns it.
+    pub(crate) remote: bool,
+    /// The host's path for the output, once the host has named it.
+    pub(crate) remote_path: Option<String>,
 }
 
 impl TaskDetail {
@@ -121,6 +129,8 @@ impl TaskDetail {
             stop_sent: false,
             ended: None,
             copied_at: None,
+            remote: false,
+            remote_path: None,
         }
     }
 
@@ -300,12 +310,25 @@ pub(crate) fn detail_modal(
 ) -> impl IntoElement {
     let pal = palette::current();
     let ended = detail.ended.is_some();
-    let path = detail.path.as_ref().map(|p| p.path().display().to_string());
+    // A remote task's path is the HOST's, so it is printed as such: the
+    // subtitle names the file and says which machine holds it, instead of
+    // offering a path that would not open here (#3323).
+    let path = match (detail.remote, &detail.remote_path) {
+        (true, Some(path)) => Some(format!("host:{path}")),
+        (true, None) => None,
+        (false, _) => detail.path.as_ref().map(|p| p.path().display().to_string()),
+    };
     let width = (viewport.0 - 64.0).clamp(320.0, 900.0);
     let out_height = (viewport.1 - 280.0).clamp(140.0, 560.0);
 
     let shown: SharedString = if detail.text.trim().is_empty() {
-        SharedString::from(if detail.path.is_none() {
+        // A remote task with nothing on screen yet: the host may simply not
+        // have flushed a line, and saying "no output available" would claim
+        // the file does not exist on a machine this window cannot look at
+        // (#3323).
+        SharedString::from(if detail.remote {
+            "waiting for the host to print something"
+        } else if detail.path.is_none() {
             "no output available for this task"
         } else {
             "no output yet"

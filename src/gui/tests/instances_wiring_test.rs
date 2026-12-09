@@ -759,8 +759,11 @@ fn a_remote_transcript_follows_its_own_bottom() {
         panel.contains("following: bool,"),
         "the frame has to carry the reader's place, or the painter cannot use it"
     );
+    // The call gained the context and speaking flags, so it is written across
+    // lines now; the pin compares the source with its whitespace collapsed.
+    let flat: String = panel.split_whitespace().collect();
     assert!(
-        panel.contains("read_only_hooks(copy, frame.copied, frame.following)"),
+        flat.contains("read_only_hooks(copy,frame.copied,frame.following,"),
         "and it has to reach the hooks that the transcript reads"
     );
     assert!(

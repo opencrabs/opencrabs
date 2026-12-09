@@ -792,9 +792,13 @@ fn the_note_that_tells_the_model_reaches_no_card() {
 /// spliced onto the one before it with a newline and its markers end its own line
 /// (#3099). Both readers below take their spans from that one place, so the text
 /// and the tiles cannot disagree about which markers are attachments.
+///
+/// That place is `ui_core::attachments` (it moved out of the editor when the
+/// send path needed the same scan to rewrite paths for a paired crab, #3319);
+/// the editor re-exports it, so the window still calls `marker_paths`.
 #[test]
 fn a_quoted_marker_draws_no_player() {
-    let markers = editor("fn trailing_markers(", "pub fn split_audio_marker(");
+    let markers = include_str!("../ui_core/attachments.rs");
     assert!(
         markers.contains("pub fn marker_paths(text: &str) -> Vec<PathBuf>")
             && markers.contains("for span in attachment_spans(text)"),

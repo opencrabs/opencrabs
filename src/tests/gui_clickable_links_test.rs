@@ -358,11 +358,16 @@ fn open_target_survives_a_split_and_routes_through_the_dashboard() {
             && flat(PANES).contains("pane_copy.set_open_target_listener"),
         "both the main transcript and every split pane attach the dashboard route"
     );
-    let dashboard = body_of(SESSIONS, "pub(crate) fn open_transcript_target(");
+    let dashboard = body_of(SESSIONS, "pub(crate) fn open_local_target(");
     assert!(
         dashboard.contains("self.open_preview(path, cx)")
             && dashboard.contains("preview::url_command(&url)"),
         "files use the overlay while external URLs keep the system handler"
+    );
+    assert!(
+        flat(body_of(SESSIONS, "pub(crate) fn open_transcript_target("))
+            .contains("self.open_local_target(target,cx)"),
+        "the entry point hands a permitted target to the local opener"
     );
     assert!(
         open.contains("transcript link: open {}"),

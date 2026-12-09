@@ -244,6 +244,14 @@ impl Dashboard {
                         cx.notify();
                         return;
                     };
+                    // A paired crab checks and applies on its own disk (#3312).
+                    // The path is sent as typed and resolved there: `~` is the
+                    // HOST's home, and this machine has no opinion about a
+                    // directory that may not exist on its own disk at all.
+                    if self.crab.host_id().is_some() {
+                        self.apply_remote_cd(session, std::path::PathBuf::from(&arg), cx);
+                        return;
+                    }
                     let expanded = opencrabs::brain::tools::error::expand_tilde(&arg);
                     if !expanded.is_dir() {
                         self.turn

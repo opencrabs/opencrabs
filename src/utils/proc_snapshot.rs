@@ -37,7 +37,7 @@
 /// `start_time` is `ps`'s `lstart` text ("Fri Nov 27 23:05:39 2026"). It is a
 /// human string rather than an epoch because that is what every supported `ps`
 /// prints; the only thing done with it is equality.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ProcId {
     pub pid: u32,
     /// The kernel's start time for this pid, as `ps` prints it.
@@ -83,6 +83,92 @@ pub fn group_members(entries: &[ProcEntry], pgid: u32) -> Vec<ProcEntry> {
         .filter(|e| e.pgid == pgid && e.id.pid != pgid && e.id.pid != own)
         .cloned()
         .collect()
+}
+
+/// The environment variable that marks a process tree as ours to adopt (#3324).
+///
+/// Under the `claude_cli` provider the Bash tool runs inside the CLI's own
+/// process, so a command it leaves running (`nohup cargo build &`) is never
+/// seen by the bash tool's survivor adoption: that runs after OUR shell is
+/// waited on, and for a CLI turn this process never spawned one. The provider
+/// instead stamps its child CLI with this variable, carrying the session id,
+/// and everything the CLI leaves behind inherits it. A sweep when the stream
+/// ends finds the marked processes and hands them to the survivor machinery,
+/// which gives them what any other leftover gets: a row while they run and one
+/// receipt when they are gone.
+///
+/// A `systemd-run --user --unit=...` transient unit is still out of reach: the
+/// user manager, not this process, builds the unit's environment, so no marker
+/// survives into it. `systemd-run --scope` does reach adoption, because a
+/// scope keeps the process inside the caller's tree.
+pub const ADOPT_ENV: &str = "OPENCRABS_ADOPT";
+
+/// Whether raw environment bytes carry exactly `ADOPT_ENV=<marker>`.
+///
+/// Whole-variable equality, not a substring: a variable whose *value* happens
+/// to contain the marker text (`PATH=/x:OPENCRABS_ADOPT=zzz`) must not match,
+/// or the sweep would adopt unrelated work. Split over the NUL separators
+/// `/proc/<pid>/environ` uses, which is also what makes a `ps -E` fallback
+/// parseable.
+pub fn environ_has(raw: &[u8], marker: &str) -> bool {
+    let wanted = format!("{ADOPT_ENV}={marker}");
+    raw.split(|b| *b == 0).any(|var| var == wanted.as_bytes())
+}
+
+/// The live processes whose environment carries the adoption marker.
+///
+/// Best-effort, never an error, like every survivor read: Linux reads
+/// `/proc`; other unixes fall back to `ps -E`, which is not portable across
+/// every build of `ps`, so an empty answer may simply mean the platform
+/// cannot read another process's environment. A host with no answer gets no
+/// rows and no completions for CLI leftover work, which is the behaviour
+/// that shipped before #3324.
+pub fn marked_processes(marker: &str) -> Vec<ProcEntry> {
+    list_processes()
+        .into_iter()
+        .filter(|e| environ_has_marker(e.id.pid, marker))
+        .collect()
+}
+
+/// Whether pid `pid`'s environment carries `ADOPT_ENV=<marker>`.
+#[cfg(target_os = "linux")]
+fn environ_has_marker(pid: u32, marker: &str) -> bool {
+    let mut raw = Vec::new();
+    match std::fs::File::open(format!("/proc/{pid}/environ")) {
+        Ok(mut f) => {
+            std::io::Read::read_to_end(&mut f, &mut raw).is_ok() && environ_has(&raw, marker)
+        }
+        // A pid from the snapshot that exited between the `ps` call and this
+        // read is not a mismatch, it is a process that is already gone.
+        Err(_) => false,
+    }
+}
+
+/// Whether pid `pid`'s environment carries `ADOPT_ENV=<marker>`.
+///
+/// `ps -E` prints the environment after the command line, so the marker is
+/// matched as a substring of the printed line. Whole-variable equality is not
+/// available here, which is exactly why this path is best-effort and the
+/// Linux one is the exact one.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn environ_has_marker(pid: u32, marker: &str) -> bool {
+    let wanted = format!("{ADOPT_ENV}={marker}");
+    let out = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-wwE", "-o", "command="])
+        .output();
+    match out {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).contains(&wanted),
+        _ => false,
+    }
+}
+
+/// Whether pid `pid`'s environment carries `ADOPT_ENV=<marker>`.
+///
+/// Windows exposes neither `/proc` nor a `ps` environment flag, so there is
+/// no way to read another process's environment here: no marker, no adoption.
+#[cfg(not(unix))]
+fn environ_has_marker(_pid: u32, _marker: &str) -> bool {
+    false
 }
 
 /// Every process the platform will report, or an empty list when it cannot be

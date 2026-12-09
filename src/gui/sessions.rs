@@ -740,47 +740,29 @@ pub async fn load_favorites(db_path: std::path::PathBuf) -> Result<Vec<uuid::Uui
     }
 }
 
-/// The preview line for every session in `ids`, through the same 4 MB
-/// no-migration door as [`load_sessions`]. One batched query per pass, so a
-/// rail of 200 cards costs one round trip rather than 200.
+/// The preview line for every session in `ids`, through the crab switch
+/// (#3335): one batched read of the same ledger the rail's rows came from, so
+/// a rail of 200 cards costs one round trip rather than 200.
+///
+/// It takes a `CrabSource` rather than a path because the answer belongs to the
+/// crab on screen. Reading this machine's `messages` table for a paired crab's
+/// ids can only come back empty, which is what left those cards blank (#3316);
+/// on a remote the read becomes `session/previews` and the host flattens its
+/// own rows with the same builder.
 pub async fn load_previews(
-    db_path: std::path::PathBuf,
+    crab: CrabSource,
     ids: Vec<uuid::Uuid>,
 ) -> Result<HashMap<uuid::Uuid, SharedString>, String> {
-    let (tx, rx) =
-        futures::channel::oneshot::channel::<Result<HashMap<uuid::Uuid, SharedString>, String>>();
-    let spawned = std::thread::Builder::new()
-        .name("session-previews-fetch".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => rt
-                    .block_on(async {
-                        let db = Database::connect(&db_path).await?;
-                        let repo = MessageRepository::new(db.pool().clone());
-                        repo.last_messages_for(&ids).await
-                    })
-                    .map(|previews| {
-                        previews
-                            .into_iter()
-                            .map(|(id, p)| (id, preview_line(&p.role, &p.text)))
-                            .collect()
-                    })
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("tokio runtime failed: {e}")),
-            };
-            let _ = tx.send(result);
-        });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("previews fetch thread dropped its result".into()),
-        },
-        Err(e) => Err(format!("previews fetch thread failed to spawn: {e}")),
-    }
+    let lines = crab
+        .run("session-previews-fetch", move |crab| async move {
+            crab.previews(&ids).await
+        })
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(lines
+        .into_iter()
+        .map(|(id, line)| (id, SharedString::from(line)))
+        .collect())
 }
 
 /// ctrl+f's deep read (#2720): which sessions mention `query` in their
@@ -1069,36 +1051,15 @@ pub async fn attach_topic(
     .map_err(|e| format!("{e:#}"))
 }
 
-/// Every session with topics turned on. Read separately from the rows, the
-/// same way favorites are, so the row model does not carry the flag.
-pub async fn load_topics(db_path: std::path::PathBuf) -> Result<Vec<uuid::Uuid>, String> {
-    let (tx, rx) = futures::channel::oneshot::channel::<Result<Vec<uuid::Uuid>, String>>();
-    let spawned = std::thread::Builder::new()
-        .name("topics-fetch".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => rt
-                    .block_on(async {
-                        let db = Database::connect(&db_path).await?;
-                        let repo = SessionRepository::new(db.pool().clone());
-                        repo.topic_enabled_ids().await
-                    })
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("tokio runtime failed: {e}")),
-            };
-            let _ = tx.send(result);
-        });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("topics fetch thread dropped its result".into()),
-        },
-        Err(e) => Err(format!("topics fetch thread failed to spawn: {e}")),
-    }
+/// Which sessions have topics on. The ids feed the rail's grouping; parents,
+/// the closed set and the icons come with `crab.topic_state()` at the call
+/// sites that draw them.
+pub async fn load_topics(crab: CrabSource) -> Result<Vec<uuid::Uuid>, String> {
+    crab.run("topics-fetch", move |crab| async move {
+        crab.topic_state().await.map(|state| state.topics)
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Every topic's own icon. Read with the topic state, the same way the flag is.
@@ -1338,19 +1299,6 @@ fn fit(s: &str, max_chars: usize) -> String {
 /// the paint can never disagree about what a chip says.
 pub fn chip_label(title: &str) -> String {
     fit(title, 14)
-}
-
-/// The card's preview line: who spoke, then the flattened text cut to fit.
-///
-/// The prefix names the speaker the way the reader thinks of them, not the
-/// way the table stores the role. A role that is neither `user` nor
-/// `assistant` keeps its own name rather than pretending to be one of them.
-pub fn preview_line(role: &str, text: &str) -> SharedString {
-    // The wording lives in `ui_core`: the TUI session row draws the same
-    // line for the same session (#2701).
-    SharedString::from(opencrabs::ui_core::session_preview::preview_line(
-        role, text,
-    ))
 }
 
 /// The pin mark a row carries (#2788): a quiet Telegram-style pushpin,
@@ -2712,12 +2660,12 @@ fn brand_header(actions: Option<AnyElement>, crabs: Option<(AnyElement, AnyEleme
 
 #[cfg(test)]
 mod tests {
-    use super::{ACCENT_BAR_PX, header_media_left, row_left_pad};
+    use super::{ACCENT_BAR_PX, CrabSource, header_media_left, row_left_pad};
     use super::{
         Database, FindMatch, MenuKind, PlanFilter, RailChip, RailFilter, SessionsState,
         accent_bar_visible, chip_order_key, chip_width_at, filter_is_active, fit,
-        icon_write_needed, load_sessions, merge_find_results, pack_rows, palette, pin_mark,
-        placeholder_colour, placeholder_initial, preview_line, rail_cost, rail_filter_allows,
+        icon_write_needed, load_sessions, load_topics, merge_find_results, pack_rows, palette,
+        pin_mark, placeholder_colour, placeholder_initial, rail_cost, rail_filter_allows,
         rail_menu_entries, rail_stamp, strip_budgets,
     };
 
@@ -2775,7 +2723,6 @@ mod tests {
     }
     use opencrabs::db::models::{Session, TitleSource};
     use opencrabs::db::repository::ContentSearchRow;
-    use opencrabs::db::repository::PREVIEW_CHARS;
 
     /// #2701: a topic sits directly under its parent as a chip. Pinning it
     /// does not eject it to a top-level row: the pin orders top-level rows
@@ -3008,6 +2955,96 @@ mod tests {
         let result = handle.join().expect("tiny caller must survive");
         let sessions = result.unwrap_or_else(|e| panic!("fetch against a fresh db failed: {e}"));
         assert!(sessions.is_empty(), "fresh db must list zero sessions");
+    }
+
+    /// The rail's topic state comes from the crab, never from a local path
+    /// (#3317).
+    ///
+    /// Two arms, one promise: the local crab answers from its own ledger, and a
+    /// paired crab that cannot answer is an error. No branch falls back to this
+    /// machine's database, which is exactly what the window used to do after
+    /// turning topics on: the flag it read back belonged to the wrong host, and
+    /// the prompt that waited on it was dropped.
+    #[test]
+    fn load_topics_asks_the_crab_and_a_dead_remote_is_an_error() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let db_path = tmp.path().join("topics-seat.db");
+        let setup = db_path.clone();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        rt.block_on(async {
+            let db = Database::connect(&setup).await.expect("connect temp db");
+            db.run_migrations().await.expect("migrate temp db");
+            // `src/gui` is the desktop bin, a second crate: the lib's services
+            // only reach it by name, never through `crate::`.
+            let sessions = opencrabs::services::SessionService::new(
+                opencrabs::services::ServiceContext::new(db.pool().clone()),
+            );
+            let parent = sessions
+                .create_session(Some("parent".to_string()))
+                .await
+                .expect("parent");
+            sessions
+                .set_topics_enabled(parent.id, true)
+                .await
+                .expect("enable topics");
+        });
+        drop(rt);
+
+        let local = futures::executor::block_on(load_topics(CrabSource::local(db_path)))
+            .expect("the local crab answers from its ledger");
+        assert_eq!(local.len(), 1, "the one flag the seed turned on");
+
+        // Nothing listens on port 1. A read that fell back to this machine's
+        // ledger would come back Ok here, so this asserts the fallback is gone.
+        let remote = CrabSource::remote(
+            "host".to_string(),
+            "http://127.0.0.1:1".to_string(),
+            Some("token".to_string()),
+        );
+        assert!(
+            futures::executor::block_on(load_topics(remote)).is_err(),
+            "a remote read must not fall back to this machine"
+        );
+    }
+
+    /// The read-back stays on the crab and is epoch-guarded, in the source and
+    /// not only in a comment (#3317).
+    ///
+    /// A behavioural test of a gpui callback needs a window, so this pins the
+    /// shape instead: the body must build its read from `self.crab()`, must
+    /// compare `crab_epoch` before storing, and must not name `db_path` at all.
+    /// The name check is the one that matters: a local path creeping back in is
+    /// the whole bug.
+    #[test]
+    fn enable_topics_then_reads_the_crab_and_guards_the_epoch() {
+        let source = include_str!("dashboard_sessions.rs");
+        let body = source
+            .split("pub(crate) fn enable_topics_then(")
+            .nth(1)
+            .expect("enable_topics_then is in the dashboard")
+            .split("\n    }\n")
+            .next()
+            .expect("the body ends at the fn's closing brace");
+        assert!(body.contains("self.crab()"), "the read goes to the crab");
+        assert!(
+            body.contains("let epoch = self.crab_epoch;"),
+            "the epoch is captured before the task starts"
+        );
+        assert!(
+            body.contains("this.crab_epoch != epoch"),
+            "a result for a crab the window left is dropped"
+        );
+        assert!(
+            body.contains("load_topics(crab)"),
+            "the read-back is the crab's topic state"
+        );
+        assert!(
+            !body.contains("db_path"),
+            "no local ledger in the read-back: that is the bug"
+        );
     }
 
     /// One row of the ledger, built in memory: the ordering rule is about
@@ -4323,21 +4360,6 @@ mod tests {
             cell_source.contains("{done}/{total}"),
             "the done/total count rides the bar"
         );
-    }
-
-    /// The preview names the speaker the way the reader thinks of them and
-    /// cuts long text on a character boundary with an ellipsis.
-    #[test]
-    fn preview_line_prefixes_sender_and_truncates() {
-        assert_eq!(preview_line("user", "hello").to_string(), "You: hello");
-        assert_eq!(preview_line("assistant", "hi").to_string(), "Crabs: hi");
-        assert_eq!(preview_line("tool", "x").to_string(), "tool: x");
-
-        let long = "x".repeat(PREVIEW_CHARS + 10);
-        let line = preview_line("user", &long).to_string();
-        assert!(line.ends_with('\u{2026}'), "long text gets an ellipsis");
-        let body = line.strip_prefix("You: ").expect("sender prefix");
-        assert_eq!(body.chars().count(), PREVIEW_CHARS);
     }
 
     /// A1: an untouched rail hides the cron and RSI noise but keeps humans

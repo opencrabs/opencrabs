@@ -29,6 +29,11 @@ pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a data call waits. Listing sessions is a SQLite read on the other
 /// side; a few seconds is generous and still bounded.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long an upload waits. The cost is the peer's bandwidth for a file the
+/// sender already refused above 20 MiB, not the host's work, so the clock is
+/// generous on purpose: a slow tailnet link must not drop a screenshot that
+/// would have arrived in another few seconds (#3319).
+pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Where one remote instance lives and how to authenticate to it.
 #[derive(Debug, Clone)]
@@ -163,6 +168,34 @@ pub struct RemoteTask {
     pub updated_at: i64,
 }
 
+/// One detached command running on a paired crab (#3323).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemoteBackgroundTask {
+    pub id: String,
+    /// The conversation the task belongs to, on the far side.
+    pub session: String,
+    pub label: String,
+    /// The command as the far side ran it, already redacted there.
+    pub command: Option<String>,
+    /// `detached`, `claude`, `task` or `survivor`: the same words the local
+    /// card prints, so the window can use them as they are.
+    pub tag: String,
+    pub elapsed_secs: u64,
+    /// The far side's path for the output file. The window does not open it.
+    pub output: Option<String>,
+    /// Whether the far side owns the task and can therefore stop it.
+    pub cancellable: bool,
+}
+
+/// The tail of a remote task's output (#3323).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemoteTaskOutput {
+    /// The host's path, named so a human can find the file there.
+    pub path: String,
+    /// The last screenful of output, scrubbed on the host.
+    pub text: String,
+}
+
 /// A task's current answer, for the send flow.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskSnapshot {
@@ -251,10 +284,24 @@ pub async fn call(
     method: &str,
     params: serde_json::Value,
 ) -> Result<serde_json::Value> {
+    call_with_timeout(target, method, params, CALL_TIMEOUT).await
+}
+
+/// [`call`] with the clock named by the caller.
+///
+/// [`CALL_TIMEOUT`] is eight seconds: right for a question whose answer is a
+/// list, wrong for one that carries a file, where the time spent is the peer's
+/// upload bandwidth rather than the host's thinking (#3319).
+pub async fn call_with_timeout(
+    target: &Target<'_>,
+    method: &str,
+    params: serde_json::Value,
+    timeout: Duration,
+) -> Result<serde_json::Value> {
     let client = crate::utils::http::shared();
     let mut req = client
         .post(target.url("/a2a/v1"))
-        .timeout(CALL_TIMEOUT)
+        .timeout(timeout)
         .json(&rpc_body(method, params));
     if let Some(token) = target.token {
         req = req.bearer_auth(token);
@@ -343,6 +390,44 @@ pub async fn transcript(
 pub async fn list_tasks(target: &Target<'_>, limit: usize) -> Result<Vec<RemoteTask>> {
     let result = call(target, "tasks/list", serde_json::json!({ "limit": limit })).await?;
     parse_tasks(&result)
+}
+
+/// What the remote crab is running right now (#3323).
+///
+/// The roster, not the A2A turns: `tasks/list` answers with the conversations
+/// the far side is answering, this answers with the detached COMMANDS it is
+/// running, which is what a strip, a card and a rail want to show. Without a
+/// session the answer is every conversation's roster, which is what the rail
+/// wants; with one, only that conversation's.
+pub async fn running_tasks(
+    target: &Target<'_>,
+    session: Option<&str>,
+) -> Result<Vec<RemoteBackgroundTask>> {
+    let params = match session {
+        Some(session) => serde_json::json!({ "session": session }),
+        None => serde_json::json!({}),
+    };
+    let result = call(target, "tasks/running", params).await?;
+    parse_running_tasks(&result)
+}
+
+/// The tail of one remote task's output, scrubbed on the host (#3323).
+///
+/// The path is the HOST's: the window names it and never opens it, because
+/// the file lives on the other machine. The text is what the command printed,
+/// read and scrubbed there.
+pub async fn task_output(
+    target: &Target<'_>,
+    session: &str,
+    task: &str,
+) -> Result<RemoteTaskOutput> {
+    let result = call(
+        target,
+        "tasks/output",
+        serde_json::json!({ "session": session, "task": task }),
+    )
+    .await?;
+    parse_task_output(&result)
 }
 
 /// Start a task on the remote. Returns its id and the context it landed in;
@@ -789,6 +874,729 @@ fn opt_text(value: Option<&serde_json::Value>) -> Option<String> {
         .map(str::to_string)
 }
 
+/// One session's facts on the crab that owns it (#3313): where it works, the
+/// branch checked out there, the context window its model was built for, and
+/// the pair answering it.
+///
+/// Every field is the HOST's measurement. A window that reads them from its own
+/// bridge names this machine, which is the bug the rail's footer had.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RemoteFacts {
+    pub working_directory: String,
+    pub branch: Option<String>,
+    pub context_window: Option<u32>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub token_count: Option<u64>,
+}
+
+impl RemoteFacts {
+    /// Nothing measured, as a host on an older build answers.
+    pub fn unknown() -> Self {
+        Self::default()
+    }
+}
+
+/// One session's facts, read from the crab that owns it.
+pub async fn facts(target: &Target<'_>, session_id: &str) -> Result<RemoteFacts> {
+    let result = call(
+        target,
+        "session/facts",
+        serde_json::json!({ "sessionId": session_id }),
+    )
+    .await?;
+    parse_facts(&result)
+}
+
+pub fn parse_facts(value: &serde_json::Value) -> Result<RemoteFacts> {
+    let working_directory = value
+        .get("workingDirectory")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    Ok(RemoteFacts {
+        working_directory,
+        branch: value
+            .get("branch")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        context_window: value
+            .get("contextWindow")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as u32),
+        provider: value
+            .get("provider")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        model: value
+            .get("model")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        token_count: value.get("tokenCount").and_then(|v| v.as_u64()),
+    })
+}
+
+/// The settings a peer's desktop table may paint, as a flat
+/// `{section: {key: value}}` object (#3310). The host limits the set itself;
+/// the client paints whatever arrives.
+pub type RemoteSettings = serde_json::Map<String, serde_json::Value>;
+
+/// Read the host's visible settings.
+pub async fn config_get(target: &Target<'_>) -> Result<RemoteSettings> {
+    let result = call(target, "config/get", serde_json::json!({})).await?;
+    parse_config_get(&result)
+}
+
+pub fn parse_config_get(value: &serde_json::Value) -> Result<RemoteSettings> {
+    value
+        .get("config")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .ok_or_else(|| call_error(Failure::Other, "config/get carried no config object"))
+}
+
+/// Write one visible key. `string_mode` forces a TOML string (choice rows);
+/// otherwise the host infers the type the way the local modal's typed input
+/// does. Returns the value the file now holds, so the caller paints the
+/// host's answer, never its own guess.
+pub async fn config_set(
+    target: &Target<'_>,
+    section: &str,
+    key: &str,
+    value: &str,
+    string_mode: bool,
+) -> Result<serde_json::Value> {
+    let result = call(
+        target,
+        "config/set",
+        serde_json::json!({
+            "section": section,
+            "key": key,
+            "value": value,
+            "mode": if string_mode { Some("string") } else { None },
+        }),
+    )
+    .await?;
+    Ok(result
+        .get("value")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null))
+}
+
+/// Remove one visible key so a default can be restored. Returns the value the
+/// file now holds (`null` once removed).
+pub async fn config_remove(
+    target: &Target<'_>,
+    section: &str,
+    key: &str,
+) -> Result<serde_json::Value> {
+    let result = call(
+        target,
+        "config/remove",
+        serde_json::json!({ "section": section, "key": key }),
+    )
+    .await?;
+    Ok(result
+        .get("value")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null))
+}
+
+/// One custom image icon's bytes as they crossed the wire (#3315). `stored`
+/// is the original `img:` value the host stores, so the window can key its
+/// picture cache on the same string the local path keys on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteIconImage {
+    pub stored: String,
+    pub data_base64: String,
+}
+
+/// The topic grouping a peer's rail organises by (#3315). The same four
+/// stores the local loader fills, plus the image bytes a remote window
+/// cannot read from its own disk.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RemoteTopicState {
+    pub topics: Vec<uuid::Uuid>,
+    pub parents: Vec<(uuid::Uuid, uuid::Uuid)>,
+    pub closed: Vec<uuid::Uuid>,
+    pub icons: Vec<(uuid::Uuid, String)>,
+    pub images: Vec<RemoteIconImage>,
+}
+
+/// The host's channel chip answer (#3316): which channels carry credentials
+/// there, and who is serving them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteChannelStatus {
+    pub channels: Vec<String>,
+    pub ownership: crate::ui_core::channel_status::Ownership,
+}
+
+impl RemoteChannelStatus {
+    /// The line the chip draws for this host, through the shared model so a
+    /// paired crab's chip reads exactly like a local one.
+    pub fn line(&self) -> Option<String> {
+        let borrowed: Vec<&str> = self.channels.iter().map(String::as_str).collect();
+        crate::ui_core::channel_status::status_line(&borrowed, &self.ownership)
+    }
+}
+
+/// Read the host's channel chip state.
+pub async fn channel_status(target: &Target<'_>) -> Result<RemoteChannelStatus> {
+    let result = call(target, "channel/status", serde_json::json!({})).await?;
+    parse_channel_status(&result)
+}
+
+/// Hand one file to the host and get back the path IT wrote.
+///
+/// The sender reads the bytes (it has them: the marker came from its own disk),
+/// base64s them, and gets the host's path back so the marker can be rewritten
+/// before the message travels. A file over the ceiling is refused here, before
+/// the encode, with the size named (#3319).
+pub async fn upload_blob(
+    target: &Target<'_>,
+    name: &str,
+    bytes: &[u8],
+) -> Result<std::path::PathBuf> {
+    use base64::Engine as _;
+    if bytes.len() > crate::ui_core::attachments::MAX_UPLOAD_BYTES {
+        anyhow::bail!(
+            "{} is {} bytes; the wire carries {}",
+            name,
+            bytes.len(),
+            crate::ui_core::attachments::MAX_UPLOAD_BYTES
+        );
+    }
+    let params = serde_json::json!({
+        "name": name,
+        "contentBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
+    });
+    let result = call_with_timeout(target, "blob/upload", params, UPLOAD_TIMEOUT).await?;
+    let path = result
+        .get("path")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| call_error(Failure::Other, "blob/upload answered no path".to_string()))?;
+    Ok(std::path::PathBuf::from(path))
+}
+
+/// Pull one file's bytes off the host (#3321).
+///
+/// The caller names a path the host itself wrote into a row (`blob/fetch`
+/// refuses anything else), so this is the download half of `blob/upload`: the
+/// window asks for exactly what the transcript already showed it.
+pub async fn fetch_blob(
+    target: &Target<'_>,
+    session: uuid::Uuid,
+    path: &str,
+) -> Result<(u64, Vec<u8>)> {
+    use base64::Engine as _;
+    let params = serde_json::json!({ "session": session.to_string(), "path": path });
+    let result = call_with_timeout(target, "blob/fetch", params, UPLOAD_TIMEOUT).await?;
+    let encoded = result
+        .get("contentBase64")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| call_error(Failure::Other, "blob/fetch answered no bytes".to_string()))?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|e| {
+            call_error(
+                Failure::Other,
+                format!("blob/fetch sent broken base64: {e}"),
+            )
+        })?;
+    let size = result
+        .get("size")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(bytes.len() as u64);
+    Ok((size, bytes))
+}
+
+/// The host's plan for one session (#3321), already parsed on that side.
+///
+/// `None` when the host has no plan (a session that never got one), which is
+/// the strip's empty state rather than an error. The document arrives
+/// normalized: the host ran it through the same loader its own window uses, so
+/// the client only has to deserialize it.
+pub async fn session_plan(
+    target: &Target<'_>,
+    session: uuid::Uuid,
+) -> Result<Option<serde_json::Value>> {
+    let params = serde_json::json!({ "session": session.to_string() });
+    let result = call(target, "session/plan", params).await?;
+    match result.get("plan") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(plan) => Ok(Some(plan.clone())),
+    }
+}
+
+/// Ask the host to hear one take with its own chain (#3322).
+///
+/// The take is recorded on the window (the microphone is here) and the STT
+/// chain is there (the keys are there). The answer carries both halves the
+/// sender needs: the words, and the path the HOST wrote the clip to, so the
+/// marker in the message names a file the crab can open.
+pub async fn voice_transcribe(
+    target: &Target<'_>,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(std::path::PathBuf, String)> {
+    use base64::Engine as _;
+    if bytes.len() > crate::ui_core::attachments::MAX_UPLOAD_BYTES {
+        anyhow::bail!(
+            "{} is {} bytes; the wire carries {}",
+            name,
+            bytes.len(),
+            crate::ui_core::attachments::MAX_UPLOAD_BYTES
+        );
+    }
+    let params = serde_json::json!({
+        "name": name,
+        "contentBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
+    });
+    let result = call_with_timeout(target, "voice/transcribe", params, UPLOAD_TIMEOUT).await?;
+    let path = result.get("path").and_then(|v| v.as_str()).ok_or_else(|| {
+        call_error(
+            Failure::Other,
+            "voice/transcribe answered no path".to_string(),
+        )
+    })?;
+    let text = result.get("text").and_then(|v| v.as_str()).ok_or_else(|| {
+        call_error(
+            Failure::Other,
+            "voice/transcribe answered no words".to_string(),
+        )
+    })?;
+    Ok((std::path::PathBuf::from(path), text.to_string()))
+}
+
+/// Ask the host to read its own last answer aloud (#3322).
+///
+/// The host synthesizes with the voices it is configured with, appends the
+/// clip to its own row (so the transcript keeps a player across restarts) and
+/// hands the bytes back. The clip never travels as a path the window would
+/// have to fetch afterwards: one call, one set of bytes, no second permission
+/// question about a file the window just made the host create.
+pub async fn voice_speak(
+    target: &Target<'_>,
+    session: uuid::Uuid,
+) -> Result<(std::path::PathBuf, Vec<u8>)> {
+    use base64::Engine as _;
+    let params = serde_json::json!({ "session": session.to_string() });
+    let result = call_with_timeout(target, "voice/speak", params, UPLOAD_TIMEOUT).await?;
+    let path = result
+        .get("path")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| call_error(Failure::Other, "voice/speak answered no path".to_string()))?;
+    let encoded = result
+        .get("contentBase64")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| call_error(Failure::Other, "voice/speak answered no bytes".to_string()))?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|e| {
+            call_error(
+                Failure::Other,
+                format!("voice/speak sent broken base64: {e}"),
+            )
+        })?;
+    Ok((std::path::PathBuf::from(path), bytes))
+}
+
+/// A host that answers without the fields is a host with nothing configured,
+/// which draws no chip: the honest fallback, not an error card.
+pub fn parse_channel_status(value: &serde_json::Value) -> Result<RemoteChannelStatus> {
+    let channels = value
+        .get("channels")
+        .and_then(|v| v.as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let ownership = value
+        .get("ownership")
+        .and_then(|v| v.as_str())
+        .map(crate::ui_core::channel_status::from_wire)
+        .unwrap_or(crate::ui_core::channel_status::Ownership::Unowned);
+    Ok(RemoteChannelStatus {
+        channels,
+        ownership,
+    })
+}
+
+/// Read the host's topic grouping, closed set and icons.
+pub async fn topic_state(target: &Target<'_>) -> Result<RemoteTopicState> {
+    let result = call(target, "session/topics", serde_json::json!({})).await?;
+    parse_topic_state(&result)
+}
+
+pub fn parse_topic_state(value: &serde_json::Value) -> Result<RemoteTopicState> {
+    let ids = |field: &str| -> Vec<uuid::Uuid> {
+        value
+            .get(field)
+            .and_then(|v| v.as_array())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|v| v.as_str())
+                    .filter_map(|s| uuid::Uuid::parse_str(s).ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let pairs = |field: &str, first: &str, second: &str| -> Vec<(uuid::Uuid, uuid::Uuid)> {
+        value
+            .get(field)
+            .and_then(|v| v.as_array())
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|row| {
+                        Some((
+                            uuid::Uuid::parse_str(row.get(first)?.as_str()?).ok()?,
+                            uuid::Uuid::parse_str(row.get(second)?.as_str()?).ok()?,
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let icons: Vec<(uuid::Uuid, String)> = value
+        .get("icons")
+        .and_then(|v| v.as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    Some((
+                        uuid::Uuid::parse_str(row.get("sessionId")?.as_str()?).ok()?,
+                        row.get("icon")?.as_str()?.to_string(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let images: Vec<RemoteIconImage> = value
+        .get("images")
+        .and_then(|v| v.as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    Some(RemoteIconImage {
+                        stored: row.get("stored")?.as_str()?.to_string(),
+                        data_base64: row.get("dataBase64")?.as_str()?.to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(RemoteTopicState {
+        topics: ids("topics"),
+        parents: pairs("parents", "topic", "parent"),
+        closed: ids("closed"),
+        icons,
+        images,
+    })
+}
+
+/// One rail card's preview line, exactly as the host's own preview builder
+/// flattened it (#3335).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemotePreview {
+    /// The session the line belongs to.
+    pub session: uuid::Uuid,
+    /// The rendered `You: …` / `Crabs: …` line the card draws under the title.
+    pub preview: String,
+}
+
+/// Read the preview line for these rail rows from the host.
+///
+/// The ids come from the peer's own `session/list` answer, so they are the
+/// host's rows; asking this machine's ledger for them is what left the cards
+/// blank before the method existed (#3316). One call per rail refresh, never
+/// one per card: the local read is batched for the same reason.
+pub async fn session_previews(
+    target: &Target<'_>,
+    ids: &[uuid::Uuid],
+) -> Result<Vec<RemotePreview>> {
+    let params = serde_json::json!({
+        "ids": ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
+    });
+    let result = call(target, "session/previews", params).await?;
+    Ok(parse_previews(&result))
+}
+
+/// The pure half of [`session_previews`].
+///
+/// A row that does not parse is dropped, never fatal: one malformed entry must
+/// not blank every other card on the rail, and a host that answers with no
+/// `previews` array at all is a host whose rows simply have no line yet.
+pub fn parse_previews(value: &serde_json::Value) -> Vec<RemotePreview> {
+    value
+        .get("previews")
+        .and_then(|v| v.as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    Some(RemotePreview {
+                        session: uuid::Uuid::parse_str(row.get("sessionId")?.as_str()?).ok()?,
+                        preview: row.get("preview")?.as_str()?.to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// One row of a peer's model catalogue (#3311). Shaped like the local
+/// picker's row, so the window paints both from the same fields.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteModelRow {
+    pub provider: String,
+    pub provider_name: String,
+    pub model: String,
+    pub current: bool,
+}
+
+/// A peer's catalogue plus the pair answering the session it was asked for
+/// (#3311).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteModels {
+    pub provider: String,
+    pub model: String,
+    pub rows: Vec<RemoteModelRow>,
+}
+
+/// Read the host's catalogue. `session_id` only decides which row is marked
+/// current; the list is the host's own.
+pub async fn models_list(target: &Target<'_>, session_id: Option<&str>) -> Result<RemoteModels> {
+    let params = match session_id {
+        Some(session_id) => serde_json::json!({ "sessionId": session_id }),
+        None => serde_json::json!({}),
+    };
+    let result = call(target, "models/list", params).await?;
+    parse_models_list(&result)
+}
+
+pub fn parse_models_list(value: &serde_json::Value) -> Result<RemoteModels> {
+    let list = value
+        .get("rows")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| call_error(Failure::Other, "models/list carried no rows array"))?;
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    Ok(RemoteModels {
+        provider: text("provider"),
+        model: text("model"),
+        rows: list
+            .iter()
+            .map(|row| RemoteModelRow {
+                provider: row
+                    .get("provider")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                provider_name: row
+                    .get("providerName")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                model: row
+                    .get("model")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                current: row
+                    .get("current")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+            })
+            .collect(),
+    })
+}
+
+/// Switch the host's session to one pair and answer what it reports now
+/// (#3311). `all` is the picker's explicit all-sessions scope.
+pub async fn models_switch(
+    target: &Target<'_>,
+    session_id: &str,
+    provider: &str,
+    model: &str,
+    all: bool,
+) -> Result<RemoteModels> {
+    let result = call(
+        target,
+        "models/switch",
+        serde_json::json!({
+            "sessionId": session_id,
+            "provider": provider,
+            "model": model,
+            "all": all,
+        }),
+    )
+    .await?;
+    Ok(RemoteModels {
+        provider: result
+            .get("provider")
+            .and_then(|v| v.as_str())
+            .unwrap_or(provider)
+            .to_string(),
+        model: result
+            .get("model")
+            .and_then(|v| v.as_str())
+            .unwrap_or(model)
+            .to_string(),
+        rows: Vec::new(),
+    })
+}
+
+/// One provider's freshly fetched models, as the host answered them (#3311).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct RemoteDiscovery {
+    pub provider: String,
+    pub provider_name: String,
+    pub models: Vec<String>,
+    pub error: Option<String>,
+}
+
+/// Ask the host to refresh its catalogue from its own providers, and answer
+/// the rows plus what each provider said (#3311).
+pub async fn models_discover(
+    target: &Target<'_>,
+    session_id: Option<&str>,
+) -> Result<(RemoteModels, Vec<RemoteDiscovery>)> {
+    let params = match session_id {
+        Some(session_id) => serde_json::json!({ "sessionId": session_id }),
+        None => serde_json::json!({}),
+    };
+    let result = call(target, "models/discover", params).await?;
+    let models = parse_models_list(&result)?;
+    let discovered = result
+        .get("discovered")
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .map(|entry| RemoteDiscovery {
+                    provider: entry
+                        .get("provider")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    provider_name: entry
+                        .get("providerName")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    models: entry
+                        .get("models")
+                        .and_then(|v| v.as_array())
+                        .map(|models| {
+                            models
+                                .iter()
+                                .filter_map(|m| m.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    error: entry
+                        .get("error")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok((models, discovered))
+}
+
+/// One subdirectory of a peer's tree (#3312). `path` is the host's spelling:
+/// it is carried as text and never resolved on this side, because the two
+/// machines may not agree on what a path looks like.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteDirEntry {
+    pub name: String,
+    pub path: String,
+}
+
+/// A directory read on the host, plus whether it has a level above it
+/// (#3312). The picker paints its `..` row from `parent` rather than from a
+/// path suffix: how a host spells its own parent is the host's business.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RemoteDirectory {
+    pub dir: String,
+    pub parent: bool,
+    pub entries: Vec<RemoteDirEntry>,
+}
+
+/// Read a directory on the host. `dir` empty means "seed from the session",
+/// which is what the picker does when it opens on a conversation.
+pub async fn cwd_list(
+    target: &Target<'_>,
+    dir: Option<&str>,
+    show_hidden: bool,
+    session_id: Option<&str>,
+) -> Result<RemoteDirectory> {
+    let mut params = serde_json::json!({ "showHidden": show_hidden });
+    if let Some(dir) = dir.filter(|dir| !dir.is_empty()) {
+        params["dir"] = serde_json::json!(dir);
+    }
+    if let Some(session_id) = session_id {
+        params["sessionId"] = serde_json::json!(session_id);
+    }
+    let result = call(target, "cwd/list", params).await?;
+    parse_cwd_list(&result)
+}
+
+pub fn parse_cwd_list(value: &serde_json::Value) -> Result<RemoteDirectory> {
+    let list = value
+        .get("entries")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| call_error(Failure::Other, "cwd/list carried no entries array"))?;
+    Ok(RemoteDirectory {
+        dir: value
+            .get("dir")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        parent: value
+            .get("parent")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        entries: list
+            .iter()
+            .map(|entry| RemoteDirEntry {
+                name: entry
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                path: entry
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            })
+            .collect(),
+    })
+}
+
+/// Move one session's working directory on the host, and answer the path the
+/// host settled on (#3312).
+pub async fn cwd_set(target: &Target<'_>, session_id: &str, path: &str) -> Result<String> {
+    let result = call(
+        target,
+        "cwd/set",
+        serde_json::json!({ "sessionId": session_id, "path": path }),
+    )
+    .await?;
+    Ok(result
+        .get("workingDirectory")
+        .and_then(|v| v.as_str())
+        .unwrap_or(path)
+        .to_string())
+}
+
 pub fn parse_sessions(value: &serde_json::Value) -> Result<Vec<RemoteSession>> {
     let list = value
         .get("sessions")
@@ -899,6 +1707,62 @@ pub fn parse_tasks(value: &serde_json::Value) -> Result<Vec<RemoteTask>> {
             updated_at: unix_seconds(t.get("timestamp")),
         })
         .collect())
+}
+
+pub fn parse_running_tasks(value: &serde_json::Value) -> Result<Vec<RemoteBackgroundTask>> {
+    let list = value
+        .get("tasks")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| call_error(Failure::Other, "tasks/running carried no tasks array"))?;
+    Ok(list
+        .iter()
+        .map(|t| RemoteBackgroundTask {
+            id: t
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            session: t
+                .get("session")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            label: t
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            command: t
+                .get("command")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            tag: t
+                .get("tag")
+                .and_then(|v| v.as_str())
+                .unwrap_or("detached")
+                .to_string(),
+            elapsed_secs: t.get("elapsedSecs").and_then(|v| v.as_u64()).unwrap_or(0),
+            output: t.get("output").and_then(|v| v.as_str()).map(str::to_string),
+            cancellable: t
+                .get("cancellable")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+        })
+        .collect())
+}
+
+pub fn parse_task_output(value: &serde_json::Value) -> Result<RemoteTaskOutput> {
+    let path = value
+        .get("path")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| call_error(Failure::Other, "tasks/output carried no path"))?
+        .to_string();
+    let text = value
+        .get("text")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    Ok(RemoteTaskOutput { path, text })
 }
 
 pub fn parse_task(value: &serde_json::Value) -> TaskSnapshot {

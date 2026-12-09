@@ -23,9 +23,10 @@
 //! as flat sessions without saying why. Those reads stay on the local path
 //! until a slice puts them on the wire.
 
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context as _, Result, anyhow};
 use uuid::Uuid;
 
 use crate::db::Database;
@@ -35,6 +36,7 @@ use crate::remote::instance_client::{
     self, EventWatch, RemoteMessage, RemoteSession, SentTask, Target, TaskSnapshot,
 };
 use crate::services::{MessageService, ServiceContext, SessionService};
+use crate::ui_core::directory_list;
 
 /// The largest page either arm returns. `session/list` and
 /// `session/transcript` clamp to the same bound on the host
@@ -237,6 +239,568 @@ impl CrabSource {
                         .map(|(i, m)| message_from_remote(session_id, i, m))
                         .collect(),
                 })
+            }
+        }
+    }
+
+    /// One session's facts, measured where the session lives (#3313).
+    ///
+    /// The local arm reads the row's working directory and resolves the branch
+    /// from `.git/HEAD`, the same cheap read the TUI does per frame. It cannot
+    /// name a context window (that is the agent builder's, not the ledger's),
+    /// and `None` says exactly that rather than inventing a number.
+    pub async fn facts(
+        &self,
+        session_id: Uuid,
+    ) -> Result<crate::remote::instance_client::RemoteFacts> {
+        match self {
+            Self::Local(local) => {
+                let context = local.context().await?;
+                let row = SessionService::new(context.clone())
+                    .get_session(session_id)
+                    .await?
+                    .ok_or_else(|| anyhow!("Session not found: {session_id}"))?;
+                let cwd = row
+                    .working_directory
+                    .clone()
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(crate::utils::cwd::launch_cwd);
+                Ok(crate::remote::instance_client::RemoteFacts {
+                    working_directory: cwd.display().to_string(),
+                    branch: crate::utils::git_branch::current_branch(&cwd),
+                    context_window: None,
+                    provider: row.provider_name.clone(),
+                    model: row.model.clone(),
+                    // `Session::token_count` is a bare count, not an Option: a
+                    // session that never measured it holds 0, which is "no
+                    // number" rather than "zero tokens used", so it stays None.
+                    token_count: (row.token_count > 0).then_some(row.token_count as u64),
+                })
+            }
+            Self::Remote(remote) => {
+                instance_client::facts(&remote.target(), &session_id.to_string()).await
+            }
+        }
+    }
+
+    /// The settings table's values for the crab on screen (#3310).
+    ///
+    /// Both arms answer the same flat `{section: {key: value}}` shape, limited
+    /// to the keys the desktop table draws: the local arm serialises the
+    /// loaded config, the remote arm asks the host, so the modal paints one
+    /// shape whatever crab it is showing.
+    pub async fn settings(&self) -> Result<serde_json::Map<String, serde_json::Value>> {
+        match self {
+            Self::Local(_) => {
+                let visible = crate::config::Config::load()?.remote_visible();
+                visible
+                    .as_object()
+                    .cloned()
+                    .ok_or_else(|| anyhow!("the visible config is not a JSON object"))
+            }
+            Self::Remote(remote) => instance_client::config_get(&remote.target()).await,
+        }
+    }
+
+    /// Write one visible setting on the crab on screen, and answer the value
+    /// its file now holds (#3310).
+    ///
+    /// The local arm is the same locked, revalidating write the modal has
+    /// always made; the remote arm is the same method the host serves to any
+    /// paired peer, scope-gated there. `string_mode` forces a TOML string for
+    /// choice rows, where an unquoted value like `2026` would land as a
+    /// number and stop deserialising.
+    pub async fn settings_set(
+        &self,
+        section: &str,
+        key: &str,
+        value: &str,
+        string_mode: bool,
+    ) -> Result<serde_json::Value> {
+        match self {
+            Self::Local(_) => {
+                if !crate::config::Config::remote_settable(section, key) {
+                    anyhow::bail!("{section}.{key} is not a setting the desktop table owns");
+                }
+                if string_mode {
+                    crate::config::Config::write_key_string(section, key, value)?;
+                } else {
+                    crate::config::Config::write_key(section, key, value)?;
+                }
+                Ok(crate::config::Config::read_visible_key(section, key)
+                    .unwrap_or(serde_json::Value::Null))
+            }
+            Self::Remote(remote) => {
+                instance_client::config_set(&remote.target(), section, key, value, string_mode)
+                    .await
+            }
+        }
+    }
+
+    /// Drop one visible setting so its default returns, on the crab on
+    /// screen (#3310). Answers the value the file now holds (`null`).
+    pub async fn settings_remove(&self, section: &str, key: &str) -> Result<serde_json::Value> {
+        match self {
+            Self::Local(_) => {
+                if !crate::config::Config::remote_settable(section, key) {
+                    anyhow::bail!("{section}.{key} is not a setting the desktop table owns");
+                }
+                crate::config::Config::remove_key(section, key)?;
+                Ok(serde_json::Value::Null)
+            }
+            Self::Remote(remote) => {
+                instance_client::config_remove(&remote.target(), section, key).await
+            }
+        }
+    }
+
+    /// The models the crab on screen can answer, plus the pair answering
+    /// `session` (#3311).
+    ///
+    /// The remote arm asks the host, and the host's answer is the catalogue:
+    /// that is the whole point of the method, since this machine's list used
+    /// to stand in for the other machine's. The local arm cannot ask an agent
+    /// (this type deliberately owns no agent), so the caller passes the pair
+    /// it reads from `agent_bridge`, exactly as the local picker always has;
+    /// `current` is ignored on the remote arm rather than trusted.
+    pub async fn models(
+        &self,
+        session: Option<Uuid>,
+        current: Option<(String, String)>,
+    ) -> Result<instance_client::RemoteModels> {
+        match self {
+            Self::Local(_) => {
+                let pair = current
+                    .as_ref()
+                    .map(|(provider, model)| (provider.as_str(), model.as_str()));
+                let rows = crate::ui_core::model_selector::catalogue_rows(pair, None);
+                Ok(instance_client::RemoteModels {
+                    provider: current
+                        .as_ref()
+                        .map(|(provider, _)| provider.clone())
+                        .unwrap_or_default(),
+                    model: current
+                        .as_ref()
+                        .map(|(_, model)| model.clone())
+                        .unwrap_or_default(),
+                    rows: rows
+                        .into_iter()
+                        .map(|row| instance_client::RemoteModelRow {
+                            provider: row.provider,
+                            provider_name: row.provider_name,
+                            model: row.model,
+                            current: row.current,
+                        })
+                        .collect(),
+                })
+            }
+            Self::Remote(remote) => {
+                instance_client::models_list(
+                    &remote.target(),
+                    session.map(|id| id.to_string()).as_deref(),
+                )
+                .await
+            }
+        }
+    }
+
+    /// Switch a paired crab's session to one pair and answer what the host
+    /// reports (#3311). `all` is the picker's explicit all-sessions scope.
+    ///
+    /// The local arm refuses: this machine's switch belongs to its agent
+    /// bridge, which also publishes the turn event that repaints the footer
+    /// and the composer. A door that silently did nothing on the local side
+    /// would be the same bug this method exists to fix, pointed the other way.
+    pub async fn models_switch(
+        &self,
+        session: Uuid,
+        provider: &str,
+        model: &str,
+        all: bool,
+    ) -> Result<instance_client::RemoteModels> {
+        match self {
+            Self::Local(_) => Err(anyhow!(
+                "a local model switch runs through the window's agent bridge, which publishes the event that repaints it"
+            )),
+            Self::Remote(remote) => {
+                instance_client::models_switch(
+                    &remote.target(),
+                    &session.to_string(),
+                    provider,
+                    model,
+                    all,
+                )
+                .await
+            }
+        }
+    }
+
+    /// Ask a paired crab to refresh its catalogue from its own providers
+    /// (#3311). Answers the refreshed rows plus what each provider said.
+    ///
+    /// The local arm refuses for the same reason [`Self::models_switch`] does:
+    /// this machine's discovery already has a lane in the window, with its own
+    /// generation guard, and a second path would race it.
+    pub async fn models_discover(
+        &self,
+        session: Option<Uuid>,
+    ) -> Result<(
+        instance_client::RemoteModels,
+        Vec<instance_client::RemoteDiscovery>,
+    )> {
+        match self {
+            Self::Local(_) => Err(anyhow!(
+                "local model discovery runs through the window's own fetch lane"
+            )),
+            Self::Remote(remote) => {
+                instance_client::models_discover(
+                    &remote.target(),
+                    session.map(|id| id.to_string()).as_deref(),
+                )
+                .await
+            }
+        }
+    }
+
+    /// Read one directory of the crab on screen (#3312).
+    ///
+    /// The same question the `/cd` picker has always asked, asked of the
+    /// machine that can answer it. The local arm runs the shared listing
+    /// directly, with no wire and no await, because this machine's disk is
+    /// right here; the remote arm asks the host through `cwd/list`. Both answer
+    /// the same shape, so one picker paints both and a peer cannot be shown a
+    /// tree this window would not build.
+    ///
+    /// An empty `dir` seeds from `session`, exactly as the picker seeds from
+    /// the focused pane: the seed is resolved on the host, where the session's
+    /// working directory actually lives.
+    pub async fn cwd_list(
+        &self,
+        dir: Option<&std::path::Path>,
+        show_hidden: bool,
+        session: Option<Uuid>,
+    ) -> Result<instance_client::RemoteDirectory> {
+        match self {
+            Self::Local(_) => {
+                let seed = match dir {
+                    Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+                    _ => std::env::current_dir().unwrap_or_default(),
+                };
+                let listing =
+                    directory_list::list_directories(&seed, show_hidden).ok_or_else(|| {
+                        anyhow!("Not a directory on this machine: {}", seed.display())
+                    })?;
+                Ok(instance_client::RemoteDirectory {
+                    dir: listing.dir.to_string_lossy().to_string(),
+                    parent: listing.parent,
+                    entries: listing
+                        .entries
+                        .into_iter()
+                        .map(|(name, path)| instance_client::RemoteDirEntry {
+                            name,
+                            path: path.to_string_lossy().to_string(),
+                        })
+                        .collect(),
+                })
+            }
+            Self::Remote(remote) => {
+                instance_client::cwd_list(
+                    &remote.target(),
+                    dir.map(|dir| dir.to_string_lossy().to_string()).as_deref(),
+                    show_hidden,
+                    session.map(|id| id.to_string()).as_deref(),
+                )
+                .await
+            }
+        }
+    }
+
+    /// Move a session's working directory on the crab on screen (#3312), and
+    /// answer the path it settled on.
+    ///
+    /// The local arm refuses for the same reason [`Self::models_switch`] does:
+    /// this machine's `/cd` runs through the window's agent bridge, whose
+    /// applier also owns the notice and the frame that follows the move. A
+    /// second path here would apply the change twice or not at all.
+    pub async fn cwd_set(&self, session: Uuid, path: &std::path::Path) -> Result<String> {
+        match self {
+            Self::Local(_) => Err(anyhow!(
+                "a local /cd runs through the window's agent bridge, which applies it and repaints"
+            )),
+            Self::Remote(remote) => {
+                instance_client::cwd_set(
+                    &remote.target(),
+                    &session.to_string(),
+                    &path.to_string_lossy(),
+                )
+                .await
+            }
+        }
+    }
+
+    /// The topic grouping the rail organises by: topics, parents, the closed
+    /// set and every icon (#3315).
+    ///
+    /// The local arm reads the ledger the same way `sessions::load_topics` and
+    /// its siblings do, minus the images: this machine's icon files are read
+    /// at paint time by `refresh_icon_images`, exactly as before. The remote
+    /// arm takes the whole state over the wire, images included, because the
+    /// window cannot read the host's icon store from its own disk.
+    pub async fn topic_state(&self) -> Result<instance_client::RemoteTopicState> {
+        match self {
+            Self::Local(local) => {
+                // One context, the same one `sessions()` builds, so the local
+                // arm reads the ledger the local loader reads (#3315).
+                let context = local.context().await?;
+                let repo = crate::db::repository::SessionRepository::new(context.pool());
+                let (topics, parents, closed, icons) = (
+                    repo.topic_enabled_ids().await,
+                    repo.topic_parents().await,
+                    repo.closed_ids().await,
+                    repo.topic_icons().await,
+                );
+                Ok(instance_client::RemoteTopicState {
+                    topics: topics?,
+                    parents: parents?,
+                    closed: closed?,
+                    icons: icons?,
+                    images: Vec::new(),
+                })
+            }
+            Self::Remote(remote) => instance_client::topic_state(&remote.target()).await,
+        }
+    }
+
+    /// The one-line preview under each rail row (#3335).
+    ///
+    /// Both arms go through the host's own preview builder, which is the point
+    /// of the method: the local arm reads `messages` the way the rail always
+    /// did, and the remote arm asks the peer's `session/previews`, which runs
+    /// that same builder over there. Before it existed the window skipped the
+    /// read on a paired crab, because running this machine's query over the
+    /// host's ids can only answer nothing (#3316).
+    ///
+    /// Keys are the ids the caller asked for that have a line; a session with
+    /// no conversation rows simply is not in the map, which is also the local
+    /// behaviour.
+    pub async fn previews(&self, ids: &[Uuid]) -> Result<HashMap<Uuid, String>> {
+        match self {
+            Self::Local(local) => {
+                let context = local.context().await?;
+                let repo = crate::db::repository::MessageRepository::new(context.pool());
+                let previews = repo.last_messages_for(ids).await?;
+                Ok(previews
+                    .into_iter()
+                    .map(|(id, p)| {
+                        (
+                            id,
+                            crate::ui_core::session_preview::preview_line(&p.role, &p.text),
+                        )
+                    })
+                    .collect())
+            }
+            Self::Remote(remote) => Ok(instance_client::session_previews(&remote.target(), ids)
+                .await?
+                .into_iter()
+                .map(|p| (p.session, p.preview))
+                .collect()),
+        }
+    }
+
+    /// Make one attachment's bytes readable by the crab on screen, and answer
+    /// the path the body should name (#3319).
+    ///
+    /// Local arm: the file is already here, so the path stands. Remote arm: the
+    /// bytes travel (`blob/upload`) and the answer is the path the HOST wrote,
+    /// because a marker naming this machine's disk is a path the host cannot
+    /// open. A file over the ceiling is refused before it is read.
+    pub async fn upload_attachment(&self, path: &Path) -> Result<PathBuf> {
+        match self {
+            Self::Local(_) => Ok(path.to_path_buf()),
+            Self::Remote(remote) => {
+                let bytes = tokio::fs::read(path).await.with_context(|| {
+                    format!("{} could not be read for the host", path.display())
+                })?;
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "attachment.bin".to_string());
+                instance_client::upload_blob(&remote.target(), &name, &bytes).await
+            }
+        }
+    }
+
+    /// Bring one of the host's files here as a copy, so this machine can draw
+    /// it (#3321).
+    ///
+    /// A preview needs a path: the image decoder, the video poster probe and
+    /// the document parser all take one, and none of them can read a socket.
+    /// The local arm is the identity (the file is already here); the remote arm
+    /// asks `blob/fetch`, which the host answers only for a path its own rows
+    /// name, and writes what comes back under `remote_cache/<host>/`. Refusals
+    /// surface with the host's own reason, because "not named", "too large" and
+    /// "not there" are three different fixes.
+    pub async fn fetch_attachment(&self, session: uuid::Uuid, path: &Path) -> Result<PathBuf> {
+        match self {
+            Self::Local(_) => Ok(path.to_path_buf()),
+            Self::Remote(remote) => {
+                let source = path.to_string_lossy().to_string();
+                let (_, bytes) =
+                    instance_client::fetch_blob(&remote.target(), session, &source).await?;
+                let cached = crate::ui_core::remote_cache::store(
+                    &crate::config::opencrabs_home(),
+                    remote.target().base_url,
+                    path,
+                    &bytes,
+                )
+                .with_context(|| format!("{source} could not be cached here"))?;
+                Ok(cached)
+            }
+        }
+    }
+
+    /// The host's plan for one session, already parsed on that side (#3321).
+    ///
+    /// The local arm resolves this machine's plan file; the remote arm reads
+    /// `session/plan`, because the path depends on a project binding that only
+    /// the host's database knows.
+    pub async fn plan_document(&self, session: uuid::Uuid) -> Result<Option<serde_json::Value>> {
+        match self {
+            Self::Local(_) => {
+                // The same resolution the window's own `spawn_plan_path` runs,
+                // including the legacy flat dir, so a plan written by an older
+                // binary still opens.
+                let path = crate::utils::plan_files::plan_json_read_path(session).await;
+                let plan = crate::utils::plan_files::load_plan_from_path(&path);
+                // A plan that is not there is None, not a JSON null: the
+                // window asks "is there a plan" and null would read as a
+                // plan with no content in it.
+                Ok(match plan {
+                    Some(plan) => Some(serde_json::to_value(plan)?),
+                    None => None,
+                })
+            }
+            Self::Remote(remote) => instance_client::session_plan(&remote.target(), session).await,
+        }
+    }
+
+    /// Hear one recorded take with the crab on screen (#3322).
+    ///
+    /// The microphone is on this machine and the STT chain is on the other
+    /// one: `providers.stt` and the key behind it belong to the host, and a
+    /// window that heard the take itself was transcribing with whichever
+    /// engine this box happened to have (nothing, on a laptop). The answer is
+    /// the words plus the path the HOST wrote the clip to, because a marker
+    /// naming this machine's `voice/` folder is a path the host cannot open.
+    ///
+    /// The local arm refuses: this machine's own transcription lives in
+    /// `voice_input`, which owns the microphone and the clip folder, and a
+    /// second path through the same engine would be two answers to one take.
+    pub async fn hear_take(&self, name: &str, wav: Vec<u8>) -> Result<(PathBuf, String)> {
+        match self {
+            Self::Local(_) => Err(anyhow!(
+                "this machine transcribes its own takes in the window, not through the crab"
+            )),
+            Self::Remote(remote) => {
+                instance_client::voice_transcribe(&remote.target(), name, &wav).await
+            }
+        }
+    }
+
+    /// Have the crab on screen read its own last answer aloud (#3322).
+    ///
+    /// The host synthesizes with the voices it is configured with, appends the
+    /// clip to its own row and answers the bytes; they are cached here under
+    /// `remote_cache/<host>/` so the player has a path it can open, exactly
+    /// like a fetched preview.
+    ///
+    /// The local arm refuses for the same reason the model switch does: this
+    /// machine's spoken reply runs in the window's agent bridge, which owns the
+    /// row and the card that says one is coming.
+    pub async fn speak_answer(&self, session: uuid::Uuid) -> Result<PathBuf> {
+        match self {
+            Self::Local(_) => Err(anyhow!(
+                "a local spoken reply runs through the window's agent bridge, which owns its row"
+            )),
+            Self::Remote(remote) => {
+                let (host_path, bytes) =
+                    instance_client::voice_speak(&remote.target(), session).await?;
+                let cached = crate::ui_core::remote_cache::store(
+                    &crate::config::opencrabs_home(),
+                    remote.target().base_url,
+                    &host_path,
+                    &bytes,
+                )
+                .with_context(|| format!("{} could not be cached here", host_path.display()))?;
+                Ok(cached)
+            }
+        }
+    }
+
+    /// Who serves the configured channels, as the machine on screen reports it
+    /// (#3316).
+    ///
+    /// The local arm reads this machine's locks; the remote arm asks the host,
+    /// because a chip that described this machine while another crab is on
+    /// screen was the bug.
+    pub async fn channel_status(&self) -> Result<instance_client::RemoteChannelStatus> {
+        match self {
+            Self::Local(_) => {
+                let locks = crate::config::profile::base_opencrabs_dir().join("locks");
+                let profile = crate::config::profile::active_profile().unwrap_or("default");
+                let config = crate::config::Config::current();
+                let channels: Vec<String> =
+                    crate::ui_core::channel_status::configured_channels_from(&config)
+                        .iter()
+                        .map(|channel| channel.name().to_string())
+                        .collect();
+                let ownership = crate::ui_core::channel_status::ownership_at(&locks, profile);
+                Ok(instance_client::RemoteChannelStatus {
+                    channels,
+                    ownership,
+                })
+            }
+            Self::Remote(remote) => instance_client::channel_status(&remote.target()).await,
+        }
+    }
+
+    /// What the crab on screen is running right now (#3323).
+    ///
+    /// The local arm refuses with a sentence instead of answering: the local
+    /// surfaces already read the background manager directly, and a window
+    /// that had one source for both would be a source that could drift.
+    pub async fn background_tasks(
+        &self,
+        session: Option<Uuid>,
+    ) -> Result<Vec<instance_client::RemoteBackgroundTask>> {
+        match self {
+            Self::Local(_) => Err(anyhow!(
+                "the tasks of this machine are read from its own manager"
+            )),
+            Self::Remote(remote) => {
+                let session = session.map(|id| id.to_string());
+                instance_client::running_tasks(&remote.target(), session.as_deref()).await
+            }
+        }
+    }
+
+    /// The tail of one remote task's output (#3323).
+    pub async fn task_output(
+        &self,
+        session: Uuid,
+        task: Uuid,
+    ) -> Result<instance_client::RemoteTaskOutput> {
+        match self {
+            Self::Local(_) => Err(anyhow!(
+                "the output of this machine's tasks is read from its own files"
+            )),
+            Self::Remote(remote) => {
+                instance_client::task_output(
+                    &remote.target(),
+                    &session.to_string(),
+                    &task.to_string(),
+                )
+                .await
             }
         }
     }

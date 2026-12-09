@@ -7,12 +7,20 @@
 //! - `tasks/cancel`   → cancel a running task
 //! - `session/list`   → list this host's sessions (instance rail)
 //! - `session/transcript` → one session's messages, read-only
+//! - `session/topics` → which sessions have topics on and which parent each
+//!   topic belongs to, read-only (the rail's tree, #3317)
 //! - `tasks/list`     → list A2A tasks, newest first
 //! - `session/create`, `session/rename`, `session/delete`,
 //!   `session/topic-create`, `session/topic-attach`, `session/topics-set`,
 //!   `session/topics-merge` → session writes behind `a2a:manage`
+//! - `channel/status` → the host's channel chip answer for a paired
+//!   window (#3316)
+//! - `session/previews` → the preview line a paired peer's rail draws, built
+//!   from this host's own rows behind `a2a:read` (#3335)
 //! - `session/approval-answer` → answer a remote turn's tool approval
 //!   request, behind `a2a:manage`
+//! - `blob/upload`    → keep a peer's attachment on this host and answer its
+//!   path, behind `a2a:manage` (#3319)
 //!
 //! [`gui_stream`] serves one session's live events on `GET /gui/events`
 //! (SSE) and `GET /gui/events/ws` (WebSocket).
@@ -22,8 +30,13 @@
 //! definitions live here (CONTRIBUTING.md).
 
 mod approvals;
+pub(crate) mod blob;
+pub(crate) mod channel;
+mod config;
+mod cwd;
 mod dispatch;
 pub mod gui_stream;
+mod models;
 pub(crate) mod notify;
 mod send;
 mod session_writes;
@@ -31,6 +44,7 @@ mod sessions;
 mod stores;
 pub mod stream;
 pub(crate) mod tasks;
+pub(crate) mod voice;
 
 pub use dispatch::dispatch;
 // Only the handler tests drive the send path directly; dispatch reaches it as
