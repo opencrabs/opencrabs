@@ -8042,7 +8042,11 @@ mod tests {
         assert!(bubble.contains(".py(px(MESSAGE_PAD_Y))"));
         assert!(bubble.contains("glass_fill(message_surface(role))"));
         assert!(bubble.contains("(max_width - 2.0 * MESSAGE_PAD_X).max(0.0)"));
-        assert!(bubble.contains("history_attachments(&paths, attachment_width, handlers, remote)"));
+        // The call carries the remote flag now, so rustfmt writes it across
+        // lines; the pin compares the source with its whitespace collapsed, or
+        // it reads as a broken renderer when only the layout moved.
+        let flat: String = bubble.split_whitespace().collect();
+        assert!(flat.contains("history_attachments(&paths,attachment_width,handlers,remote"));
         const {
             assert!(USER_TEXT_SIZE > PLAIN_TEXT_SIZE);
         }
