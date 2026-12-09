@@ -118,9 +118,13 @@ fn the_flag_follows_the_rows_origin() {
             "{name} draws this machine's rows, so it says so"
         );
     }
-    // And the renderer threads it into the strip that builds the tiles.
+    // And the renderer threads it into the strip that builds the tiles. The
+    // call carries four arguments, so rustfmt writes it across lines: the pin
+    // compares the source with its whitespace collapsed, or a reformat reads
+    // as a renderer that dropped the flag.
+    let flat: String = TRANSCRIPT.split_whitespace().collect();
     assert!(
-        TRANSCRIPT.contains("history_attachments(&paths, attachment_width, handlers, remote)"),
+        flat.contains("history_attachments(&paths,attachment_width,handlers,remote"),
         "the strip is called without the origin, so every tile read this disk"
     );
 }
