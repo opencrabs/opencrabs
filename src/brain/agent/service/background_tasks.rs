@@ -1357,9 +1357,9 @@ impl BackgroundTaskManager {
             let _ = std::fs::remove_file(&out_path);
             let _ = std::fs::remove_file(&err_path);
             if tx.send(ProbeOutcome::Finished(probe.clone())).is_err() {
-                // The tool's own await expired a breath before this landed,
-                // and it was already told the command detached. The outcome
-                // must still reach the session, so it rides the ordinary
+                // The tool's receiver is already gone: the call was
+                // cancelled before this result landed. The outcome must
+                // still reach the session, so it rides the ordinary
                 // detached completion. `promoted=false`: no row, status
                 // file or DB record was ever created for this task.
                 let result = CmdResult {
@@ -1452,6 +1452,20 @@ impl BackgroundTaskManager {
                     "Failed to persist background task '{label}': {e:#}"
                 );
             }
+        }
+
+        // Release the calling turn HERE, at promotion: the receipt goes
+        // back now and the result rides the ordinary detached completion
+        // below. The tool's await resolves on this send or on the sender's
+        // drop, so holding it through `wait_detached` locks the turn for
+        // the whole run while the row already reads detached (#3350).
+        if tx.send(ProbeOutcome::Detached).is_err() {
+            tracing::warn!(
+                target: "background_task",
+                "Probed command '{label}' detached for session {session_id} \
+                 but the tool's receiver was already gone; the result still \
+                 rides the ordinary detached completion"
+            );
         }
 
         let outcome = match wait_detached(
