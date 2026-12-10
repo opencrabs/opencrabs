@@ -1331,7 +1331,7 @@ impl Dashboard {
                         self.send_gui_welcome(cx);
                     }
                 }
-                agent_bridge::TurnEvent::VoiceConfirmationFailed { id, error, .. } => {
+                agent_bridge::TurnEvent::VoiceConfirmationFailed { id, error } => {
                     let failed = self
                         .setup_confirmation
                         .as_mut()

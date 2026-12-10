@@ -78,11 +78,7 @@ pub enum TurnEvent {
     VoiceConfirmationSaved { id: Uuid, session: Uuid },
     /// The receipt could not be stored. The id routes the failure and the
     /// reason stays visible beside the original confirmation.
-    VoiceConfirmationFailed {
-        id: Uuid,
-        session: Uuid,
-        error: String,
-    },
+    VoiceConfirmationFailed { id: Uuid, error: String },
     /// A newer release exists; carries its version (#2406).
     UpdateAvailable(String),
     /// `/evolve` finished: the text to show in the chat notices (#2406).
@@ -410,7 +406,6 @@ async fn voice_confirmation_event(
         Ok(_) => TurnEvent::VoiceConfirmationSaved { id, session },
         Err(e) => TurnEvent::VoiceConfirmationFailed {
             id,
-            session,
             error: format!("the chat history write failed: {e}"),
         },
     }
@@ -439,7 +434,6 @@ pub fn spawn_voice_confirmation(
         crate::logging::error(&format!("voice confirmation worker: {e}"));
         let _ = sink.send(TurnEvent::VoiceConfirmationFailed {
             id,
-            session,
             error: format!("the chat history writer could not start: {e}"),
         });
     }
