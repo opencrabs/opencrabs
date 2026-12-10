@@ -3,7 +3,8 @@
 
 use crate::channels::voice::local_whisper::{
     DownloadProgress, LOCAL_MODEL_PRESETS, PcmSource, clean_transcript, decode_audio,
-    find_local_model, is_model_downloaded, model_path, parse_whisper_source, resample,
+    find_local_model, is_model_downloaded_in, model_path, model_path_in, parse_whisper_source,
+    resample,
 };
 
 // ── clean_transcript ──────────────────────────────────────────────────
@@ -89,6 +90,8 @@ fn parse_unknown_source_fails() {
         file_name: "fake",
         size_label: "0",
         repo_id: "NonExistent",
+        cache_repository: "fake/model",
+        cache_files: ["model", "tokenizer", "config"],
     };
     let result = parse_whisper_source(&fake);
     assert!(result.is_err());
@@ -103,13 +106,36 @@ fn parse_unknown_source_fails() {
 // ── is_model_downloaded ──────────────────────────────────────────────
 
 #[test]
-fn is_model_downloaded_always_true() {
-    for preset in LOCAL_MODEL_PRESETS {
+fn downloaded_requires_every_rwhisper_artifact() {
+    let cache = tempfile::tempdir().expect("cache dir");
+    let preset = &LOCAL_MODEL_PRESETS[0];
+    let directory = cache.path().join("lmz/candle-whisper").join("main");
+    assert_eq!(model_path_in(cache.path(), preset), directory);
+    assert!(!is_model_downloaded_in(cache.path(), preset));
+
+    std::fs::create_dir_all(&directory).expect("model cache");
+    for file in ["model-tiny-q80.gguf", "tokenizer-tiny.json"] {
+        std::fs::write(directory.join(file), b"ready").expect("cached artifact");
         assert!(
-            is_model_downloaded(preset),
-            "is_model_downloaded should always be true for rwhisper presets"
+            !is_model_downloaded_in(cache.path(), preset),
+            "a partial fetch is not ready"
         );
     }
+    std::fs::write(directory.join("config-tiny.json"), b"ready").expect("cached config");
+    assert!(is_model_downloaded_in(cache.path(), preset));
+}
+
+#[test]
+fn empty_rwhisper_artifact_is_not_downloaded() {
+    let cache = tempfile::tempdir().expect("cache dir");
+    let preset = &LOCAL_MODEL_PRESETS[1];
+    let directory = cache.path().join("openai/whisper-base.en").join("main");
+    std::fs::create_dir_all(&directory).expect("model cache");
+    for file in ["model.safetensors", "tokenizer.json", "config.json"] {
+        std::fs::write(directory.join(file), b"ready").expect("cached artifact");
+    }
+    std::fs::write(directory.join("model.safetensors"), b"").expect("empty weights");
+    assert!(!is_model_downloaded_in(cache.path(), preset));
 }
 
 // ── decode_audio ──────────────────────────────────────────────────────
@@ -306,17 +332,12 @@ fn all_presets_have_unique_ids() {
 }
 
 #[test]
-fn model_path_under_opencrabs_dir() {
+fn model_path_uses_rwhisper_cache() {
     let preset = &LOCAL_MODEL_PRESETS[0];
     let path = model_path(preset);
-    let path_str = path.to_string_lossy();
     assert!(
-        path_str.contains("opencrabs"),
-        "Path should be under opencrabs dir"
+        path.ends_with("kalosm/cache/lmz/candle-whisper/main"),
+        "path should match rwhisper's default cache, got {}",
+        path.display()
     );
-    assert!(
-        path_str.contains("whisper"),
-        "Path should be under whisper subdir"
-    );
-    assert!(path_str.ends_with(preset.file_name));
 }

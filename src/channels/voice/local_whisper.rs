@@ -7,7 +7,7 @@
 //! No ggml C dependencies — resolves symbol conflicts with llama-cpp-sys-2 (issue #38).
 
 use anyhow::{Context, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 // ─── Model presets ──────────────────────────────────────────────────────────
 
@@ -19,6 +19,10 @@ pub struct LocalModelPreset {
     pub size_label: &'static str,
     /// rwhisper model source variant.
     pub repo_id: &'static str,
+    /// Hugging Face repository used by rwhisper 0.4's default cache.
+    pub cache_repository: &'static str,
+    /// Model, tokenizer, and config files required by the same source.
+    pub cache_files: [&'static str; 3],
 }
 
 /// Available local whisper model sizes.
@@ -30,6 +34,12 @@ pub const LOCAL_MODEL_PRESETS: &[LocalModelPreset] = &[
         file_name: "tiny",
         size_label: "~42 MB",
         repo_id: "QuantizedTiny",
+        cache_repository: "lmz/candle-whisper",
+        cache_files: [
+            "model-tiny-q80.gguf",
+            "tokenizer-tiny.json",
+            "config-tiny.json",
+        ],
     },
     LocalModelPreset {
         id: "local-base",
@@ -37,6 +47,8 @@ pub const LOCAL_MODEL_PRESETS: &[LocalModelPreset] = &[
         file_name: "base.en",
         size_label: "~142 MB",
         repo_id: "BaseEn",
+        cache_repository: "openai/whisper-base.en",
+        cache_files: ["model.safetensors", "tokenizer.json", "config.json"],
     },
     LocalModelPreset {
         id: "local-small",
@@ -44,6 +56,8 @@ pub const LOCAL_MODEL_PRESETS: &[LocalModelPreset] = &[
         file_name: "small.en",
         size_label: "~466 MB",
         repo_id: "SmallEn",
+        cache_repository: "openai/whisper-small.en",
+        cache_files: ["model.safetensors", "tokenizer.json", "config.json"],
     },
     LocalModelPreset {
         id: "local-medium",
@@ -51,6 +65,8 @@ pub const LOCAL_MODEL_PRESETS: &[LocalModelPreset] = &[
         file_name: "medium.en",
         size_label: "~1.5 GB",
         repo_id: "MediumEn",
+        cache_repository: "openai/whisper-medium.en",
+        cache_files: ["model.safetensors", "tokenizer.json", "config.json"],
     },
 ];
 
@@ -59,25 +75,45 @@ pub fn find_local_model(id: &str) -> Option<&'static LocalModelPreset> {
     LOCAL_MODEL_PRESETS.iter().find(|m| m.id == id)
 }
 
-/// Directory where local models are stored.
+/// Root of the cache used by rwhisper's default `Kalosm` cache.
 pub fn models_dir() -> PathBuf {
-    let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-    let dir = base.join("opencrabs").join("models").join("whisper");
-    std::fs::create_dir_all(&dir).ok();
-    dir
+    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+    base.join("kalosm").join("cache")
 }
 
-/// Full path for a model preset (directory containing model files).
+/// Full path for a model preset's revision inside a given cache.
+pub(crate) fn model_path_in(cache_dir: &Path, preset: &LocalModelPreset) -> PathBuf {
+    cache_dir.join(preset.cache_repository).join("main")
+}
+
+/// Full path for a model preset in the downloader's real cache.
 pub fn model_path(preset: &LocalModelPreset) -> PathBuf {
-    models_dir().join(preset.file_name)
+    model_path_in(&models_dir(), preset)
 }
 
-/// Check if a model is already downloaded.
-/// rwhisper handles its own caching, so we just check if the preset is valid.
-pub fn is_model_downloaded(_preset: &LocalModelPreset) -> bool {
-    // rwhisper auto-downloads and caches models — always return true
-    // to skip our manual download logic. The model will be fetched on first use.
-    true
+/// Check all three artifacts so an interrupted fetch never paints as ready.
+pub(crate) fn is_model_downloaded_in(cache_dir: &Path, preset: &LocalModelPreset) -> bool {
+    let directory = model_path_in(cache_dir, preset);
+    preset
+        .cache_files
+        .iter()
+        .all(|file| match std::fs::metadata(directory.join(file)) {
+            Ok(metadata) => metadata.is_file() && metadata.len() > 0,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => {
+                tracing::warn!(
+                    "whisper model '{}': cannot inspect cached artifact '{}': {error}",
+                    preset.id,
+                    file
+                );
+                false
+            }
+        })
+}
+
+/// Check whether the selected source is complete in rwhisper's cache.
+pub fn is_model_downloaded(preset: &LocalModelPreset) -> bool {
+    is_model_downloaded_in(&models_dir(), preset)
 }
 
 // ─── Download ───────────────────────────────────────────────────────────────

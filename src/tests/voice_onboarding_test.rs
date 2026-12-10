@@ -615,10 +615,10 @@ mod local_stt_tests {
     }
 
     #[test]
-    fn model_path_contains_file_name() {
+    fn model_path_contains_rwhisper_repository() {
         let preset = &LOCAL_MODEL_PRESETS[0];
         let path = model_path(preset);
-        assert!(path.ends_with(preset.file_name));
+        assert!(path.ends_with("lmz/candle-whisper/main"));
     }
 
     #[test]
@@ -647,11 +647,9 @@ mod local_stt_tests {
     }
 
     #[test]
-    fn models_dir_is_inside_opencrabs() {
+    fn models_dir_matches_rwhisper_cache() {
         let dir = models_dir();
-        let dir_str = dir.to_string_lossy();
-        assert!(dir_str.contains("opencrabs"));
-        assert!(dir_str.contains("whisper"));
+        assert!(dir.ends_with("kalosm/cache"));
     }
 
     #[test]

@@ -241,9 +241,8 @@ impl Dashboard {
     /// worker-lane shape `start_kokoro_download` uses: progress lands in
     /// `stt_model_download_progress` so the picked row paints a bar, and a
     /// failure lands in `stt_model_download_error` so the step says why
-    /// instead of going silent. Whisper's own `is_model_downloaded()` always
-    /// answers true (rwhisper fetches on first use), so this row doubles as
-    /// the warm-up that makes the first transcription instant.
+    /// instead of going silent. A complete cache also skips the first-use
+    /// download and model load that transcription would otherwise pay for.
     #[cfg(feature = "local-stt")]
     pub(crate) fn start_stt_download(&mut self, cx: &mut Context<Self>) {
         use opencrabs::channels::voice::local_whisper::{
