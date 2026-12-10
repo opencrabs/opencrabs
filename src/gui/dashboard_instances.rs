@@ -2157,6 +2157,25 @@ impl Dashboard {
         let Some(crab) = self.remote_crab() else {
             return;
         };
+        // A slash is read before it leaves (#3365), the way the chat's own
+        // field reads one. It used to go out as prose, so `/models` was
+        // answered by the far side's model instead of opening the crab's
+        // picker. What the window already aims at the crab runs here; the
+        // rest travels as typed and the crab answers it (#3366).
+        if let Some(outcome) = commands::parse_command(&text) {
+            match commands::remote_route(&outcome) {
+                commands::RemoteRoute::Window => {
+                    let session = self.remote_transcript.as_ref().map(|t| t.session_id);
+                    self.run_command(outcome, session, cx);
+                    return;
+                }
+                commands::RemoteRoute::Stop => {
+                    self.stop_remote_turn(cx);
+                    return;
+                }
+                commands::RemoteRoute::Host => {}
+            }
+        }
         // One send at a time. The field empties the moment the words leave, so
         // a second Enter would post nothing, but a second *click* on "enviar"
         // could still fire on the frame before `sending` paints.

@@ -198,6 +198,43 @@ pub fn message(outcome: &Outcome) -> Option<String> {
     }
 }
 
+/// Where a command typed into a paired crab's composer is answered (#3365).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RemoteRoute {
+    /// This window runs it: the screens it opens already aim at the crab on
+    /// screen (`/models` lists and switches on the crab, #3311; `/new` opens
+    /// a conversation there, #3133) or touch nothing but the window itself.
+    Window,
+    /// The crab's own turn is stopped (`tasks/cancel`), never this window's.
+    Stop,
+    /// The line travels to the crab as typed, and the crab answers it the
+    /// way its channels answer a slash (#3366).
+    Host,
+}
+
+/// Decide where a remote slash runs.
+///
+/// The default is the host, on purpose: a command this window answered about
+/// itself while the panel showed another machine is exactly the class of bug
+/// #3314 closed for `/cd` and `/restart`. Only an action known to follow the
+/// crab, or to stay inside the window's own chrome, is kept here.
+pub fn remote_route(outcome: &Outcome) -> RemoteRoute {
+    let action = match outcome {
+        Outcome::Run(action) | Outcome::RunWith(action, _) => *action,
+        Outcome::Missing(_) | Outcome::Unknown { .. } => return RemoteRoute::Host,
+    };
+    match action {
+        GuiAction::StopTurn => RemoteRoute::Stop,
+        GuiAction::OpenModels
+        | GuiAction::NewSession
+        | GuiAction::OpenSessions
+        | GuiAction::OpenThemes
+        | GuiAction::ToggleHelp
+        | GuiAction::Quit => RemoteRoute::Window,
+        _ => RemoteRoute::Host,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
