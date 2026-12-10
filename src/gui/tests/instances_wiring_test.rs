@@ -746,7 +746,7 @@ fn the_remote_panel_sits_on_the_chats_own_measure() {
     // or the flag above is always false and the panel stays edge to edge.
     let render = include_str!("../dashboard_render.rs");
     assert!(
-        render.contains("remote_panel_element(chat_measure_px, centred_chat, cx)"),
+        render.contains("remote_panel_element(chat_measure_px, centred_chat, window, cx)"),
         "the render passes the chat's own measure and centring to the remote"
     );
 }

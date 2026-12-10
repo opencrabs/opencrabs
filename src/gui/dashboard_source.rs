@@ -38,6 +38,9 @@ pub const DASHBOARD: &str = concat!(
     include_str!("projects_screen.rs"),
     include_str!("dashboard_rail.rs"),
     include_str!("dashboard_render.rs"),
+    // The composer chrome (#3365): the identity row and the popup list the
+    // chat draws moved here so a remote crab's panel draws them too.
+    include_str!("composer_chrome.rs"),
     include_str!("rail_view.rs"),
     include_str!("dashboard_screens.rs"),
     include_str!("dashboard_sessions.rs"),

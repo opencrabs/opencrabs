@@ -77,7 +77,9 @@ fn the_place_chip_is_the_project_and_its_branch() {
 /// the paint is a GUI-binary surface a unit test cannot build a window for.
 #[test]
 fn the_window_footer_chips_are_wired_to_their_doors() {
-    let render = include_str!("../dashboard_render.rs");
+    // The row is built by the composer chrome since #3365, so a paired crab's
+    // panel draws the same doors.
+    let render = include_str!("../composer_chrome.rs");
     assert!(
         render.contains("FooterPartKind::Sessions => div()"),
         "the session chip has a paint arm of its own"

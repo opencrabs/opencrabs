@@ -547,16 +547,14 @@ fn the_pane_holding_the_keyboard_draws_the_real_composer() {
         .next()
         .expect("the composer is placed in the pane's column");
     assert!(
-        composer.contains("cell.child(editor).into_any_element()"),
+        composer.contains(".children(popup) .child(editor) .into_any_element()"),
         "the focused pane draws the live editor entity"
     );
     assert!(
         composer.contains("pane_composer_dim(draft, *session, is_chat, cx.entity().downgrade())"),
         "every other pane shows the draft it holds, dimmed"
     );
-    let live_at = composer
-        .find("cell.child(editor)")
-        .expect("the live composer");
+    let live_at = composer.find(".child(editor)").expect("the live composer");
     let dim_at = composer.find("pane_composer_dim(").expect("the dim copy");
     assert!(
         live_at < dim_at,

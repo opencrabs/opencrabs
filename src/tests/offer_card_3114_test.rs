@@ -17,6 +17,9 @@ const DASHBOARD_SESSIONS: &str = include_str!("../gui/dashboard_sessions.rs");
 const EDITOR: &str = include_str!("../gui/editor.rs");
 const PANE_CHROME: &str = include_str!("../gui/pane_chrome.rs");
 const DASHBOARD_RENDER: &str = include_str!("../gui/dashboard_render.rs");
+/// The identity row under the field is the composer chrome's since #3365,
+/// shared by the chat and a paired crab's panel.
+const COMPOSER_CHROME: &str = include_str!("../gui/composer_chrome.rs");
 const TRANSCRIPT: &str = include_str!("../gui/transcript.rs");
 const PLAN_STRIP: &str = include_str!("../gui/plan_strip.rs");
 
@@ -233,11 +236,7 @@ fn the_field_pads_the_same_sides_as_the_card_around_it() {
     );
     // The footer row under the hairline is the last of those rows, and it
     // padded a flat 12 while everything above it moved (#3114).
-    let footer = region(
-        DASHBOARD_RENDER,
-        ".justify_between()",
-        ".into_any_element()",
-    );
+    let footer = region(COMPOSER_CHROME, ".justify_between()", ".into_any_element()");
     assert!(
         footer.contains(".px(transcript::card_row_inset())"),
         "the footer row pads the card's column minus the pill"
