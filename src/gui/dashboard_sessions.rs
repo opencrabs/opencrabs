@@ -1072,10 +1072,13 @@ impl Dashboard {
     /// went to the composer and got sent as a message. A prompt that cannot
     /// create anything must never open, so both the row and the prompt resolve
     /// through here.
+    ///
+    /// A topic asked from inside a topic resolves to that topic's root
+    /// (#3380): depth is one, and the host refuses the topic itself.
     pub(crate) fn topic_draft_parent(&self) -> Option<Uuid> {
-        if let Some(id) = self.topic_parent()
-            && self.sessions.is_topic_enabled(id)
-        {
+        let home =
+            |id: Uuid| sessions::topic_home(id, &self.sessions.parents, &self.sessions.topics);
+        if let Some(id) = self.topic_parent().and_then(home) {
             return Some(id);
         }
         // The chat leaf is this machine's conversation, never a fallback for
@@ -1083,7 +1086,6 @@ impl Dashboard {
         if self.instance_remote_open() {
             return None;
         }
-        self.chat_session
-            .filter(|id| self.sessions.is_topic_enabled(*id))
+        self.chat_session.and_then(home)
     }
 }

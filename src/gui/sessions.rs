@@ -422,6 +422,25 @@ impl SessionsState {
     }
 }
 
+/// The session a new topic asked from `asked` hangs under, or `None` when it
+/// cannot hold one (#3380).
+///
+/// Depth is one, so a topic never takes a topic. Asked from inside one, the
+/// new topic joins that topic's group under its root: trusting the topic's
+/// own flag opened a prompt for a parent the host then refused on every
+/// Enter (legacy rows carry `topics_enabled = 1` on a topic). `parents` maps
+/// a topic to its root, the same map the rail groups by.
+pub fn topic_home(
+    asked: uuid::Uuid,
+    parents: &HashMap<uuid::Uuid, uuid::Uuid>,
+    topics: &HashSet<uuid::Uuid>,
+) -> Option<uuid::Uuid> {
+    match parents.get(&asked) {
+        Some(root) => Some(*root),
+        None => topics.contains(&asked).then_some(asked),
+    }
+}
+
 /// Case-insensitive title match, plus an id prefix so a pasted id finds its
 /// row. An empty or whitespace query matches everything: an unsearched rail
 /// and a cleared field take the same path.
