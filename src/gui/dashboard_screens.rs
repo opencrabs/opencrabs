@@ -939,7 +939,15 @@ impl Dashboard {
         // The leaf the reader is looking at, not the window's chat leaf. In a
         // split those are different sessions, and reading `chat_session` here
         // opened the picker seeded with somebody else's directory (#3036).
-        let Some(session) = self.focused_pane() else {
+        // A paired crab's conversation is the remote transcript's (#3374):
+        // with a crab on screen the window holds no local leaf, so the folder
+        // chip under its composer wrote "no conversation" into a notice the
+        // remote panel does not draw, and opened nothing.
+        let target = match self.remote_transcript.as_ref() {
+            Some(remote) if self.instance_remote_open() => Some(remote.session_id),
+            _ => self.focused_pane(),
+        };
+        let Some(session) = target else {
             self.turn
                 .live
                 .notices
