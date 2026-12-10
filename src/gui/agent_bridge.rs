@@ -2012,11 +2012,13 @@ pub type PendingMessage = QueuedUserMessage;
 
 /// Switch the model behind the live service on a big-stack worker.
 ///
-/// `direct_model_switch` is the terminal's own path: it writes the config,
-/// recreates the provider and updates the session row, so the window cannot
-/// drift from what the terminal would have done with the same line. It can do
-/// network work (a handshake per candidate), which is why it never runs on the
-/// UI thread and never on a gpui worker (tiny stacks, #2299).
+/// `direct_model_switch` is the terminal's own path: it reloads the config,
+/// recreates the provider and pins the pair on the session row, so the window
+/// cannot drift from what the terminal would have done with the same line. It
+/// never writes the config: a switch reads the saved catalogue, which the
+/// wizard's save and the picker's fetch keep (#3353). It can do network work
+/// (a handshake per candidate), which is why it never runs on the UI thread
+/// and never on a gpui worker (tiny stacks, #2299).
 pub fn spawn_switch_model(
     service: Arc<AgentService>,
     session_id: Uuid,
