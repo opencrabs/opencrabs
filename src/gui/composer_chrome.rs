@@ -47,6 +47,32 @@ pub(crate) fn remote_chrome_model(
         .map_or_else(|| "-".to_string(), str::to_string)
 }
 
+/// The place a paired crab's footer names: the host's directory and branch,
+/// or `-` for each it did not report (#3373).
+///
+/// Same rule as the model: facts in, nothing local reachable. A host that has
+/// not sent its facts yet is shown as unknown, never as working in this
+/// machine's directory.
+pub(crate) fn remote_chrome_place(
+    facts: Option<&opencrabs::remote::instance_client::RemoteFacts>,
+) -> (String, String) {
+    let dash = || "-".to_string();
+    let Some(facts) = facts else {
+        return (dash(), dash());
+    };
+    let dir = facts.working_directory.trim();
+    if dir.is_empty() {
+        return (dash(), dash());
+    }
+    let branch = facts
+        .branch
+        .as_deref()
+        .map(str::trim)
+        .filter(|branch| !branch.is_empty())
+        .map_or_else(dash, str::to_string);
+    (crate::status::tilde_path(std::path::Path::new(dir)), branch)
+}
+
 impl Dashboard {
     /// The identity row under the field: session, provider/model, directory
     /// and branch on the left, the Seeker pill on the right.

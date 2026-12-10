@@ -6,6 +6,7 @@
 //! `main.rs` so a rail change and an onboarding change stop sharing a file.
 
 use super::*;
+use crate::composer_chrome::remote_chrome_place;
 use crate::pane_chrome::PaneFooterPart;
 use crate::status::{git_branch, tilde_path};
 
@@ -1019,10 +1020,11 @@ impl Dashboard {
         // #3313: with a paired crab's conversation on screen, the place and the
         // branch are the crab's facts. Reading the local bridge here named this
         // machine, which is what the footer said under a remote session.
-        if let Some(facts) = self.remote_facts() {
-            let dir = std::path::Path::new(&facts.working_directory);
-            let branch = facts.branch.clone().unwrap_or_else(|| "-".to_string());
-            return (tilde_path(dir), branch);
+        // #3373: keyed on the remote being open, not on its facts. Keyed on
+        // the facts, a host that had not sent them fell through to the local
+        // bridge below, and the folder chip named this machine's directory.
+        if self.instance_remote_open() {
+            return remote_chrome_place(self.remote_facts());
         }
         let session = self.focused_pane();
         let dir = match agent_bridge::bridge() {
