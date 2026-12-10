@@ -2964,6 +2964,24 @@ fn seeker_owns_the_keyboard_before_the_composer_does() {
     }
 }
 
+/// The Seeker's guard is the pure rule, not a bare emptiness check (#3377).
+/// `open_overlays` lists a remote crab's panel as `RemoteCrab`, so a guard
+/// that refused any non-empty stack read the conversation on screen as a
+/// modal, and every door to the card (alt+space, cmd-k, both buttons) did
+/// nothing while a crab was open.
+#[test]
+fn the_seeker_guard_lets_a_remote_crab_through() {
+    let open = fn_body(include_str!("../dashboard_finder.rs"), "open_finder");
+    assert!(
+        open.contains("seeker_may_open(&self.open_overlays())"),
+        "the card asks the rule that reads a remote crab as the composer"
+    );
+    assert!(
+        !open.contains("self.open_overlays().is_empty()"),
+        "a bare emptiness check blocks the card under a remote crab"
+    );
+}
+
 /// The recording chord belongs to the card while it is up (#3044).
 ///
 /// The editor behind the card has `ctrl-alt-r` bound to its own action, and

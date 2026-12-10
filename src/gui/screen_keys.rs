@@ -443,4 +443,33 @@ mod tests {
             KeyboardOwner::Overlay(OverlayId::Rail)
         );
     }
+
+    /// The Seeker opens over a remote crab (#3377). The crab's panel is the
+    /// conversation on screen, not a modal: `keyboard_owner` already reads it
+    /// as the composer (#3363), and the Seeker's guard has to read it the
+    /// same way, or alt+space, cmd-k and both Seeker buttons do nothing while
+    /// a crab is open. Anything opened above the crab still blocks the card,
+    /// exactly as it does over the local composer.
+    #[test]
+    fn the_seeker_opens_over_a_remote_crab() {
+        assert!(seeker_may_open(&[]));
+        assert!(seeker_may_open(&[OverlayId::RemoteCrab]));
+        for top in [
+            OverlayId::Rail,
+            OverlayId::Tasks,
+            OverlayId::Help,
+            OverlayId::Preview,
+            OverlayId::RailMenu,
+            OverlayId::InstancePair,
+            OverlayId::CommandPalette,
+            OverlayId::Themes,
+            OverlayId::Settings,
+        ] {
+            assert!(!seeker_may_open(&[top]), "{top:?} alone");
+            assert!(
+                !seeker_may_open(&[OverlayId::RemoteCrab, top]),
+                "{top:?} over a remote crab"
+            );
+        }
+    }
 }
