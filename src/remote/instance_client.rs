@@ -612,22 +612,6 @@ pub async fn merge_topics(target: &Target<'_>, session_id: &str) -> Result<usize
     Ok(usize::try_from(merged).unwrap_or(usize::MAX))
 }
 
-/// `session/move`: put `session_id` under `parent_id`, out of whatever family
-/// it sat in, or back at the top level with `None` (#3376).
-pub async fn move_session(
-    target: &Target<'_>,
-    session_id: &str,
-    parent_id: Option<&str>,
-) -> Result<()> {
-    call(
-        target,
-        "session/move",
-        serde_json::json!({ "sessionId": session_id, "parentId": parent_id }),
-    )
-    .await?;
-    Ok(())
-}
-
 /// `session/icon`: set a remote session's icon, or clear it with `None`
 /// (#3376). An `img:` value names a file in the HOST's store, so only a name
 /// that already lives there means anything.

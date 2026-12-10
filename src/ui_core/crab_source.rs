@@ -881,23 +881,6 @@ impl CrabSource {
         }
     }
 
-    /// Move `child` under `parent`, or back to the top level with `None`
-    /// (#3376).
-    pub async fn move_topic(&self, child: Uuid, parent: Option<Uuid>) -> Result<()> {
-        match self {
-            Self::Local(local) => Ok(local.sessions().await?.move_topic(child, parent).await?),
-            Self::Remote(remote) => {
-                let parent = parent.map(|p| p.to_string());
-                instance_client::move_session(
-                    &remote.target(),
-                    &child.to_string(),
-                    parent.as_deref(),
-                )
-                .await
-            }
-        }
-    }
-
     /// Set a session's icon, or clear it with `None` (#3376).
     pub async fn set_session_icon(&self, id: Uuid, icon: Option<&str>) -> Result<()> {
         match self {
