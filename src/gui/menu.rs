@@ -77,6 +77,28 @@ pub fn menu_item_disabled(label: &'static str) -> Stateful<Div> {
         .child(SharedString::from(label))
 }
 
+/// A row that cannot run, with the reason under its label (#3376). Drawn like
+/// [`menu_item_disabled`], plus the one line that says why, so a verb the
+/// human cannot use here is explained instead of silently dead or missing.
+pub fn menu_item_refused(label: &'static str, reason: &'static str) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(format!("menu-item-{label}")))
+        .px_2()
+        .py_1()
+        .rounded_sm()
+        .flex()
+        .flex_col()
+        .text_sm()
+        .text_color(rgb(palette::current().text_faint))
+        .child(SharedString::from(label))
+        .child(
+            div()
+                .text_xs()
+                .max_w(rems(14.0))
+                .child(SharedString::from(reason)),
+        )
+}
+
 /// A menu's card: the bordered, shadowed column every context menu is drawn
 /// on (#2384, #2480).
 ///

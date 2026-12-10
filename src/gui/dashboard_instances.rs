@@ -580,6 +580,16 @@ impl Dashboard {
         self.remote_transcript.as_ref()?.facts.as_ref()
     }
 
+    /// Whether the open crab's pairing may run the host's ledger writes
+    /// (#3376). A pairing stored before the window kept its grant answers yes:
+    /// the host is the gate, and its refusal is reported where it was pressed.
+    pub(crate) fn remote_may_manage(&self) -> bool {
+        self.instance_remote
+            .as_ref()
+            .and_then(|view| self.instances.get(&view.host_id))
+            .is_none_or(|entry| entry.known.may_manage())
+    }
+
     /// The open crab's rows as its rail holds them, or `None` when no crab is
     /// open (#3376). A crab still loading or that refused answers no rows.
     pub(crate) fn remote_rows(&self) -> Option<Vec<Session>> {

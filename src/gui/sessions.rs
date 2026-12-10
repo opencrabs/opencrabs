@@ -1543,6 +1543,63 @@ pub fn rail_menu_entries(favorited: bool, topics_enabled: bool, is_topic: bool) 
     entries
 }
 
+/// Why a paired crab's row cannot run a host write: the pairing was granted
+/// without the scope the host checks (#3376).
+pub const REMOTE_NEEDS_MANAGE: &str = "this pairing lacks a2a:manage; pair again with it";
+
+/// Why a paired crab's row cannot be pinned: pins are this machine's sidecar.
+const REMOTE_PIN_LOCAL: &str = "pins live on this machine";
+
+/// Why a paired crab's row cannot take a project: projects are this machine's.
+const REMOTE_PROJECT_LOCAL: &str = "projects live on this machine";
+
+/// Why a paired crab's row cannot open a split: panes hold this machine's
+/// conversations.
+const REMOTE_SPLIT_LOCAL: &str = "split panes hold this machine's sessions";
+
+/// One row of a paired crab's rail menu: the local entry, and why it cannot
+/// run when it cannot (#3376).
+pub struct RemoteMenuEntry {
+    pub entry: MenuEntry,
+    /// `None` runs on the host; `Some` is drawn disabled with this reason.
+    pub refusal: Option<&'static str>,
+}
+
+/// A paired crab's rail menu: the local menu's rows, same labels, same order,
+/// each verb run on the host (#3376).
+///
+/// Built from [`rail_menu_entries`] so the two menus cannot drift. A row the
+/// host cannot run for this pairing stays on the card with its reason rather
+/// than leaving it, so the menu's shape never depends on the credential:
+/// a host write without `a2a:manage`, and whatever only this machine holds
+/// (pins, projects, split panes) whatever the scope. The match is exhaustive
+/// on purpose, so a verb added to the local menu has to say what it does here.
+pub fn remote_rail_menu_entries(
+    favorited: bool,
+    topics_enabled: bool,
+    is_topic: bool,
+    manage: bool,
+) -> Vec<RemoteMenuEntry> {
+    let host_write = (!manage).then_some(REMOTE_NEEDS_MANAGE);
+    rail_menu_entries(favorited, topics_enabled, is_topic)
+        .into_iter()
+        .map(|entry| {
+            let refusal = match entry.kind {
+                MenuKind::Pin => Some(REMOTE_PIN_LOCAL),
+                MenuKind::AssignProject => Some(REMOTE_PROJECT_LOCAL),
+                MenuKind::SplitSide | MenuKind::SplitStack => Some(REMOTE_SPLIT_LOCAL),
+                MenuKind::Rename
+                | MenuKind::EnableTopics
+                | MenuKind::NewTopic
+                | MenuKind::DisableTopics
+                | MenuKind::GroupTopics
+                | MenuKind::Delete => host_write,
+            };
+            RemoteMenuEntry { entry, refusal }
+        })
+        .collect()
+}
+
 /// The two fields a rail card reads from the session it stands for (#2933).
 ///
 /// Everything else the card prints arrives already resolved in [`RowFlags`], so
