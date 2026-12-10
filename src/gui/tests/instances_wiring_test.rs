@@ -6,10 +6,13 @@
 
 use crate::dashboard_instances::{
     PairingForm, RemoteState, RemoteView, ShareTunnel, ShareView, apply_tunnel, follow_reads_tail,
-    pair_link, parse_pair_link, remote_stream_repaint_due,
+    pair_link, parse_pair_link, release_chat_leaf, remote_stream_repaint_due,
 };
 use opencrabs::config::A2aConfig;
+use opencrabs::ui_core::pane_tree::PaneTree;
+use opencrabs::ui_core::split::Layout;
 use opencrabs::ui_core::text_field::TextField;
+use uuid::Uuid;
 
 #[test]
 fn a_busy_form_refuses_to_look_idle() {
@@ -1012,4 +1015,41 @@ fn without_a_stream_the_follow_reads_every_other_tick() {
     assert!(!follow_reads_tail(1, false));
     assert!(follow_reads_tail(2, false));
     assert!(!follow_reads_tail(3, false));
+}
+
+/// #3361: open a row, swap to a remote crab and back, pick the same row. The
+/// one-leaf tree still named it, so the pick said "already open in another
+/// pane" and opened nothing.
+#[test]
+fn a_swap_takes_the_chat_leaf_with_the_chat() {
+    let chat = Uuid::new_v4();
+    let mut panes = Some(PaneTree::leaf(chat));
+    release_chat_leaf(&mut panes, chat);
+    assert!(
+        panes.is_none(),
+        "the leaf of the chat the swap closed must not outlive it"
+    );
+}
+
+#[test]
+fn a_swap_leaves_a_real_split_alone() {
+    let chat = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let mut tree = PaneTree::leaf(chat);
+    assert!(tree.split(chat, Layout::Side, other));
+    let mut panes = Some(tree);
+    release_chat_leaf(&mut panes, chat);
+    let leaves = panes.expect("a split the human arranged stays").leaves();
+    assert_eq!(leaves.len(), 2);
+}
+
+#[test]
+fn the_swap_releases_the_leaf_where_it_closes_the_chat() {
+    let source = include_str!("../dashboard_instances.rs");
+    let body = fn_body(source, "fn leave_conversation_for_swap")
+        .expect("the swap closes the conversation somewhere");
+    assert!(
+        body.contains("release_chat_leaf(&mut self.panes, from)"),
+        "the swap must drop the chat leaf it leaves behind (#3361)"
+    );
 }

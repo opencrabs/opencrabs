@@ -50,6 +50,18 @@ const REMOTE_TAIL_ROWS: usize = 40;
 /// drops the socket at once must not be asked again twenty times a second.
 const REMOTE_WATCH_RETRY: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// Drop the chat's own leaf when a crab swap closes the chat (#3361).
+///
+/// With no split the tree is just `Leaf(chat)`, kept so the next split has a
+/// leaf to grow from. Left behind after the chat closed, it named a session no
+/// pane draws, and the pick of that row read as a duplicate. A real split is
+/// left alone: its other panes are views the human arranged.
+pub(crate) fn release_chat_leaf(panes: &mut Option<PaneTree>, chat: uuid::Uuid) {
+    if panes.as_ref().is_some_and(|tree| tree.leaves() == [chat]) {
+        *panes = None;
+    }
+}
+
 /// Whether this poll tick repaints the window for the remote stream (#3308).
 ///
 /// A streamed step only grows the live card, so it waits for the tick the
@@ -297,6 +309,10 @@ impl Dashboard {
             .editor
             .update(cx, |ed, cx| ed.begin_conversation(cx));
         self.set_chat_session(None);
+        // The chat's leaf leaves with the chat (#3361): a one-leaf tree still
+        // naming `from` made the pick of that same row, back on this crab,
+        // read as "already open in another pane" and open nothing.
+        release_chat_leaf(&mut self.panes, from);
         self.sync_composer_session(cx);
         self.chat_state.transcript.error = None;
         self.chat_state.transcript.turns = Vec::new();
