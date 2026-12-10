@@ -186,6 +186,27 @@ impl SessionRepository {
     /// gets a readable reason; the migration triggers still backstop them.
     /// Idempotent when the child already belongs to this same parent.
     pub async fn attach_topic(&self, child: Uuid, parent: Uuid) -> Result<(), AttachTopicError> {
+        self.link_topic(child, parent, false).await
+    }
+
+    /// Move a session under `parent`, out of whatever family it sat in
+    /// (#3376). The same guards as [`Self::attach_topic`] and the same single
+    /// transaction, minus the one refusal that makes attaching an attach: a
+    /// topic of another group is moved, not refused. Moving back to the top
+    /// level is [`Self::detach_topic`].
+    pub async fn move_topic(&self, child: Uuid, parent: Uuid) -> Result<(), AttachTopicError> {
+        self.link_topic(child, parent, true).await
+    }
+
+    /// The write behind attach and move. `reparent` decides whether a child
+    /// already under another parent is refused (attach) or taken (move); every
+    /// other guard is shared, so the two cannot drift apart.
+    async fn link_topic(
+        &self,
+        child: Uuid,
+        parent: Uuid,
+        reparent: bool,
+    ) -> Result<(), AttachTopicError> {
         if child == parent {
             return Err(AttachTopicError::SelfParent);
         }
@@ -220,7 +241,8 @@ impl SessionRepository {
                 if parent_parent.is_some() {
                     return Err(AttachTopicError::ParentIsTopic);
                 }
-                if let Some(existing) = child_parent
+                if !reparent
+                    && let Some(existing) = child_parent
                     && existing != parent_str
                 {
                     return Err(AttachTopicError::AlreadyAttached);

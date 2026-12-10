@@ -471,6 +471,32 @@ impl SessionService {
         Ok(())
     }
 
+    /// Move a session under `parent`, or back to the top level with `None`,
+    /// transcript untouched (#3376). Unlike [`Self::attach_topic`] a topic of
+    /// another group is taken out of it: that is what moving is. The guards
+    /// that keep topics one level deep still refuse with their own variant.
+    pub async fn move_topic(
+        &self,
+        child: Uuid,
+        parent: Option<Uuid>,
+    ) -> Result<(), AttachTopicError> {
+        let repo = SessionRepository::new(self.context.pool());
+        match parent {
+            Some(parent) => repo.move_topic(child, parent).await?,
+            None => repo.detach_topic(child).await?,
+        }
+        tracing::info!("Moved session {} under {:?}", child, parent);
+        Ok(())
+    }
+
+    /// Set one session's icon, root or topic, or clear it back to the default
+    /// mark with `None` (#3376). The value is stored as given; a caller that
+    /// takes it from outside this machine checks it first.
+    pub async fn set_session_icon(&self, id: Uuid, icon: Option<&str>) -> Result<()> {
+        let repo = SessionRepository::new(self.context.pool());
+        repo.set_topic_icon(id, icon).await
+    }
+
     /// Turn topics on or off for one session. Only the flag moves: existing
     /// topics stay where they are (folding them home is
     /// [`Self::merge_topics`]).
