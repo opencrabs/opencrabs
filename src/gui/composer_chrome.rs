@@ -10,6 +10,7 @@
 //! lands on all three surfaces, instead of on whichever one the author looked at.
 
 use super::*;
+use crate::composer_view::{command_popup_view, emoji_popup_view};
 use crate::status::{FooterPartKind, footer_parts};
 
 /// The list hanging over the field: slash commands while a name is being
