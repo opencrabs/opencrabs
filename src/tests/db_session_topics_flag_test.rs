@@ -88,6 +88,35 @@ async fn a_topic_is_created_under_a_session_and_listed_with_its_parent() {
     );
 }
 
+/// #3380: a refused create leaves nothing behind. The insert and the attach
+/// used to be two writes, so every refused Enter left a top-level orphan.
+#[tokio::test]
+async fn a_refused_topic_create_leaves_no_row() {
+    let db = Database::connect_in_memory()
+        .await
+        .expect("in-memory DB should connect");
+    db.run_migrations().await.expect("migrations should apply");
+    let repo = SessionRepository::new(db.pool().clone());
+
+    let parent = Session::new(Some("p".to_string()), None, None);
+    repo.create(&parent).await.expect("create parent");
+    let topic = repo
+        .create_topic(parent.id, "Topic1")
+        .await
+        .expect("a topic under a plain session");
+    let before = repo.count(false).await.expect("count");
+
+    assert!(
+        repo.create_topic(topic, "test").await.is_err(),
+        "depth is one: a topic cannot take a topic"
+    );
+    assert_eq!(
+        repo.count(false).await.expect("count"),
+        before,
+        "the refused create must not leave an orphan session"
+    );
+}
+
 #[tokio::test]
 async fn creating_a_topic_switches_topics_on_for_the_parent() {
     let db = Database::connect_in_memory()
