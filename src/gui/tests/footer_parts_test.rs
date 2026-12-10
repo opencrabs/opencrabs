@@ -198,3 +198,51 @@ fn the_identity_row_never_falls_back_to_the_local_model_on_a_remote() {
         "the remote arm decides before the local bridge is ever asked"
     );
 }
+
+/// The folder chip under a paired crab's composer opens the `/cd` picker on
+/// the HOST's folders (#3374). The chip called the picker, and the picker
+/// looked for a local leaf: with a crab on screen the window holds no chat
+/// session, so it wrote "no conversation" into a notice the remote panel
+/// does not draw, and the chip read as dead. Read as source text: the chip
+/// and the picker are GUI paths a unit test cannot build a window for.
+#[test]
+fn the_remote_folder_chip_opens_the_host_cd_picker() {
+    let chrome = include_str!("../composer_chrome.rs");
+    let (_, chip) = chrome
+        .split_once("FooterPartKind::Directory => div()")
+        .expect("the folder chip has a paint arm of its own");
+    let (chip, _) = chip
+        .split_once(".child(label)")
+        .expect("the chip arm ends at its label");
+    assert!(
+        chip.contains("this.open_cd_picker(cx)"),
+        "the chip runs the picker `/cd` opens, on every surface"
+    );
+
+    let screens = include_str!("../dashboard_screens.rs");
+    let (_, picker) = screens
+        .split_once("pub(crate) fn open_cd_picker(")
+        .expect("the picker's open path exists");
+    let (picker, _) = picker
+        .split_once("\n    pub(crate) fn ")
+        .expect("the open path ends at the next item");
+    let remote = picker
+        .find("Some(remote) if self.instance_remote_open() => Some(remote.session_id)")
+        .expect("a crab on screen opens the picker for its own session");
+    let local = picker
+        .find("self.focused_pane()")
+        .expect("a local chat still opens on the reader's leaf");
+    assert!(
+        remote < local,
+        "the crab's session is asked for before the local leaf, which is \
+         empty while a crab is on screen"
+    );
+    assert!(
+        picker.contains("self.crab.host_id().is_some()"),
+        "the rows are listed on the host (#3312), not on this disk"
+    );
+    assert!(
+        picker.contains("self.cd_session = Some(session)"),
+        "the pick applies to the crab's session it was opened for"
+    );
+}
