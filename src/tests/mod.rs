@@ -28,6 +28,7 @@ pub mod a2a_pair_auth_test;
 pub mod a2a_routes_test;
 pub mod a2a_server_test;
 pub mod a2a_session_notify_test;
+pub mod a2a_slash_command_test;
 pub mod a2a_transport_cause_test;
 pub mod a2a_types_test;
 pub mod acp_catalog_test;
