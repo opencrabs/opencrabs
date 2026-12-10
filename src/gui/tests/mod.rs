@@ -32,6 +32,8 @@ mod settings_paste_test;
 mod share_address_test;
 mod sidebar_action_test;
 mod software_renderer_test;
+// New topic asked from inside a topic (#3380).
+mod topic_create_test;
 mod transcript_stop_flush_test;
 mod voice_confirmation_test;
 mod voice_note_row_test;
