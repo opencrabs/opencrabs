@@ -407,7 +407,7 @@ async fn voice_confirmation_event(
         .create_message(session, "system".to_string(), line)
         .await
     {
-        Ok(()) => TurnEvent::VoiceConfirmationSaved { id, session },
+        Ok(_) => TurnEvent::VoiceConfirmationSaved { id, session },
         Err(e) => TurnEvent::VoiceConfirmationFailed {
             id,
             session,

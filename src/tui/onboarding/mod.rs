@@ -17,10 +17,10 @@ mod models;
 mod navigation;
 pub mod setup_gaps;
 pub mod state;
-pub mod voice_summary;
 mod types;
 pub mod voice;
 pub(crate) mod voice_chain;
+pub mod voice_summary;
 mod welcome;
 mod wizard;
 

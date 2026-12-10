@@ -6,6 +6,7 @@
 //! `main.rs` so a rail change and an onboarding change stop sharing a file.
 
 use super::*;
+use crate::dashboard_state::SetupConfirmation;
 
 impl Dashboard {
     /// Standalone provider selection filters both pointer and keyboard rows.
