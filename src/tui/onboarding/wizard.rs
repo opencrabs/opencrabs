@@ -126,8 +126,8 @@ pub struct OnboardingWizard {
     pub health_complete: bool,
     /// Remote Voicebox probes finish off the UI thread and report through this
     /// channel. The health rows stay Running until every selected probe answers.
-    health_probe_rx: Option<std::sync::mpsc::Receiver<(&'static str, HealthStatus)>>,
-    health_probe_pending: usize,
+    pub health_probe_rx: Option<std::sync::mpsc::Receiver<(&'static str, HealthStatus)>>,
+    pub health_probe_pending: usize,
 
     /// Step 8: Brain Setup
     pub brain_field: BrainField,
