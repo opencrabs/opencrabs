@@ -34,7 +34,7 @@ use uuid::Uuid;
 
 use crate::agent_bridge;
 use crate::chat_leaf;
-use crate::composer_view::{command_popup_view, emoji_popup_view, options_strip, queue_strip};
+use crate::composer_view::{options_strip, queue_strip};
 use crate::editor;
 use crate::middle_scroll;
 use crate::palette;
@@ -379,15 +379,15 @@ impl PaneView {
         let composer = if forwarding {
             owner.update(cx, |win, cx| win.forward_picker(cx))
         } else if focused {
-            let mut cell = div().flex().flex_col().flex_none().gap_2();
-            let slash_popup = self.editor.read(cx).command_popup();
-            let emoji_popup = self.editor.read(cx).emoji_popup();
-            if topic_idle && let Some((names, selected)) = slash_popup {
-                cell = cell.child(command_popup_view(&names, selected));
-            } else if topic_idle && let Some((items, selected)) = emoji_popup {
-                cell = cell.child(emoji_popup_view(&items, selected));
-            }
-            cell.child(self.editor.clone()).into_any_element()
+            let popup = crate::composer_chrome::popup(self.editor.read(cx), topic_idle);
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap_2()
+                .children(popup)
+                .child(self.editor.clone())
+                .into_any_element()
         } else {
             let draft = self.editor.read(cx).content.clone();
             pane_composer_dim(draft, session, false, self.window.clone())

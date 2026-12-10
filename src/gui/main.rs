@@ -36,6 +36,7 @@ mod channel_chip;
 mod chat_leaf;
 mod command_palette;
 mod commands;
+mod composer_chrome;
 mod composer_view;
 mod config_reload;
 mod dashboard_commands;
@@ -148,7 +149,7 @@ mod window_input;
 mod window_platform;
 mod x11_window_state;
 
-use crate::composer_view::{command_popup_view, emoji_popup_view, options_strip, queue_strip};
+use crate::composer_view::{options_strip, queue_strip};
 use crate::dashboard_panes::{DividerDrag, PaneDrag, PaneGhost, splitter};
 use crate::dashboard_rail::{RAIL_DEFAULT_REM, RAIL_MAX_REM, RAIL_MIN_REM};
 use crate::dashboard_state::{Dashboard, FooterPlace, Screen, SendOrigin};

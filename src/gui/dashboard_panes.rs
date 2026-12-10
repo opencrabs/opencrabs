@@ -1392,19 +1392,17 @@ impl Dashboard {
                         // panel, and they read the field of the pane that owns
                         // the keyboard, not the chat underneath it (#2530,
                         // #2610).
-                        let mut cell = div().flex().flex_col().flex_none().gap_2();
-                        let slash_popup = editor.read(cx).command_popup();
-                        let emoji_popup = editor.read(cx).emoji_popup();
-                        if self.topic_draft.is_none()
-                            && let Some((names, selected)) = slash_popup
-                        {
-                            cell = cell.child(command_popup_view(&names, selected));
-                        } else if self.topic_draft.is_none()
-                            && let Some((items, selected)) = emoji_popup
-                        {
-                            cell = cell.child(emoji_popup_view(&items, selected));
-                        }
-                        cell.child(editor).into_any_element()
+                        // One builder for the list on every surface (#3365).
+                        let popup =
+                            composer_chrome::popup(editor.read(cx), self.topic_draft.is_none());
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .gap_2()
+                            .children(popup)
+                            .child(editor)
+                            .into_any_element()
                     }
                 } else {
                     let draft = editor.read(cx).content.clone();

@@ -5,7 +5,6 @@
 //! earlier (#2690).
 
 use super::*;
-use crate::status::{FooterPartKind, footer_parts};
 use opencrabs::ui_core::hints::{CONTEXT_TIGHT, Hint, HintState, dismissible};
 
 /// The text rows of the current step, read from the wizard's own slot table so
@@ -807,254 +806,9 @@ impl Render for Dashboard {
                         // above it named another.
                         div().into_any_element()
                     } else {
-                        // Identity left, the one key hint right. The ctx
-                        // budget used to sit at the right edge too, and it was
-                        // the same number the tool block's own footer already
-                        // carries: read twice, on every turn (#2631).
-                        // Who is answering, from where and on what branch: the
-                        // same fields the TUI's footer carries. Session,
-                        // model and place all read from the left edge; the
-                        // Seeker pill takes the right (#3143).
-                        // The open conversation's own pick, not the window's
-                        // bootstrap provider: a pick pins the model per
-                        // session, so the global slot never moves and this row
-                        // kept naming the pair it started with (#2634). The
-                        // raw model travels; the chip shortens it to the name
-                        // a click changes (#3290).
-                        // #3313: the pair answering a remote conversation is
-                        // the crab's, read from its facts. Asking the local
-                        // bridge named this machine's last pick, which is the
-                        // same class of bug the footer's place had.
-                        let model = if let Some(facts) = self.remote_facts() {
-                            facts.model.clone().unwrap_or_default()
-                        } else {
-                            match agent_bridge::bridge() {
-                                Some(b) => match self.chat_session {
-                                    Some(sid) => {
-                                        let (_, model) = b.service.provider_pair_for_session(sid);
-                                        model
-                                    }
-                                    None => b.service.provider_model(),
-                                },
-                                None => "-".to_string(),
-                            }
-                        };
-                        // The session name leads, as in the TUI footer. The row
-                        // across the top that used to carry it was removed
-                        // (#2596), and in a split this footer stands down while
-                        // each pane's border names its own conversation, so the
-                        // name is not printed twice anywhere (#2578).
-                        // The place the footer names is the open
-                        // conversation's own, never the directory the process
-                        // was started in (#3036): the launch directory never
-                        // moves, so a `/cd` could change where the agent works
-                        // and leave this row pointing at the old project. The
-                        // branch is read from that same directory, and only
-                        // when it changes, because `git` is a subprocess.
-                        let (cwd, branch) = self.footer_place();
-                        // Split into the runs the row is painted from: the
-                        // provider/model pair opens `/models` and the
-                        // directory opens `/cd`, the same two fields the
-                        // terminal's footer answers a click on (#3276).
-                        let identity_parts = footer_parts(
-                            &self.session_title().unwrap_or_else(|| "chat".to_string()),
-                            &model,
-                            &cwd,
-                            &branch,
-                        );
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .w_full()
-                            // The single-session dock owns this row now: it is
-                            // the bottom half of the composer card, under the
-                            // hairline. It needs its own padding because the
-                            // chat column's `gap_3` no longer separates it
-                            // from the input, and a bare text row would sit
-                            // on the card's rounded bottom edge. The split
-                            // arm above yields an empty row, so a pane footer
-                            // keeps the chrome it already had.
-                            //
-                            // The row pads the card's column minus the hover
-                            // pill's inset, and each label pads the rest, so
-                            // every first glyph starts on
-                            // `CONVERSATION_INSET_REM` (#3114). That is the
-                            // column the field's own pad and the transcript's
-                            // gutter + bubble put their words on; the card is
-                            // already half a rem in from the session's edge, so
-                            // this row's step is the card's, not the pane's.
-                            .px(transcript::card_row_inset())
-                            .py_2()
-                            // The live identity leads the row: session,
-                            // provider, model, directory and branch all start
-                            // on the left edge, where state is read from
-                            // (#3143 follow-up). It used to open second,
-                            // behind the Seeker pill, which pushed live state
-                            // off that edge for a permanent chord label.
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .flex_1()
-                                    .min_w_0()
-                                    // Same 4 as the row's other labels: the
-                                    // truncated text starts and ends on the
-                                    // composer's column, not on the raw pad
-                                    // (#3114).
-                                    .px(transcript::hover_pill_inset())
-                                    .text_xs()
-                                    .text_color(rgb(palette::current().text_faint))
-                                    .children(identity_parts.into_iter().enumerate().flat_map(
-                                        |(index, part)| {
-                                            // The separator is its own plain
-                                            // run, so a click never lands on
-                                            // the gap between two fields.
-                                            let gap = (index > 0).then(|| {
-                                                div()
-                                                    .id(("footer-gap", index))
-                                                    .flex_none()
-                                                    .child(SharedString::from(" · "))
-                                            });
-                                            let label = SharedString::from(part.text);
-                                            // A clickable run carries the same
-                                            // pill affordance as the Seeker
-                                            // hint: pointer cursor and a hover
-                                            // fill, so the door is visible
-                                            // before it is pressed. Every run
-                                            // is stateful on purpose: a click
-                                            // handler only exists on the
-                                            // stateful element form, and the
-                                            // #3114 scanner reads this row up
-                                            // to the first erase call, so this
-                                            // closure erases nothing.
-                                            let cell = match part.kind {
-                                                // The session name is the rail's
-                                                // door (#3290): switching lives
-                                                // there, so the chip opens it
-                                                // rather than only the chord. It
-                                                // OPENS, never toggles: the ask
-                                                // was a door to the switcher, not
-                                                // a second close button.
-                                                FooterPartKind::Sessions => div()
-                                                    .id(("footer-part", index))
-                                                    .flex_none()
-                                                    .rounded_sm()
-                                                    .cursor_pointer()
-                                                    .hover(|d| {
-                                                        d.bg(rgb(palette::current().panel_hi))
-                                                    })
-                                                    .on_click(cx.listener(
-                                                        |this,
-                                                         _ev: &gpui::ClickEvent,
-                                                         _window,
-                                                         cx| {
-                                                            this.set_rail_open(true, cx);
-                                                        },
-                                                    ))
-                                                    .child(label),
-                                                FooterPartKind::Models => div()
-                                                    .id(("footer-part", index))
-                                                    .flex_none()
-                                                    .rounded_sm()
-                                                    .cursor_pointer()
-                                                    .hover(|d| {
-                                                        d.bg(rgb(palette::current().panel_hi))
-                                                    })
-                                                    .on_click(cx.listener(
-                                                        |this,
-                                                         _ev: &gpui::ClickEvent,
-                                                         _window,
-                                                         cx| {
-                                                            // The pane the
-                                                            // reader is in,
-                                                            // as `/models`
-                                                            // itself resolves
-                                                            // it.
-                                                            let session =
-                                                                this.focused_pane();
-                                                            this.open_models(
-                                                                None, session, cx,
-                                                            );
-                                                        },
-                                                    ))
-                                                    .child(label),
-                                                FooterPartKind::Directory => div()
-                                                    .id(("footer-part", index))
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .rounded_sm()
-                                                    .cursor_pointer()
-                                                    .hover(|d| {
-                                                        d.bg(rgb(palette::current().panel_hi))
-                                                    })
-                                                    .on_click(cx.listener(
-                                                        |this,
-                                                         _ev: &gpui::ClickEvent,
-                                                         _window,
-                                                         cx| {
-                                                            this.open_cd_picker(cx);
-                                                        },
-                                                    ))
-                                                    .child(label),
-                                            };
-                                            gap.into_iter().chain(std::iter::once(cell))
-                                        },
-                                    )),
-                            )
-                            // The Seeker opens with a chord nothing on
-                            // screen named (#2747). The hint is permanent and
-                            // clickable: a hover tooltip is invisible to
-                            // exactly the people who need it, and the chord
-                            // printed matches the platform the window runs on.
-                            // It closes the row on the right edge now, so the
-                            // identity keeps the left one (#3143).
-                            //
-                            // #3143 kept a rail chord LABEL off this row,
-                            // and that still holds: labels are advice, and
-                            // the rail has doors of its own. The difference
-                            // now (#3290) is that the session chip IS a rail
-                            // door, so the row carries the door without
-                            // carrying the advice.
-                            //
-                            // The pill rests on the row's own ink, not the
-                            // brighter muted token (#3146). It shares this row
-                            // with live state, and a chord label is advice: at
-                            // `text_muted` it was the loudest thing in a footer
-                            // of faint chrome, so the eye landed on the chord
-                            // before the session it was describing.
-                            .child(
-                                div()
-                                    .id("seeker-hint")
-                                    .flex()
-                                    .flex_none()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_1()
-                                    .rounded_sm()
-                                    .px(transcript::hover_pill_inset())
-                                    .text_xs()
-                                    .text_color(rgb(palette::current().text_faint))
-                                    .cursor_pointer()
-                                    .hover(|d| d.bg(rgb(palette::current().panel_hi)))
-                                    .on_click(cx.listener(
-                                        |this, _ev: &gpui::ClickEvent, _window, cx| {
-                                            this.open_finder(cx);
-                                        },
-                                    ))
-                                    .child(SharedString::from(
-                                        opencrabs::ui_core::palette::seeker_chord_label(),
-                                    ))
-                                    .child("· seek")
-                                    // The same dropdown arrow as every other
-                                    // chip on the row (#3290): the pill is a
-                                    // door, so it says so.
-                                    .child(SharedString::from(crate::status::DOWN_ARROW)),
-                            )
-                            .into_any_element()
+                        // The identity row is the composer's, shared with a paired crab's
+                        // panel (#3365): one builder, so the two cannot drift.
+                        self.identity_footer(cx)
                     },
                 )
             }
@@ -3162,23 +2916,14 @@ impl Render for Dashboard {
                         // over the composer, so it lines up with it: same measure,
                         // still the child directly above the editor, so the order it
                         // paints in does not change (#2590).
-                        if self.topic_draft.is_none() {
-                            let popup = self.composer.editor.read(cx).command_popup();
-                            if let Some((names, selected)) = popup {
-                                session = session.child(session_row(
-                                    command_popup_view(&names, selected).into_any_element(),
-                                    centred_chat,
-                                    chat_measure_px,
-                                ));
-                            } else if let Some((items, selected)) =
-                                self.composer.editor.read(cx).emoji_popup()
-                            {
-                                session = session.child(session_row(
-                                    emoji_popup_view(&items, selected).into_any_element(),
-                                    centred_chat,
-                                    chat_measure_px,
-                                ));
-                            }
+                        // The list itself is the composer chrome's (#3365), the
+                        // same builder a split leaf and a remote crab use.
+                        if let Some(popup) = composer_chrome::popup(
+                            self.composer.editor.read(cx),
+                            self.topic_draft.is_none(),
+                        ) {
+                            session =
+                                session.child(session_row(popup, centred_chat, chat_measure_px));
                         }
                         self.composer.editor.clone().into_any_element()
                     };
