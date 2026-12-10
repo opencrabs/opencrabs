@@ -163,6 +163,14 @@ impl Dashboard {
         if self.crab.host_id() == target.host_id() {
             return;
         }
+        // The settings table is one machine's config (#3310), so a swap
+        // leaves the rows on screen describing a crab the window no longer
+        // holds. Close the modal rather than aim it at the new crab: its
+        // rows were read from the old one, and a toggle would write the
+        // new crab's config from them (#3370).
+        if self.settings_open {
+            self.close_settings(cx);
+        }
         self.leave_conversation_for_swap(cx);
         self.crab = target;
         // The remote field's microphone follows the crab on screen (#3322):

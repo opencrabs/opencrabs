@@ -185,6 +185,50 @@ fn the_rail_reads_the_store_on_every_mount() {
     );
 }
 
+/// A crab swap closes the settings modal (#3370). Its table is one
+/// machine's config and its writes go to the crab it was opened on, so a
+/// modal left up across the drop kept writing to the paired crab the rail
+/// had just taken off screen.
+#[test]
+fn a_swap_closes_the_settings_modal() {
+    let switch = CRABS
+        .split("pub(crate) fn crab_switch(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
+        .expect("the switch");
+    let same_crab = switch
+        .find("if self.crab.host_id() == target.host_id() {")
+        .expect("a same-crab swap returns early");
+    let close = switch
+        .find("if self.settings_open {")
+        .expect("the swap asks whether the modal is up");
+    let taken = switch
+        .find("self.crab = target;")
+        .expect("the swap takes the new crab");
+    assert!(
+        same_crab < close && close < taken,
+        "the modal closes on a real swap, before the new crab is taken"
+    );
+    assert!(
+        switch.contains("self.close_settings(cx);"),
+        "it closes through the one path that drops the crab it wrote to"
+    );
+    let settings = include_str!("../gui/dashboard_settings.rs");
+    let shut = settings
+        .split("pub(crate) fn close_settings(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    fn ").next())
+        .expect("the close");
+    assert!(
+        shut.contains("self.settings_open = false;") && shut.contains("self.settings_crab = None;"),
+        "a closed modal owns no crab: the next open decides again"
+    );
+    assert!(
+        settings.contains("if let Some(crab) = self.settings_crab.clone() {"),
+        "which matters because a row is written to whatever crab the modal holds"
+    );
+}
+
 /// With the gate off the Seeker lists no crab and a crab row does nothing
 /// (#3250): the rows come from the same gated frame the rail reads, and the
 /// handler they reach answers the gate before anything else.
