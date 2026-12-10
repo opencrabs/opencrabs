@@ -1127,7 +1127,9 @@ fn the_seeker_prints_the_window_only_rows_and_routes_them() {
 
     // The microphone (#3044): the card cannot reach the composer's own
     // state, so the row hands the job to the field the keyboard owns,
-    // through the same call the control's click and the chord make.
+    // through the same call the control's click and the chord make. Under a
+    // remote crab that field is the crab's (#3377), which is what
+    // `keyboard_field` answers.
     let mic_row = "PaletteAction::ToggleDictation =>";
     let mic = code
         .find(mic_row)
@@ -1137,7 +1139,7 @@ fn the_seeker_prints_the_window_only_rows_and_routes_them() {
         .expect("the arm starts on a glyph");
     let arm = tail.split("PaletteAction::").next().expect("the arm body");
     assert!(
-        arm.contains("self.composer_entity(cx)"),
+        arm.contains("self.keyboard_field(cx)"),
         "the row targets the field the keyboard owns, not the window's"
     );
     assert!(

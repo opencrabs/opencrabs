@@ -150,3 +150,123 @@ fn every_local_door_asks_the_gate_first() {
         "a gated row keeps its place and says why it is dimmed"
     );
 }
+
+/// Under a remote crab every Seeker row is one of three things (#3377): it
+/// acts on the crab on screen, it touches only this window's chrome, or it is
+/// not listed. The third is for rows whose only path is this machine's crab
+/// behind the remote view: topics, pins and splits are local stores the
+/// remote rail does not carry, so a pick there would change a crab nobody is
+/// looking at.
+#[test]
+fn a_seeker_row_under_a_remote_acts_on_the_crab_or_is_not_listed() {
+    use crate::dashboard_finder::{RemoteRow, remote_row};
+    use opencrabs::ui_core::palette::{Channel, CrabPick, Surface};
+    use opencrabs::ui_core::split::Layout;
+
+    for action in [
+        PaletteAction::RunSlash("/compact"),
+        PaletteAction::OpenSession(7),
+        PaletteAction::SwitchModel {
+            provider: "anthropic".to_string(),
+            model: "claude".to_string(),
+        },
+        PaletteAction::RunSkill("/review".to_string()),
+        PaletteAction::RunUserCommand("/deploy".to_string()),
+        PaletteAction::SetupChannel(Channel::Telegram),
+        PaletteAction::Ask("what changed".to_string()),
+        PaletteAction::ToggleDictation,
+    ] {
+        assert_eq!(
+            remote_row(&action),
+            RemoteRow::Crab,
+            "{action:?} acts on the crab on screen"
+        );
+    }
+    for action in [
+        PaletteAction::OpenSurface(Surface::Help),
+        PaletteAction::OpenSidebar,
+        PaletteAction::CloseSidebar,
+        PaletteAction::OpenDocs("/docs"),
+        PaletteAction::Calc {
+            answer: "4".to_string(),
+        },
+        PaletteAction::Crab(CrabPick::Switch(None)),
+    ] {
+        assert_eq!(
+            remote_row(&action),
+            RemoteRow::Window,
+            "{action:?} is this window's chrome"
+        );
+    }
+    for action in [
+        PaletteAction::NewTopic,
+        PaletteAction::NewTopicOn(7),
+        PaletteAction::Favorite,
+        PaletteAction::FavoriteToggle(7),
+        PaletteAction::GroupTopics,
+        PaletteAction::GroupTopicsOn(7),
+        PaletteAction::BeginSplit(Layout::Side),
+    ] {
+        assert_eq!(
+            remote_row(&action),
+            RemoteRow::Hidden,
+            "{action:?} has no path to the crab on screen"
+        );
+    }
+}
+
+/// The card's rows and its pick follow the table above (#3377), read as
+/// source text because both need a live window. Before this, a remote crab
+/// on screen got this machine's rows and this machine's acts: a session row
+/// opened a local conversation behind the panel and a command row ran in a
+/// session the panel was not drawing.
+#[test]
+fn the_seeker_lists_and_acts_on_the_remote_crab() {
+    let finder = include_str!("../dashboard_finder.rs");
+    let items = window(finder, "pub(crate) fn finder_items(&self)", 6000);
+    assert!(
+        items.contains("self.remote_rail_rows()"),
+        "the conversation rows are the crab's, from the remote rail's own list"
+    );
+    assert!(
+        items.contains("remote_row(&item.action) != RemoteRow::Hidden"),
+        "a row with no path to the crab is not listed under a remote"
+    );
+
+    let pick = window(finder, "pub(crate) fn run_finder_pick(", 3000);
+    assert!(
+        pick.contains("RemoteRow::Hidden"),
+        "the pick refuses a row the table hides, even if one slips into the list"
+    );
+    for door in ["self.open_remote_session_by_id(", "self.seeker_send("] {
+        assert!(pick.contains(door), "the pick walks {door}");
+    }
+    let dictation = window(finder, "PaletteAction::ToggleDictation => {", 1200);
+    assert!(
+        dictation.contains("self.keyboard_field(cx)"),
+        "the dictation row hands the take to the field on screen, the crab's \
+         under a remote, not the hidden local composer"
+    );
+    let send = window(finder, "fn seeker_send(", 1200);
+    assert!(
+        send.contains("self.send_remote_text(text, cx)"),
+        "a command, a skill or a question goes through the remote composer's \
+         own send, so the slash route (#3366) decides where it runs"
+    );
+    let model = window(
+        finder,
+        "PaletteAction::SwitchModel { provider, model } =>",
+        900,
+    );
+    assert!(
+        model.contains("self.open_models("),
+        "a model row under a remote takes the footer chip's door, which \
+         switches on the host (#3311)"
+    );
+
+    let rail = include_str!("../dashboard_rail.rs");
+    assert!(
+        rail.contains("self.open_remote_session_by_id(id, cx)"),
+        "the rail and the card open a remote session through one door"
+    );
+}
