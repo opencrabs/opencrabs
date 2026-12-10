@@ -204,3 +204,25 @@ fn the_remote_header_title_flexes_and_truncates() {
         "the spacer yields the row to the title (#3372)"
     );
 }
+
+/// The header asks for a pick only when nothing is picked (#3380). A freshly
+/// created topic is open and empty: it has a title and no rows yet, and the
+/// header told the reader to choose a session they were already in.
+#[test]
+fn an_open_empty_session_does_not_ask_for_a_pick() {
+    use crate::remote_panel::RemotePanelFrame;
+    let open_empty = RemotePanelFrame {
+        session_title: Some("test".into()),
+        ..Default::default()
+    };
+    assert!(!open_empty.asks_for_a_pick());
+    assert!(RemotePanelFrame::default().asks_for_a_pick());
+    let with_notice = RemotePanelFrame {
+        notice: Some("a falar com o crab…".into()),
+        ..Default::default()
+    };
+    assert!(
+        !with_notice.asks_for_a_pick(),
+        "the body's notice already says why there is nothing to read"
+    );
+}
