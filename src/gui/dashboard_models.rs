@@ -797,6 +797,7 @@ impl Dashboard {
         }
         let mut confirm = false;
         let mut refresh_models = false;
+        let mut stt_download_requested = false;
         {
             let ob = self.onboard.as_mut().expect("checked above");
             match key.as_str() {
@@ -872,7 +873,7 @@ impl Dashboard {
                     }
                 }
             }
-            let stt_download_requested = ob.take_stt_download_request();
+            stt_download_requested = ob.take_stt_download_request();
             let provider_changed = ob.wizard.ps.selected_provider != before_provider;
             let completed_input_with_tab = key == "tab"
                 && (before_key_field == Some(before_field)
