@@ -92,6 +92,13 @@ impl Part {
     }
 }
 
+/// Message metadata key naming the host session a send belongs to (#3375).
+///
+/// A session born on the host has no A2A context, so a client sending into it
+/// has none to pass. The host reads this key only when the message's context
+/// is not bound to a session yet, and binds it to the session named.
+pub const SESSION_ID_METADATA_KEY: &str = "opencrabs.sessionId";
+
 /// Message per §4.1.4.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

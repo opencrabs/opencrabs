@@ -53,6 +53,20 @@ pub async fn handle_send_message(
 
     let task_id = Uuid::new_v4().to_string();
 
+    let context_id = send_params
+        .message
+        .context_id
+        .clone()
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+
+    // A send naming a session the host cannot use is refused here, before
+    // the idempotency claim, so a refusal leaves nothing behind (#3375).
+    let named = named_session_to_bind(&service_context, &context_id, &send_params.message).await;
+    let bind_to = match named {
+        Ok(bind_to) => bind_to,
+        Err((code, message)) => return JsonRpcResponse::error(id, code, message),
+    };
+
     // Caller-side retry contract (#2874): a resend carrying the same
     // caller-minted `messageId` is the SAME send, so it answers with the task
     // the first attempt created instead of running the agent twice. A send
@@ -97,11 +111,9 @@ pub async fn handle_send_message(
         }
     }
 
-    let context_id = send_params
-        .message
-        .context_id
-        .clone()
-        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    if let Some(session_id) = bind_to {
+        persistence::save_context_session(&service_context.pool(), &context_id, session_id).await;
+    }
 
     let task = Task {
         id: task_id.clone(),
@@ -161,6 +173,73 @@ pub async fn handle_send_message(
     let task_json =
         serde_json::to_value(&task).unwrap_or_else(|_| serde_json::json!({"error": "serialize"}));
     JsonRpcResponse::success(id, task_json)
+}
+
+/// The session a send's context should be bound to before its turn runs, if
+/// the send names one (#3375).
+///
+/// `message/send` and `message/stream` reach a session only through the
+/// context. A session born on the host never had one, so a client sending
+/// into it passes none, and the host used to mint a context and, with it, a
+/// brand new session: the words landed beside the conversation on screen.
+/// The client now names the session in message metadata
+/// ([`SESSION_ID_METADATA_KEY`]).
+///
+/// - No session named, or the context already bound: `Ok(None)`, today's
+///   behaviour. A bound context keeps its session; the metadata cannot move it.
+/// - A live session named: `Ok(Some(id))`, and the caller binds the context.
+/// - A malformed id, an unknown session or an archived one: `Err`, and the
+///   caller refuses the send without creating anything.
+///
+/// Scope (#3375): this is allowed under `send`, not gated on `a2a:manage`.
+/// A peer with `send` can now write into any live host session whose id it
+/// knows, where before it reached only sessions it opened through A2A. The ids
+/// are already readable with `read` through `session/list`, and the base
+/// scopes grant `read` and `send` together, so gating this on `manage` would
+/// hide nothing and only break the GUI composer it exists for.
+pub(super) async fn named_session_to_bind(
+    service_context: &ServiceContext,
+    context_id: &str,
+    message: &Message,
+) -> Result<Option<Uuid>, (i64, String)> {
+    let Some(named) = message
+        .metadata
+        .as_ref()
+        .and_then(|m| m.get(SESSION_ID_METADATA_KEY))
+    else {
+        return Ok(None);
+    };
+    if persistence::lookup_session_for_context(&service_context.pool(), context_id)
+        .await
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let session_id = match named.as_str().map(|s| Uuid::parse_str(s.trim())) {
+        Some(Ok(session_id)) => session_id,
+        _ => {
+            let message = format!("{SESSION_ID_METADATA_KEY} is not a session id: {named}");
+            return refuse(message);
+        }
+    };
+    let sessions = SessionService::new(service_context.clone());
+    let session = match sessions.get_session(session_id).await {
+        Ok(session) => session,
+        Err(e) => {
+            let message = format!("Session lookup failed: {e}");
+            return Err((error_codes::INTERNAL_ERROR, message));
+        }
+    };
+    match session {
+        Some(session) if session.archived_at.is_none() => Ok(Some(session_id)),
+        Some(_) => refuse(format!("Session {session_id} is archived")),
+        None => refuse(format!("Session {session_id} not found")),
+    }
+}
+
+/// A send naming a session it may not use: invalid params, nothing created.
+fn refuse(message: String) -> Result<Option<Uuid>, (i64, String)> {
+    Err((error_codes::INVALID_PARAMS, message))
 }
 
 /// Background task processor: creates a DB session, invokes the agent, updates the A2A task.

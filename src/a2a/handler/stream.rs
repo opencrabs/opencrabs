@@ -1,5 +1,6 @@
 //! Handler for `message/stream` -- SSE streaming variant of `message/send`.
 
+use super::send::named_session_to_bind;
 use super::{CancelStore, TaskStore};
 use crate::a2a::{persistence, types::*};
 use crate::brain::agent::service::AgentService;
@@ -56,6 +57,19 @@ pub async fn handle_stream_message(
         .context_id
         .clone()
         .unwrap_or_else(|| Uuid::new_v4().to_string());
+
+    // Same binding as `message/send` (#3375): a named session fills a context
+    // that has none, and a session the host cannot use refuses the stream
+    // before anything is created.
+    let named = named_session_to_bind(&service_context, &context_id, &send_params.message).await;
+    match named {
+        Ok(Some(session_id)) => {
+            persistence::save_context_session(&service_context.pool(), &context_id, session_id)
+                .await;
+        }
+        Ok(None) => {}
+        Err((code, message)) => return Err(JsonRpcResponse::error(id, code, message)),
+    }
 
     let task = Task {
         id: task_id.clone(),
