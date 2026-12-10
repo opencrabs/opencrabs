@@ -42,6 +42,7 @@
 - [🎬 Demo](#-demo)
 - [🖥️ Split Panes](#-split-panes)
 - [🎯 Core Features](#-core-features)
+  - [Built-in GUI (desktop app)](#built-in-gui)
 - [🔄 Migrating from Other Tools](#-migrating-from-other-tools)
 - [🌐 Supported AI Providers](#-supported-ai-providers)
 - [🖼️ Image Generation & Vision](#-image-generation--vision)
