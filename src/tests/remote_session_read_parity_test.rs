@@ -41,6 +41,7 @@ async fn call(ctx: &ServiceContext, method: &str, params: serde_json::Value) -> 
         new_cancel_store(),
         agent,
         ctx.clone(),
+        true,
     )
     .await;
     assert!(resp.error.is_none(), "{method} failed: {:?}", resp.error);

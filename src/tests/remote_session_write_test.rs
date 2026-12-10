@@ -67,6 +67,7 @@ async fn dispatch_with(
         new_cancel_store(),
         Arc::clone(agent),
         ctx.clone(),
+        true,
     )
     .await
 }
