@@ -35,8 +35,9 @@ impl Dashboard {
     ///
     /// It opens only when nothing else owns the keyboard, so two overlays
     /// never stack and the card always has something to hand focus back to.
+    /// A remote crab's panel is the composer, not a modal (#3377).
     pub(crate) fn open_finder(&mut self, cx: &mut Context<Self>) {
-        if !self.open_overlays().is_empty() {
+        if !seeker_may_open(&self.open_overlays()) {
             return;
         }
         self.finder = Some(PaletteState::new(self.finder_items()));

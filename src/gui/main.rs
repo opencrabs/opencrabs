@@ -172,7 +172,7 @@ use crate::pane_layout::{PanesCtx, pane_element};
 use crate::pane_view::PaneView;
 use crate::screen_keys::{
     ChordMods, FocusTarget, KeyboardOwner, OverlayId, ScreenAction, focus_target, keyboard_owner,
-    screen_chord,
+    screen_chord, seeker_may_open,
 };
 use crate::theme::{BASE_REM, Size, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, text};
 use crate::topic_bar_view::{overflow_chip, topic_label, topic_strip, topic_tab};

@@ -190,6 +190,20 @@ pub fn keyboard_owner(overlays: &[OverlayId], screen: Screen) -> KeyboardOwner {
     }
 }
 
+/// Whether the Seeker may open over this overlay stack.
+///
+/// Only when nothing else owns the keyboard, so two overlays never stack and
+/// the card always has something to hand focus back to. A remote crab is not
+/// "something else": its panel draws the only composer on screen, the same
+/// reading `keyboard_owner` gives it (#3363), so the card opens over it the
+/// way it opens over the local composer (#3377). Whatever sits above the crab
+/// still blocks.
+pub fn seeker_may_open(overlays: &[OverlayId]) -> bool {
+    overlays
+        .iter()
+        .all(|overlay| *overlay == OverlayId::RemoteCrab)
+}
+
 /// Where focus belongs for an owner: the composer only when the composer owns
 /// the keyboard, the window root otherwise. Focus is the mechanism, so the
 /// composer's keymap and its input handler are out of the dispatch path while
