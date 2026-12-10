@@ -174,6 +174,13 @@ pub enum KeyboardOwner {
 /// The one decision. Overlays win in stack order, then a screen that is not
 /// the conversation, then the composer.
 pub fn keyboard_owner(overlays: &[OverlayId], screen: Screen) -> KeyboardOwner {
+    // A remote crab on top draws the only composer on screen, and the window
+    // resolves that composer through `keyboard_field` (#3133): its keys are the
+    // composer's, not the root's. A root owner made the render pull the caret
+    // out of the remote field every frame and dropped the key between (#3363).
+    if let Some(OverlayId::RemoteCrab) = overlays.last() {
+        return KeyboardOwner::Composer;
+    }
     if let Some(top) = overlays.last() {
         return KeyboardOwner::Overlay(*top);
     }
