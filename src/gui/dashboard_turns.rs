@@ -22,6 +22,35 @@ impl Dashboard {
         let Some(mode) = self.welcome_pending else {
             return;
         };
+        // A clean setup writes its voice receipt first. The saved event calls
+        // this again, so the welcome cannot clear the only visible copy.
+        if let Some(mut confirmation) = self.setup_confirmation.clone()
+            && confirmation.error.is_none()
+        {
+            if confirmation.writing {
+                return;
+            }
+            if !self.agent_ready {
+                return;
+            }
+            let Some(session) = confirmation.session.or_else(|| self.chat_state.session()) else {
+                return;
+            };
+            let Some(bridge) = agent_bridge::bridge() else {
+                return;
+            };
+            confirmation.session = Some(session);
+            confirmation.writing = true;
+            self.setup_confirmation = Some(confirmation.clone());
+            agent_bridge::spawn_voice_confirmation(
+                bridge.service.clone(),
+                session,
+                confirmation.id,
+                confirmation.line,
+                self.sink.clone(),
+            );
+            return;
+        }
         if !self.agent_ready {
             return;
         }
@@ -1287,6 +1316,31 @@ impl Dashboard {
                 }
                 agent_bridge::TurnEvent::ClearFailed(text) => {
                     self.turn.live.notices.push(text);
+                    cx.notify();
+                }
+                agent_bridge::TurnEvent::VoiceConfirmationSaved { id, session } => {
+                    if self
+                        .setup_confirmation
+                        .as_ref()
+                        .is_some_and(|confirmation| confirmation.id == id)
+                    {
+                        self.setup_confirmation = None;
+                        if self.chat_state.session() == Some(session) {
+                            self.reload_transcript(session, cx);
+                        }
+                        self.send_gui_welcome(cx);
+                    }
+                }
+                agent_bridge::TurnEvent::VoiceConfirmationFailed { id, error, .. } => {
+                    let failed = self
+                        .setup_confirmation
+                        .as_mut()
+                        .is_some_and(|confirmation| confirmation.fail(id, error));
+                    if failed {
+                        // The welcome still runs. Its failure to store a row
+                        // must not leave setup half finished.
+                        self.send_gui_welcome(cx);
+                    }
                     cx.notify();
                 }
                 // The output of a `!cmd`, with the conversation that ran it

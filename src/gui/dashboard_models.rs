@@ -989,6 +989,33 @@ impl Dashboard {
                 // the bridge to come back on the settings just written, and
                 // names the pair it landed on rather than the old one.
                 self.welcome_pending = Some(mode);
+                self.setup_confirmation = Some(
+                    match opencrabs::config::Config::load_with_status() {
+                        Ok((config, status)) if !status.autofixed && !status.recovered => {
+                            SetupConfirmation::pending(
+                                opencrabs::tui::onboarding::voice_summary::active_voice_summary(
+                                    &config,
+                                ),
+                                self.chat_state.session(),
+                            )
+                        }
+                        Ok((_, status)) => SetupConfirmation::failed(
+                            format!(
+                                "Voice settings were saved, but active STT/TTS could not be confirmed from a clean read: {}. Reopen /voice to check them.",
+                                status.recovery_reason.unwrap_or_else(|| {
+                                    "the config needed recovery or repair".to_string()
+                                })
+                            ),
+                            "the saved settings could not be read back cleanly".to_string(),
+                        ),
+                        Err(e) => SetupConfirmation::failed(
+                            format!(
+                                "Voice settings were saved, but active STT/TTS could not be confirmed: {e}. Reopen /voice to check them."
+                            ),
+                            "the saved settings could not be read back".to_string(),
+                        ),
+                    },
+                );
                 self.send_gui_welcome(cx);
                 if let Some(prompt) = brain_prompt {
                     self.turn

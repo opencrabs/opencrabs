@@ -818,6 +818,7 @@ pub(crate) fn run() {
                         welcome_pending:
                             (!opencrabs::tui::onboarding::state::OnboardingState::gui_welcomed())
                                 .then_some(opencrabs::tui::onboarding::WizardMode::QuickStart),
+                        setup_confirmation: None,
                         turn: chat_leaf::Turn::default(),
                         stashed: HashMap::new(),
                         voice_pending: std::collections::HashSet::new(),

@@ -72,6 +72,7 @@ impl App {
         self.push_system_message(format!(
             "Setup complete! Provider: {provider} | Model: {model}"
         ));
+        self.push_voice_setup_confirmation();
         self.send_onboarding_welcome(true, WizardMode::QuickStart)
             .await;
     }
@@ -179,6 +180,7 @@ impl App {
                         "Setup complete! Provider: {} | Model: {}",
                         provider_name, model_name
                     ));
+                    self.push_voice_setup_confirmation();
                     // Rebuild agent service with new provider
                     if let Err(e) = self.rebuild_agent_service().await {
                         tracing::warn!("Failed to rebuild agent service: {}", e);
@@ -208,6 +210,28 @@ impl App {
         // and greet the user. The `[SYSTEM:` prefix hides it from display.
         self.send_onboarding_welcome(saved, mode).await;
         Ok(())
+    }
+
+    /// Read the saved voice routes and report exactly which engines are active.
+    pub(crate) fn push_voice_setup_confirmation(&mut self) {
+        let receipt = match crate::config::Config::load_with_status() {
+            Ok((config, status)) if !status.autofixed && !status.recovered => {
+                self.push_system_message(super::onboarding::voice_summary::active_voice_summary(
+                    &config,
+                ));
+                return;
+            }
+            Ok((_, status)) => format!(
+                "Voice settings were saved, but active STT/TTS could not be confirmed from a clean read: {}. Reopen /voice to check them.",
+                status
+                    .recovery_reason
+                    .unwrap_or_else(|| "the config needed recovery or repair".to_string())
+            ),
+            Err(e) => format!(
+                "Voice settings were saved, but active STT/TTS could not be confirmed: {e}. Reopen /voice to check them."
+            ),
+        };
+        self.push_system_message(receipt);
     }
 
     /// Handle keys in onboarding wizard mode
@@ -867,6 +891,7 @@ impl App {
                                     "Setup complete! Provider: {} | Model: {}",
                                     provider_name, model_name
                                 ));
+                                self.push_voice_setup_confirmation();
                                 if let Err(e) = self.rebuild_agent_service().await {
                                     tracing::warn!("Failed to rebuild agent service: {}", e);
                                 }

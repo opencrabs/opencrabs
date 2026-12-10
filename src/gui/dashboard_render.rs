@@ -4528,6 +4528,19 @@ impl Dashboard {
         if let Some(hint) = self.task_hint() {
             rows.push(hint_line(&hint, cx).into_any_element());
         }
+        if let Some(confirmation) = &self.setup_confirmation {
+            rows.push(
+                div()
+                    .px(transcript::card_inset())
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(rgb(palette::current().amber))
+                    .children(confirmation.lines().into_iter().map(SharedString::from))
+                    .into_any_element(),
+            );
+        }
         // The offers and the plan card belong to the chrome in a split
         // (#3145). The chat leaf draws both from its pane chrome there, the
         // same compact strip every other leaf draws (#2624), pinned to the

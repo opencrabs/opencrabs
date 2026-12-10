@@ -74,6 +74,15 @@ pub enum TurnEvent {
     MessagesCleared(Uuid),
     /// ctrl+k could not clear the session: the reason, for the notices.
     ClearFailed(String),
+    /// The saved voice receipt is in this conversation's durable history.
+    VoiceConfirmationSaved { id: Uuid, session: Uuid },
+    /// The receipt could not be stored. The id routes the failure and the
+    /// reason stays visible beside the original confirmation.
+    VoiceConfirmationFailed {
+        id: Uuid,
+        session: Uuid,
+        error: String,
+    },
     /// A newer release exists; carries its version (#2406).
     UpdateAvailable(String),
     /// `/evolve` finished: the text to show in the chat notices (#2406).
@@ -385,6 +394,54 @@ pub fn spawn_clear_messages(db_path: PathBuf, session_id: Uuid, sink: EventSink)
     if let Err(e) = spawned {
         crate::logging::error(&format!("clear thread: {e}"));
         let _ = sink.send(TurnEvent::ClearFailed(format!("clear: {e}")));
+    }
+}
+
+async fn voice_confirmation_event(
+    messages: &opencrabs::services::MessageService,
+    session: Uuid,
+    id: Uuid,
+    line: String,
+) -> TurnEvent {
+    match messages
+        .create_message(session, "system".to_string(), line)
+        .await
+    {
+        Ok(()) => TurnEvent::VoiceConfirmationSaved { id, session },
+        Err(e) => TurnEvent::VoiceConfirmationFailed {
+            id,
+            session,
+            error: format!("the chat history write failed: {e}"),
+        },
+    }
+}
+
+/// Store the saved voice receipt as a real `system` row (#3359). The live
+/// card is temporary, so a notice there disappears when the welcome starts.
+pub fn spawn_voice_confirmation(
+    service: Arc<AgentService>,
+    session: Uuid,
+    id: Uuid,
+    line: String,
+    sink: EventSink,
+) {
+    let thread_sink = sink.clone();
+    let spawned = spawn_worker("gui-voice-confirmation", move |runtime| {
+        let event = runtime.block_on(async {
+            let messages = opencrabs::services::MessageService::new(service.context().clone());
+            voice_confirmation_event(&messages, session, id, line).await
+        });
+        if let Err(e) = thread_sink.send(event) {
+            crate::logging::error(&format!("voice confirmation event: {e}"));
+        }
+    });
+    if let Err(e) = spawned {
+        crate::logging::error(&format!("voice confirmation worker: {e}"));
+        let _ = sink.send(TurnEvent::VoiceConfirmationFailed {
+            id,
+            session,
+            error: format!("the chat history writer could not start: {e}"),
+        });
     }
 }
 
@@ -3192,6 +3249,34 @@ mod tests {
             opencrabs::services::MessageService::new(context),
             session.id,
         )
+    }
+
+    /// The voice receipt is a durable system row, not a live-turn notice.
+    #[tokio::test]
+    async fn voice_confirmation_is_a_durable_system_row() {
+        let (messages, session) = temp_ledger().await;
+        let id = Uuid::new_v4();
+        let line = "Voice active: STT: Whisper (local-base) | TTS: Piper TTS (voice ryan)";
+
+        let event = voice_confirmation_event(&messages, session, id, line.to_string()).await;
+        assert!(
+            matches!(
+                event,
+                TurnEvent::VoiceConfirmationSaved { id: saved, session: owner }
+                    if saved == id && owner == session
+            ),
+            "a real write reports the setup attempt that asked"
+        );
+
+        let rows = messages
+            .list_messages_for_session(session)
+            .await
+            .expect("durable rows");
+        let receipt = rows
+            .iter()
+            .find(|row| row.role == "system" && row.content == line)
+            .expect("the voice receipt is a system row");
+        assert_eq!(receipt.content, line);
     }
 
     /// What a turn does on start: the question row, then an empty placeholder.

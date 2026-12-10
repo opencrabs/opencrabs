@@ -51,6 +51,60 @@ pub(crate) struct FooterPlace {
     pub(crate) branch: Option<String>,
 }
 
+/// The saved voice receipt and its ledger write (#3359). It lives outside the
+/// live turn, so starting the welcome cannot clear it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SetupConfirmation {
+    pub(crate) id: Uuid,
+    pub(crate) line: String,
+    pub(crate) session: Option<Uuid>,
+    pub(crate) writing: bool,
+    pub(crate) error: Option<String>,
+}
+
+impl SetupConfirmation {
+    pub(crate) fn pending(line: String, session: Option<Uuid>) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            line,
+            session,
+            writing: false,
+            error: None,
+        }
+    }
+
+    pub(crate) fn failed(line: String, error: String) -> Self {
+        Self {
+            error: Some(error),
+            ..Self::pending(line, None)
+        }
+    }
+
+    /// Apply a failure only when it belongs to this setup attempt.
+    pub(crate) fn fail(&mut self, id: Uuid, error: String) -> bool {
+        if self.id != id {
+            return false;
+        }
+        self.writing = false;
+        self.error = Some(error);
+        true
+    }
+
+    /// The exact lines the chat paints, independent of the live turn.
+    pub(crate) fn lines(&self) -> Vec<String> {
+        let mut lines = vec![self.line.clone()];
+        if self.writing {
+            lines.push("Saving the voice confirmation to chat...".to_string());
+        }
+        if let Some(error) = &self.error {
+            lines.push(format!(
+                "Voice confirmation was not stored in chat: {error}. Reopen /voice to check the active settings."
+            ));
+        }
+        lines
+    }
+}
+
 /// The window root. Every string on screen is real data or the real error.
 pub(crate) struct Dashboard {
     /// Which pane the right side draws: chat by default, usage on ctrl+u.
@@ -922,6 +976,9 @@ pub(crate) struct Dashboard {
     /// because the greeting is a turn and needs both; whichever event supplies
     /// the missing half retries it.
     pub(crate) welcome_pending: Option<opencrabs::tui::onboarding::WizardMode>,
+    /// The exact STT/TTS routes read back after setup, plus the ledger write
+    /// that keeps the receipt visible after the welcome turn (#3359).
+    pub(crate) setup_confirmation: Option<SetupConfirmation>,
     /// The turn in flight: the card, whether it is still running, the handle
     /// that stops it, the prompt size the provider reported and the reload
     /// handshake waiting for its rows. One value, so a switch moves the turn

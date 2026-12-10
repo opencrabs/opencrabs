@@ -1419,6 +1419,8 @@ pub mod turn_sticky_expand_test;
 pub mod vision_candidate_auth_gate_1792_test;
 pub mod vision_max_tokens_2120_test;
 pub mod vision_opencode_session_header_1792_test;
+pub mod gui_voice_confirmation_test;
+pub mod voice_active_summary_test;
 pub mod voice_chain_test;
 pub mod voice_config_derivation_test;
 pub mod voice_flag_flips_test;
