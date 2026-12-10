@@ -386,7 +386,7 @@ impl Dashboard {
             return true;
         };
         if matches!(self.screen, Screen::Models | Screen::Onboard) {
-            if let Some(error) = outcome.error {
+            if let Some(error) = outcome.error.as_deref() {
                 let error = format!("{}: {error}", outcome.provider_name);
                 self.models_fetch_error = Some(match self.models_fetch_error.take() {
                     Some(previous) => format!("{previous}; {error}"),
