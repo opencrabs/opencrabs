@@ -143,7 +143,7 @@ Not built in, so they do not reach every user. Copy a folder into `~/.opencrabs/
 
 ## Why OpenCrabs?
 
-OpenCrabs runs as **one binary on your terminal**, with a **desktop app** beside it since v0.6.0. No server, no infrastructure to set up. It makes direct HTTPS calls to LLM providers from your machine. Nothing else leaves your computer.
+OpenCrabs runs as **one binary on your terminal**, with a **desktop app** beside it since v0.6.0. No server, no infrastructure to set up. It makes direct HTTPS calls to LLM providers from your machine. Apart from the requests listed under *What goes out on its own* below, nothing leaves it unless you ask for it.
 
 ### OpenCrabs vs Node.js Agent Frameworks
 
@@ -151,7 +151,7 @@ OpenCrabs runs as **one binary on your terminal**, with a **desktop app** beside
 |---|---|---|
 | **Binary size** | **105–126 MB** for the terminal binary and **107–138 MB** for the desktop app on Linux and macOS, 145 MB and 148 MB on Windows (v0.6.2 release archives) | **1 GB+** `node_modules` with hundreds of transitive packages |
 | **Runtime** | Nothing to install on macOS. On Linux the terminal binary needs `libgomp1` and OpenSSL 3, and the desktop window needs a display and a Vulkan driver. On Windows, keep the four DLLs from the archive beside the executables | Requires Node.js runtime + npm install |
-| **Attack surface** | Zero network listeners. Outbound HTTPS only | Server infrastructure: open ports, auth layers, middleware |
+| **Attack surface** | Zero network listeners by default. Outbound HTTPS only. The A2A gateway, the daemon health port and the drop agent open a port only when you turn them on | Server infrastructure: open ports, auth layers, middleware |
 | **API key security** | Keys on your machine only. `zeroize` clears them from RAM on drop, `[REDACTED]` in all debug output | Keys in env vars or config. GC doesn't guarantee memory clearing. Heap dumps can leak secrets |
 | **Data residency** | 100% local — SQLite DB, embeddings, brain files, all in `~/.opencrabs/` | Server-side storage, potential multi-tenant data, network transit |
 | **Supply chain** | Two compiled binaries from one Rust codebase. Rust's type system prevents buffer overflows, use-after-free, data races at compile time | npm ecosystem: typosquatting, dependency confusion, prototype pollution |
@@ -176,13 +176,18 @@ OpenCrabs runs as **one binary on your terminal**, with a **desktop app** beside
 - Browser automation (optional, `browser` feature — auto-detects Chromium-based browsers via CDP, not Firefox)
 - Dynamic tool HTTP requests (only when you define HTTP tools in `tools.toml`)
 
+### What goes out on its own
+
+- **Update check:** a request to the public GitHub releases API that carries the app version and nothing else about your machine. The terminal app sends it on startup and then every 24 hours, and on every cycle of the self-improvement engine while that is on (hourly, on by default in the terminal, off in the daemon). The desktop app sends it twice a day. In the terminal app a new version is installed and the app restarts without asking; set `[agent] auto_update = false` in `config.toml` to be asked instead. After an update, the self-improvement engine also fetches the updated brain file templates from the public repo.
+- **Built-in provider token:** an install with no usable provider key yet asks `inference.opencrabs.com` for its own token and saves it in `keys.toml`. The request carries a random install id and the app version, and no content from your machine. With a saved token there is no request; if `keys.toml` is lost, the install asks again.
+
 ### 🔒 Zero Telemetry — Not Even Opt-In
 
-**OpenCrabs does not phone home. Ever.**
+**OpenCrabs sends no telemetry. Nothing about how you use it is reported.**
 
 No analytics. No tracking. No usage statistics. No remote logging. No crash reports. No "anonymous telemetry." Nothing.
 
-Your data stays on your machine. Your conversations, your tools, your memory, your configuration, your API keys — all of it. The only outbound traffic is what you explicitly initiate: LLM API calls, web searches, GitHub commands, browser automation.
+Your data stays on your machine. Your conversations, your tools, your memory, your configuration, your API keys — all of it. Apart from the requests listed above, outbound traffic is what you explicitly initiate: LLM API calls, web searches, GitHub commands, browser automation.
 
 Other AI harnesses silently collect usage data, performance metrics, and behavioral analytics. OpenCrabs makes a different bet: **what happens on your machine stays on your machine.**
 
