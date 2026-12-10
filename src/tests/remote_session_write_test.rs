@@ -45,6 +45,10 @@ const WRITE_METHODS: &[&str] = &[
     "session/topic-attach",
     "session/topics-set",
     "session/topics-merge",
+    // #3376: a topic's parent and a session's icon, the two rail verbs the
+    // host had no write for.
+    "session/move",
+    "session/icon",
 ];
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -115,6 +119,8 @@ struct Shape {
     /// Whether the row is a topic: its parent's id differs per database.
     is_topic: bool,
     topics_enabled: bool,
+    /// The row's own icon, root or topic (#3376).
+    icon: Option<String>,
     messages: usize,
 }
 
@@ -142,6 +148,13 @@ async fn shape(ctx: &ServiceContext, id: Uuid) -> Shape {
         .await
         .expect("topics flag")
         .contains(&id);
+    let icon = repo
+        .topic_icons()
+        .await
+        .expect("icons")
+        .into_iter()
+        .find(|(row, _)| *row == id)
+        .map(|(_, icon)| icon);
     let messages = MessageService::new(ctx.clone())
         .list_messages_for_session(id)
         .await
@@ -161,6 +174,7 @@ async fn shape(ctx: &ServiceContext, id: Uuid) -> Shape {
         title_source,
         is_topic,
         topics_enabled,
+        icon,
         messages,
     }
 }
@@ -272,6 +286,11 @@ async fn params_for(ctx: &ServiceContext, method: &str) -> serde_json::Value {
             serde_json::json!({ "sessionId": target, "parentId": parent })
         }
         "session/topics-set" => serde_json::json!({ "sessionId": target, "enabled": true }),
+        "session/move" => {
+            let parent = seed(ctx, "parent").await.to_string();
+            serde_json::json!({ "sessionId": target, "parentId": parent })
+        }
+        "session/icon" => serde_json::json!({ "sessionId": target, "icon": "topic:crab_wave" }),
         other => panic!("no params for {other}"),
     }
 }
@@ -639,6 +658,130 @@ async fn topics_merge_over_a2a_matches_the_local_merge() {
     assert_eq!(shape(&remote, rt).await, shape(&local, lt).await);
 }
 
+#[tokio::test]
+async fn move_over_a2a_matches_the_local_move() {
+    let (remote, local) = (
+        helpers::placeholder_service_context().await,
+        helpers::placeholder_service_context().await,
+    );
+    let agent = helpers::placeholder_agent_service().await;
+    let (rp, lp) = (seed(&remote, "pai").await, seed(&local, "pai").await);
+    let (rc, lc) = (seed(&remote, "filho").await, seed(&local, "filho").await);
+
+    let answer = write(
+        &remote,
+        &agent,
+        "session/move",
+        serde_json::json!({ "sessionId": rc.to_string(), "parentId": rp.to_string() }),
+    )
+    .await;
+    assert_eq!(answer["parentId"], rp.to_string());
+    SessionService::new(local.clone())
+        .move_topic(lc, Some(lp))
+        .await
+        .expect("local move");
+
+    let repo = SessionRepository::new(remote.pool());
+    assert_eq!(repo.find_parent_id(rc).await.expect("parent"), Some(rp));
+    assert_eq!(shape(&remote, rc).await, shape(&local, lc).await);
+    assert_eq!(shape(&remote, rp).await, shape(&local, lp).await);
+    assert!(shape(&remote, rp).await.topics_enabled);
+}
+
+#[tokio::test]
+async fn move_over_a2a_takes_a_topic_to_another_family_and_back_to_the_top() {
+    let ctx = helpers::placeholder_service_context().await;
+    let agent = helpers::placeholder_agent_service().await;
+    let (a, b) = (seed(&ctx, "a").await, seed(&ctx, "b").await);
+    let topic = SessionService::new(ctx.clone())
+        .create_topic(a, "t")
+        .await
+        .expect("topic");
+    let repo = SessionRepository::new(ctx.pool());
+
+    // Unlike `session/topic-attach`, a move leaves the old family: that is
+    // what moving is.
+    write(
+        &ctx,
+        &agent,
+        "session/move",
+        serde_json::json!({ "sessionId": topic.to_string(), "parentId": b.to_string() }),
+    )
+    .await;
+    assert_eq!(repo.find_parent_id(topic).await.expect("parent"), Some(b));
+
+    // No parent: back to a top-level session, transcript untouched.
+    let answer = write(
+        &ctx,
+        &agent,
+        "session/move",
+        serde_json::json!({ "sessionId": topic.to_string(), "parentId": null }),
+    )
+    .await;
+    assert!(answer["parentId"].is_null(), "{answer}");
+    assert_eq!(repo.find_parent_id(topic).await.expect("parent"), None);
+}
+
+#[tokio::test]
+async fn icon_over_a2a_matches_the_local_icon_and_clears() {
+    let (remote, local) = (
+        helpers::placeholder_service_context().await,
+        helpers::placeholder_service_context().await,
+    );
+    let agent = helpers::placeholder_agent_service().await;
+    let (r, l) = (seed(&remote, "marca").await, seed(&local, "marca").await);
+
+    let answer = write(
+        &remote,
+        &agent,
+        "session/icon",
+        serde_json::json!({ "sessionId": r.to_string(), "icon": "topic:crab_wave" }),
+    )
+    .await;
+    assert_eq!(answer["icon"], "topic:crab_wave");
+    SessionService::new(local.clone())
+        .set_session_icon(l, Some("topic:crab_wave"))
+        .await
+        .expect("local icon");
+    let (rs, ls) = (shape(&remote, r).await, shape(&local, l).await);
+    assert_eq!(rs, ls);
+    assert_eq!(rs.icon.as_deref(), Some("topic:crab_wave"));
+
+    // Null clears it back to the default mark, as the local picker does.
+    write(
+        &remote,
+        &agent,
+        "session/icon",
+        serde_json::json!({ "sessionId": r.to_string(), "icon": null }),
+    )
+    .await;
+    assert_eq!(shape(&remote, r).await.icon, None);
+}
+
+#[tokio::test]
+async fn an_image_icon_must_name_a_bare_file_in_the_hosts_store() {
+    // The host reads `img:` files back out for `session/topics`, so a value
+    // that walks out of the store is refused before it is ever stored.
+    let ctx = helpers::placeholder_service_context().await;
+    let agent = helpers::placeholder_agent_service().await;
+    let id = seed(&ctx, "keep").await;
+    for icon in ["img:../secrets.png", "img:a/b.png", "img:"] {
+        let resp = dispatch_with(
+            &ctx,
+            &agent,
+            "session/icon",
+            serde_json::json!({ "sessionId": id.to_string(), "icon": icon }),
+        )
+        .await;
+        assert_eq!(
+            error_code(&resp),
+            Some(error_codes::INVALID_PARAMS),
+            "{icon}"
+        );
+    }
+    assert_eq!(shape(&ctx, id).await.icon, None);
+}
+
 // ── refusals a manage holder still gets ────────────────────────────────────
 
 #[tokio::test]
@@ -663,6 +806,14 @@ async fn a_write_on_a_missing_session_is_not_found_and_writes_nothing() {
         (
             "session/topics-merge",
             serde_json::json!({ "sessionId": ghost }),
+        ),
+        (
+            "session/move",
+            serde_json::json!({ "sessionId": ghost, "parentId": null }),
+        ),
+        (
+            "session/icon",
+            serde_json::json!({ "sessionId": ghost, "icon": "topic:crab_wave" }),
         ),
     ] {
         let resp = dispatch_with(&ctx, &agent, method, params).await;

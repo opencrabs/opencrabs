@@ -45,6 +45,8 @@ const KNOWN_METHODS: &[&str] = &[
     "session/topic-attach",
     "session/topics-set",
     "session/topics-merge",
+    "session/move",
+    "session/icon",
     "session/approval-answer",
 ];
 
@@ -58,6 +60,9 @@ const MANAGE_METHODS: &[&str] = &[
     "session/topic-attach",
     "session/topics-set",
     "session/topics-merge",
+    // #3376: a topic's parent and a session's icon are ledger writes too.
+    "session/move",
+    "session/icon",
     "session/approval-answer",
     "blob/upload",
     "blob/fetch",
