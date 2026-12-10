@@ -149,8 +149,8 @@ OpenCrabs runs as a **single binary on your terminal** — no server, no gateway
 
 | | **OpenCrabs** (Rust) | **Node.js Frameworks** (e.g. Open Claw) |
 |---|---|---|
-| **Binary size** | **34–36 MB** single binary, zero dependencies | **1 GB+** `node_modules` with hundreds of transitive packages |
-| **Runtime** | None — runs natively | Requires Node.js runtime + npm install |
+| **Binary size** | **105–126 MB** for the terminal binary and **107–138 MB** for the desktop app on Linux and macOS, 145 MB and 148 MB on Windows (v0.6.2 release archives) | **1 GB+** `node_modules` with hundreds of transitive packages |
+| **Runtime** | Nothing to install on macOS. On Linux the terminal binary needs `libgomp1` and OpenSSL 3, and the desktop window needs a display and a Vulkan driver. On Windows, keep the four DLLs from the archive beside the executables | Requires Node.js runtime + npm install |
 | **Attack surface** | Zero network listeners. Outbound HTTPS only | Server infrastructure: open ports, auth layers, middleware |
 | **API key security** | Keys on your machine only. `zeroize` clears them from RAM on drop, `[REDACTED]` in all debug output | Keys in env vars or config. GC doesn't guarantee memory clearing. Heap dumps can leak secrets |
 | **Data residency** | 100% local — SQLite DB, embeddings, brain files, all in `~/.opencrabs/` | Server-side storage, potential multi-tenant data, network transit |
