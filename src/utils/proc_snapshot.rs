@@ -171,6 +171,65 @@ fn environ_has_marker(_pid: u32, _marker: &str) -> bool {
     false
 }
 
+/// How far [`descends_from`] climbs before giving up (#3360).
+///
+/// Real trees are a handful of levels deep (this process, the CLI, a tool
+/// shell, the work). The bound exists so a pid reused mid-walk, which can
+/// splice a cycle into what `/proc` reports, ends the walk instead of
+/// spinning on it.
+const MAX_ANCESTRY_DEPTH: usize = 64;
+
+/// Whether `pid` is `ancestor` or sits anywhere below it (#3360).
+///
+/// `parent_of` answers one hop, so the walk is pure and a fake tree can pin
+/// it. An unreadable hop, pid 0, or a process that names itself as its own
+/// parent ends the walk with `false`: not knowing the ancestry is not
+/// evidence of descent.
+pub fn descends_from(pid: u32, ancestor: u32, parent_of: impl Fn(u32) -> Option<u32>) -> bool {
+    let mut current = pid;
+    for _ in 0..MAX_ANCESTRY_DEPTH {
+        if current == ancestor {
+            return true;
+        }
+        match parent_of(current) {
+            Some(parent) if parent != 0 && parent != current => current = parent,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// The parent pid of `pid`, or `None` when it cannot be read (#3360).
+///
+/// `/proc/<pid>/stat` puts the command name in parentheses, and that name
+/// may itself contain spaces or `)`, so the fields are read after the LAST
+/// `)`: state first, then the parent pid.
+#[cfg(target_os = "linux")]
+pub fn parent_pid(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = &stat[stat.rfind(')')? + 1..];
+    rest.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// The parent pid of `pid`, or `None` when it cannot be read (#3360).
+#[cfg(all(unix, not(target_os = "linux")))]
+pub fn parent_pid(pid: u32) -> Option<u32> {
+    let out = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "ppid="])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
+/// The parent pid of `pid`: never readable here, like the environment.
+#[cfg(not(unix))]
+pub fn parent_pid(_pid: u32) -> Option<u32> {
+    None
+}
+
 /// Every process the platform will report, or an empty list when it cannot be
 /// asked.
 ///
@@ -267,5 +326,48 @@ mod tests {
             entries.len(),
             entries.first()
         );
+    }
+
+    /// A fake tree: 100 is this process, 200 the CLI it spawned, 300 an MCP
+    /// server under the CLI, 400 a `nohup` job reparented to init (#3360).
+    fn fake_parent(pid: u32) -> Option<u32> {
+        match pid {
+            100 => Some(1),
+            200 => Some(100),
+            300 => Some(200),
+            400 => Some(1),
+            1 => Some(0),
+            // 7 and 8 name each other: a cycle a reused pid could splice in.
+            7 => Some(8),
+            8 => Some(7),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn descent_follows_the_tree_and_stops_at_its_edges() {
+        assert!(descends_from(100, 100, fake_parent), "a pid is its own root");
+        assert!(descends_from(200, 100, fake_parent), "the live CLI");
+        assert!(descends_from(300, 100, fake_parent), "a process under the CLI");
+        assert!(
+            !descends_from(400, 100, fake_parent),
+            "an orphan reparented to init is outside the tree"
+        );
+        assert!(!descends_from(999, 100, fake_parent), "unreadable ancestry");
+        assert!(!descends_from(7, 100, fake_parent), "a cycle ends the walk");
+    }
+
+    #[test]
+    fn this_process_descends_from_itself_and_its_child_from_it() {
+        let me = std::process::id();
+        assert!(descends_from(me, me, parent_pid));
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        assert_eq!(parent_pid(child.id()), Some(me), "the kernel names us");
+        assert!(descends_from(child.id(), me, parent_pid));
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
