@@ -326,7 +326,10 @@ impl Dashboard {
         // A paired crab's rows are the instance view's, read on the way in
         // (#3250). This read is this machine's ledger, its pins and its topic
         // titles, so it must not fill the rail while another crab holds it.
+        // The host's own rows are re-read instead, so a write the rail made
+        // there shows on the row it was made from (#3376).
         if self.crab.as_remote().is_some() {
+            self.refresh_remote_rail(cx);
             return;
         }
         let epoch = self.crab_epoch;

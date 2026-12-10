@@ -1425,6 +1425,16 @@ impl Dashboard {
                             self.screen = Screen::Chat;
                         }
                     }
+                    // A paired crab's conversation deleted from its rail
+                    // leaves the panel the same way (#3376): the transcript
+                    // on screen names a row the host no longer has.
+                    if self
+                        .remote_transcript
+                        .as_ref()
+                        .is_some_and(|t| t.session_id == id)
+                    {
+                        self.remote_transcript = None;
+                    }
                     self.refresh_rail(cx);
                 }
                 agent_bridge::TurnEvent::SessionDeleteFailed(e) => {

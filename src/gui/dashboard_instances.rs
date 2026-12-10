@@ -2648,6 +2648,57 @@ impl Dashboard {
         .detach();
     }
 
+    /// Re-read the open crab's rows after a write landed there (#3376).
+    ///
+    /// The rail's own refresh reads this machine's ledger, so a rename, a
+    /// delete or a fold made on the host from this window used to leave the
+    /// row exactly as it was until the crab was opened again. This is the
+    /// same list call [`Self::instance_fetch_remote`] makes, without what
+    /// that door also does on the way in: the draft, the focus and the
+    /// loading state stay as they are, and a failed read keeps the rows on
+    /// screen rather than blanking a rail that was right a moment ago.
+    ///
+    /// A list still in flight is left alone: the swap that started it is
+    /// about to paint the same answer.
+    pub(crate) fn refresh_remote_rail(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.instance_remote.as_ref() else {
+            return;
+        };
+        if matches!(view.state, RemoteState::Loading) {
+            return;
+        }
+        let host_id = view.host_id.clone();
+        let Some(crab) = self.remote_crab() else {
+            return;
+        };
+        let epoch = self.crab_epoch;
+        cx.spawn(async move |this, cx| {
+            let result = crab
+                .run("remote-sessions", |crab| async move {
+                    crab.list_sessions(REMOTE_RAIL_ROWS).await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // Read for a crab the window has since left: dropped.
+                if this.crab_epoch != epoch {
+                    return;
+                }
+                let Some(view) = this.instance_remote.as_mut() else {
+                    return;
+                };
+                if view.host_id != host_id {
+                    return;
+                }
+                match result {
+                    Ok(sessions) => view.state = RemoteState::Ready(sessions),
+                    Err(e) => logging::error(&format!("remote rail refresh: {e:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Pair a new crab: POST the code, store the token, select it.
     pub(crate) fn instance_pair_submit(&mut self, cx: &mut Context<Self>) {
         let Some(form) = self.instance_pairing.clone() else {
