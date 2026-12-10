@@ -318,3 +318,10 @@ fn labels_say_what_the_value_is() {
     assert_eq!(value_label(&RowValue::OptBool(Some(false))), "off");
     assert_eq!(value_label(&RowValue::Number(900)), "900");
 }
+
+#[test]
+fn the_instance_rail_row_is_named_for_what_it_opens() {
+    // The switch turns remote access on and off. The row is named for
+    // that, not for the layout part it shows (#3371).
+    assert_eq!(spec_of("instance_rail").label, "Remote access");
+}

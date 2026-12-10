@@ -220,7 +220,7 @@ pub const SPECS: &[SettingSpec] = &[
     SettingSpec {
         section: "gui",
         key: "instance_rail",
-        label: "Remote instance rail",
+        label: "Remote access",
         kind: SettingKind::Toggle,
         restart: false,
         blurb: "the left column of remote crabs; off until you ask for it (#3178), applies on save",
