@@ -872,8 +872,10 @@ fn a_remote_rail_row_offers_only_what_the_host_answers() {
     // card closed, and nothing on either machine changed.
     //
     // A menu row that cannot do anything is worse than a row that is not
-    // there, so the remote menu is its own: open the conversation, take its id.
-    // This pins both halves: the branch, and the absence of the local verbs.
+    // there, so the remote menu is its own. Since #3376 it offers the local
+    // action set again, each verb aimed at the host through the crab switch;
+    // what still writes only this machine (pins, projects, split panes) is
+    // drawn disabled with its reason and never wired.
     let rail = include_str!("../dashboard_rail.rs");
     let popover = fn_body(rail, "pub(crate) fn rail_menu_popover_for(")
         .expect("the rail's menu is built in rail_menu_popover_for");
@@ -895,17 +897,20 @@ fn a_remote_rail_row_offers_only_what_the_host_answers() {
     let menu = fn_body(rail, "pub(crate) fn remote_rail_menu(")
         .expect("the remote's own menu sits beside the local one it replaces");
     for verb in [
-        "enable_topics",
-        "start_rename",
-        "request_delete",
         "toggle_favorite",
         "open_session_project_assignment",
-        "rail_menu_entries",
+        "split_row",
     ] {
         assert!(
             !menu.contains(verb),
-            "a remote row must not offer {verb}: it writes to a database this \
+            "a remote row must not run {verb}: it writes to a database this \
              window does not own"
+        );
+    }
+    for verb in ["start_rename", "request_delete", "enable_topics"] {
+        assert!(
+            menu.contains(verb),
+            "a remote row offers {verb}, run on the host: {menu}"
         );
     }
     assert!(
