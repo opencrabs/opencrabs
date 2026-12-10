@@ -26,6 +26,7 @@ pub mod a2a_idempotency_test;
 pub mod a2a_notify_handler_test;
 pub mod a2a_pair_auth_test;
 pub mod a2a_routes_test;
+pub mod a2a_send_session_bind_test;
 pub mod a2a_server_test;
 pub mod a2a_session_notify_test;
 pub mod a2a_slash_command_test;

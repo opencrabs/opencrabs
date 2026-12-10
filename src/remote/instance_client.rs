@@ -1959,12 +1959,30 @@ mod tests {
     /// at it.
     #[test]
     fn a_send_asks_for_the_conversation_it_was_given() {
-        let body = send_params("oi", Some("ctx-42"));
+        let body = send_params("oi", Some("ctx-42"), None);
         assert_eq!(body["message"]["contextId"], "ctx-42");
         assert_eq!(body["message"]["parts"][0]["text"], "oi");
         // And a send with no context says nothing rather than guessing.
-        let bare = send_params("oi", None);
+        let bare = send_params("oi", None, None);
         assert!(bare["message"].get("contextId").is_none());
+        assert!(bare["message"].get("metadata").is_none());
+    }
+
+    /// A session born on the host has no context, so a send into it used to
+    /// make the host mint a fresh context and a fresh session (#3375). The
+    /// client names the session in message metadata instead, and the host
+    /// binds the new context to it.
+    #[test]
+    fn a_send_without_a_context_names_the_session_on_screen() {
+        let sid = "3f1a2b3c-0000-4000-8000-000000000000";
+        let body = send_params("yo", None, Some(sid));
+        assert!(body["message"].get("contextId").is_none());
+        assert_eq!(body["message"]["metadata"]["opencrabs.sessionId"], sid);
+        // A known context already decides the session: the id is not sent,
+        // so it can never pull a bound conversation somewhere else.
+        let bound = send_params("yo", Some("ctx-42"), Some(sid));
+        assert_eq!(bound["message"]["contextId"], "ctx-42");
+        assert!(bound["message"].get("metadata").is_none());
     }
 
     /// The panel paints with the local transcript painter, and that painter

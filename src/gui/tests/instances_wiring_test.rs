@@ -564,9 +564,27 @@ fn a_remote_send_carries_the_conversation_on_screen() {
         "the send must read the context off the transcript it is showing"
     );
     assert!(
-        body.contains(".send_turn(&body, ctx.as_deref())"),
-        "the context must reach the client as its third argument, not be \
-         dropped on the way"
+        body.contains(".send_turn(&body, ctx.as_deref(), sid.as_deref())"),
+        "the context must reach the client, not be dropped on the way"
+    );
+}
+
+#[test]
+fn a_remote_send_names_the_session_on_screen() {
+    // A session born on the host has no context, and a send without one made
+    // the host open a new session every time (#3375). The window hands the
+    // client the session it is showing, so the host can bind the context to
+    // it instead.
+    let source = include_str!("../dashboard_instances.rs");
+    let body = fn_body(source, "pub(crate) fn send_remote_text")
+        .expect("send_remote is the window's send");
+    assert!(
+        body.contains("let sid = session_id.map(|s| s.to_string());"),
+        "the send must read the session id off the transcript it is showing"
+    );
+    assert!(
+        body.contains(".send_turn(&body, ctx.as_deref(), sid.as_deref())"),
+        "the session id must reach the client next to the context"
     );
 }
 
