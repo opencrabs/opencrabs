@@ -10,7 +10,7 @@
 
 # 🦀 OpenCrabs
 
-**The autonomous, self-improving AI agent. Single Rust binary. Every channel.**
+**The autonomous, self-improving AI agent. One Rust binary, plus a desktop app. Every channel.**
 
 > Autonomous, self-improving multi-channel AI agent built in Rust.
 
@@ -21,7 +21,7 @@
    \___/| .__/\___|_||_|  \___|_| \__,_|_.__//__/
         |_|
 
- 🦀 The autonomous, self-improving AI agent. Single Rust binary. Every channel.
+ 🦀 The autonomous, self-improving AI agent. One Rust binary, plus a desktop app. Every channel.
 
 ```
 
@@ -143,7 +143,7 @@ Not built in, so they do not reach every user. Copy a folder into `~/.opencrabs/
 
 ## Why OpenCrabs?
 
-OpenCrabs runs as a **single binary on your terminal** — no server, no gateway, no infrastructure. It makes direct HTTPS calls to LLM providers from your machine. Nothing else leaves your computer.
+OpenCrabs runs as **one binary on your terminal**, with a **desktop app** beside it since v0.6.0. No server, no infrastructure to set up. It makes direct HTTPS calls to LLM providers from your machine. Nothing else leaves your computer.
 
 ### OpenCrabs vs Node.js Agent Frameworks
 
@@ -154,7 +154,7 @@ OpenCrabs runs as a **single binary on your terminal** — no server, no gateway
 | **Attack surface** | Zero network listeners. Outbound HTTPS only | Server infrastructure: open ports, auth layers, middleware |
 | **API key security** | Keys on your machine only. `zeroize` clears them from RAM on drop, `[REDACTED]` in all debug output | Keys in env vars or config. GC doesn't guarantee memory clearing. Heap dumps can leak secrets |
 | **Data residency** | 100% local — SQLite DB, embeddings, brain files, all in `~/.opencrabs/` | Server-side storage, potential multi-tenant data, network transit |
-| **Supply chain** | Single compiled binary. Rust's type system prevents buffer overflows, use-after-free, data races at compile time | npm ecosystem: typosquatting, dependency confusion, prototype pollution |
+| **Supply chain** | Two compiled binaries from one Rust codebase. Rust's type system prevents buffer overflows, use-after-free, data races at compile time | npm ecosystem: typosquatting, dependency confusion, prototype pollution |
 | **Memory safety** | Compile-time guarantees — no GC, no null pointers, no data races | GC-managed, prototype pollution, type coercion bugs |
 | **Concurrency** | tokio async + Rust ownership = zero data races guaranteed | Single-threaded event loop, worker threads share memory unsafely |
 | **Native TTS/STT** | Built-in local speech-to-text (whisper.cpp) and text-to-speech (Piper ~130 MB, or Kokoro-82M ~142 MB) — fully offline | No native voice. Requires external APIs (Google, AWS, Azure) or heavy Python dependencies (PyTorch, ~5 GB+) |
