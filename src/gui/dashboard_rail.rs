@@ -1063,18 +1063,7 @@ impl Dashboard {
         // pick is a fetch, not a local open: the same id would be a session
         // this window has never seen.
         if self.instance_remote_open() {
-            let title = self
-                .instance_remote
-                .as_ref()
-                .and_then(|r| match &r.state {
-                    dashboard_instances::RemoteState::Ready(list) => list
-                        .iter()
-                        .find(|s| s.id == id)
-                        .and_then(|s| s.title.clone()),
-                    _ => None,
-                })
-                .unwrap_or_default();
-            self.open_remote_session(id, title, cx);
+            self.open_remote_session_by_id(id, cx);
             return;
         }
         // The pane holding the caret takes the pick (#2819).

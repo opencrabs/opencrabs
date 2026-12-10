@@ -838,6 +838,27 @@ impl Dashboard {
         .detach();
     }
 
+    /// Open one of the remote's sessions by id, under the title its row shows.
+    ///
+    /// The one door a picked row walks, whether it was picked in the rail or
+    /// in the Seeker (#3377): the id names a session on the crab on screen, so
+    /// the pick is a fetch there, never a local open of an id this window has
+    /// never seen.
+    pub(crate) fn open_remote_session_by_id(&mut self, id: uuid::Uuid, cx: &mut Context<Self>) {
+        let title = self
+            .instance_remote
+            .as_ref()
+            .and_then(|r| match &r.state {
+                RemoteState::Ready(list) => list
+                    .iter()
+                    .find(|s| s.id == id)
+                    .and_then(|s| s.title.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        self.open_remote_session(id, title, cx);
+    }
+
     /// Re-read the remote session's tail and install it in place.
     ///
     /// The same read `open_remote_session` does, without rebuilding the panel:
