@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+use crate::a2a::types::SESSION_ID_METADATA_KEY;
+
 /// How long a health probe waits. The strip polls every few seconds; a dead
 /// LAN address (laptop moved networks) must not hold the sweep.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -439,8 +441,19 @@ pub async fn task_output(
 /// carries the context back so a client that had none (a session started on the
 /// far side by hand) can adopt the one the host chose instead of forking again
 /// on the next send.
-pub async fn send(target: &Target<'_>, text: &str, context_id: Option<&str>) -> Result<SentTask> {
-    let result = call(target, "message/send", send_params(text, context_id)).await?;
+///
+/// `session_id` is the session on screen. It travels only when there is no
+/// context: a session born on the host has none, and without the id the host
+/// would open a new session for the send instead of binding a context to the
+/// one the panel shows (#3375).
+pub async fn send(
+    target: &Target<'_>,
+    text: &str,
+    context_id: Option<&str>,
+    session_id: Option<&str>,
+) -> Result<SentTask> {
+    let params = send_params(text, context_id, session_id);
+    let result = call(target, "message/send", params).await?;
     let id = result
         .get("id")
         .and_then(|v| v.as_str())
@@ -468,13 +481,29 @@ pub struct SentTask {
 /// field that decides whether the message joins the conversation on screen or
 /// opens a new one, and it is easy to drop without noticing, because a send
 /// without it still succeeds (#3133).
-fn send_params(text: &str, context_id: Option<&str>) -> serde_json::Value {
+///
+/// The session id goes in message metadata only when there is no context
+/// (#3375). A known context already decides the session on the host, and the
+/// id must never be the thing that moves a bound conversation.
+fn send_params(
+    text: &str,
+    context_id: Option<&str>,
+    session_id: Option<&str>,
+) -> serde_json::Value {
     let mut message = serde_json::json!({
         "role": "user",
         "parts": [{ "text": text }],
     });
-    if let Some(ctx) = context_id {
-        message["contextId"] = serde_json::Value::String(ctx.to_string());
+    match (context_id, session_id) {
+        (Some(ctx), _) => {
+            message["contextId"] = serde_json::Value::String(ctx.to_string());
+        }
+        (None, Some(sid)) => {
+            let mut metadata = serde_json::Map::new();
+            metadata.insert(SESSION_ID_METADATA_KEY.to_string(), sid.into());
+            message["metadata"] = serde_json::Value::Object(metadata);
+        }
+        (None, None) => {}
     }
     serde_json::json!({ "message": message })
 }

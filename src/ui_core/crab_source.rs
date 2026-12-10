@@ -910,9 +910,16 @@ impl RemoteCrab {
     }
 
     /// Start a turn: `message/send` with the conversation's context, so the
-    /// reply lands in the session on screen (#3133).
-    pub async fn send_turn(&self, text: &str, context_id: Option<&str>) -> Result<SentTask> {
-        instance_client::send(&self.target(), text, context_id).await
+    /// reply lands in the session on screen (#3133). A session born on the
+    /// host has no context yet, so its id rides along for the host to bind
+    /// one to it (#3375).
+    pub async fn send_turn(
+        &self,
+        text: &str,
+        context_id: Option<&str>,
+        session_id: Option<&str>,
+    ) -> Result<SentTask> {
+        instance_client::send(&self.target(), text, context_id, session_id).await
     }
 
     /// Where a running turn is: `tasks/get`.

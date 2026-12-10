@@ -2256,10 +2256,14 @@ impl Dashboard {
                 body = opencrabs::ui_core::attachments::rewrite_markers(&text, &swaps);
             }
             let ctx = context_id.clone();
+            // The session on screen, for a host session that has no context
+            // yet: the host binds one to it instead of opening a new session
+            // (#3375). With a context, the client leaves it out.
+            let sid = session_id.map(|s| s.to_string());
             let result = crab
                 .run("remote-send", move |crab| async move {
                     crab.require_remote()?
-                        .send_turn(&body, ctx.as_deref())
+                        .send_turn(&body, ctx.as_deref(), sid.as_deref())
                         .await
                 })
                 .await;
