@@ -68,6 +68,44 @@ pub(crate) fn state_for(session: uuid::Uuid, rows: Vec<Message>) -> transcript::
     }
 }
 
+/// Install a fresh tail read into the state on screen, keeping the reader's
+/// folds (#3381).
+///
+/// The local chat installs new rows and turns and leaves `expanded`, `details`,
+/// the live card's fold and the older window alone (`install_loaded`). The
+/// remote panel used to replace the whole state, and a turn the far side is
+/// running is re-read every other follow tick, so a card the reader opened
+/// snapped shut before its tool rows could be read.
+pub(crate) fn install(
+    state: &mut transcript::TranscriptState,
+    mut fresh: transcript::TranscriptState,
+) {
+    fresh.expanded = std::mem::take(&mut state.expanded);
+    fresh.details = std::mem::take(&mut state.details);
+    fresh.live_expanded = state.live_expanded;
+    fresh.older_loaded = state.older_loaded;
+    *state = fresh;
+}
+
+/// The prompt size the remote gauge prints (#3381): the host's own reading of
+/// the context the model last saw, the number the local gauge prints.
+///
+/// While a turn runs that is the `TokenCount` the host's stream just carried;
+/// once it settled, the `input_tokens` its newest answer was stamped with, the
+/// same column the settled card's footer reads (`TurnMetrics::from_row`). It is
+/// never `session/facts`' `tokenCount`: that is the session's cumulative spend,
+/// and it read `396K/200K 198%` beside a card that said `33K`.
+pub(crate) fn ctx_used(rows: &[Message], live: Option<u32>) -> Option<u32> {
+    live.or_else(|| {
+        rows.iter()
+            .rev()
+            .find(|m| m.role == "assistant")
+            .and_then(|m| m.input_tokens)
+            .and_then(|t| u32::try_from(t).ok())
+            .filter(|t| *t > 0)
+    })
+}
+
 /// The chrome around a remote transcript.
 ///
 /// Deliberately holds no transcript state: `TranscriptState` is not `Clone`, and
@@ -109,7 +147,8 @@ pub(crate) struct RemotePanelFrame {
     pub(crate) copied: Option<uuid::Uuid>,
     /// The context window the crab's model was built for (#3313), and how much
     /// of it the session has used. The gauge used to say zero because the panel
-    /// hardcoded it; both numbers are the crab's own.
+    /// hardcoded it; both numbers are the crab's own. `ctx_used` is the prompt
+    /// size `remote_panel::ctx_used` reads, never the session's cumulative spend (#3381).
     pub(crate) ctx_max: u32,
     pub(crate) ctx_used: Option<u32>,
     /// The crab is reading the answer aloud right now (#3322). The card says
@@ -120,7 +159,8 @@ pub(crate) struct RemotePanelFrame {
 
 /// The hooks a read-only transcript needs.
 ///
-/// Every handler is empty on purpose except copy. A remote row has no local id
+/// Every handler is empty on purpose except copy and the live card's fold
+/// (#3381), which only opens a card on this screen. A remote row has no local id
 /// to react to, no pencil this window can open, no composer to quote it into,
 /// and nothing on another machine's disk that this one may edit. Copy is the
 /// exception because it needs nothing from the row but its text, which the
@@ -128,6 +168,7 @@ pub(crate) struct RemotePanelFrame {
 /// never reads SQLite, so it is safe on a message this database has never seen.
 /// Without it a remote answer loses the affordance a reader uses most, and that
 /// alone makes the panel feel like a different product.
+#[allow(clippy::too_many_arguments)]
 fn read_only_hooks(
     copy: HashMap<uuid::Uuid, transcript::ClickHandler>,
     copied: Option<uuid::Uuid>,
@@ -136,6 +177,7 @@ fn read_only_hooks(
     ctx_used: Option<u32>,
     speaking: bool,
     trailing: Vec<AnyElement>,
+    live_click: Option<transcript::ClickHandler>,
 ) -> transcript::ViewHooks {
     transcript::ViewHooks {
         attachments: HashMap::new(),
@@ -148,7 +190,10 @@ fn read_only_hooks(
         menu_dismiss: None,
         ctx_used,
         ctx_max,
-        live_click: None,
+        // The live card's fold, the local card's own (#3381). `None` drew a
+        // chevron that did nothing, so the tool rows a running remote turn had
+        // already reported never opened. Folding changes nothing on the crab.
+        live_click,
         live_press: HashMap::new(),
         live_edit: HashMap::new(),
         older: None,
@@ -202,6 +247,9 @@ pub(crate) fn view(
     measure: f32,
     rem_size: f32,
     handlers: HashMap<String, transcript::ClickHandler>,
+    // The live card's own click, minted by the window for the same reason the
+    // folds are (#3381).
+    live_click: Option<transcript::ClickHandler>,
     // One copy handler per answer row, minted by the window because the
     // clipboard and the "copied" tick live there. Empty would mean the reader
     // can read a remote answer but not take it, which is half the interaction
@@ -335,6 +383,7 @@ pub(crate) fn view(
                 frame.ctx_used,
                 frame.speaking,
                 trailing,
+                live_click,
             ),
         )
         .into_any_element(),

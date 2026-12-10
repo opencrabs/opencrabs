@@ -726,6 +726,7 @@ impl Dashboard {
             follow: Follow::new(),
             live: transcript::LiveTurn::default(),
             live_done: false,
+            live_ctx: None,
             spoken_wanted: false,
             speaking: false,
         });
@@ -941,14 +942,23 @@ impl Dashboard {
                         let offset = scrolled_from_top(f32::from(transcript.scroll.offset().y));
                         let max = f32::from(transcript.scroll.max_offset().height);
                         let snap = transcript.follow.update(offset, max);
-                        transcript.state = state;
+                        // The fresh rows go in under the reader's folds
+                        // (#3381): a tail read every other follow tick used to
+                        // replace the whole state and close the card the reader
+                        // had just opened on the tool rows.
+                        remote_panel::install(&mut transcript.state, state);
                         transcript.has_rows = has_rows;
                         // The rows of an ended turn are in: the live card
-                        // steps aside so the answer is not drawn twice.
+                        // steps aside so the answer is not drawn twice. Its
+                        // fold and its gauge reading go with it, the way a
+                        // local card's do: the next turn opens folded, and
+                        // the newest answer's own prompt size takes the gauge.
                         let ended = transcript.live_done;
                         if ended {
                             transcript.live = transcript::LiveTurn::default();
                             transcript.live_done = false;
+                            transcript.live_ctx = None;
+                            transcript.state.live_expanded = false;
                         }
                         // #3322: the question was spoken and the turn has just
                         // ended, so the answer is read aloud now. Asked for
@@ -1107,6 +1117,16 @@ impl Dashboard {
                 continue;
             }
             match event {
+                // The host's prompt size for the call that just answered, the
+                // reading the local gauge takes from the same event (#3381).
+                // `fold_live` has no gauge to put it on, so it lands here.
+                RemoteEvent::Turn {
+                    progress: opencrabs::brain::agent::ProgressEvent::TokenCount(count),
+                    ..
+                } => {
+                    transcript.live_ctx = Some(u32::try_from(count).unwrap_or(u32::MAX));
+                    folded = true;
+                }
                 RemoteEvent::Turn { progress, .. } => {
                     crate::live_fold::fold_live(&mut transcript.live, progress, at);
                     folded = true;
@@ -2066,10 +2086,10 @@ impl Dashboard {
                 .remote_facts()
                 .and_then(|f| f.context_window)
                 .unwrap_or(0),
-            ctx_used: self
-                .remote_facts()
-                .and_then(|f| f.token_count)
-                .and_then(|t| u32::try_from(t).ok()),
+            // #3381: the host's prompt size, live from its stream or stamped
+            // on its newest answer. The facts' count is the session's
+            // cumulative spend, which is why this read 396K/200K 198%.
+            ctx_used: transcript.and_then(|t| remote_panel::ctx_used(&t.state.rows, t.live_ctx)),
         };
         // One fold click per turn anchor, minted here because only this `cx`
         // can build one and only this view owns the state the click mutates.
@@ -2089,6 +2109,21 @@ impl Dashboard {
                 );
             }
         }
+        // The live card's own click (#3381), the one the local chat mints: the
+        // card that is on screen is the one a click folds. A release that ended
+        // a drag is a copy, not a fold (#2678).
+        let live_click: transcript::ClickHandler =
+            std::rc::Rc::new(cx.listener(|this, ev: &ClickEvent, _window, cx| {
+                if let ClickEvent::Mouse(click) = ev
+                    && (click.up.position - click.down.position).magnitude() > 2.0
+                {
+                    return;
+                }
+                if let Some(t) = this.remote_transcript.as_mut() {
+                    t.state.live_expanded = !t.state.live_expanded;
+                }
+                cx.notify();
+            }));
         // One copy handler per answer, minted here for the same reason the fold
         // clicks are: the clipboard and the "copied" tick belong to this window.
         // `msg_copy_markdown` copies the string it is handed and never reads the
@@ -2163,6 +2198,7 @@ impl Dashboard {
             measure,
             self.rem,
             handlers,
+            Some(live_click),
             copy,
             self.remote_editor.clone(),
             move |ev, window, app| send(ev, window, app),
@@ -3979,6 +4015,11 @@ pub(crate) struct RemoteTranscript {
     /// The turn the live card shows has ended; the next tail read that lands
     /// holds its rows, so the card steps aside then and not before.
     pub(crate) live_done: bool,
+    /// The prompt size the far side's running turn last reported on its
+    /// stream (`TokenCount`), the live gauge's reading the way
+    /// `turn.ctx_tokens` is the local one's (#3381). `None` once the turn's
+    /// rows are in: the newest answer's `input_tokens` speaks then.
+    pub(crate) live_ctx: Option<u32>,
     /// The send that is in flight carried a recorded take, so the answer owes
     /// a spoken half (#3322). Set when the message goes out, spent when the
     /// turn ends: a spoken question gets a spoken answer, exactly like a
