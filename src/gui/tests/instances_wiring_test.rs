@@ -152,7 +152,12 @@ fn a_loopback_crab_gets_the_block_that_opens_it() {
     // The common case on this machine: enabled, bound to loopback, no key. The
     // snippet has to carry all three fixes, because fixing one and not the
     // others leaves the card warning about the next one and the owner looping.
-    use crate::dashboard_instances::share_config_snippet;
+    //
+    // Read over a machine with no tailnet: with one, the block binds to the
+    // `100.x` address instead of every interface (#3251), so reading the host
+    // this test runs on made the expected bind depend on the machine. The
+    // tailnet case is pinned in share_address_test.
+    use crate::dashboard_instances::{HostAddrs, share_config_snippet_on};
     let a2a = A2aConfig {
         enabled: false,
         bind: "127.0.0.1".to_string(),
@@ -161,7 +166,12 @@ fn a_loopback_crab_gets_the_block_that_opens_it() {
         advertise_url: None,
         api_key: None,
     };
-    let snippet = share_config_snippet(&a2a).expect("a loopback crab needs the block");
+    let lan_only = HostAddrs {
+        tailnet: None,
+        lan: Some("192.168.1.10".to_string()),
+    };
+    let snippet =
+        share_config_snippet_on(&a2a, &lan_only).expect("a loopback crab needs the block");
     assert!(
         snippet.starts_with("[a2a]"),
         "section header first: {snippet}"
