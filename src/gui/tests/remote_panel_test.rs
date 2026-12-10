@@ -175,3 +175,32 @@ fn an_empty_session_paints_nothing_and_does_not_panic() {
     assert!(state.turns.is_empty());
     assert!(drawn(&state).is_empty());
 }
+
+/// The header's session title takes the row's remaining width and truncates
+/// (#3372). It had `min_w_0` alone beside a fixed label, a fixed address and
+/// a `flex_1` spacer, so the spacer won the free width, the title shrank to
+/// nothing and wrapped one glyph per line. The local header's title is
+/// `flex_1` + `min_w_0` + `truncate`; the remote one reads the same way. Read
+/// as source text: the banner is a GUI paint a unit test cannot build a
+/// window for.
+#[test]
+fn the_remote_header_title_flexes_and_truncates() {
+    let src = include_str!("../remote_panel.rs");
+    let (_, title) = src
+        .split_once(".when_some(frame.session_title.clone(), |d, title| {")
+        .expect("the banner draws the session title");
+    let (title, _) = title.split_once("})\n").expect("the title arm closes");
+    for call in [".flex_1()", ".min_w_0()", ".truncate()"] {
+        assert!(
+            title.contains(call),
+            "the header title needs {call}, or it gets no width and draws one \
+             glyph per line (#3372)"
+        );
+    }
+    // The spacer only stands in when there is no title to take the width: a
+    // second `flex_1` beside the title would split the free width with it.
+    assert!(
+        src.contains(".when(frame.session_title.is_none(), |d| d.child(div().flex_1()))"),
+        "the spacer yields the row to the title (#3372)"
+    );
+}
