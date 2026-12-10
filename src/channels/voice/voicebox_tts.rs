@@ -327,25 +327,51 @@ impl VoiceboxTts {
     }
 }
 
+/// Synthesize a short clip for a health check or an audible preview. The
+/// timeout includes model loading and generation, and empty audio is a failure
+/// rather than a successful check with nothing to play.
+async fn synthesize_checked(
+    base_url: &str,
+    profile_id: &str,
+    engine: &str,
+    text: &str,
+) -> Result<Vec<u8>> {
+    if profile_id.trim().is_empty() {
+        anyhow::bail!("Voicebox TTS needs a voice profile id");
+    }
+    if engine.trim().is_empty() {
+        anyhow::bail!("Voicebox TTS needs an engine name");
+    }
+    let client = VoiceboxTts::new(base_url, profile_id, engine);
+    let audio = match tokio::time::timeout(Duration::from_secs(150), client.synthesize(text)).await
+    {
+        Ok(result) => result?,
+        Err(_) => anyhow::bail!("Voicebox TTS request timed out after 150 seconds"),
+    };
+    if audio.is_empty() {
+        anyhow::bail!("Voicebox TTS returned empty audio");
+    }
+    Ok(audio)
+}
+
+/// Validate the selected Voicebox profile and engine with real synthesis.
+/// Health checks discard the audio; previews use the same request and play it.
+pub async fn probe_readiness(base_url: &str, profile_id: &str, engine: &str) -> Result<()> {
+    synthesize_checked(base_url, profile_id, engine, "Voicebox readiness check.")
+        .await
+        .map(|_| ())
+}
+
 /// Generate and play a local preview through the selected Voicebox profile and
 /// engine. This validates the remote model without downloading a local model.
 pub async fn preview_voice(base_url: &str, profile_id: &str, engine: &str) -> Result<()> {
-    if profile_id.trim().is_empty() {
-        anyhow::bail!("Voicebox preview needs a voice profile id");
-    }
-    if engine.trim().is_empty() {
-        anyhow::bail!("Voicebox preview needs an engine name");
-    }
-    let client = VoiceboxTts::new(base_url, profile_id, engine);
-    let audio = match tokio::time::timeout(
-        Duration::from_secs(150),
-        client.synthesize("Hey! This is your Voicebox voice preview."),
+    let audio = synthesize_checked(
+        base_url,
+        profile_id,
+        engine,
+        "Hey! This is your Voicebox voice preview.",
     )
-    .await
-    {
-        Ok(result) => result?,
-        Err(_) => anyhow::bail!("Voicebox TTS preview timed out after 150 seconds"),
-    };
+    .await?;
     super::preview::play(&audio, "Voicebox").await
 }
 

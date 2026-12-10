@@ -1118,6 +1118,15 @@ impl Dashboard {
         if self.poll_mermaid() {
             cx.notify();
         }
+        // Onboarding's local checks resolve on entry. Voicebox STT/TTS probes
+        // finish on worker threads, so their rows and final verdict repaint here.
+        if self
+            .onboard
+            .as_mut()
+            .is_some_and(|onboard| onboard.poll_health())
+        {
+            cx.notify();
+        }
         // A remote conversation on screen follows its turn through the
         // crab's event stream (#3250). Before the early return below, because
         // a remote turn sends nothing through this window's own agent.

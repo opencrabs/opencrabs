@@ -6,6 +6,87 @@ use super::types::*;
 use super::wizard::OnboardingWizard;
 use crate::tui::provider_selector::CUSTOM_PROVIDER_IDX;
 
+const STT_GROQ_HEALTH: &str = "STT: Groq Whisper";
+const STT_LOCAL_HEALTH: &str = "STT: local Whisper";
+const STT_OPENAI_HEALTH: &str = "STT: OpenAI-compatible";
+const STT_VOICEBOX_HEALTH: &str = "STT: Voicebox";
+const TTS_OPENAI_HEALTH: &str = "TTS: OpenAI";
+const TTS_PIPER_HEALTH: &str = "TTS: Piper";
+const TTS_KOKORO_HEALTH: &str = "TTS: Kokoro";
+const TTS_OPENAI_COMPAT_HEALTH: &str = "TTS: OpenAI-compatible";
+const TTS_VOICEBOX_HEALTH: &str = "TTS: Voicebox";
+
+/// A network probe owned by a plain OS thread, not by the terminal or GUI
+/// executor. Each run creates a small Tokio runtime and returns one health row.
+enum VoiceboxHealthProbe {
+    Stt(String),
+    Tts {
+        base_url: String,
+        profile_id: String,
+        engine: String,
+    },
+}
+
+impl VoiceboxHealthProbe {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Stt(_) => STT_VOICEBOX_HEALTH,
+            Self::Tts { .. } => TTS_VOICEBOX_HEALTH,
+        }
+    }
+
+    fn run(self) -> Result<(), String> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| format!("Cannot start voice health worker: {error}"))?;
+        runtime
+            .block_on(async move {
+                match self {
+                    Self::Stt(base_url) => {
+                        crate::channels::voice::voicebox_stt::probe_readiness(&base_url)
+                            .await
+                            .map(|_| ())
+                    }
+                    Self::Tts {
+                        base_url,
+                        profile_id,
+                        engine,
+                    } => {
+                        crate::channels::voice::voicebox_tts::probe_readiness(
+                            &base_url,
+                            &profile_id,
+                            &engine,
+                        )
+                        .await
+                    }
+                }
+            })
+            .map_err(|error| format!("{error:#}"))
+    }
+}
+
+fn validate_remote_url(value: &str, provider: &str) -> Result<(), String> {
+    if value.trim().is_empty() {
+        return Err(format!(
+            "{provider} needs a base URL. Return to Voice setup."
+        ));
+    }
+    let parsed = url::Url::parse(value.trim())
+        .map_err(|error| format!("{provider} base URL is invalid: {error}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err(format!(
+            "{provider} base URL must be an absolute http:// or https:// URL"
+        ));
+    }
+    Ok(())
+}
+
+fn secret_is_configured(value: &str) -> bool {
+    crate::config::stored_key::is_real_key(value)
+        || crate::config::stored_key::is_stored_marker(value)
+}
+
 /// Try to write a config key, collecting errors into a Vec for later reporting.
 macro_rules! try_write {
     ($errors:expr, $section:expr, $key:expr, $val:expr) => {
@@ -93,6 +174,27 @@ impl OnboardingWizard {
             self.image_vision_enabled = fresh.image_vision_enabled;
             self.image_generation_enabled = fresh.image_generation_enabled;
             self.image_api_key_input = fresh.image_api_key_input;
+            self.stt_provider = fresh.stt_provider;
+            self.groq_api_key_input = fresh.groq_api_key_input;
+            self.selected_local_stt_model = fresh.selected_local_stt_model;
+            self.stt_model_downloaded = fresh.stt_model_downloaded;
+            self.stt_openai_compat_base_url = fresh.stt_openai_compat_base_url;
+            self.stt_openai_compat_model = fresh.stt_openai_compat_model;
+            self.stt_openai_compat_key_input = fresh.stt_openai_compat_key_input;
+            self.stt_voicebox_base_url = fresh.stt_voicebox_base_url;
+            self.tts_enabled = fresh.tts_enabled;
+            self.tts_provider = fresh.tts_provider;
+            self.selected_tts_voice = fresh.selected_tts_voice;
+            self.tts_voice_downloaded = fresh.tts_voice_downloaded;
+            self.tts_api_voice = fresh.tts_api_voice;
+            self.tts_api_key_input = fresh.tts_api_key_input;
+            self.tts_openai_compat_base_url = fresh.tts_openai_compat_base_url;
+            self.tts_openai_compat_model = fresh.tts_openai_compat_model;
+            self.tts_openai_compat_voice = fresh.tts_openai_compat_voice;
+            self.tts_openai_compat_key_input = fresh.tts_openai_compat_key_input;
+            self.tts_voicebox_base_url = fresh.tts_voicebox_base_url;
+            self.tts_voicebox_profile_id = fresh.tts_voicebox_profile_id;
+            self.tts_voicebox_engine = fresh.tts_voicebox_engine;
         }
 
         let auth_label = if self.ps.is_cli() {
@@ -134,16 +236,235 @@ impl OnboardingWizard {
             checks.push(("Google Image API Key".to_string(), HealthStatus::Pending));
         }
 
+        let stt_label = match self.stt_provider {
+            SttProvider::Off => None,
+            SttProvider::Groq => Some(STT_GROQ_HEALTH),
+            SttProvider::Local => Some(STT_LOCAL_HEALTH),
+            SttProvider::OpenAiCompatible => Some(STT_OPENAI_HEALTH),
+            SttProvider::Voicebox => Some(STT_VOICEBOX_HEALTH),
+        };
+        if let Some(label) = stt_label {
+            checks.push((label.to_string(), HealthStatus::Pending));
+        }
+        let tts_label = match self.tts_provider {
+            TtsProvider::Off => None,
+            TtsProvider::OpenAi => Some(TTS_OPENAI_HEALTH),
+            TtsProvider::Local => Some(TTS_PIPER_HEALTH),
+            TtsProvider::Kokoro => Some(TTS_KOKORO_HEALTH),
+            TtsProvider::OpenAiCompatible => Some(TTS_OPENAI_COMPAT_HEALTH),
+            TtsProvider::Voicebox => Some(TTS_VOICEBOX_HEALTH),
+        };
+        if let Some(label) = tts_label {
+            checks.push((label.to_string(), HealthStatus::Pending));
+        }
+
         self.health_results = checks;
+        self.health_probe_rx = None;
+        self.health_probe_pending = 0;
         self.health_running = true;
         self.health_complete = false;
     }
 
     /// Resolve pending health checks (call from tick to show Pending state for one frame).
     pub fn tick_health_check(&mut self) {
-        if self.health_running && !self.health_complete {
+        if !self.health_running || self.health_complete {
+            return;
+        }
+        if self.health_probe_rx.is_some() {
+            self.poll_voicebox_health_checks();
+        } else {
             self.run_health_checks();
         }
+    }
+
+    fn stt_health(&self) -> HealthStatus {
+        match self.stt_provider {
+            SttProvider::Off => HealthStatus::Pass,
+            SttProvider::Groq => {
+                if secret_is_configured(&self.groq_api_key_input) {
+                    HealthStatus::Pass
+                } else {
+                    HealthStatus::Fail(
+                        "Groq STT needs an API key. Return to Voice setup and add one.".into(),
+                    )
+                }
+            }
+            SttProvider::Local => self.local_stt_health(),
+            SttProvider::OpenAiCompatible => {
+                if let Err(error) =
+                    validate_remote_url(&self.stt_openai_compat_base_url, "OpenAI-compatible STT")
+                {
+                    return HealthStatus::Fail(error);
+                }
+                if self.stt_openai_compat_model.trim().is_empty() {
+                    HealthStatus::Fail(
+                        "OpenAI-compatible STT needs a model. Return to Voice setup.".into(),
+                    )
+                } else {
+                    HealthStatus::Pass
+                }
+            }
+            SttProvider::Voicebox => {
+                match validate_remote_url(&self.stt_voicebox_base_url, "Voicebox STT") {
+                    Ok(()) => HealthStatus::Pass,
+                    Err(error) => HealthStatus::Fail(error),
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "local-stt")]
+    fn local_stt_health(&self) -> HealthStatus {
+        use crate::channels::voice::local_whisper::{LOCAL_MODEL_PRESETS, is_model_downloaded};
+
+        let Some(preset) = LOCAL_MODEL_PRESETS.get(self.selected_local_stt_model) else {
+            return HealthStatus::Fail(
+                "The selected Whisper model is invalid. Return to Voice setup and reselect it."
+                    .into(),
+            );
+        };
+        if is_model_downloaded(preset) {
+            HealthStatus::Pass
+        } else {
+            HealthStatus::Fail(format!(
+                "Whisper model '{}' is not fully downloaded. Return to Voice setup and fetch it.",
+                preset.label
+            ))
+        }
+    }
+
+    #[cfg(not(feature = "local-stt"))]
+    fn local_stt_health(&self) -> HealthStatus {
+        HealthStatus::Fail(
+            "This build has no local STT support. Choose a remote STT provider or rebuild with local-stt."
+                .into(),
+        )
+    }
+
+    fn tts_health(&self) -> HealthStatus {
+        match self.tts_provider {
+            TtsProvider::Off => HealthStatus::Pass,
+            TtsProvider::OpenAi => {
+                if self.tts_api_voice.trim().is_empty() {
+                    HealthStatus::Fail(
+                        "OpenAI TTS needs a voice. Return to Voice setup and select one.".into(),
+                    )
+                } else if !secret_is_configured(&self.tts_api_key_input) {
+                    HealthStatus::Fail(
+                        "OpenAI TTS needs an API key. Add a TTS key or configure the OpenAI chat provider."
+                            .into(),
+                    )
+                } else {
+                    HealthStatus::Pass
+                }
+            }
+            TtsProvider::Local | TtsProvider::Kokoro => self.local_tts_health(),
+            TtsProvider::OpenAiCompatible => {
+                if let Err(error) =
+                    validate_remote_url(&self.tts_openai_compat_base_url, "OpenAI-compatible TTS")
+                {
+                    return HealthStatus::Fail(error);
+                }
+                if self.tts_openai_compat_model.trim().is_empty() {
+                    HealthStatus::Fail(
+                        "OpenAI-compatible TTS needs a model. Return to Voice setup.".into(),
+                    )
+                } else if self.tts_openai_compat_voice.trim().is_empty() {
+                    HealthStatus::Fail(
+                        "OpenAI-compatible TTS needs a voice. Return to Voice setup.".into(),
+                    )
+                } else {
+                    HealthStatus::Pass
+                }
+            }
+            TtsProvider::Voicebox => {
+                if let Err(error) = validate_remote_url(&self.tts_voicebox_base_url, "Voicebox TTS")
+                {
+                    return HealthStatus::Fail(error);
+                }
+                if self.tts_voicebox_profile_id.trim().is_empty() {
+                    HealthStatus::Fail(
+                        "Voicebox TTS needs a profile id. Return to Voice setup.".into(),
+                    )
+                } else if self.tts_voicebox_engine.trim().is_empty() {
+                    HealthStatus::Fail(
+                        "Voicebox TTS needs an engine. Return to Voice setup.".into(),
+                    )
+                } else {
+                    HealthStatus::Pass
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "local-tts")]
+    fn local_tts_health(&self) -> HealthStatus {
+        use crate::channels::voice::kokoro_tts::{
+            KOKORO_VOICES, kokoro_model_exists, kokoro_venv_ready,
+        };
+        use crate::channels::voice::local_tts::{
+            PIPER_VOICES, piper_venv_exists, piper_voice_exists,
+        };
+
+        match self.tts_provider {
+            TtsProvider::Local => {
+                let Some(voice) = PIPER_VOICES.get(self.selected_tts_voice) else {
+                    return HealthStatus::Fail(
+                        "The selected Piper voice is invalid. Return to Voice setup and reselect it."
+                            .into(),
+                    );
+                };
+                if !piper_venv_exists() {
+                    HealthStatus::Fail(
+                        "Piper is not installed. Return to Voice setup and press Enter on the selected voice to install it."
+                            .into(),
+                    )
+                } else if !piper_voice_exists(voice.id) {
+                    HealthStatus::Fail(format!(
+                        "Piper voice '{}' is not fully downloaded. Return to Voice setup and fetch it.",
+                        voice.label
+                    ))
+                } else {
+                    HealthStatus::Pass
+                }
+            }
+            TtsProvider::Kokoro => {
+                let Some(index) = self.selected_tts_voice.checked_sub(PIPER_VOICES.len()) else {
+                    return HealthStatus::Fail(
+                        "The selected Kokoro voice is invalid. Return to Voice setup and reselect it."
+                            .into(),
+                    );
+                };
+                let Some(voice) = KOKORO_VOICES.get(index) else {
+                    return HealthStatus::Fail(
+                        "The selected Kokoro voice is invalid. Return to Voice setup and reselect it."
+                            .into(),
+                    );
+                };
+                if !kokoro_model_exists() {
+                    HealthStatus::Fail(format!(
+                        "Kokoro model files for '{}' are missing. Return to Voice setup and fetch them.",
+                        voice.label
+                    ))
+                } else if !kokoro_venv_ready() {
+                    HealthStatus::Fail(
+                        "Kokoro is not installed correctly. Return to Voice setup and run its setup again."
+                            .into(),
+                    )
+                } else {
+                    HealthStatus::Pass
+                }
+            }
+            _ => HealthStatus::Pass,
+        }
+    }
+
+    #[cfg(not(feature = "local-tts"))]
+    fn local_tts_health(&self) -> HealthStatus {
+        HealthStatus::Fail(
+            "This build has no local TTS support. Choose a remote TTS provider or rebuild with local-tts."
+                .into(),
+        )
     }
 
     /// Execute all health checks
@@ -290,12 +611,140 @@ impl OnboardingWizard {
                         )
                     }
                 }
+                STT_GROQ_HEALTH | STT_LOCAL_HEALTH | STT_OPENAI_HEALTH | STT_VOICEBOX_HEALTH => {
+                    self.stt_health()
+                }
+                TTS_OPENAI_HEALTH
+                | TTS_PIPER_HEALTH
+                | TTS_KOKORO_HEALTH
+                | TTS_OPENAI_COMPAT_HEALTH
+                | TTS_VOICEBOX_HEALTH => self.tts_health(),
                 _ => continue, // Already set above
             };
         }
 
-        self.health_running = false;
-        self.health_complete = true;
+        self.start_voicebox_health_checks();
+    }
+
+    fn start_voicebox_health_checks(&mut self) {
+        let mut probes = Vec::new();
+        if self.stt_provider == SttProvider::Voicebox
+            && matches!(self.stt_health(), HealthStatus::Pass)
+        {
+            probes.push(VoiceboxHealthProbe::Stt(
+                self.stt_voicebox_base_url.trim().to_string(),
+            ));
+        }
+        if self.tts_provider == TtsProvider::Voicebox
+            && matches!(self.tts_health(), HealthStatus::Pass)
+        {
+            probes.push(VoiceboxHealthProbe::Tts {
+                base_url: self.tts_voicebox_base_url.trim().to_string(),
+                profile_id: self.tts_voicebox_profile_id.trim().to_string(),
+                engine: self.tts_voicebox_engine.trim().to_string(),
+            });
+        }
+
+        if probes.is_empty() {
+            self.health_running = false;
+            self.health_complete = true;
+            return;
+        }
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut pending = 0;
+        for probe in probes {
+            let label = probe.label();
+            if let Some(row) = self
+                .health_results
+                .iter_mut()
+                .find(|(name, _)| name == label)
+            {
+                row.1 = HealthStatus::Running;
+            }
+            let probe_sender = sender.clone();
+            match std::thread::Builder::new()
+                .name("onboard-voice-health".into())
+                .stack_size(4 * 1024 * 1024)
+                .spawn(move || {
+                    let status = match probe.run() {
+                        Ok(()) => HealthStatus::Pass,
+                        Err(error) => HealthStatus::Fail(error),
+                    };
+                    let _ = probe_sender.send((label, status));
+                }) {
+                Ok(_) => pending += 1,
+                Err(error) => {
+                    if let Some(row) = self
+                        .health_results
+                        .iter_mut()
+                        .find(|(name, _)| name == label)
+                    {
+                        row.1 = HealthStatus::Fail(format!(
+                            "Cannot start Voicebox health worker: {error}"
+                        ));
+                    }
+                }
+            }
+        }
+        drop(sender);
+
+        self.health_probe_pending = pending;
+        if pending == 0 {
+            self.health_probe_rx = None;
+            self.health_running = false;
+            self.health_complete = true;
+        } else {
+            self.health_probe_rx = Some(receiver);
+        }
+    }
+
+    fn poll_voicebox_health_checks(&mut self) {
+        let mut answers = Vec::new();
+        let mut disconnected = false;
+        if let Some(receiver) = self.health_probe_rx.as_ref() {
+            loop {
+                match receiver.try_recv() {
+                    Ok(answer) => answers.push(answer),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        for (label, status) in answers {
+            if let Some(row) = self
+                .health_results
+                .iter_mut()
+                .find(|(name, _)| name == label)
+            {
+                row.1 = status;
+            }
+            self.health_probe_pending = self.health_probe_pending.saturating_sub(1);
+        }
+
+        if disconnected && self.health_probe_pending > 0 {
+            for (name, status) in &mut self.health_results {
+                if matches!(name.as_str(), STT_VOICEBOX_HEALTH | TTS_VOICEBOX_HEALTH)
+                    && matches!(status, HealthStatus::Pending | HealthStatus::Running)
+                {
+                    *status = HealthStatus::Fail(
+                        "Voicebox health worker stopped without a result. Run the checks again."
+                            .into(),
+                    );
+                }
+            }
+            self.health_probe_pending = 0;
+        }
+
+        if self.health_probe_pending == 0 {
+            self.health_probe_rx = None;
+            self.health_running = false;
+            self.health_complete = true;
+        }
     }
 
     /// Check if all health checks passed

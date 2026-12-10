@@ -251,11 +251,8 @@ impl Onboard {
             wizard.detect_existing_image_key();
         }
         if step == OnboardingStep::HealthCheck {
-            // The terminal starts the checks on arrival and resolves them on
-            // the next tick, so the step never opens on a list of dead rows.
-            // The window has no tick loop, so it resolves them here: the
-            // checks are local (a binary lookup and file stats), nothing that
-            // can stall the frame.
+            // Local checks resolve immediately. Voicebox network probes stay
+            // Running until the dashboard's existing poll collects them.
             wizard.start_health_check();
             wizard.tick_health_check();
         }
@@ -1760,13 +1757,22 @@ impl Onboard {
         &self.wizard.health_results
     }
 
-    /// Run the checks now. The terminal spreads them over ticks so the Pending
-    /// row is visible for one frame; the window has no such loop, so it starts
-    /// and resolves them together and paints the outcome, which is the part the
-    /// user came for.
+    /// Run local checks now and start any selected Voicebox probes off thread.
     pub fn run_health(&mut self) {
         self.wizard.start_health_check();
         self.wizard.tick_health_check();
+    }
+
+    /// Collect completed network probes from the dashboard's existing poll.
+    /// Returns true only when a visible health value changed.
+    pub fn poll_health(&mut self) -> bool {
+        if !self.wizard.health_running || self.wizard.health_complete {
+            return false;
+        }
+        let before = self.wizard.health_results.clone();
+        let was_complete = self.wizard.health_complete;
+        self.wizard.tick_health_check();
+        before != self.wizard.health_results || was_complete != self.wizard.health_complete
     }
 
     pub fn health_complete(&self) -> bool {

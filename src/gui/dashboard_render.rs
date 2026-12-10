@@ -1412,10 +1412,8 @@ impl Render for Dashboard {
                         }
                         column = column.child(choices);
                     } else if ob.step() == opencrabs::tui::onboarding::OnboardingStep::HealthCheck {
-                        // The terminal spreads these checks over ticks so a
-                        // Pending row is visible for one frame. The window
-                        // resolves them on the click and paints the verdicts,
-                        // which is the part anyone came for.
+                        // Local results arrive on the click. Voicebox probes
+                        // stay Running until the dashboard poll collects them.
                         let results = ob.health().to_vec();
                         let complete = ob.health_complete();
                         let passed = ob.all_health_passed();
