@@ -226,3 +226,140 @@ fn an_open_empty_session_does_not_ask_for_a_pick() {
         "the body's notice already says why there is nothing to read"
     );
 }
+
+/// One remote turn that ran one tool, the way the host stores it: the ledger
+/// in the assistant row's content, the call count stamped beside it, and the
+/// prompt size of the turn's final call (#3381).
+fn a_turn_with_one_tool() -> Vec<RemoteMessage> {
+    vec![
+        RemoteMessage {
+            id: String::from("8b0c3f5e-1d0a-4a39-9d43-6a3f5f6f0a01"),
+            role: String::from("user"),
+            content: String::from("quanto disco tenho?"),
+            created_at: 1_760_000_000,
+            ..Default::default()
+        },
+        RemoteMessage {
+            id: String::from("8b0c3f5e-1d0a-4a39-9d43-6a3f5f6f0a02"),
+            role: String::from("assistant"),
+            content: String::from(
+                "\n<!-- tools-v2: [{\"d\":\"bash: df -h\",\"s\":true,\"o\":\"/dev/sda1 40G\"}] -->\n\nTens 40G livres.",
+            ),
+            created_at: 1_760_000_001,
+            tool_calls: Some(1),
+            duration_secs: Some(4),
+            ctx_window: Some(200_000),
+            input_tokens: Some(33_000),
+            ..Default::default()
+        },
+    ]
+}
+
+/// The tool a remote turn ran is a row of its card, the way it is locally:
+/// the host's ledger survives the wire and the conversion, and the transcript
+/// turns it into the same `Tools` block a local turn folds (#3381).
+#[test]
+fn a_remote_turn_carries_the_tool_it_ran() {
+    let state = built(&a_turn_with_one_tool());
+    let calls: Vec<&transcript::ToolCall> = state
+        .turns
+        .iter()
+        .flat_map(|t| t.blocks.iter())
+        .filter_map(|b| match b {
+            transcript::Block::Tools { calls } => Some(calls.iter()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(calls.len(), 1, "the turn's call is not a row");
+    assert_eq!(calls[0].description, "bash: df -h");
+}
+
+/// A tail read must not close what the reader opened (#3381).
+///
+/// The remote panel replaced its whole transcript state on every tail read,
+/// and a turn the far side is running is re-read every other follow tick. The
+/// fold the reader opened (a settled card, or the live card's chevron) lived
+/// in that state, so it snapped shut before the tool rows inside it could be
+/// read: the card said `1 tool call` and never showed which. The local chat
+/// installs fresh rows and keeps the folds; the remote one has to do the same.
+#[test]
+fn a_tail_read_keeps_the_folds_the_reader_opened() {
+    let mut state = built(&a_turn_with_one_tool());
+    let anchor = state
+        .newest_anchor()
+        .expect("the turn has an anchor")
+        .to_string();
+    state.toggle_turn(&anchor);
+    state.live_expanded = true;
+
+    crate::remote_panel::install(&mut state, built(&a_turn_with_one_tool()));
+
+    assert!(
+        state.expanded.contains(&anchor),
+        "the settled card the reader opened closed on a tail read"
+    );
+    assert!(
+        state.live_expanded,
+        "the live card the reader opened closed on a tail read"
+    );
+    assert_eq!(state.rows.len(), 2, "the fresh rows were not installed");
+}
+
+/// The remote gauge is the host's prompt size, not the session's spend
+/// (#3381). It read `session/facts`' `tokenCount`, which is the session's
+/// cumulative token bill (`update_stats` adds every turn's total to it), so a
+/// live card said `396K/200K 198%` beside a settled card that said `33K`. The
+/// local gauge reads the provider's last prompt size: the live `TokenCount`
+/// while a turn runs, and the newest answer's `input_tokens` once it settled.
+#[test]
+fn the_remote_gauge_reads_the_prompt_size_not_the_session_spend() {
+    let state = built(&a_turn_with_one_tool());
+    assert_eq!(
+        crate::remote_panel::ctx_used(&state.rows, None),
+        Some(33_000),
+        "a settled session reads the prompt size its newest answer stamped"
+    );
+    assert_eq!(
+        crate::remote_panel::ctx_used(&state.rows, Some(41_000)),
+        Some(41_000),
+        "a running turn reads the prompt size the host just reported"
+    );
+    assert_eq!(crate::remote_panel::ctx_used(&[], None), None);
+
+    let source = include_str!("../dashboard_instances.rs");
+    let (_, frame) = source
+        .split_once("let frame = RemotePanelFrame {")
+        .expect("the remote panel's frame is built");
+    let (frame, _) = frame.split_once("};").expect("the frame closes");
+    let (_, gauge) = frame
+        .split_once("ctx_used:")
+        .expect("the frame carries the gauge");
+    assert!(
+        !gauge.contains("token_count"),
+        "the gauge reads the session's spend again: {gauge}"
+    );
+}
+
+/// The live card opens on a click, the way the local one does (#3381). The
+/// remote hooks handed the transcript no live click, so the chevron drew and
+/// did nothing, and the tool rows a running remote turn had already reported
+/// stayed behind it. The host's `TokenCount` is folded too: it is the live
+/// gauge's only honest source while the turn runs.
+#[test]
+fn the_remote_live_card_opens_and_its_gauge_follows_the_stream() {
+    let panel = include_str!("../remote_panel.rs");
+    assert!(
+        !panel.contains("live_click: None,"),
+        "the remote live card has no click, so its tool rows never open"
+    );
+    let source = include_str!("../dashboard_instances.rs");
+    assert!(
+        source.contains("t.state.live_expanded = !t.state.live_expanded;"),
+        "the remote panel mints the live card's click"
+    );
+    assert!(
+        source.contains("ProgressEvent::TokenCount("),
+        "the remote stream's prompt size is folded for the live gauge"
+    );
+}
