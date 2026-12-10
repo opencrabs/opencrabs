@@ -590,7 +590,13 @@ impl Dashboard {
                     .and_then(|tts| tts.openai.as_ref())
                     .and_then(|openai| openai.api_key.clone())
             })
-            .or_else(|| config.providers.openai.api_key.clone())
+            .or_else(|| {
+                config
+                    .providers
+                    .openai
+                    .as_ref()
+                    .and_then(|openai| openai.api_key.clone())
+            })
             .filter(|key| !key.trim().is_empty())
             .ok_or_else(|| {
                 "OpenAI voice preview needs an API key; enter one or save an OpenAI chat key"
