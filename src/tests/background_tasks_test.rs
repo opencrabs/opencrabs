@@ -1359,11 +1359,9 @@ fn cli_adoption_ignores_processes_that_only_mention_the_marker() {
     // as its own variable, so the sweep must leave it alone.
     let sid = Uuid::new_v4();
     let mgr = Arc::new(BackgroundTaskManager::new());
-    let mut child = std::process::Command::new("sleep")
-        .arg("120")
-        .env("TRAP", format!("OPENCRABS_ADOPT={sid}"))
-        .spawn()
-        .expect("spawn marker-valued trap");
+    // An orphan, so ancestry cannot be what skips it (#3360): only the
+    // whole-variable match can.
+    let pid = spawn_marked_orphan("TRAP", &format!("OPENCRABS_ADOPT={sid}"));
     std::thread::sleep(std::time::Duration::from_millis(300));
     Arc::clone(&mgr).adopt_cli_survivors(sid);
     assert_eq!(
@@ -1371,8 +1369,7 @@ fn cli_adoption_ignores_processes_that_only_mention_the_marker() {
         0,
         "a variable whose value names the marker is not a marked process"
     );
-    let _ = child.kill();
-    let _ = child.wait();
+    kill_pid(pid);
 }
 
 /// The #3324 path itself: a process detached from a claude_cli turn carries
@@ -1387,12 +1384,10 @@ fn cli_leftover_work_is_adopted_by_environment_marker() {
     let mgr = Arc::new(BackgroundTaskManager::new());
     // The provider stamps the CLI child with the session id and every
     // detached grandchild inherits it; this sleep stands in for a `nohup
-    // cargo build &` the CLI's bash left behind.
-    let mut child = std::process::Command::new("sleep")
-        .arg("120")
-        .env(ADOPT_ENV, sid.to_string())
-        .spawn()
-        .expect("spawn marked sleep");
+    // cargo build &` the CLI's bash left behind. Detached through a shell
+    // that exits, so it is an orphan like the real thing (#3360): a direct
+    // child of this process would be inside a live tree and rightly skipped.
+    let pid = spawn_marked_orphan(ADOPT_ENV, &sid.to_string());
     // The snapshot is `ps`, so the process has to exist there first; a beat
     // of slack keeps the test off the kernel's scheduling jitter.
     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -1412,6 +1407,70 @@ fn cli_leftover_work_is_adopted_by_environment_marker() {
         1,
         "the same process is never adopted twice"
     );
-    let _ = child.kill();
-    let _ = child.wait();
+    kill_pid(pid);
+}
+
+/// Start `sleep 120` with `key=value` in its environment, detached through a
+/// shell that exits at once, and return the sleep's pid. The sleep is then
+/// reparented away from this process, exactly like `nohup x &` from a CLI
+/// tool shell (#3360).
+#[cfg(target_os = "linux")]
+fn spawn_marked_orphan(key: &str, value: &str) -> u32 {
+    let out = std::process::Command::new("sh")
+        .args(["-c", "sleep 120 >/dev/null 2>&1 & echo $!"])
+        .env(key, value)
+        .output()
+        .expect("detach marked sleep");
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .expect("the shell printed the sleep's pid")
+}
+
+#[cfg(target_os = "linux")]
+fn kill_pid(pid: u32) {
+    let _ = std::process::Command::new("kill")
+        .arg(pid.to_string())
+        .status();
+}
+
+/// #3360: at `MessageStop` the CLI, its MCP servers and its hook shells are
+/// still alive and all carry the marker. They hang under a child of this
+/// process, so the sweep must leave them alone; adopting them chained a new
+/// turn onto every turn.
+#[cfg(target_os = "linux")]
+#[test]
+fn cli_adoption_skips_processes_inside_a_live_cli_tree() {
+    use crate::utils::proc_snapshot::ADOPT_ENV;
+
+    let sid = Uuid::new_v4();
+    let mgr = Arc::new(BackgroundTaskManager::new());
+    // Stands in for the live `claude -p` child: marked, and our direct child.
+    let mut cli = std::process::Command::new("sleep")
+        .arg("120")
+        .env(ADOPT_ENV, sid.to_string())
+        .spawn()
+        .expect("spawn marked stand-in for the CLI");
+    // Stands in for an MCP server under it: a marked grandchild that stays
+    // under a live parent (the shell waits on it).
+    let mut mcp = std::process::Command::new("sh")
+        .args(["-c", "sleep 120; :"])
+        .env(ADOPT_ENV, sid.to_string())
+        .spawn()
+        .expect("spawn marked stand-in for an MCP server");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    Arc::clone(&mgr).adopt_cli_survivors(sid);
+    assert_eq!(
+        mgr.running_for(sid),
+        0,
+        "a process inside a live tree this process spawned is not leftover work"
+    );
+    let _ = cli.kill();
+    let _ = cli.wait();
+    // The shell's sleep first, or killing the shell would orphan it.
+    let _ = std::process::Command::new("pkill")
+        .args(["-P", &mcp.id().to_string()])
+        .status();
+    let _ = mcp.kill();
+    let _ = mcp.wait();
 }
