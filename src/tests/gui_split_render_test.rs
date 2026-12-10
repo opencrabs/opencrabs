@@ -913,7 +913,7 @@ fn a_pane_is_handed_its_frame_and_draws_when_it_changes() {
         "the stamp is built from the pane's own frame, not from a counter that moves every frame"
     );
     assert!(
-        flat(PANE_VIEW).contains("if self.stamp == stamp && self.plan.mtime() == before {"),
+        flat(PANE_VIEW).contains("if self.stamp == stamp && self.plan.file_stamp() == before {"),
         "an unchanged stamp leaves the pane cached instead of notifying it every frame"
     );
 }
