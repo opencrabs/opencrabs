@@ -157,6 +157,16 @@ pub(crate) struct RemotePanelFrame {
     pub(crate) speaking: bool,
 }
 
+impl RemotePanelFrame {
+    /// Whether the header asks the reader to pick a session (#3380): only
+    /// when none is open and the body is not already saying why it is empty.
+    /// Gating on rows told a reader inside a fresh, empty topic to choose the
+    /// session they were already in.
+    pub(crate) fn asks_for_a_pick(&self) -> bool {
+        self.session_title.is_none() && self.notice.is_none()
+    }
+}
+
 /// The hooks a read-only transcript needs.
 ///
 /// Every handler is empty on purpose except copy and the live card's fold
@@ -331,7 +341,7 @@ pub(crate) fn view(
                     .child(SharedString::from(format!("· {title}"))),
             )
         })
-        .when(!frame.has_rows && frame.notice.is_none(), |d| {
+        .when(frame.asks_for_a_pick(), |d| {
             d.child(
                 div()
                     .text_size(rems(0.6875))
