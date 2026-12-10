@@ -21,6 +21,7 @@ fn home() -> tempfile::TempDir {
 fn voice_setup() -> Onboard {
     let mut onboard = Onboard::open_at(OnboardingStep::VoiceSetup);
     onboard.wizard.stt_provider = SttProvider::Local;
+    onboard.wizard.stt_model_downloaded = true;
     onboard.wizard.tts_provider = TtsProvider::Kokoro;
     onboard
 }
@@ -325,4 +326,82 @@ fn every_voice_is_a_reachable_row() {
             "the kokoro engine offers more than one voice to pick"
         );
     });
+}
+
+/// An incomplete Whisper cache adds a real keyboard stop between the model
+/// sizes and speech. Enter on the engine leads there instead of skipping the
+/// required download (#3355).
+#[test]
+fn incomplete_whisper_moves_enter_to_the_fetch_row() {
+    let dir = home();
+    with_home_override(dir.path().to_path_buf(), || {
+        let mut onboard = voice_setup();
+        onboard.wizard.stt_model_downloaded = false;
+        assert!(onboard.focus_choice(ChoiceRow::Stt(SttProvider::Local)));
+
+        assert!(!onboard.voice_enter());
+        assert_eq!(onboard.focused_choice(), Some(ChoiceRow::SttDownload));
+        assert_eq!(onboard.voice_section(), 0);
+    });
+}
+
+/// Enter and Space both queue the same one-shot request Dashboard turns into
+/// the existing confirmation dialog. A running or complete fetch cannot queue
+/// a duplicate dialog.
+#[test]
+fn whisper_fetch_requests_are_keyboard_reachable_and_one_shot() {
+    let dir = home();
+    with_home_override(dir.path().to_path_buf(), || {
+        let mut onboard = voice_setup();
+        onboard.wizard.stt_model_downloaded = false;
+        assert!(rows(&onboard).contains(&ChoiceRow::SttDownload));
+        assert!(onboard.focus_choice(ChoiceRow::SttDownload));
+
+        assert!(!onboard.voice_enter());
+        assert!(onboard.take_stt_download_request());
+        assert!(!onboard.take_stt_download_request());
+
+        assert!(onboard.activate_focused_choice());
+        assert!(onboard.take_stt_download_request());
+
+        onboard.wizard.stt_model_download_progress = Some(0.25);
+        onboard.request_stt_download();
+        assert!(!onboard.take_stt_download_request());
+
+        onboard.wizard.stt_model_download_progress = None;
+        onboard.wizard.stt_model_downloaded = true;
+        assert!(!rows(&onboard).contains(&ChoiceRow::SttDownload));
+        onboard.request_stt_download();
+        assert!(!onboard.take_stt_download_request());
+    });
+}
+
+/// The window-level seams are source-pinned because there is no headless GPUI
+/// harness: confirming an uncached size opens the fetch dialog, and worker
+/// success is not readiness until the real artifact check passes.
+#[test]
+fn dashboard_connects_confirmation_and_rechecks_download_artifacts() {
+    const CONFIG: &str = include_str!("../dashboard_config.rs");
+    const MODELS: &str = include_str!("../dashboard_models.rs");
+
+    let confirm = CONFIG
+        .split("fn confirm_onboard_voice_pick(")
+        .nth(1)
+        .and_then(|tail| tail.split("/// An audible preview").next())
+        .expect("the voice confirmation handler exists");
+    assert!(confirm.contains("VoicePick::SttModel(_) if !stt_downloaded"));
+    assert!(confirm.contains("self.stt_download_confirm = true;"));
+
+    let download = CONFIG
+        .split("fn start_stt_download(")
+        .nth(1)
+        .and_then(|tail| tail.split("fn start_piper_download(").next())
+        .expect("the Whisper download handler exists");
+    assert!(download.contains("is_model_downloaded"));
+    assert!(download.contains("missing or empty model files"));
+    assert!(download.contains("stt_model_download_error = Some(message.clone())"));
+    assert!(!download.contains("stt_model_downloaded = true;"));
+
+    assert!(MODELS.contains("take_stt_download_request()"));
+    assert!(MODELS.contains("if stt_download_requested {"));
 }

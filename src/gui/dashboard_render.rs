@@ -1918,11 +1918,20 @@ impl Render for Dashboard {
                                         .map(|p| p.size_label)
                                         .unwrap_or("");
                                     let running = ob.wizard.stt_model_download_progress.is_some();
+                                    let ready = ob.wizard.stt_model_downloaded;
+                                    let focused = ob.focused_choice()
+                                        == Some(onboard::ChoiceRow::SttDownload);
                                     let err = ob.wizard.stt_model_download_error.clone();
                                     let (mark, word, colour) = if let Some(why) = err {
                                         ("\u{2717}", why, shown.red)
                                     } else if running {
                                         ("\u{25cb}", "fetching\u{2026}".to_string(), shown.amber)
+                                    } else if ready {
+                                        (
+                                            "\u{2713}",
+                                            format!("model ready ({size_label})"),
+                                            shown.green,
+                                        )
                                     } else {
                                         (
                                             "\u{2193}",
@@ -1940,12 +1949,27 @@ impl Render for Dashboard {
                                             .px_3()
                                             .py_1()
                                             .rounded(px(6.0))
+                                            .border_1()
+                                            .border_color(rgb(if focused {
+                                                shown.amber
+                                            } else {
+                                                shown.panel
+                                            }))
                                             .bg(rgb(shown.panel))
                                             .child(text(mark, Size::Sm, colour))
                                             .child(text(word, Size::Sm, shown.text))
                                             .on_click(cx.listener(
                                                 move |this, _ev, _window, cx| {
-                                                    this.stt_download_confirm = true;
+                                                    let requested =
+                                                        this.onboard.as_mut().is_some_and(|ob| {
+                                                            ob.focus_choice(
+                                                                onboard::ChoiceRow::SttDownload,
+                                                            );
+                                                            !ready && !running
+                                                        });
+                                                    if requested {
+                                                        this.stt_download_confirm = true;
+                                                    }
                                                     cx.notify();
                                                 },
                                             )),

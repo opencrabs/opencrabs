@@ -310,7 +310,23 @@ impl Dashboard {
                     ob.wizard.stt_model_download_progress = None;
                     match result {
                         Ok(()) => {
-                            ob.wizard.stt_model_downloaded = true;
+                            let downloaded = opencrabs::channels::voice::local_whisper::is_model_downloaded(
+                                &opencrabs::channels::voice::local_whisper::LOCAL_MODEL_PRESETS[idx],
+                            );
+                            ob.wizard.stt_model_downloaded = downloaded;
+                            if downloaded {
+                                ob.wizard.stt_model_download_error = None;
+                                this.turn
+                                    .live
+                                    .notices
+                                    .push(format!("whisper model ready: {label}"));
+                            } else {
+                                let message = format!(
+                                    "whisper download finished, but {label} still has missing or empty model files; fetch it again"
+                                );
+                                ob.wizard.stt_model_download_error = Some(message.clone());
+                                this.turn.live.notices.push(message);
+                            }
                         }
                         Err(e) => {
                             tracing::error!("whisper download: failed: {e}");
@@ -455,7 +471,14 @@ impl Dashboard {
             .as_ref()
             .map(|ob| ob.wizard.tts_voice_downloaded)
             .unwrap_or(false);
+        let stt_downloaded = self
+            .onboard
+            .as_ref()
+            .is_some_and(|ob| ob.wizard.stt_model_downloaded);
         match pick {
+            onboard::VoicePick::SttModel(_) if !stt_downloaded => {
+                self.stt_download_confirm = true;
+            }
             onboard::VoicePick::KokoroVoice(id) if downloaded => {
                 self.preview_kokoro_voice(&id, cx);
             }

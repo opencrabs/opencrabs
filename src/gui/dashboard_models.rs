@@ -871,6 +871,7 @@ impl Dashboard {
                     }
                 }
             }
+            stt_download_requested = ob.take_stt_download_request();
             let provider_changed = ob.wizard.ps.selected_provider != before_provider;
             let completed_input_with_tab = key == "tab"
                 && (before_key_field == Some(before_field)
@@ -878,6 +879,12 @@ impl Dashboard {
             if provider_changed || completed_input_with_tab {
                 refresh_models = true;
             }
+        }
+        if stt_download_requested {
+            self.stt_download_confirm = true;
+            self.refocus_screen();
+            cx.notify();
+            return;
         }
         if confirm {
             match self.onboard.as_mut().map(|ob| ob.advance()) {

@@ -69,6 +69,8 @@ pub enum ChoiceRow {
     /// when the transcription engine is Whisper, which is why the row model
     /// carries it: without it the arrows could not reach the sizes at all.
     Model(usize),
+    /// Fetch the picked Whisper model when its cache is incomplete.
+    SttDownload,
     /// A voice in the active speech engine's list, by index into that engine's
     /// own options. The list changes with the engine, so the index is only
     /// meaningful together with `tts_provider`.
@@ -189,6 +191,9 @@ pub struct Onboard {
     /// voice visible; paging in either direction from that initial window must
     /// use its actual start, not pretend it was row zero.
     pub voice_scroll_offset: Option<usize>,
+    /// Enter or Space on the fetch row asks Dashboard to open the existing
+    /// Whisper confirmation dialog after the key has been handled (#3355).
+    stt_download_requested: bool,
 }
 
 impl Onboard {
@@ -247,6 +252,7 @@ impl Onboard {
             voice_confirm: None,
             channel_cursor: 0,
             voice_scroll_offset: None,
+            stt_download_requested: false,
         };
         onboard.sync_mirror();
         onboard
@@ -547,6 +553,9 @@ impl Onboard {
                     for index in 0..whisper_model_count() {
                         rows.push(ChoiceRow::Model(index));
                     }
+                    if !w.stt_model_downloaded {
+                        rows.push(ChoiceRow::SttDownload);
+                    }
                 }
                 for (provider, _, _) in self.tts_options() {
                     rows.push(ChoiceRow::Tts(provider));
@@ -610,6 +619,7 @@ impl Onboard {
             ChoiceRow::Stt(provider) => self.set_stt_provider(provider),
             ChoiceRow::Tts(provider) => self.set_tts_provider(provider),
             ChoiceRow::Model(index) => self.request_stt_model(index),
+            ChoiceRow::SttDownload => self.request_stt_download(),
             ChoiceRow::Voice(index) => self.request_voice(index),
             ChoiceRow::Image(which) => self.toggle_image(which),
             ChoiceRow::Daemon => self.toggle_daemon(),
@@ -1038,7 +1048,7 @@ impl Onboard {
     /// asked for, and the card that named it read as a feature (#3262).
     pub fn voice_section_of(&self, choice: ChoiceRow) -> usize {
         match choice {
-            ChoiceRow::Stt(_) | ChoiceRow::Model(_) => 0,
+            ChoiceRow::Stt(_) | ChoiceRow::Model(_) | ChoiceRow::SttDownload => 0,
             ChoiceRow::Tts(_) | ChoiceRow::Voice(_) => 1,
             _ => 0,
         }
@@ -1194,6 +1204,20 @@ impl Onboard {
         });
     }
 
+    /// Ask Dashboard to open the Whisper fetch confirmation. An active or
+    /// complete download never queues another request.
+    pub fn request_stt_download(&mut self) {
+        if self.wizard.stt_model_downloaded || self.wizard.stt_model_download_progress.is_some() {
+            return;
+        }
+        self.stt_download_requested = true;
+    }
+
+    /// Take a queued keyboard fetch request exactly once.
+    pub fn take_stt_download_request(&mut self) -> bool {
+        std::mem::take(&mut self.stt_download_requested)
+    }
+
     /// A voice pick from the active engine's list, held for the confirm
     /// dialog. The id is resolved here so the dialog and the save path name
     /// the same thing.
@@ -1272,12 +1296,22 @@ impl Onboard {
         match choice {
             ChoiceRow::Stt(provider) => {
                 self.set_stt_provider(provider);
-                // Transcription is done: speech is next. The row model is
-                // rebuilt by the set above, so the index is looked up again.
-                !self.focus_voice_section(1)
+                // An incomplete local model must be fetched before speech.
+                // Otherwise transcription is done and speech is next. The row
+                // model is rebuilt by the set above, so look the index up again.
+                if provider == SttProvider::Local && !self.wizard.stt_model_downloaded {
+                    self.focus_choice(ChoiceRow::SttDownload);
+                    false
+                } else {
+                    !self.focus_voice_section(1)
+                }
             }
             ChoiceRow::Model(index) => {
                 self.request_stt_model(index);
+                false
+            }
+            ChoiceRow::SttDownload => {
+                self.request_stt_download();
                 false
             }
             ChoiceRow::Tts(provider) => {
@@ -1737,6 +1771,7 @@ impl Onboard {
                 // The same rule keeps a voice or a size from being saved by
                 // an arrow that only travelled past it (#3262).
                 ChoiceRow::Model(_)
+                | ChoiceRow::SttDownload
                 | ChoiceRow::Voice(_)
                 | ChoiceRow::Image(_)
                 | ChoiceRow::Daemon => {}
