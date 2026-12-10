@@ -17,6 +17,7 @@ fn known() -> KnownInstance {
         added_at: 1,
         last_ok: 2,
         glyph: Some("S".to_string()),
+        scopes: Some(vec!["a2a:read".to_string(), "a2a:manage".to_string()]),
     }
 }
 
@@ -32,6 +33,7 @@ fn the_same_crab_at_a_new_address_moves_and_keeps_everything_else() {
         added_at,
         last_ok,
         glyph,
+        scopes,
     } = moved;
     let before = known();
     assert_eq!(host_id, before.host_id);
@@ -40,6 +42,7 @@ fn the_same_crab_at_a_new_address_moves_and_keeps_everything_else() {
     assert_eq!(added_at, before.added_at);
     assert_eq!(last_ok, before.last_ok);
     assert_eq!(glyph, before.glyph);
+    assert_eq!(scopes, before.scopes, "the grant travels with the crab");
 }
 
 #[test]

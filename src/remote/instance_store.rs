@@ -79,6 +79,26 @@ pub struct KnownInstance {
     /// a store written before this field existed still loads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glyph: Option<String>,
+    /// The scopes the host granted this pairing, as its `/a2a/pair` answer
+    /// named them (#3376). The window reads them to draw a verb the pairing
+    /// cannot run as disabled, with the reason, instead of offering a click
+    /// the host will refuse.
+    ///
+    /// `None` is a pairing stored before the window kept them: unknown, so
+    /// nothing is drawn disabled on a guess and the host stays the gate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<Vec<String>>,
+}
+
+impl KnownInstance {
+    /// Whether this pairing may run the host's ledger writes (`a2a:manage`).
+    /// An unknown grant answers yes: the host refuses what it never granted,
+    /// and a refusal is reported where the verb was pressed.
+    pub fn may_manage(&self) -> bool {
+        self.scopes.as_ref().is_none_or(|granted| {
+            crate::remote::scopes::allows(granted, crate::remote::scopes::SCOPE_MANAGE)
+        })
+    }
 }
 
 /// On-disk shape of `state/remote/instances.json`.
@@ -344,6 +364,8 @@ pub struct Paired {
     pub url: String,
     pub token: String,
     pub expires_at: u64,
+    /// The scopes the host said it granted; `None` when its answer named none.
+    pub scopes: Option<Vec<String>>,
 }
 
 /// Exchange a one-time code for a scoped session token, then learn the host id
@@ -386,6 +408,11 @@ pub async fn pair(base_url: &str, code: &str, label: &str) -> Result<Paired> {
         .ok_or_else(|| anyhow::anyhow!("pairing response carried no token"))?
         .to_string();
     let expires_at = body.get("expires_at").and_then(|v| v.as_u64()).unwrap_or(0);
+    let scopes = body.get("scopes").and_then(|v| v.as_array()).map(|list| {
+        list.iter()
+            .filter_map(|s| s.as_str().map(str::to_string))
+            .collect::<Vec<_>>()
+    });
 
     let announcement = announce(base, &token).await?;
     Ok(Paired {
@@ -398,6 +425,7 @@ pub async fn pair(base_url: &str, code: &str, label: &str) -> Result<Paired> {
         url: base.to_string(),
         token,
         expires_at,
+        scopes,
     })
 }
 
@@ -599,6 +627,7 @@ mod tests {
             added_at: 1,
             last_ok: 0,
             glyph: None,
+            scopes: None,
         }
     }
 

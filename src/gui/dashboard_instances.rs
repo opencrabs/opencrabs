@@ -2701,6 +2701,9 @@ impl Dashboard {
                             added_at: now(),
                             last_ok: 0,
                             glyph: None,
+                            // What the host granted, so the menus draw a verb
+                            // this pairing cannot run as disabled (#3376).
+                            scopes: paired.scopes.clone(),
                         };
                         if let Err(e) = store.upsert(known.clone()) {
                             this.instance_error = Some(SharedString::from(format!(
