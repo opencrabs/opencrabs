@@ -121,6 +121,70 @@ fn a_config_reload_applies_the_gate() {
     );
 }
 
+/// Turning the rail off takes the crabs with it (#3369). Left in the model,
+/// they kept the probe pinging every five seconds and let the crabs chord
+/// open a paired machine with no rail on screen. The loop takes its targets
+/// from the model, so an empty one parks it.
+#[test]
+fn the_dropped_rail_takes_its_crabs_with_it() {
+    let off = CRABS
+        .split("pub(crate) fn disable_instance_rail(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
+        .expect("the drop");
+    assert!(
+        off.contains("self.instance_rail = false;"),
+        "the gate answers first"
+    );
+    let home = off
+        .find("self.crab_switch(None, cx);")
+        .expect("a paired crab on screen goes home");
+    let emptied = off
+        .find("self.instances = Instances::default();")
+        .expect("the drop empties the crabs");
+    assert!(home < emptied, "the crabs go after the swap home");
+    let probe = CRABS
+        .split("pub(crate) fn spawn_instance_probe(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
+        .expect("the probe loop");
+    assert!(
+        probe.contains("this.instances") && probe.contains("if targets.is_empty() {"),
+        "the loop takes its targets from the model and parks on an empty one"
+    );
+}
+
+/// A rail that comes back reads the store again (#3369). Only the first
+/// mount did, so after an off and on the crabs were whatever the drop had
+/// left, which is now nothing.
+#[test]
+fn the_rail_reads_the_store_on_every_mount() {
+    let mount = CRABS
+        .split("pub(crate) fn enable_instance_rail(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
+        .expect("the mount");
+    let gate = mount
+        .find("self.instance_rail = true;")
+        .expect("the mount turns the gate on");
+    let read = mount
+        .find("self.load_instances(cx);")
+        .expect("the mount reads the store");
+    let spawned = mount
+        .find("if self.instance_probe_spawned {")
+        .expect("the probe is started once");
+    assert!(gate < read, "the gate is on before the store is read");
+    assert!(
+        read < spawned,
+        "a later mount still reads the store, so the read sits before the return"
+    );
+    assert_eq!(
+        mount.matches("self.load_instances(cx);").count(),
+        1,
+        "one read per mount"
+    );
+}
+
 /// With the gate off the Seeker lists no crab and a crab row does nothing
 /// (#3250): the rows come from the same gated frame the rail reads, and the
 /// handler they reach answers the gate before anything else.

@@ -2408,36 +2408,43 @@ impl Dashboard {
         cx.notify();
     }
 
-    /// Start the probe loop. Called once from the window's constructor; the
-    /// loop exits when the window dies, like every other loop there.
     /// Mount the rail and start its probe loop, once (#3318).
     ///
     /// Boot and a config reload both come through here, so the probe is
     /// started by the first caller and never duplicated: two loops would
     /// probe every crab twice per interval.
+    ///
+    /// The store is read on every mount, not only the first: a drop empties
+    /// the crabs (#3369), and a rail that came back without them would look
+    /// like a lost pairing.
     pub(crate) fn enable_instance_rail(&mut self, cx: &mut Context<Self>) {
         self.instance_rail = true;
+        self.load_instances(cx);
         if self.instance_probe_spawned {
             return;
         }
         self.instance_probe_spawned = true;
-        self.load_instances(cx);
         Self::spawn_instance_probe(cx);
         cx.notify();
     }
 
-    /// Drop the rail, and the crab it was showing, on a reload (#3318).
+    /// Drop the rail, its crabs and the crab it was showing, on a reload
+    /// (#3318).
     ///
     /// Leaving a remote crab selected would keep the window pointed at a
     /// machine the rail no longer offers, so the swap back to this one is part
-    /// of turning the feature off. The probe loop notices the empty model and
-    /// parks itself; it is not killed, so turning the rail back on reuses it.
+    /// of turning the feature off. The crabs go after the swap home: left in
+    /// the model they kept the probe pinging and let the crabs chord open a
+    /// machine the rail had dropped (#3369). An empty model is what a boot
+    /// with the rail off starts with. The loop notices it and parks itself;
+    /// it is not killed, so turning the rail back on reuses it.
     pub(crate) fn disable_instance_rail(&mut self, cx: &mut Context<Self>) {
         self.instance_rail = false;
         self.crab_list_open = false;
         if self.crab.host_id().is_some() {
             self.crab_switch(None, cx);
         }
+        self.instances = Instances::default();
         cx.notify();
     }
 
