@@ -394,6 +394,14 @@ impl Dashboard {
                 });
             }
             if !outcome.models.is_empty() {
+                // A fetched row can only be picked once it is on screen, and a
+                // pick holds only when the file lists the model, so the save
+                // comes first. This machine's own picker only: the wizard
+                // saves its own list, and a paired crab's catalogue belongs to
+                // that machine (#3353).
+                if self.screen == Screen::Models && self.crab.host_id().is_none() {
+                    opencrabs::ui_core::model_selector::persist_discovered_models(&outcome);
+                }
                 let selected = models::filtered_rows(&self.models_rows, self.models_query.text())
                     .get(self.models_index)
                     .map(models::Row::pair);

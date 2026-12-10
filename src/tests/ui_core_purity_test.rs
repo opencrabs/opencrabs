@@ -6,7 +6,7 @@
 //! reads every source file in the module and fails on the first hit.
 
 /// Every source file in `ui_core`, with its contents.
-fn sources() -> [(&'static str, &'static str); 55] {
+fn sources() -> [(&'static str, &'static str); 56] {
     [
         ("ui_core/actions.rs", include_str!("../ui_core/actions.rs")),
         (
@@ -146,6 +146,10 @@ fn sources() -> [(&'static str, &'static str); 55] {
         (
             "ui_core/model_selector/order.rs",
             include_str!("../ui_core/model_selector/order.rs"),
+        ),
+        (
+            "ui_core/model_selector/persist.rs",
+            include_str!("../ui_core/model_selector/persist.rs"),
         ),
         (
             "ui_core/usage/mod.rs",

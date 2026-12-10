@@ -2427,8 +2427,10 @@ impl OpenAIProvider {
     }
 
     /// Set the list of models this provider advertises. Populated from the
-    /// custom provider config's `models = [...]` field, which the /models
-    /// dialog writes after a live `/v1/models` fetch.
+    /// provider config's `models = [...]` field, which the onboarding wizard
+    /// saves and, for z.ai, Moonshot and custom instances, the desktop picker
+    /// adds to after a live model fetch (#3353). Left empty when the config
+    /// declares no list.
     pub fn with_models(mut self, models: Vec<String>) -> Self {
         self.configured_models = models;
         self
