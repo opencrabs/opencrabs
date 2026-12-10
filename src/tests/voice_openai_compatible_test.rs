@@ -99,6 +99,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tts_preview_requests_wav_without_changing_channel_opus() {
+        let mut server = mockito::Server::new_async().await;
+        let mock_url = server.url();
+        let mock = server
+            .mock("POST", "/v1/audio/speech")
+            .match_body(mockito::Matcher::Json(serde_json::json!({
+                "model": "gpt-4o-mini-tts",
+                "input": "preview",
+                "voice": "echo",
+                "response_format": "wav"
+            })))
+            .with_status(200)
+            .with_header("content-type", "audio/wav")
+            .with_body(b"RIFF....WAVE")
+            .create_async()
+            .await;
+
+        let audio = openai_tts::synthesize_speech_with_format(
+            "preview",
+            "test-api-key",
+            "echo",
+            "gpt-4o-mini-tts",
+            &mock_url,
+            "wav",
+        )
+        .await
+        .expect("WAV preview synthesis succeeds");
+
+        assert!(audio.starts_with(b"RIFF"));
+        mock.assert_async().await;
+    }
+
+    #[tokio::test]
     async fn tts_server_error_propagated() {
         let mut server = mockito::Server::new_async().await;
         let mock_url = server.url();

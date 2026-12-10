@@ -447,9 +447,10 @@ pub(crate) struct Dashboard {
     /// The Kokoro download that is running: a fraction in 0.0..=1.0 painted
     /// as a bar inside the picked voice card.
     pub(crate) kokoro_download_progress: Option<f64>,
-    /// The Kokoro voice id clicked for an audible preview, while the preview
-    /// renders and plays on a background task.
-    pub(crate) kokoro_preview_pending: Option<String>,
+    /// The voice label whose synthesis and playback are running off the UI.
+    pub(crate) voice_preview_pending: Option<String>,
+    /// A Voicebox STT model probe owns this flag until its result is shown.
+    pub(crate) voicebox_stt_probe_pending: bool,
     /// The conversation whose topics are about to be folded in and switched
     /// off (#2863). Arming this is the first click; the dialog's own button is
     /// the second, because the fold cannot be undone.

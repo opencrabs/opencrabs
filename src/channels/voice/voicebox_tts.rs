@@ -326,3 +326,43 @@ impl VoiceboxTts {
         Ok(audio_bytes)
     }
 }
+
+/// Generate and play a local preview through the selected Voicebox profile and
+/// engine. This validates the remote model without downloading a local model.
+pub async fn preview_voice(base_url: &str, profile_id: &str, engine: &str) -> Result<()> {
+    if profile_id.trim().is_empty() {
+        anyhow::bail!("Voicebox preview needs a voice profile id");
+    }
+    if engine.trim().is_empty() {
+        anyhow::bail!("Voicebox preview needs an engine name");
+    }
+    let client = VoiceboxTts::new(base_url, profile_id, engine);
+    let audio = match tokio::time::timeout(
+        Duration::from_secs(150),
+        client.synthesize("Hey! This is your Voicebox voice preview."),
+    )
+    .await
+    {
+        Ok(result) => result?,
+        Err(_) => anyhow::bail!("Voicebox TTS preview timed out after 150 seconds"),
+    };
+    super::preview::play(&audio, "Voicebox").await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn preview_rejects_missing_model_settings_before_network_access() {
+        let error = preview_voice("http://127.0.0.1:1", "", "qwen")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("voice profile id"));
+
+        let error = preview_voice("http://127.0.0.1:1", "voice-1", "")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("engine name"));
+    }
+}

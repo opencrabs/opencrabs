@@ -886,6 +886,7 @@ impl Dashboard {
             cx.notify();
             return;
         }
+        self.drain_voice_action_requests(cx);
         if confirm {
             match self.onboard.as_mut().map(|ob| ob.advance()) {
                 Some(onboard::Advance::Done) => {

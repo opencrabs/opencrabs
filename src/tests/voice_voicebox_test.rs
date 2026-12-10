@@ -159,6 +159,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stt_readiness_probe_sends_a_real_wav_to_the_model() {
+        let mut server = mockito::Server::new_async().await;
+        let mock_url = server.url();
+        let mock = server
+            .mock("POST", "/transcribe")
+            .match_body(mockito::Matcher::Regex(
+                r#"(?is)filename="voice\.wav".*audio/wav.*RIFF"#.to_string(),
+            ))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"text": ""}"#)
+            .create_async()
+            .await;
+
+        let text = voicebox_stt::probe_readiness(&mock_url)
+            .await
+            .expect("an empty transcript is still a successful model response");
+
+        assert!(text.is_empty());
+        mock.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn stt_readiness_probe_surfaces_model_errors() {
+        let mut server = mockito::Server::new_async().await;
+        let mock_url = server.url();
+        let _mock = server
+            .mock("POST", "/transcribe")
+            .with_status(500)
+            .with_body(r#"{"error": "model not loaded"}"#)
+            .create_async()
+            .await;
+
+        let error = voicebox_stt::probe_readiness(&mock_url)
+            .await
+            .expect_err("a failed transcription is not readiness");
+        let detail = format!("{error:#}");
+        assert!(detail.contains("model probe failed"));
+        assert!(detail.contains("model not loaded"));
+    }
+
+    #[tokio::test]
     async fn stt_server_error_propagated() {
         let mut server = mockito::Server::new_async().await;
         let mock_url = server.url();

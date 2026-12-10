@@ -13,11 +13,15 @@ use super::openai_tts::build_endpoint_url;
 /// 2s is enough for any responsive localhost service and short enough that
 /// a dead voicebox doesn't block the STT dispatcher's fallback chain.
 const LIVENESS_TIMEOUT: Duration = Duration::from_secs(2);
+/// A real transcription can take longer than a liveness request, but an
+/// onboarding probe must still finish with an error instead of hanging.
+const MODEL_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// OGG container magic bytes: "OggS". Only consulted on the OGG->WAV
 /// conversion path, which is itself gated behind local-stt.
 #[cfg(feature = "local-stt")]
 const OGG_MAGIC: &[u8; 4] = b"OggS";
+const WAV_MAGIC: &[u8; 4] = b"RIFF";
 
 /// Quick liveness probe so a dead voicebox process fails in ~2s instead of
 /// blocking on a 30s+ multipart upload that will time out anyway. Any HTTP
@@ -35,6 +39,44 @@ pub async fn probe_liveness(base_url: &str) -> Result<()> {
         .await
         .with_context(|| format!("Voicebox liveness probe failed at {url}"))?;
     Ok(())
+}
+
+/// A tiny valid PCM clip for the readiness check. Silence may produce empty
+/// text; a successful response still proves the service loaded its model and
+/// processed a real multipart transcription request.
+fn probe_wav() -> Vec<u8> {
+    const SAMPLE_RATE: u32 = 16_000;
+    const SAMPLES: u32 = 1_600;
+    let data_len = SAMPLES * 2;
+    let mut wav = Vec::with_capacity((44 + data_len) as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16_u32.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    wav.extend_from_slice(&(SAMPLE_RATE * 2).to_le_bytes());
+    wav.extend_from_slice(&2_u16.to_le_bytes());
+    wav.extend_from_slice(&16_u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    wav.resize((44 + data_len) as usize, 0);
+    wav
+}
+
+/// Check both the Voicebox process and its transcription model. `transcribe`
+/// performs the root liveness GET first, then sends this valid WAV and waits
+/// for the actual `/transcribe` response (#3357).
+pub async fn probe_readiness(base_url: &str) -> Result<String> {
+    match tokio::time::timeout(MODEL_PROBE_TIMEOUT, transcribe(probe_wav(), base_url)).await {
+        Ok(Ok(text)) => Ok(text),
+        Ok(Err(error)) => Err(error).context("Voicebox STT model probe failed"),
+        Err(_) => anyhow::bail!(
+            "Voicebox STT model probe timed out after {} seconds",
+            MODEL_PROBE_TIMEOUT.as_secs()
+        ),
+    }
 }
 
 /// Convert OGG/Opus audio to 16-bit PCM WAV for voicebox compatibility.
@@ -108,13 +150,19 @@ pub async fn transcribe(audio_bytes: Vec<u8>, base_url: &str) -> Result<String> 
                     (audio_bytes, "voice.ogg", "audio/ogg")
                 }
             }
+        } else if audio_bytes.starts_with(WAV_MAGIC) {
+            (audio_bytes, "voice.wav", "audio/wav")
         } else {
             (audio_bytes, "voice.ogg", "audio/ogg")
         };
 
     #[cfg(not(feature = "local-stt"))]
     let (payload, file_name, mime_type): (Vec<u8>, &str, &str) =
-        (audio_bytes, "voice.ogg", "audio/ogg");
+        if audio_bytes.starts_with(WAV_MAGIC) {
+            (audio_bytes, "voice.wav", "audio/wav")
+        } else {
+            (audio_bytes, "voice.ogg", "audio/ogg")
+        };
 
     let file_part = reqwest::multipart::Part::bytes(payload)
         .file_name(file_name)

@@ -874,53 +874,9 @@ pub async fn preview_voice(voice_id: &str) -> Result<()> {
     let text = format!("Hey! I am {}. Nice to meet you!", preset.label);
     let samples = tts.synthesize_pcm(&text, voice_id)?;
     let wav_bytes = pcm_to_wav(&samples, 24000)?;
-
-    let tmp = std::env::temp_dir().join(format!("opencrabs_kokoro_preview_{voice_id}.wav"));
-    std::fs::write(&tmp, &wav_bytes)?;
-
-    let player = if cfg!(target_os = "macos") {
-        "afplay"
-    } else if cfg!(target_os = "windows") {
-        "powershell"
-    } else {
-        "aplay"
-    };
-
-    let result = if cfg!(target_os = "windows") {
-        tokio::process::Command::new(player)
-            .args([
-                "-c",
-                &format!(
-                    "(New-Object Media.SoundPlayer '{}').PlaySync()",
-                    tmp.display()
-                ),
-            ])
-            .output()
-            .await
-    } else {
-        tokio::process::Command::new(player)
-            .arg(&tmp)
-            .output()
-            .await
-    };
-
-    let _ = std::fs::remove_file(&tmp);
-
-    match result {
-        Ok(output) if output.status.success() => {
-            tracing::info!("Kokoro preview played for voice '{}'", voice_id);
-            Ok(())
-        }
-        Ok(output) => {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            tracing::warn!("Voice preview playback failed: {}", stderr);
-            Ok(()) // non-fatal
-        }
-        Err(e) => {
-            tracing::warn!("Could not play voice preview: {}", e);
-            Ok(()) // non-fatal
-        }
-    }
+    super::preview::play(&wav_bytes, "Kokoro").await?;
+    tracing::info!("Kokoro preview played for voice '{voice_id}'");
+    Ok(())
 }
 
 #[cfg(test)]

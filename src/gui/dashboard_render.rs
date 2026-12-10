@@ -1794,7 +1794,11 @@ impl Render for Dashboard {
                                             if let Some(ob) = this.onboard.as_mut() {
                                                 ob.set_stt_provider(provider);
                                                 ob.focus_choice(onboard::ChoiceRow::Stt(provider));
+                                                if provider == opencrabs::tui::onboarding::SttProvider::Voicebox {
+                                                    ob.request_voicebox_stt_probe();
+                                                }
                                             }
+                                            this.drain_voice_action_requests(cx);
                                             cx.notify();
                                         })),
                                 );
@@ -2052,7 +2056,11 @@ impl Render for Dashboard {
                                                 // A click picks this exact card. Revealing its
                                                 // voices must not move the ring off the card.
                                                 ob.focus_choice(onboard::ChoiceRow::Tts(provider));
+                                                if provider == opencrabs::tui::onboarding::TtsProvider::Voicebox {
+                                                    ob.request_voicebox_tts_preview();
+                                                }
                                             }
+                                            this.drain_voice_action_requests(cx);
                                             cx.notify();
                                         })),
                                 );
@@ -2418,6 +2426,20 @@ impl Render for Dashboard {
                                 ),
                             );
 
+                            if let Some(feedback) = ob.voice_feedback() {
+                                let (mark, colour) = match feedback.state {
+                                    onboard::VoiceFeedbackState::Working => {
+                                        ("\u{25cb}", shown.amber)
+                                    }
+                                    onboard::VoiceFeedbackState::Ready => ("\u{2713}", shown.green),
+                                    onboard::VoiceFeedbackState::Error => ("\u{2717}", shown.red),
+                                };
+                                column = column.child(text(
+                                    format!("{mark} {}", feedback.message),
+                                    Size::Xs,
+                                    colour,
+                                ));
+                            }
                             for note in ob.voice_notes() {
                                 column = column.child(text(note, Size::Xs, shown.text_muted));
                             }

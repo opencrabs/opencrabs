@@ -405,3 +405,180 @@ fn dashboard_connects_confirmation_and_rechecks_download_artifacts() {
     assert!(MODELS.contains("take_stt_download_request()"));
     assert!(MODELS.contains("if stt_download_requested {"));
 }
+
+#[test]
+fn voicebox_speech_preview_is_retryable_and_gates_completion() {
+    let dir = home();
+    with_home_override(dir.path().to_path_buf(), || {
+        let mut onboard = voice_setup();
+        onboard.set_tts_provider(TtsProvider::Voicebox);
+        assert!(onboard.focus_choice(ChoiceRow::Tts(TtsProvider::Voicebox)));
+
+        assert!(!onboard.voice_enter());
+        assert!(onboard.take_voicebox_tts_preview_request());
+        assert!(!onboard.take_voicebox_tts_preview_request());
+
+        onboard.begin_voice_preview("voicebox · profile-1 (qwen)");
+        assert!(
+            !onboard.voice_enter(),
+            "a running preview is not duplicated"
+        );
+        assert!(!onboard.take_voicebox_tts_preview_request());
+
+        onboard.finish_voicebox_tts_preview(
+            "voicebox · profile-1 (qwen)",
+            Err("Voicebox TTS generation failed: model unavailable".to_string()),
+        );
+        let feedback = onboard.voice_feedback().expect("the failure is painted");
+        assert_eq!(feedback.state, crate::onboard::VoiceFeedbackState::Error);
+        assert!(feedback.message.contains("model unavailable"));
+
+        assert!(feedback.message.contains("Enter saves anyway"));
+        assert!(onboard.activate_focused_choice(), "Space retries a failure");
+        assert!(onboard.take_voicebox_tts_preview_request());
+        onboard.begin_voice_preview("voicebox · profile-1 (qwen)");
+        onboard.finish_voicebox_tts_preview("voicebox · profile-1 (qwen)", Ok(()));
+        let feedback = onboard.voice_feedback().expect("the success is painted");
+        assert_eq!(feedback.state, crate::onboard::VoiceFeedbackState::Ready);
+        assert!(feedback.message.contains("preview played"));
+
+        assert!(
+            onboard.voice_enter(),
+            "only the successful preview advances"
+        );
+
+        let mut escape = voice_setup();
+        escape.set_tts_provider(TtsProvider::Voicebox);
+        assert!(escape.focus_choice(ChoiceRow::Tts(TtsProvider::Voicebox)));
+        escape.finish_voicebox_tts_preview(
+            "voicebox · profile-1 (qwen)",
+            Err("service offline".to_string()),
+        );
+        assert!(
+            escape.voice_enter(),
+            "an optional failed preview cannot trap the user"
+        );
+    });
+}
+
+#[test]
+fn voicebox_stt_reports_model_probe_failure_and_success() {
+    let dir = home();
+    with_home_override(dir.path().to_path_buf(), || {
+        let mut onboard = voice_setup();
+        onboard.set_stt_provider(SttProvider::Voicebox);
+        assert!(onboard.focus_choice(ChoiceRow::Stt(SttProvider::Voicebox)));
+
+        assert!(!onboard.voice_enter());
+        assert!(onboard.take_voicebox_stt_probe_request());
+        onboard.begin_voicebox_stt_probe("http://localhost:17493");
+        onboard.finish_voicebox_stt_probe(Err("connection refused".to_string()));
+        let feedback = onboard
+            .voice_feedback()
+            .expect("the probe error is painted");
+        assert_eq!(feedback.state, crate::onboard::VoiceFeedbackState::Error);
+        assert!(feedback.message.contains("connection refused"));
+        assert!(feedback.message.contains("Enter continues anyway"));
+
+        assert!(onboard.activate_focused_choice(), "Space retries a failure");
+        assert!(onboard.take_voicebox_stt_probe_request());
+        onboard.begin_voicebox_stt_probe("http://localhost:17493");
+        onboard.finish_voicebox_stt_probe(Ok(()));
+        let feedback = onboard
+            .voice_feedback()
+            .expect("the probe result is painted");
+        assert_eq!(feedback.state, crate::onboard::VoiceFeedbackState::Ready);
+        assert!(feedback.message.contains("transcription model answered"));
+
+        assert!(!onboard.voice_enter());
+        assert_eq!(onboard.voice_section(), 1);
+
+        let mut escape = voice_setup();
+        escape.set_stt_provider(SttProvider::Voicebox);
+        assert!(escape.focus_choice(ChoiceRow::Stt(SttProvider::Voicebox)));
+        escape.finish_voicebox_stt_probe(Err("service offline".to_string()));
+        assert!(!escape.voice_enter());
+        assert_eq!(
+            escape.voice_section(),
+            1,
+            "a failed optional probe cannot trap the transcription section"
+        );
+    });
+}
+
+#[test]
+fn editing_remote_voice_settings_invalidates_previous_readiness() {
+    let dir = home();
+    with_home_override(dir.path().to_path_buf(), || {
+        let mut onboard = voice_setup();
+        onboard.set_stt_provider(SttProvider::Voicebox);
+        onboard.finish_voicebox_stt_probe(Ok(()));
+        onboard.focus_text(crate::onboard::TextTarget::SttVoiceboxUrl);
+        onboard.type_char('x');
+        assert!(onboard.voice_feedback().is_none());
+        assert!(onboard.focus_choice(ChoiceRow::Stt(SttProvider::Voicebox)));
+        assert!(
+            !onboard.voice_enter(),
+            "the edited URL must be checked again"
+        );
+        assert!(onboard.take_voicebox_stt_probe_request());
+
+        let mut onboard = voice_setup();
+        onboard.set_tts_provider(TtsProvider::Voicebox);
+        onboard.finish_voicebox_tts_preview("voicebox · old (qwen)", Ok(()));
+        onboard.focus_text(crate::onboard::TextTarget::TtsVoiceboxProfile);
+        onboard.type_char('x');
+        assert!(onboard.voice_feedback().is_none());
+        assert!(onboard.focus_choice(ChoiceRow::Tts(TtsProvider::Voicebox)));
+        assert!(
+            !onboard.voice_enter(),
+            "the edited profile must be previewed again"
+        );
+        assert!(onboard.take_voicebox_tts_preview_request());
+    });
+}
+
+#[test]
+fn every_voice_engine_uses_the_visible_preview_completion_path() {
+    const CONFIG: &str = include_str!("../dashboard_config.rs");
+    const MODELS: &str = include_str!("../dashboard_models.rs");
+    const RENDER: &str = include_str!("../dashboard_render.rs");
+    const PIPER: &str = include_str!("../../channels/voice/local_tts.rs");
+    const KOKORO: &str = include_str!("../../channels/voice/kokoro_tts.rs");
+
+    let confirm = CONFIG
+        .split("fn confirm_onboard_voice_pick(")
+        .nth(1)
+        .and_then(|tail| tail.split("/// An audible preview").next())
+        .expect("voice confirmation exists");
+    for seam in [
+        "VoicePreview::Piper",
+        "VoicePick::TtsVoice(_)",
+        "openai_voice_preview",
+        "preview_kokoro_voice",
+    ] {
+        assert!(confirm.contains(seam), "confirmation is missing {seam}");
+    }
+    for seam in [
+        "voicebox_tts::preview_voice",
+        "voicebox_stt::probe_readiness",
+        "openai_tts::preview_voice",
+        "local_tts::preview_voice",
+        "kokoro_tts::preview_voice",
+        "voice_preview_pending = None",
+        "finish_voice_preview",
+        "finish_voicebox_tts_preview",
+    ] {
+        assert!(
+            CONFIG.contains(seam),
+            "preview completion is missing {seam}"
+        );
+    }
+    assert!(!PIPER.contains("Ok(()) // non-fatal"));
+    assert!(!KOKORO.contains("Ok(()) // non-fatal"));
+    assert!(PIPER.contains("super::preview::play"));
+    assert!(KOKORO.contains("super::preview::play"));
+    assert!(MODELS.contains("drain_voice_action_requests(cx)"));
+    assert!(RENDER.contains("onboard::VoiceFeedbackState::Error"));
+    assert!(RENDER.contains("feedback.message"));
+}

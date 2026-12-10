@@ -13,6 +13,7 @@
 mod availability;
 pub mod openai_stt;
 pub mod openai_tts;
+pub(crate) mod preview;
 pub mod voicebox_stt;
 pub mod voicebox_tts;
 

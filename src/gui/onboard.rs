@@ -161,6 +161,21 @@ pub enum TextTarget {
     BrainAgent,
 }
 
+/// Persistent voice action feedback. It survives focus changes and paints the
+/// real worker result instead of turning a click into a silent no-op (#3357).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoiceFeedbackState {
+    Working,
+    Ready,
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VoiceFeedback {
+    pub state: VoiceFeedbackState,
+    pub message: String,
+}
+
 pub struct Onboard {
     pub wizard: OnboardingWizard,
     /// Which editable field owns the keyboard on the current step. Reset on
@@ -194,6 +209,13 @@ pub struct Onboard {
     /// Enter or Space on the fetch row asks Dashboard to open the existing
     /// Whisper confirmation dialog after the key has been handled (#3355).
     stt_download_requested: bool,
+    /// Voicebox has no local voice rows. These one-shot requests connect its
+    /// engine row to the model-readiness or audible-preview worker (#3357).
+    voicebox_stt_probe_requested: bool,
+    voicebox_tts_preview_requested: bool,
+    voicebox_stt_ready: bool,
+    voicebox_tts_ready: bool,
+    voice_feedback: Option<VoiceFeedback>,
 }
 
 impl Onboard {
@@ -253,6 +275,11 @@ impl Onboard {
             channel_cursor: 0,
             voice_scroll_offset: None,
             stt_download_requested: false,
+            voicebox_stt_probe_requested: false,
+            voicebox_tts_preview_requested: false,
+            voicebox_stt_ready: false,
+            voicebox_tts_ready: false,
+            voice_feedback: None,
         };
         onboard.sync_mirror();
         onboard
@@ -616,8 +643,18 @@ impl Onboard {
     fn apply_choice(&mut self, choice: ChoiceRow) {
         match choice {
             ChoiceRow::Mode(mode) => self.set_mode(mode),
-            ChoiceRow::Stt(provider) => self.set_stt_provider(provider),
-            ChoiceRow::Tts(provider) => self.set_tts_provider(provider),
+            ChoiceRow::Stt(provider) => {
+                self.set_stt_provider(provider);
+                if provider == SttProvider::Voicebox {
+                    self.request_voicebox_stt_probe();
+                }
+            }
+            ChoiceRow::Tts(provider) => {
+                self.set_tts_provider(provider);
+                if provider == TtsProvider::Voicebox {
+                    self.request_voicebox_tts_preview();
+                }
+            }
             ChoiceRow::Model(index) => self.request_stt_model(index),
             ChoiceRow::SttDownload => self.request_stt_download(),
             ChoiceRow::Voice(index) => self.request_voice(index),
@@ -856,8 +893,13 @@ impl Onboard {
         if w.tts_provider == TtsProvider::OpenAi {
             notes.push("openai voices: the key falls back to your openai chat key");
         }
-        if w.tts_provider == TtsProvider::Kokoro && w.tts_voice_downloaded {
-            notes.push("voice ready: enter saves and leaves this step");
+        if w.stt_provider == SttProvider::Voicebox {
+            notes.push(
+                "voicebox transcription: enter tests the service and model before continuing",
+            );
+        }
+        if w.tts_provider == TtsProvider::Voicebox {
+            notes.push("voicebox speech: enter plays a preview through the configured profile");
         }
         notes
     }
@@ -872,6 +914,9 @@ impl Onboard {
     }
 
     pub fn set_tts_voice(&mut self, voice: &str) {
+        if self.wizard.tts_api_voice != voice {
+            self.voice_feedback = None;
+        }
         self.wizard.tts_api_voice = voice.to_string();
     }
 
@@ -893,6 +938,9 @@ impl Onboard {
         use opencrabs::channels::voice::kokoro_tts::{KOKORO_VOICES, kokoro_ready};
         use opencrabs::channels::voice::local_tts::PIPER_VOICES;
         if let Some(idx) = KOKORO_VOICES.iter().position(|v| v.id == voice_id) {
+            if self.wizard.tts_api_voice != voice_id {
+                self.voice_feedback = None;
+            }
             self.wizard.selected_tts_voice = PIPER_VOICES.len() + idx;
             self.wizard.tts_api_voice = voice_id.to_string();
             self.wizard.tts_voice_downloaded = kokoro_ready();
@@ -1218,6 +1266,112 @@ impl Onboard {
         std::mem::take(&mut self.stt_download_requested)
     }
 
+    pub fn request_voicebox_stt_probe(&mut self) {
+        if !self.voicebox_stt_ready
+            && !matches!(
+                self.voice_feedback.as_ref().map(|feedback| feedback.state),
+                Some(VoiceFeedbackState::Working)
+            )
+        {
+            self.voicebox_stt_probe_requested = true;
+        }
+    }
+
+    pub fn request_voicebox_tts_preview(&mut self) {
+        if !self.voicebox_tts_ready
+            && !matches!(
+                self.voice_feedback.as_ref().map(|feedback| feedback.state),
+                Some(VoiceFeedbackState::Working)
+            )
+        {
+            self.voicebox_tts_preview_requested = true;
+        }
+    }
+
+    pub fn take_voicebox_stt_probe_request(&mut self) -> bool {
+        std::mem::take(&mut self.voicebox_stt_probe_requested)
+    }
+
+    pub fn take_voicebox_tts_preview_request(&mut self) -> bool {
+        std::mem::take(&mut self.voicebox_tts_preview_requested)
+    }
+
+    pub fn voice_feedback(&self) -> Option<&VoiceFeedback> {
+        self.voice_feedback.as_ref()
+    }
+
+    /// Selection is visible even when it still needs a download or a setting.
+    pub fn voice_feedback_pending(&mut self, message: String) {
+        self.voice_feedback = Some(VoiceFeedback {
+            state: VoiceFeedbackState::Working,
+            message,
+        });
+    }
+
+    pub fn voice_feedback_error(&mut self, message: String) {
+        self.voice_feedback = Some(VoiceFeedback {
+            state: VoiceFeedbackState::Error,
+            message,
+        });
+    }
+
+    pub fn begin_voicebox_stt_probe(&mut self, base_url: &str) {
+        self.voicebox_stt_ready = false;
+        self.voice_feedback_pending(format!(
+            "Voicebox STT selected; checking the service and transcription model at {base_url}"
+        ));
+    }
+
+    pub fn finish_voicebox_stt_probe(&mut self, result: Result<(), String>) {
+        match result {
+            Ok(()) => {
+                self.voicebox_stt_ready = true;
+                self.voice_feedback = Some(VoiceFeedback {
+                    state: VoiceFeedbackState::Ready,
+                    message: "Voicebox STT service and transcription model answered a test clip"
+                        .to_string(),
+                });
+            }
+            Err(error) => {
+                self.voicebox_stt_ready = false;
+                self.voice_feedback = Some(VoiceFeedback {
+                    state: VoiceFeedbackState::Error,
+                    message: format!(
+                        "Voicebox STT check failed: {error}; Enter continues anyway, Space retries"
+                    ),
+                });
+            }
+        }
+    }
+
+    pub fn begin_voice_preview(&mut self, label: &str) {
+        self.voice_feedback_pending(format!("{label} selected; preparing audible preview"));
+    }
+
+    pub fn finish_voice_preview(&mut self, label: &str, result: Result<(), String>) {
+        self.voice_feedback = Some(match result {
+            Ok(()) => VoiceFeedback {
+                state: VoiceFeedbackState::Ready,
+                message: format!("{label} preview played; Enter saves and continues"),
+            },
+            Err(error) => VoiceFeedback {
+                state: VoiceFeedbackState::Error,
+                message: format!("{label} preview failed: {error}"),
+            },
+        });
+    }
+
+    pub fn finish_voicebox_tts_preview(&mut self, label: &str, result: Result<(), String>) {
+        self.voicebox_tts_ready = result.is_ok();
+        let failed = result.is_err();
+        self.finish_voice_preview(label, result);
+        if failed && let Some(feedback) = self.voice_feedback.as_mut() {
+            feedback
+                .message
+                .push_str("; Enter saves anyway, Space retries");
+        }
+    }
+
     /// A voice pick from the active engine's list, held for the confirm
     /// dialog. The id is resolved here so the dialog and the save path name
     /// the same thing.
@@ -1302,6 +1456,16 @@ impl Onboard {
                 if provider == SttProvider::Local && !self.wizard.stt_model_downloaded {
                     self.focus_choice(ChoiceRow::SttDownload);
                     false
+                } else if provider == SttProvider::Voicebox && !self.voicebox_stt_ready {
+                    if matches!(
+                        self.voice_feedback.as_ref().map(|feedback| feedback.state),
+                        Some(VoiceFeedbackState::Error)
+                    ) {
+                        !self.focus_voice_section(1)
+                    } else {
+                        self.request_voicebox_stt_probe();
+                        false
+                    }
                 } else {
                     !self.focus_voice_section(1)
                 }
@@ -1316,6 +1480,16 @@ impl Onboard {
             }
             ChoiceRow::Tts(provider) => {
                 self.set_tts_provider(provider);
+                if provider == TtsProvider::Voicebox && !self.voicebox_tts_ready {
+                    if matches!(
+                        self.voice_feedback.as_ref().map(|feedback| feedback.state),
+                        Some(VoiceFeedbackState::Error)
+                    ) {
+                        return true;
+                    }
+                    self.request_voicebox_tts_preview();
+                    return false;
+                }
                 // An engine with no voices has nothing left to ask, so Enter
                 // finishes the step rather than parking on a row that cannot
                 // move. One that has them walks straight into its list.
@@ -1344,6 +1518,9 @@ impl Onboard {
     pub fn set_piper_voice(&mut self, voice_id: &str) {
         use opencrabs::channels::voice::local_tts::{PIPER_VOICES, piper_voice_exists};
         if let Some(idx) = PIPER_VOICES.iter().position(|v| v.id == voice_id) {
+            if self.wizard.tts_api_voice != voice_id {
+                self.voice_feedback = None;
+            }
             self.wizard.selected_tts_voice = idx;
             self.wizard.tts_api_voice = voice_id.to_string();
             self.wizard.tts_voice_downloaded = piper_voice_exists(voice_id);
@@ -1505,6 +1682,10 @@ impl Onboard {
     }
 
     pub fn set_stt_provider(&mut self, provider: SttProvider) {
+        if self.wizard.stt_provider != provider {
+            self.voice_feedback = None;
+            self.voicebox_stt_ready = false;
+        }
         self.wizard.stt_provider = provider;
         self.clamp_field();
     }
@@ -1533,6 +1714,10 @@ impl Onboard {
     }
 
     pub fn set_tts_provider(&mut self, provider: TtsProvider) {
+        if self.wizard.tts_provider != provider {
+            self.voice_feedback = None;
+            self.voicebox_tts_ready = false;
+        }
         self.wizard.tts_provider = provider;
         self.voice_scroll_offset = None;
         self.clamp_field();
@@ -2011,6 +2196,26 @@ impl Onboard {
             return;
         }
         if let Some(target) = focus {
+            let changed = self.text_mut(target).as_str() != text.as_str();
+            if changed {
+                match target {
+                    TextTarget::SttVoiceboxUrl => self.voicebox_stt_ready = false,
+                    TextTarget::TtsVoiceboxUrl
+                    | TextTarget::TtsVoiceboxProfile
+                    | TextTarget::TtsVoiceboxEngine => self.voicebox_tts_ready = false,
+                    _ => {}
+                }
+                if matches!(
+                    target,
+                    TextTarget::SttVoiceboxUrl
+                        | TextTarget::TtsVoiceboxUrl
+                        | TextTarget::TtsVoiceboxProfile
+                        | TextTarget::TtsVoiceboxEngine
+                        | TextTarget::TtsApiKey
+                ) {
+                    self.voice_feedback = None;
+                }
+            }
             *self.text_mut(target) = text;
         }
     }

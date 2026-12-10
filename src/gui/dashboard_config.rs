@@ -13,6 +13,81 @@
 
 use super::*;
 
+/// Everything an audible preview needs, captured before the worker starts so a
+/// later focus change cannot make it speak a different voice.
+enum VoicePreview {
+    Piper {
+        voice_id: String,
+        label: String,
+    },
+    Kokoro {
+        voice_id: String,
+        label: String,
+    },
+    OpenAi {
+        api_key: String,
+        voice: String,
+        model: String,
+        label: String,
+    },
+    Voicebox {
+        base_url: String,
+        profile_id: String,
+        engine: String,
+        label: String,
+    },
+}
+
+impl VoicePreview {
+    fn label(&self) -> &str {
+        match self {
+            Self::Piper { label, .. }
+            | Self::Kokoro { label, .. }
+            | Self::OpenAi { label, .. }
+            | Self::Voicebox { label, .. } => label,
+        }
+    }
+
+    async fn play(self) -> Result<(), String> {
+        let result = match self {
+            Self::Piper { voice_id, .. } => {
+                opencrabs::channels::voice::local_tts::preview_voice(&voice_id).await
+            }
+            Self::Kokoro { voice_id, .. } => {
+                opencrabs::channels::voice::kokoro_tts::preview_voice(&voice_id).await
+            }
+            Self::OpenAi {
+                api_key,
+                voice,
+                model,
+                ..
+            } => {
+                opencrabs::channels::voice::openai_tts::preview_voice(
+                    &api_key,
+                    &voice,
+                    &model,
+                    "https://api.openai.com",
+                )
+                .await
+            }
+            Self::Voicebox {
+                base_url,
+                profile_id,
+                engine,
+                ..
+            } => {
+                opencrabs::channels::voice::voicebox_tts::preview_voice(
+                    &base_url,
+                    &profile_id,
+                    &engine,
+                )
+                .await
+            }
+        };
+        result.map_err(|error| format!("{error:#}"))
+    }
+}
+
 impl Dashboard {
     /// Drain every reload the watcher thread has queued.
     ///
@@ -112,10 +187,16 @@ impl Dashboard {
             return; // already running
         }
         self.kokoro_download_confirm = false;
+        let voice_for_preview = self
+            .onboard
+            .as_ref()
+            .map(|ob| ob.wizard.tts_api_voice.clone())
+            .unwrap_or_default();
         if kokoro_ready() {
             if let Some(ob) = self.onboard.as_mut() {
                 ob.wizard.tts_voice_downloaded = true;
             }
+            self.preview_kokoro_voice(&voice_for_preview, cx);
             cx.notify();
             return;
         }
@@ -214,10 +295,20 @@ impl Dashboard {
                     Ok(()) => {
                         tracing::info!("kokoro download: finished ok");
                         this.kokoro_download_progress = None;
+                        let downloaded =
+                            opencrabs::channels::voice::kokoro_tts::kokoro_ready();
                         if let Some(ob) = this.onboard.as_mut() {
-                            ob.wizard.tts_voice_downloaded =
-                                opencrabs::channels::voice::kokoro_tts::kokoro_ready();
+                            ob.wizard.tts_voice_downloaded = downloaded;
                             ob.wizard.tts_voice_download_progress = None;
+                            if !downloaded {
+                                let error = "kokoro download finished, but the model or runtime is still missing; fetch it again".to_string();
+                                ob.wizard.tts_voice_download_error = Some(error.clone());
+                                ob.voice_feedback_error(error.clone());
+                                this.turn.live.notices.push(error);
+                            }
+                        }
+                        if downloaded {
+                            this.preview_kokoro_voice(&voice_for_preview, cx);
                         }
                     }
                     Err(e) => {
@@ -227,6 +318,7 @@ impl Dashboard {
                         this.turn.live.notices.push(format!("kokoro download: {e}"));
                         if let Some(ob) = this.onboard.as_mut() {
                             ob.wizard.tts_voice_download_progress = None;
+                            ob.voice_feedback_error(format!("kokoro download failed: {e}"));
                             ob.wizard.tts_voice_download_error = Some(e);
                         }
                     }
@@ -434,21 +526,159 @@ impl Dashboard {
                 .await
                 .unwrap_or_else(|| Err("the download worker dropped its result".to_string()));
             let _ = this.update(cx, |this, cx| {
+                let mut downloaded = false;
                 if let Some(ob) = this.onboard.as_mut() {
                     ob.wizard.tts_voice_download_progress = None;
                     match result {
                         Ok(()) => {
-                            ob.wizard.tts_voice_downloaded =
+                            downloaded =
                                 opencrabs::channels::voice::local_tts::piper_voice_exists(
                                     &voice_for_result,
                                 );
+                            ob.wizard.tts_voice_downloaded = downloaded;
+                            if !downloaded {
+                                let error = format!(
+                                    "piper download finished, but {voice_for_result} is still missing voice files; fetch it again"
+                                );
+                                ob.wizard.tts_voice_download_error = Some(error.clone());
+                                ob.voice_feedback_error(error.clone());
+                                this.turn.live.notices.push(error);
+                            }
                         }
                         Err(e) => {
                             tracing::error!("piper download: failed: {e}");
                             logging::error(&format!("piper download: {e}"));
                             this.turn.live.notices.push(format!("piper download: {e}"));
+                            ob.voice_feedback_error(format!("piper download failed: {e}"));
                             ob.wizard.tts_voice_download_error = Some(e);
                         }
+                    }
+                }
+                if downloaded {
+                    let label = opencrabs::channels::voice::local_tts::PIPER_VOICES
+                        .iter()
+                        .find(|voice| voice.id == voice_for_result)
+                        .map(|voice| format!("piper · {}", voice.label))
+                        .unwrap_or_else(|| format!("piper · {voice_for_result}"));
+                    this.start_voice_preview(
+                        VoicePreview::Piper {
+                            voice_id: voice_for_result.clone(),
+                            label,
+                        },
+                        cx,
+                    );
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Resolve the preview's key without logging it. A newly typed key wins;
+    /// otherwise the saved TTS key and then the ordinary OpenAI key apply.
+    fn openai_voice_preview(ob: &onboard::Onboard) -> Result<VoicePreview, String> {
+        let config = Config::load()
+            .map_err(|error| format!("could not load OpenAI voice settings: {error}"))?;
+        let api_key = opencrabs::config::stored_key::real_key(&ob.wizard.tts_api_key_input)
+            .map(str::to_string)
+            .or_else(|| {
+                config
+                    .providers
+                    .tts
+                    .as_ref()
+                    .and_then(|tts| tts.openai.as_ref())
+                    .and_then(|openai| openai.api_key.clone())
+            })
+            .or_else(|| config.providers.openai.api_key.clone())
+            .filter(|key| !key.trim().is_empty())
+            .ok_or_else(|| {
+                "OpenAI voice preview needs an API key; enter one or save an OpenAI chat key"
+                    .to_string()
+            })?;
+        let voice = ob.wizard.tts_api_voice.clone();
+        let model = config.voice_config().tts_model;
+        Ok(VoicePreview::OpenAi {
+            api_key,
+            label: format!("openai · {voice}"),
+            voice,
+            model,
+        })
+    }
+
+    /// One completion path for every engine: working while synthesis and
+    /// playback run, ready only after the player exits successfully, and the
+    /// full error when any stage fails.
+    fn start_voice_preview(&mut self, preview: VoicePreview, cx: &mut Context<Self>) {
+        if let Some(running) = self.voice_preview_pending.as_deref() {
+            if let Some(ob) = self.onboard.as_mut() {
+                ob.voice_feedback_pending(format!(
+                    "{running} preview is still playing; wait for its result before starting another"
+                ));
+            }
+            cx.notify();
+            return;
+        }
+        let label = preview.label().to_string();
+        let is_voicebox = matches!(&preview, VoicePreview::Voicebox { .. });
+        if let Some(ob) = self.onboard.as_mut() {
+            ob.begin_voice_preview(&label);
+        }
+        self.voice_preview_pending = Some(label.clone());
+        self.turn
+            .live
+            .notices
+            .push(format!("{label}: preparing audible preview"));
+        cx.notify();
+
+        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+        let spawned = agent_bridge::spawn_worker("gui-voice-preview", move |runtime| {
+            let result = runtime.block_on(preview.play());
+            let _ = result_tx.send(result);
+        });
+        if let Err(error) = spawned {
+            self.voice_preview_pending = None;
+            if let Some(ob) = self.onboard.as_mut() {
+                if is_voicebox {
+                    ob.finish_voicebox_tts_preview(&label, Err(error.clone()));
+                } else {
+                    ob.finish_voice_preview(&label, Err(error.clone()));
+                }
+            }
+            self.turn
+                .live
+                .notices
+                .push(format!("{label} preview failed: {error}"));
+            cx.notify();
+            return;
+        }
+
+        cx.spawn(async move |this, cx| {
+            let result = result_rx
+                .await
+                .unwrap_or_else(|_| Err("the voice preview worker dropped its result".to_string()));
+            let _ = this.update(cx, |this, cx| {
+                this.voice_preview_pending = None;
+                if let Some(ob) = this.onboard.as_mut() {
+                    if is_voicebox {
+                        ob.finish_voicebox_tts_preview(&label, result.clone());
+                    } else {
+                        ob.finish_voice_preview(&label, result.clone());
+                    }
+                }
+                match result {
+                    Ok(()) => {
+                        this.turn
+                            .live
+                            .notices
+                            .push(format!("{label} preview played"));
+                    }
+                    Err(error) => {
+                        tracing::error!("{label} preview failed: {error}");
+                        logging::error(&format!("{label} preview failed: {error}"));
+                        this.turn
+                            .live
+                            .notices
+                            .push(format!("{label} preview failed: {error}"));
                     }
                 }
                 cx.notify();
@@ -457,10 +687,114 @@ impl Dashboard {
         .detach();
     }
 
+    fn start_voicebox_tts_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(ob) = self.onboard.as_ref() else {
+            return;
+        };
+        let base_url = ob.wizard.tts_voicebox_base_url.trim().to_string();
+        let profile_id = ob.wizard.tts_voicebox_profile_id.trim().to_string();
+        let engine = ob.wizard.tts_voicebox_engine.trim().to_string();
+        let label = format!("voicebox · {profile_id} ({engine})");
+        self.start_voice_preview(
+            VoicePreview::Voicebox {
+                base_url,
+                profile_id,
+                engine,
+                label,
+            },
+            cx,
+        );
+    }
+
+    fn start_voicebox_stt_probe(&mut self, cx: &mut Context<Self>) {
+        if self.voicebox_stt_probe_pending {
+            return;
+        }
+        let Some(ob) = self.onboard.as_ref() else {
+            return;
+        };
+        let base_url = ob.wizard.stt_voicebox_base_url.trim().to_string();
+        if let Some(ob) = self.onboard.as_mut() {
+            ob.begin_voicebox_stt_probe(&base_url);
+        }
+        self.voicebox_stt_probe_pending = true;
+        self.turn
+            .live
+            .notices
+            .push(format!("Voicebox STT: checking {base_url}"));
+        cx.notify();
+
+        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+        let spawned = agent_bridge::spawn_worker("gui-voicebox-stt-probe", move |runtime| {
+            let result = runtime.block_on(async {
+                opencrabs::channels::voice::voicebox_stt::probe_readiness(&base_url)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| format!("{error:#}"))
+            });
+            let _ = result_tx.send(result);
+        });
+        if let Err(error) = spawned {
+            self.voicebox_stt_probe_pending = false;
+            if let Some(ob) = self.onboard.as_mut() {
+                ob.finish_voicebox_stt_probe(Err(error.clone()));
+            }
+            self.turn
+                .live
+                .notices
+                .push(format!("Voicebox STT check failed: {error}"));
+            cx.notify();
+            return;
+        }
+
+        cx.spawn(async move |this, cx| {
+            let result = result_rx
+                .await
+                .unwrap_or_else(|_| Err("the Voicebox STT probe dropped its result".to_string()));
+            let _ =
+                this.update(cx, |this, cx| {
+                    this.voicebox_stt_probe_pending = false;
+                    if let Some(ob) = this.onboard.as_mut() {
+                        ob.finish_voicebox_stt_probe(result.clone());
+                    }
+                    match result {
+                        Ok(()) => this.turn.live.notices.push(
+                            "Voicebox STT service and transcription model are ready".to_string(),
+                        ),
+                        Err(error) => {
+                            tracing::error!("Voicebox STT check failed: {error}");
+                            logging::error(&format!("Voicebox STT check failed: {error}"));
+                            this.turn
+                                .live
+                                .notices
+                                .push(format!("Voicebox STT check failed: {error}"));
+                        }
+                    }
+                    cx.notify();
+                });
+        })
+        .detach();
+    }
+
+    /// Keyboard and mouse requests use the same drain, so neither can leave a
+    /// selection queued with no worker and no explanation.
+    pub(super) fn drain_voice_action_requests(&mut self, cx: &mut Context<Self>) {
+        let Some(ob) = self.onboard.as_mut() else {
+            return;
+        };
+        let stt = ob.take_voicebox_stt_probe_request();
+        let tts = ob.take_voicebox_tts_preview_request();
+        if stt {
+            self.start_voicebox_stt_probe(cx);
+        }
+        if tts {
+            self.start_voicebox_tts_preview(cx);
+        }
+    }
+
     /// Apply the voice pick the dialog is naming, then follow it: a voice that
-    /// is not on this machine yet asks to be fetched, and a Kokoro voice that
-    /// is already there is previewed. One method, so the dialog's button and
-    /// the Enter key cannot do different things (#3262).
+    /// is not on this machine yet asks to be fetched, and a ready voice plays
+    /// through the same worker path for every engine (#3262, #3357).
     pub(crate) fn confirm_onboard_voice_pick(&mut self, cx: &mut Context<Self>) {
         let applied = self.onboard.as_mut().and_then(|ob| ob.confirm_voice_pick());
         let Some(pick) = applied else {
@@ -482,11 +816,52 @@ impl Dashboard {
             onboard::VoicePick::KokoroVoice(id) if downloaded => {
                 self.preview_kokoro_voice(&id, cx);
             }
-            onboard::VoicePick::KokoroVoice(_) => {
+            onboard::VoicePick::KokoroVoice(id) => {
+                if let Some(ob) = self.onboard.as_mut() {
+                    ob.voice_feedback_pending(format!(
+                        "kokoro · {id} selected; download required before preview"
+                    ));
+                }
                 self.kokoro_download_confirm = true;
             }
-            onboard::VoicePick::PiperVoice(_) if !downloaded => {
+            onboard::VoicePick::PiperVoice(id) if downloaded => {
+                let label = opencrabs::channels::voice::local_tts::PIPER_VOICES
+                    .iter()
+                    .find(|voice| voice.id == id)
+                    .map(|voice| format!("piper · {}", voice.label))
+                    .unwrap_or_else(|| format!("piper · {id}"));
+                self.start_voice_preview(
+                    VoicePreview::Piper {
+                        voice_id: id,
+                        label,
+                    },
+                    cx,
+                );
+            }
+            onboard::VoicePick::PiperVoice(id) => {
+                if let Some(ob) = self.onboard.as_mut() {
+                    ob.voice_feedback_pending(format!(
+                        "piper · {id} selected; download required before preview"
+                    ));
+                }
                 self.piper_download_confirm = true;
+            }
+            onboard::VoicePick::TtsVoice(_) => {
+                let request = self.onboard.as_ref().map(Self::openai_voice_preview);
+                match request {
+                    Some(Ok(preview)) => self.start_voice_preview(preview, cx),
+                    Some(Err(error)) => {
+                        if let Some(ob) = self.onboard.as_mut() {
+                            ob.finish_voice_preview("openai", Err(error.clone()));
+                        }
+                        logging::error(&format!("openai preview failed: {error}"));
+                        self.turn
+                            .live
+                            .notices
+                            .push(format!("openai preview failed: {error}"));
+                    }
+                    None => {}
+                }
             }
             _ => {}
         }
@@ -495,57 +870,30 @@ impl Dashboard {
     }
 
     /// An audible preview of the picked Kokoro voice, after the model exists.
-    /// Renders on a background task; the click never stalls the frame.
     pub(crate) fn preview_kokoro_voice(&mut self, voice_id: &str, cx: &mut Context<Self>) {
+        let label = opencrabs::channels::voice::kokoro_tts::KOKORO_VOICES
+            .iter()
+            .find(|voice| voice.id == voice_id)
+            .map(|voice| format!("kokoro · {}", voice.label))
+            .unwrap_or_else(|| format!("kokoro · {voice_id}"));
         if !opencrabs::channels::voice::kokoro_tts::kokoro_ready() {
+            let error = "Kokoro is not downloaded; fetch it before previewing".to_string();
+            if let Some(ob) = self.onboard.as_mut() {
+                ob.finish_voice_preview(&label, Err(error.clone()));
+            }
+            self.turn
+                .live
+                .notices
+                .push(format!("{label} preview failed: {error}"));
+            cx.notify();
             return;
         }
-        self.kokoro_preview_pending = Some(voice_id.to_string());
-        cx.notify();
-        tracing::info!("kokoro preview: starting voice={voice_id}");
-        let voice_id = voice_id.to_string();
-        cx.spawn(async move |this, cx| {
-            tracing::info!(
-                "kokoro preview: gpui task entered, tokio reactor ok={}",
-                tokio::runtime::Handle::try_current().is_ok()
-            );
-            // The preview shells out twice: the Python synthesis
-            // (std::process, blocking) and the player (tokio::process, which
-            // needs a reactor). Awaiting it inline in this gpui task ran the
-            // player on gpui's executor, where tokio::process panics with
-            // "there is no reactor running" and takes the window down with it
-            // (macOS abort, 2026-11-29).
-            //
-            // It runs on a worker lane, not on the surface runtime: the
-            // synthesis BLOCKS while Python speaks, and the surface runtime's
-            // workers carry the channels and the cron scheduler. Blocking one
-            // of them for the length of a preview would stall the bot.
-            let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
-            let voice_for_worker = voice_id.to_string();
-            let spawned = agent_bridge::spawn_worker("gui-kokoro-preview", move |runtime| {
-                let outcome = runtime.block_on(async move {
-                    opencrabs::channels::voice::kokoro_tts::preview_voice(&voice_for_worker)
-                        .await
-                        .map_err(|e| e.to_string())
-                });
-                let _ = tx.send(outcome);
-            });
-            let result = match spawned {
-                Ok(()) => match rx.await {
-                    Ok(outcome) => outcome,
-                    Err(_) => Err("the preview worker dropped its result".to_string()),
-                },
-                Err(e) => Err(e),
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.kokoro_preview_pending = None;
-                if let Err(e) = result {
-                    logging::error(&format!("kokoro preview: {e}"));
-                    this.turn.live.notices.push(format!("kokoro preview: {e}"));
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.start_voice_preview(
+            VoicePreview::Kokoro {
+                voice_id: voice_id.to_string(),
+                label,
+            },
+            cx,
+        );
     }
 }

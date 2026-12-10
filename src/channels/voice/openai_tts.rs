@@ -26,6 +26,19 @@ pub async fn synthesize_speech(
     model: &str,
     base_url: &str,
 ) -> Result<Vec<u8>> {
+    synthesize_speech_with_format(text, api_key, voice, model, base_url, "opus").await
+}
+
+/// The format-selectable implementation. Channel replies keep Opus; local
+/// onboarding previews ask for WAV so every desktop player can open the result.
+pub(crate) async fn synthesize_speech_with_format(
+    text: &str,
+    api_key: &str,
+    voice: &str,
+    model: &str,
+    base_url: &str,
+    response_format: &str,
+) -> Result<Vec<u8>> {
     if text.is_empty() {
         anyhow::bail!("Cannot synthesize empty text");
     }
@@ -38,7 +51,7 @@ pub async fn synthesize_speech(
         "model": model,
         "input": text,
         "voice": voice,
-        "response_format": "opus",
+        "response_format": response_format,
     });
 
     let response = client
@@ -74,6 +87,25 @@ pub async fn synthesize_speech(
     );
 
     Ok(audio_bytes)
+}
+
+/// Audibly validate the exact OpenAI voice, model, endpoint, and credential
+/// selected in onboarding. HTTP and playback failures both reach the caller.
+pub async fn preview_voice(api_key: &str, voice: &str, model: &str, base_url: &str) -> Result<()> {
+    if api_key.trim().is_empty() {
+        anyhow::bail!("OpenAI TTS preview needs an API key");
+    }
+    let text = format!("Hey! I am {voice}. Nice to meet you!");
+    let audio = match tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        synthesize_speech_with_format(&text, api_key, voice, model, base_url, "wav"),
+    )
+    .await
+    {
+        Ok(result) => result?,
+        Err(_) => anyhow::bail!("OpenAI TTS preview timed out after 60 seconds"),
+    };
+    super::preview::play(&audio, "OpenAI").await
 }
 
 /// Build a properly joined endpoint URL from base_url + path.
