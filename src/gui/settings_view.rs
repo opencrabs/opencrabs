@@ -223,7 +223,7 @@ pub const SPECS: &[SettingSpec] = &[
         label: "Remote access",
         kind: SettingKind::Toggle,
         restart: false,
-        blurb: "the left column of remote crabs; off until you ask for it (#3178), applies on save",
+        blurb: "the left column of remote crabs; off until you ask for it, applies on save",
         group: SettingsSection::Advanced,
     },
     SettingSpec {

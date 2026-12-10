@@ -325,3 +325,17 @@ fn the_instance_rail_row_is_named_for_what_it_opens() {
     // that, not for the layout part it shows (#3371).
     assert_eq!(spec_of("instance_rail").label, "Remote access");
 }
+
+#[test]
+fn no_row_cites_an_issue_number() {
+    // A row speaks to the owner. A tracker reference cannot be followed
+    // from the settings table, and it goes stale (#3371).
+    for spec in SPECS {
+        assert!(
+            !spec.label.contains('#') && !spec.blurb.contains('#'),
+            "{}.{} cites an issue in its text",
+            spec.section,
+            spec.key
+        );
+    }
+}
