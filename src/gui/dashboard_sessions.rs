@@ -568,6 +568,13 @@ impl Dashboard {
         let open_was_topic = self
             .chat_session
             .is_some_and(|open| self.sessions.parents.get(&open) == Some(&id));
+        // The same move for a paired crab's panel (#3376): the folded topic is
+        // archived on the host, so the panel goes to the row it folded into.
+        let remote_open_was_topic = self
+            .remote_transcript
+            .as_ref()
+            .is_some_and(|t| self.sessions.parents.get(&t.session_id) == Some(&id));
+        let parent_title = self.remote_row_title(id).unwrap_or_else(|| id.to_string());
         let crab = self.crab();
         cx.spawn(
             async move |this, cx| match sessions::merge_topics(crab, id).await {
@@ -578,6 +585,9 @@ impl Dashboard {
                         this.refresh_topic_state(cx);
                         if open_was_topic {
                             this.open_session(id, cx);
+                        }
+                        if remote_open_was_topic {
+                            this.open_remote_session(id, parent_title, cx);
                         }
                         cx.notify();
                     })
@@ -955,6 +965,9 @@ impl Dashboard {
             .iter()
             .find(|s| s.id == id)
             .and_then(|s| s.title.clone())
+            // A paired crab's rows live in the instance view, not in `items`,
+            // so its rename opens on the name its row shows (#3376).
+            .or_else(|| self.remote_row_title(id))
             .unwrap_or_default();
         self.topic_menu = None;
         self.topic_rename = Some(id);
@@ -1041,6 +1054,11 @@ impl Dashboard {
     /// create the topic under the chat's own session whatever pane was focused,
     /// and refused outright when that leaf had topics off.
     pub(crate) fn topic_parent(&self) -> Option<Uuid> {
+        // With a crab open the conversation on screen is the host's, and no
+        // local pane holds it: its topic hangs under that one (#3376).
+        if self.instance_remote_open() {
+            return self.remote_transcript.as_ref().map(|t| t.session_id);
+        }
         self.split_focus().or(self.chat_session)
     }
 
@@ -1059,6 +1077,11 @@ impl Dashboard {
             && self.sessions.is_topic_enabled(id)
         {
             return Some(id);
+        }
+        // The chat leaf is this machine's conversation, never a fallback for
+        // a crab's (#3376).
+        if self.instance_remote_open() {
+            return None;
         }
         self.chat_session
             .filter(|id| self.sessions.is_topic_enabled(*id))

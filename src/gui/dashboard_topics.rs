@@ -487,6 +487,7 @@ impl Dashboard {
         let icon = picked
             .clone()
             .unwrap_or_else(|| DEFAULT_TOPIC_ICON.to_string());
+        let title = name.clone();
         cx.spawn(async move |this, cx| {
             // A Telegram forum gets a real forum thread before anything local
             // happens (#2762). Only the Bot API can make a topic, and the
@@ -494,16 +495,24 @@ impl Dashboard {
             // by, so a row written without it is a topic the chat never sees.
             // `Ok(None)` keeps the ordinary local path; `Err` is reported,
             // never papered over with a local-only row.
-            let created = match telegram_topics::create_forum_topic_if_forum(
-                db_path.clone(),
-                parent,
-                name.clone(),
-            )
-            .await
-            {
-                Ok(Some(topic)) => Ok(topic),
-                Ok(None) => sessions::create_topic(crab, parent, name).await,
-                Err(e) => Err(e),
+            //
+            // The forum lookup reads this machine's ledger, which never holds
+            // a paired crab's parent: the host makes its topic directly
+            // (#3376).
+            let created = if remote {
+                sessions::create_topic(crab, parent, name).await
+            } else {
+                match telegram_topics::create_forum_topic_if_forum(
+                    db_path.clone(),
+                    parent,
+                    name.clone(),
+                )
+                .await
+                {
+                    Ok(Some(topic)) => Ok(topic),
+                    Ok(None) => sessions::create_topic(crab, parent, name).await,
+                    Err(e) => Err(e),
+                }
             };
             match created {
                 Ok(topic) => {
@@ -525,7 +534,13 @@ impl Dashboard {
                         this.topic_draft_icon = None;
                         this.refresh_rail(cx);
                         this.refresh_topic_state(cx);
-                        this.open_session(topic, cx);
+                        // A crab's new topic opens in the crab's panel, where
+                        // its parent was open (#3376).
+                        if remote {
+                            this.open_remote_session(topic, title, cx);
+                        } else {
+                            this.open_session(topic, cx);
+                        }
                     })
                     .ok();
                 }
@@ -569,8 +584,15 @@ impl Dashboard {
         let mut taken: std::collections::HashSet<Uuid> =
             self.sessions.parents.keys().copied().collect();
         taken.extend(self.sessions.parents.values().copied());
+        // A paired crab's candidates are the host's rows the rail already
+        // holds, never this machine's ledger (#3376).
+        let remote_rows = self.remote_rows();
         cx.spawn(async move |this, cx| {
-            match sessions::load_group_candidates(db_path, id).await {
+            let loaded = match remote_rows {
+                Some(rows) => Ok(sessions::group_candidates_from(rows, id)),
+                None => sessions::load_group_candidates(db_path, id).await,
+            };
+            match loaded {
                 Ok(rows) => {
                     this.update(cx, |this, cx| {
                         // A stale open (target changed while loading) is dropped.

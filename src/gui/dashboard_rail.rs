@@ -164,16 +164,7 @@ impl Dashboard {
         // The title the row is already showing, so opening from the menu lands
         // on the same conversation the row names.
         let title = self
-            .instance_remote
-            .as_ref()
-            .and_then(|remote| match &remote.state {
-                dashboard_instances::RemoteState::Ready(sessions) => sessions
-                    .iter()
-                    .find(|s| s.id == id)
-                    .and_then(|s| s.title.clone())
-                    .filter(|t| !t.is_empty()),
-                _ => None,
-            })
+            .remote_row_title(id)
             .unwrap_or_else(|| session_id.clone());
         let open = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
             cx.stop_propagation();

@@ -580,6 +580,27 @@ impl Dashboard {
         self.remote_transcript.as_ref()?.facts.as_ref()
     }
 
+    /// The open crab's rows as its rail holds them, or `None` when no crab is
+    /// open (#3376). A crab still loading or that refused answers no rows.
+    pub(crate) fn remote_rows(&self) -> Option<Vec<Session>> {
+        match &self.instance_remote.as_ref()?.state {
+            RemoteState::Ready(sessions) => Some(sessions.clone()),
+            _ => Some(Vec::new()),
+        }
+    }
+
+    /// The title a remote row is showing, when it has one (#3376).
+    pub(crate) fn remote_row_title(&self, id: uuid::Uuid) -> Option<String> {
+        match &self.instance_remote.as_ref()?.state {
+            RemoteState::Ready(sessions) => sessions
+                .iter()
+                .find(|s| s.id == id)
+                .and_then(|s| s.title.clone())
+                .filter(|t| !t.is_empty()),
+            _ => None,
+        }
+    }
+
     /// The selected crab's sessions as rail rows.
     ///
     /// `None` means "not looking at a remote", which leaves the local rail

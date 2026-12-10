@@ -988,6 +988,23 @@ pub async fn create_topic(
     .map_err(|e| format!("{e:#}"))
 }
 
+/// The Group topics picker's rows from a session list: every row but the
+/// target, as (id, title, date). Shared by this machine's ledger read and a
+/// paired crab's rows (#3376), so the two pickers cannot list differently.
+pub fn group_candidates_from(
+    rows: Vec<Session>,
+    target: uuid::Uuid,
+) -> Vec<(uuid::Uuid, String, String)> {
+    rows.into_iter()
+        .filter(|s| s.id != target)
+        .map(|s| {
+            let title = s.title.unwrap_or_else(|| "(untitled)".to_string());
+            let date = s.created_at.format("%m-%d %H:%M").to_string();
+            (s.id, title, date)
+        })
+        .collect()
+}
+
 /// Candidate sessions for the Group topics picker: live, non-subagent rows
 /// other than the target, each as (id, title, date). Topic status is filtered
 /// by the caller from the rail's own parent map, so this stays a plain list
@@ -1011,16 +1028,7 @@ pub async fn load_group_candidates(
                         let db = Database::connect(&db_path).await?;
                         let repo = SessionRepository::new(db.pool().clone());
                         let rows = repo.list(SessionListOptions::default()).await?;
-                        Ok::<_, anyhow::Error>(
-                            rows.into_iter()
-                                .filter(|s| s.id != target)
-                                .map(|s| {
-                                    let title = s.title.unwrap_or_else(|| "(untitled)".to_string());
-                                    let date = s.created_at.format("%m-%d %H:%M").to_string();
-                                    (s.id, title, date)
-                                })
-                                .collect(),
-                        )
+                        Ok::<_, anyhow::Error>(group_candidates_from(rows, target))
                     })
                     .map_err(|e| format!("{e:#}")),
                 Err(e) => Err(format!("tokio runtime failed: {e}")),
