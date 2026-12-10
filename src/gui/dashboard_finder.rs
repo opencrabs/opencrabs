@@ -28,6 +28,58 @@ pub(crate) enum SeekerVoicePhase {
     Transcribing,
 }
 
+/// Where a Seeker row acts while a remote crab is on screen (#3377).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum RemoteRow {
+    /// The row runs on the crab on screen, through the door its own panel
+    /// already uses: the remote rail's open, the remote composer's send (and
+    /// with it the slash route, #3366), the footer chip's model switch, the
+    /// remote field's microphone.
+    Crab,
+    /// The row touches only this window's chrome (a surface, the sidebar, a
+    /// docs page, the calculator, the crab list), so it reads the same
+    /// whichever crab is on screen.
+    Window,
+    /// The row's only path is this machine's crab behind the remote view:
+    /// topics, pins and splits are local stores the remote rail does not
+    /// carry. It is not listed, because a pick would change a crab nobody is
+    /// looking at.
+    Hidden,
+}
+
+/// Classify one row for a remote crab on screen (#3377).
+///
+/// Exhaustive on purpose: a new kind of row has to say where it goes before
+/// the window compiles, instead of falling through to the local crab.
+pub(crate) fn remote_row(action: &PaletteAction) -> RemoteRow {
+    match action {
+        // No arm ends on a bare variant name: the source pins find a
+        // dispatch arm by its `Variant =>` text, and this table must not
+        // be the first match.
+        PaletteAction::ToggleDictation
+        | PaletteAction::RunSlash(_)
+        | PaletteAction::OpenSession(_)
+        | PaletteAction::SwitchModel { .. }
+        | PaletteAction::RunSkill(_)
+        | PaletteAction::RunUserCommand(_)
+        | PaletteAction::SetupChannel(_)
+        | PaletteAction::Ask(_) => RemoteRow::Crab,
+        PaletteAction::OpenSurface(_)
+        | PaletteAction::OpenSidebar
+        | PaletteAction::CloseSidebar
+        | PaletteAction::OpenDocs(_)
+        | PaletteAction::Calc { .. }
+        | PaletteAction::Crab(_) => RemoteRow::Window,
+        PaletteAction::NewTopic
+        | PaletteAction::NewTopicOn(_)
+        | PaletteAction::Favorite
+        | PaletteAction::FavoriteToggle(_)
+        | PaletteAction::GroupTopics
+        | PaletteAction::GroupTopicsOn(_)
+        | PaletteAction::BeginSplit(_) => RemoteRow::Hidden,
+    }
+}
+
 impl Dashboard {
     /// Open the Seeker card (`alt+space`, `cmd-k`): one field over the
     /// window that finds a conversation, a command or a surface with the same
@@ -153,6 +205,27 @@ impl Dashboard {
                 .with_keywords("skill workflow recipe")
                 .with_description(&skill.description),
             );
+        }
+        // Under a remote crab the conversations are the crab's (#3377): the
+        // remote rail's own rows, so the card lists exactly what the rail
+        // beside it lists. The deep search below reads this machine's ledger,
+        // so it has nothing to say about them. And a row with no path to the
+        // crab is not listed at all.
+        if let Some(rows) = self.remote_rail_rows() {
+            for row in rows {
+                let title = row
+                    .card
+                    .title
+                    .unwrap_or_else(|| "Untitled conversation".to_string());
+                items.push(PaletteItem::new(
+                    title,
+                    row.flags.stamp_at.format("%Y-%m-%d %H:%M").to_string(),
+                    PaletteKind::Session,
+                    PaletteAction::OpenSession(row.card.id.as_u128()),
+                ));
+            }
+            items.retain(|item| remote_row(&item.action) != RemoteRow::Hidden);
+            return items;
         }
         // Deep search (#2721): when the query names message content, the
         // conversation row carries the matching snippet in place of the date
@@ -599,8 +672,22 @@ impl Dashboard {
         self.finder = None;
         self.finder_selecting = false;
         self.refocus_screen();
+        // Under a remote crab a row acts on that crab (#3377). The list leaves
+        // out the rows with no path there; one that slips in anyway (a picker
+        // re-armed before the crab opened) is refused here rather than run on
+        // the crab behind the panel.
+        let remote = self.instance_remote_open();
+        if remote && remote_row(&row.item.action) == RemoteRow::Hidden {
+            cx.notify();
+            return;
+        }
         match row.item.action {
-            PaletteAction::RunSlash(name) => self.send_message(name.to_string(), cx),
+            PaletteAction::RunSlash(name) => self.seeker_send(name.to_string(), cx),
+            // The id names a session on the crab on screen, so the pick is the
+            // remote rail's own fetch, never a local open (#3377).
+            PaletteAction::OpenSession(id) if remote => {
+                self.open_remote_session_by_id(Uuid::from_u128(id), cx)
+            }
             // A Seeker row is a pick: while a split waits it fills the pane,
             // the way a rail row does (#2760).
             PaletteAction::OpenSession(id) => self.pick_or_open(Uuid::from_u128(id), cx),
@@ -608,12 +695,22 @@ impl Dashboard {
             PaletteAction::OpenSidebar => self.set_rail_open(true, cx),
             PaletteAction::CloseSidebar => self.set_rail_open(false, cx),
             PaletteAction::SwitchModel { provider, model } => {
-                self.send_message(format!("/models {provider}/{model}"), cx)
+                let pair = format!("{provider}/{model}");
+                if remote {
+                    // The footer chip's door (#3311): with a crab on screen it
+                    // switches the crab's open session over the wire. A typed
+                    // `/models` through the remote composer would meet the
+                    // local-only gate (#3314) instead.
+                    let session = self.remote_transcript.as_ref().map(|t| t.session_id);
+                    self.open_models(Some(pair), session, cx);
+                } else {
+                    self.send_message(format!("/models {pair}"), cx);
+                }
             }
             PaletteAction::RunSkill(name) | PaletteAction::RunUserCommand(name) => {
-                self.send_message(name, cx)
+                self.seeker_send(name, cx)
             }
-            PaletteAction::SetupChannel(channel) => self.send_message(
+            PaletteAction::SetupChannel(channel) => self.seeker_send(
                 format!(
                     "Set up {} as a channel: walk me through each step and make the config change with me.",
                     channel.name()
@@ -623,7 +720,7 @@ impl Dashboard {
             // The miss row asks in a fresh session. send_message is the
             // whole seam: with none open it queues the text and creates the
             // session itself (#2482).
-            PaletteAction::Ask(text) => self.send_message(text, cx),
+            PaletteAction::Ask(text) => self.seeker_send(text, cx),
             PaletteAction::NewTopic => {
                 // The same card re-armed: field empty, conversations only,
                 // so a few letters pick the session (#2482).
@@ -718,8 +815,10 @@ impl Dashboard {
                 // already closed and the caret already aimed back at that
                 // field by the time this runs. The row parks rather than sends
                 // (#3092): a query is worth reading before it runs, and Enter
-                // is right there under the caret.
-                let composer = self.composer_entity(cx);
+                // is right there under the caret. Under a remote crab that
+                // field is the crab's, whose microphone follows the crab
+                // (#3322), so the take lands where the panel draws (#3377).
+                let composer = self.keyboard_field(cx);
                 composer.update(cx, |editor, cx| {
                     editor.toggle_dictation(crate::editor::TakeEnd::Park, cx)
                 });
@@ -739,6 +838,21 @@ impl Dashboard {
                 // The rail's own handlers, through one door (#3250).
                 self.run_crab_pick(pick, cx);
             }
+        }
+    }
+
+    /// Send a row's text to the conversation on screen (#3377).
+    ///
+    /// With a crab open that is the crab's, so the text goes through the
+    /// remote composer's own send: a slash is read there exactly as if it had
+    /// been typed into the crab's field, and the slash route (#3365, #3366)
+    /// decides whether the window or the host answers it. Otherwise the local
+    /// composer's seam, unchanged.
+    fn seeker_send(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.instance_remote_open() {
+            self.send_remote_text(text, cx);
+        } else {
+            self.send_message(text, cx);
         }
     }
 
