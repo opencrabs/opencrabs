@@ -268,10 +268,16 @@ pub(crate) fn view(
                 .text_color(rgb(p.text_faint))
                 .child(frame.url.clone()),
         )
+        // The title takes what the label and the address leave, and truncates
+        // there, the local header's rule (#3372). With `min_w_0` alone the
+        // spacer below won the free width, the title shrank to nothing and
+        // drew one glyph per line.
         .when_some(frame.session_title.clone(), |d, title| {
             d.child(
                 div()
+                    .flex_1()
                     .min_w_0()
+                    .truncate()
                     .text_size(rems(0.6875))
                     .text_color(rgb(p.text_muted))
                     .child(SharedString::from(format!("· {title}"))),
@@ -285,7 +291,9 @@ pub(crate) fn view(
                     .child(SharedString::from("· pick a session on the rail")),
             )
         })
-        .child(div().flex_1())
+        // Only stands in when no title takes the free width: two `flex_1`
+        // children would split it, and the title would truncate early.
+        .when(frame.session_title.is_none(), |d| d.child(div().flex_1()))
         // "desligar" closes the view; it does not touch the store. Forgetting a
         // crab is its badge's right-click menu, because that costs the pairing
         // and a fresh code is a round trip to the other machine.
