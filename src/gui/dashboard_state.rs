@@ -575,6 +575,8 @@ pub(crate) struct Dashboard {
     /// caret at the end and gave `cmd-a`, `alt+left` and `cmd+x` nothing to
     /// act on, so a rename could only be typed or backspaced.
     pub(crate) topic_draft: Option<TextField>,
+    /// The prompt's submit in flight and its last refusal (#3380).
+    pub(crate) topic_submit: crate::dashboard_topics::TopicSubmit,
     /// The pick the window has to explain before it goes on (#2605): the
     /// seeker's topic pick named a topic, and a topic cannot hold topics, so
     /// this carries that row's title for the warning instead of opening a

@@ -243,9 +243,13 @@ pub(crate) const DEFAULT_TOPIC_ICON: &str = "topic:crab_general";
 /// The name arrives as the window's own [`TextField`], not a `String`: the
 /// prompt paints a caret where the next character lands and a wash over the
 /// selection, so the chords the composer answers show what they did (#2892).
+///
+/// `error` is the last submit's refusal, painted under the field so a refused
+/// Enter answers where it was pressed (#3380).
 pub(crate) fn topic_prompt_overlay(
     label: &str,
     draft: &TextField,
+    error: Option<&str>,
     icon: &str,
     families: Vec<(&'static str, Vec<Stateful<Div>>)>,
     custom_picture: Option<AnyElement>,
@@ -370,6 +374,14 @@ pub(crate) fn topic_prompt_overlay(
                 .child(icon_badge)
                 .child(field),
         )
+        .when_some(error, |d, e| {
+            d.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(palette::current().red))
+                    .child(SharedString::from(e.to_string())),
+            )
+        })
         .child(picker)
         .child(
             div()

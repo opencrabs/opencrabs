@@ -3784,6 +3784,7 @@ impl Render for Dashboard {
             let cancel = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
                 this.topic_draft = None;
                 this.topic_rename = None;
+                this.topic_submit.reset();
                 cx.notify();
             });
             let icon = self
@@ -3861,6 +3862,7 @@ impl Render for Dashboard {
             root = root.child(topic_prompt_overlay(
                 label,
                 &draft,
+                self.topic_submit.error.as_deref(),
                 &icon,
                 families,
                 custom_picture,

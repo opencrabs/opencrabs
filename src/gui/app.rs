@@ -681,6 +681,7 @@ pub(crate) fn run() {
                         topic_menu: None,
                         topic_menu_at: None,
                         topic_draft: None,
+                        topic_submit: Default::default(),
                         topic_warning: None,
                         pane_warning: None,
                         topic_edge: topic_tabs::Edge::from_config(

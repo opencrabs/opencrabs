@@ -465,6 +465,7 @@ impl Dashboard {
                 "escape" => {
                     self.topic_draft = None;
                     self.topic_rename = None;
+                    self.topic_submit.reset();
                     cx.notify();
                 }
                 _ => {
@@ -489,6 +490,7 @@ impl Dashboard {
                             && let Some(draft) = self.topic_draft.as_mut()
                             && draft.type_char(ch)
                         {
+                            self.topic_submit.edited();
                             cx.notify();
                         }
                     }

@@ -12,6 +12,49 @@ use opencrabs::ui_core::crab_source::CrabSource;
 const ICON_READ_ONLY_REMOTE: &str =
     "a paired crab keeps its own icons; setting one over the wire is not wired yet";
 
+/// The name prompt's submit (#3380): whether a create or rename is in flight,
+/// and the refusal the last one came back with.
+///
+/// The refusal used to reach only the live notices, behind the prompt, and
+/// nothing held a second Enter, so a refused create looked dead while each
+/// press wrote another row on the host. The prompt now takes one submit at a
+/// time and paints the refusal under its own field.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct TopicSubmit {
+    pub(crate) pending: bool,
+    pub(crate) error: Option<String>,
+}
+
+impl TopicSubmit {
+    /// Claim the submit. `false` while one is already in flight: that Enter
+    /// writes nothing.
+    pub(crate) fn begin(&mut self) -> bool {
+        if self.pending {
+            return false;
+        }
+        self.pending = true;
+        self.error = None;
+        true
+    }
+
+    /// The submit came back refused: say why and free the next Enter.
+    pub(crate) fn fail(&mut self, error: String) {
+        self.pending = false;
+        self.error = Some(error);
+    }
+
+    /// The human edited the name, so the old refusal no longer describes it.
+    /// A create in flight stays in flight.
+    pub(crate) fn edited(&mut self) {
+        self.error = None;
+    }
+
+    /// The prompt opened, closed or finished.
+    pub(crate) fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 impl Dashboard {
     /// The chat's menu (#2480): what can be done to the conversation it
     /// belongs to. It opens from a right press on the conversation or on a
@@ -364,6 +407,7 @@ impl Dashboard {
         self.topic_draft_icon = None;
         self.topic_menu = None;
         self.topic_draft = Some(TextField::new());
+        self.topic_submit.reset();
         // The prompt is the field being typed into, so it takes the keyboard
         // while it is open; without this the name landed in the composer
         // behind it (#2665).
@@ -384,6 +428,7 @@ impl Dashboard {
         let Some(draft) = self.topic_draft.as_mut() else {
             return;
         };
+        self.topic_submit.edited();
         match text_field::apply(draft, edit) {
             Some(text_field::ClipboardRequest::Write(text)) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -405,11 +450,13 @@ impl Dashboard {
             return;
         };
         if name.is_empty() {
-            self.turn
-                .live
-                .notices
-                .push("a topic needs a name".to_string());
+            self.topic_submit.error = Some("a topic needs a name".to_string());
             cx.notify();
+            return;
+        }
+        // One submit at a time (#3380): a second Enter while the first is in
+        // flight would write a second row.
+        if !self.topic_submit.begin() {
             return;
         }
         // A rename prompt renames the topic in place and changes nothing else.
@@ -450,6 +497,7 @@ impl Dashboard {
                             this.topic_draft = None;
                             this.topic_rename = None;
                             this.topic_draft_icon = None;
+                            this.topic_submit.reset();
                             this.refresh_rail(cx);
                             // The stored icon may have changed, so the tabs
                             // and the rail read it back with the rest of the
@@ -465,8 +513,9 @@ impl Dashboard {
                     }
                     Err(e) => {
                         logging::error(&format!("rename topic {target}: {e}"));
+                        // The refusal shows in the prompt that asked (#3380).
                         this.update(cx, |this, cx| {
-                            this.turn.live.notices.push(format!("rename: {e}"));
+                            this.topic_submit.fail(format!("rename: {e}"));
                             cx.notify();
                         })
                         .ok();
@@ -478,6 +527,7 @@ impl Dashboard {
             return;
         }
         let Some(parent) = self.topic_draft_parent() else {
+            self.topic_submit.reset();
             return;
         };
         let db_path = self.db_path.clone();
@@ -532,6 +582,7 @@ impl Dashboard {
                         }
                         this.topic_draft = None;
                         this.topic_draft_icon = None;
+                        this.topic_submit.reset();
                         this.refresh_rail(cx);
                         this.refresh_topic_state(cx);
                         // A crab's new topic opens in the crab's panel, where
@@ -546,8 +597,9 @@ impl Dashboard {
                 }
                 Err(e) => {
                     logging::error(&format!("create topic under {parent}: {e}"));
+                    // The refusal shows in the prompt, not behind it (#3380).
                     this.update(cx, |this, cx| {
-                        this.turn.live.notices.push(format!("topic: {e}"));
+                        this.topic_submit.fail(format!("topic: {e}"));
                         cx.notify();
                     })
                     .ok();

@@ -975,6 +975,7 @@ impl Dashboard {
         // the end so typing appends the way it did before, and everything
         // else the prompt can now do starts from a real field (#2892).
         self.topic_draft = Some(TextField::from_text(&current));
+        self.topic_submit.reset();
         // The dialog opens on the session's own icon, so a rename that never
         // touches the picker keeps it (#2791). No stored icon means None, and
         // the default the badge shows is never written back over nothing.
