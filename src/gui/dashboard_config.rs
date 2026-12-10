@@ -376,6 +376,7 @@ impl Dashboard {
         // worker that dies mid-download closes the channel instead of leaving
         // this task waiting on a result that never comes.
         drop(result_tx);
+        let label = LOCAL_MODEL_PRESETS[idx].label;
         cx.spawn(async move |this, cx| {
             while let Some(p) = progress_rx.recv().await {
                 let frac = match p.total {

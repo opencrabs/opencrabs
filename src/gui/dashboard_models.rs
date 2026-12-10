@@ -871,7 +871,7 @@ impl Dashboard {
                     }
                 }
             }
-            stt_download_requested = ob.take_stt_download_request();
+            let stt_download_requested = ob.take_stt_download_request();
             let provider_changed = ob.wizard.ps.selected_provider != before_provider;
             let completed_input_with_tab = key == "tab"
                 && (before_key_field == Some(before_field)
