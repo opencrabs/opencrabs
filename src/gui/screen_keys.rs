@@ -385,19 +385,23 @@ mod tests {
         assert_eq!(focus_target(KeyboardOwner::Composer), FocusTarget::Composer);
     }
 
-    /// A remote crab's panel draws the only composer on screen. Left out of
-    /// the stack it left the owner on `Composer`, so the caret went to the
-    /// local editor that is not drawn and the characters landed there: the
-    /// remote field stayed empty and Enter submitted an empty draft.
+    /// A remote crab's panel draws the only composer on screen, and since
+    /// #3133 that composer is an `Editor` the window resolves through
+    /// `keyboard_field`. So the keys belong to the composer, not to the root:
+    /// a root owner made the render's leak repair pull the caret out of the
+    /// remote field on every frame, the key handler hand it back, and the
+    /// keystroke in between was dropped, so a letter took three presses to
+    /// show up (#3363). The overlay stays in the stack for everything else
+    /// that reads it (the Seeker, the send gate).
     #[test]
-    fn a_remote_crab_takes_the_keyboard_from_the_local_composer() {
+    fn a_remote_crab_leaves_the_keyboard_on_its_own_composer() {
         assert_eq!(
             keyboard_owner(&[OverlayId::RemoteCrab], Screen::Chat),
-            KeyboardOwner::Overlay(OverlayId::RemoteCrab)
+            KeyboardOwner::Composer
         );
         assert_eq!(
-            focus_target(KeyboardOwner::Overlay(OverlayId::RemoteCrab)),
-            FocusTarget::Root
+            focus_target(keyboard_owner(&[OverlayId::RemoteCrab], Screen::Chat)),
+            FocusTarget::Composer
         );
     }
 
