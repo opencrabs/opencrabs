@@ -172,6 +172,69 @@ fn a_remote_footer_with_no_host_model_reads_a_dash() {
     assert_eq!(texts(&parts)[1], format!("- {DOWN_ARROW}"));
 }
 
+/// A paired crab's folder chip names the HOST's directory, or a dash
+/// (#3373). The place had the same fallback the model had: keyed on the
+/// facts, a host that had not sent them fell through to the local bridge,
+/// and the chip named this machine's directory under the crab's session.
+#[test]
+fn a_remote_footer_with_no_host_facts_names_no_local_folder() {
+    use crate::composer_chrome::remote_chrome_place;
+    use opencrabs::remote::instance_client::RemoteFacts;
+
+    let dash = ("-".to_string(), "-".to_string());
+    // No facts at all: the host has not answered yet.
+    assert_eq!(remote_chrome_place(None), dash);
+    // Facts with no directory, as an older host answers.
+    assert_eq!(remote_chrome_place(Some(&RemoteFacts::unknown())), dash);
+    // The host's own directory and branch pass through.
+    let host = RemoteFacts {
+        working_directory: "/srv/host/project".to_string(),
+        branch: Some("main".to_string()),
+        ..RemoteFacts::unknown()
+    };
+    assert_eq!(
+        remote_chrome_place(Some(&host)),
+        ("/srv/host/project".to_string(), "main".to_string())
+    );
+    // A directory with no branch keeps the directory and dashes the branch.
+    let bare = RemoteFacts {
+        working_directory: "/srv/host/project".to_string(),
+        ..RemoteFacts::unknown()
+    };
+    assert_eq!(remote_chrome_place(Some(&bare)).1, "-");
+    // And the chip names the dash, never a local folder.
+    let (cwd, branch) = remote_chrome_place(None);
+    let parts = footer_parts("chat", "-", &cwd, &branch);
+    assert_eq!(texts(&parts)[2], format!("📁 - {DOWN_ARROW}"));
+}
+
+/// The place is resolved through that one helper whenever a crab is on
+/// screen, before the local bridge is ever asked (#3373). Read as source
+/// text: `footer_place` reads the window's state.
+#[test]
+fn the_footer_place_never_falls_back_to_this_machine_on_a_remote() {
+    let panes = include_str!("../dashboard_panes.rs");
+    let (_, place) = panes
+        .split_once("pub(crate) fn footer_place(")
+        .expect("the footer's place exists");
+    let (place, _) = place
+        .split_once("\n    pub(crate) fn ")
+        .expect("the place ends at the next item");
+    let remote = place
+        .find("if self.instance_remote_open() {")
+        .expect("the remote arm is keyed on the open remote, not on its facts");
+    let helper = place
+        .find("return remote_chrome_place(self.remote_facts());")
+        .expect("the remote arm reads the host's place only");
+    let local = place
+        .find("agent_bridge::bridge()")
+        .expect("a local chat still reads its bridge");
+    assert!(
+        remote < helper && helper < local,
+        "the remote arm returns before the local bridge is ever asked"
+    );
+}
+
 /// The identity row reads the remote model through that one helper whenever
 /// a crab is on screen, and only reaches the local bridge for a local chat
 /// (#3373). Read as source text: the row is a GUI paint.
