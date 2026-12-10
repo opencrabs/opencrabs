@@ -202,6 +202,30 @@ pub fn message(outcome: &Outcome) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// A slash typed into a paired crab's composer (#3365). The window keeps
+    /// what it can already aim at the crab, and the rest is the host's: before
+    /// this every line left as prose, so `/models` was answered by the far
+    /// side's model instead of opening the crab's picker.
+    #[test]
+    fn a_remote_slash_runs_where_its_answer_lives() {
+        let route = |line: &str| remote_route(&parse_command(line).expect("a command"));
+        // Doors the window already points at the crab on screen.
+        assert_eq!(route("/models"), RemoteRoute::Window);
+        assert_eq!(route("/models openai/gpt-5"), RemoteRoute::Window);
+        assert_eq!(route("/new"), RemoteRoute::Window);
+        assert_eq!(route("/sessions"), RemoteRoute::Window);
+        assert_eq!(route("/theme"), RemoteRoute::Window);
+        assert_eq!(route("/help"), RemoteRoute::Window);
+        // A stop ends the crab's turn, never this window's.
+        assert_eq!(route("/stop"), RemoteRoute::Stop);
+        // Everything that reads or changes the crab itself is answered there.
+        assert_eq!(route("/usage"), RemoteRoute::Host);
+        assert_eq!(route("/compact"), RemoteRoute::Host);
+        assert_eq!(route("/evolve"), RemoteRoute::Host);
+        assert_eq!(route("/settings"), RemoteRoute::Host);
+        assert_eq!(route("/not-a-command-here"), RemoteRoute::Host);
+    }
+
     #[test]
     fn plain_text_is_not_a_command() {
         assert!(parse_command("hello there").is_none());
