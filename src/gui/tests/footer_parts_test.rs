@@ -140,3 +140,61 @@ fn the_pane_footer_chips_are_wired_to_their_doors() {
         "the per-pane branch comes from a cache, not a per-frame git call"
     );
 }
+
+/// A paired crab's footer names the HOST's model, or a dash (#3373). Measured
+/// 10 Dec: the crab ran `opencrabs`/`combo`, reported no model on the wire,
+/// and the footer read this machine's `opus-5-5`. A host that answers no model
+/// must never be shown as running ours.
+#[test]
+fn a_remote_footer_with_no_host_model_reads_a_dash() {
+    use crate::composer_chrome::remote_chrome_model;
+    use opencrabs::remote::instance_client::RemoteFacts;
+
+    // No facts at all: the host has not answered yet, or never will.
+    assert_eq!(remote_chrome_model(None), "-");
+    // Facts without a model, as an older host answers.
+    assert_eq!(remote_chrome_model(Some(&RemoteFacts::unknown())), "-");
+    // A blank model is no model.
+    let blank = RemoteFacts {
+        model: Some("  ".to_string()),
+        ..RemoteFacts::unknown()
+    };
+    assert_eq!(remote_chrome_model(Some(&blank)), "-");
+    // The host's own model passes through as it reported it.
+    let combo = RemoteFacts {
+        provider: Some("opencrabs".to_string()),
+        model: Some("combo".to_string()),
+        ..RemoteFacts::unknown()
+    };
+    assert_eq!(remote_chrome_model(Some(&combo)), "combo");
+    // And the chip names the dash, never a local fallback.
+    let parts = footer_parts("chat", &remote_chrome_model(None), "~", "-");
+    assert_eq!(texts(&parts)[1], format!("- {DOWN_ARROW}"));
+}
+
+/// The identity row reads the remote model through that one helper whenever
+/// a crab is on screen, and only reaches the local bridge for a local chat
+/// (#3373). Read as source text: the row is a GUI paint.
+#[test]
+fn the_identity_row_never_falls_back_to_the_local_model_on_a_remote() {
+    let chrome = include_str!("../composer_chrome.rs");
+    let (_, row) = chrome
+        .split_once("pub(crate) fn identity_footer(")
+        .expect("the identity row exists");
+    let (row, _) = row
+        .split_once("let (cwd, branch) = self.footer_place();")
+        .expect("the model is resolved before the place");
+    let remote = row
+        .find("if self.instance_remote_open() {")
+        .expect("the remote arm is keyed on the open remote, not on its facts");
+    let helper = row
+        .find("remote_chrome_model(self.remote_facts())")
+        .expect("the remote arm reads the host's model only");
+    let local = row
+        .find("agent_bridge::bridge()")
+        .expect("a local chat still reads its bridge");
+    assert!(
+        remote < helper && helper < local,
+        "the remote arm decides before the local bridge is ever asked"
+    );
+}
