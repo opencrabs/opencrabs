@@ -157,7 +157,7 @@ OpenCrabs runs as **one binary on your terminal**, with a **desktop app** beside
 | **Supply chain** | Two compiled binaries from one Rust codebase. Rust's type system prevents buffer overflows, use-after-free, data races at compile time | npm ecosystem: typosquatting, dependency confusion, prototype pollution |
 | **Memory safety** | Compile-time guarantees — no GC, no null pointers, no data races | GC-managed, prototype pollution, type coercion bugs |
 | **Concurrency** | tokio async + Rust ownership = zero data races guaranteed | Single-threaded event loop, worker threads share memory unsafely |
-| **Native TTS/STT** | Built-in local speech-to-text (whisper.cpp) and text-to-speech (Piper ~130 MB, or Kokoro-82M ~142 MB) — fully offline | No native voice. Requires external APIs (Google, AWS, Azure) or heavy Python dependencies (PyTorch, ~5 GB+) |
+| **Native TTS/STT** | Built-in local speech-to-text (whisper.cpp) and text-to-speech (Piper ~130 MB or Kokoro-82M ~142 MB). All of it runs offline; local TTS needs Python 3 with `venv`, and the models download once | No native voice. Requires external APIs (Google, AWS, Azure) or heavy Python dependencies (PyTorch, ~5 GB+) |
 | **Telemetry** | Zero. No analytics, no tracking, no remote logging | Server infra typically includes monitoring, logging pipelines, APM |
 
 ### What stays local (never leaves your machine)
