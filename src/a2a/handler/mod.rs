@@ -13,7 +13,8 @@
 //! - `tasks/list`     → list A2A tasks, newest first
 //! - `session/create`, `session/rename`, `session/delete`,
 //!   `session/topic-create`, `session/topic-attach`, `session/topics-set`,
-//!   `session/topics-merge` → session writes behind `a2a:manage`
+//!   `session/topics-merge`, `session/move`, `session/icon` → session
+//!   writes behind `a2a:manage`
 //! - `channel/status` → the host's channel chip answer for a paired
 //!   window (#3316)
 //! - `session/previews` → the preview line a paired peer's rail draws, built

@@ -125,6 +125,10 @@ pub async fn dispatch(
         "session/topics-merge" => {
             session_writes::handle_topics_merge(req.id, req.params, service_context).await
         }
+        // A topic's parent and a session's icon, the rail's last two verbs
+        // the host had no write for (#3376).
+        "session/move" => session_writes::handle_move(req.id, req.params, service_context).await,
+        "session/icon" => session_writes::handle_icon(req.id, req.params, service_context).await,
         // `a2a:manage` too: a yes runs a tool on this crab.
         "session/approval-answer" => approvals::handle_approval_answer(req.id, req.params),
         "tasks/list" => sessions::handle_list_tasks(req.id, req.params, store).await,

@@ -1,6 +1,7 @@
 //! Write-side JSON-RPC methods on a crab's sessions: `session/create`,
 //! `session/rename`, `session/delete`, `session/topic-create`,
-//! `session/topic-attach`, `session/topics-set` and `session/topics-merge`.
+//! `session/topic-attach`, `session/topics-set`, `session/topics-merge`,
+//! `session/move` and `session/icon`.
 //!
 //! All of them are `a2a:manage`, an elevated scope: a paired client holds it
 //! only when the operator typed `--scopes ...,manage`, and the scope gate in
@@ -67,6 +68,30 @@ struct TopicsSetParams {
     session_id: String,
     enabled: bool,
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MoveParams {
+    session_id: String,
+    /// `null` or absent moves the session back to the top level.
+    #[serde(default)]
+    parent_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IconParams {
+    session_id: String,
+    /// `null` or absent clears the icon back to the default mark.
+    #[serde(default)]
+    icon: Option<String>,
+}
+
+/// The longest icon value the host stores for a peer. Every form the picker
+/// writes (an emoji, a `topic:` mark, an `img:` file name) is a few dozen
+/// bytes; the cap only keeps a peer from parking a blob in a column the rail
+/// reads on every refresh.
+const ICON_MAX_BYTES: usize = 256;
 
 /// Decode `params`, or the `INVALID_PARAMS` answer that says why not.
 // The error is the finished answer, as in `stream.rs`: boxing it would only
@@ -397,5 +422,128 @@ pub async fn handle_topics_merge(
             serde_json::json!({ "sessionId": session_id.to_string(), "merged": merged }),
         ),
         Err(e) => failed(id, "merge topics", e),
+    }
+}
+
+/// `session/move`: put a session under another parent, or back at the top
+/// level with `parentId: null` (#3376). Unlike `session/topic-attach` a topic
+/// of another group is taken out of it, which is what the rail's move means;
+/// the guards that keep topics one level deep still refuse, with their plain
+/// sentence as `INVALID_PARAMS`.
+pub async fn handle_move(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: MoveParams = match parse(&id, params) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let child = match uuid_field(&id, "sessionId", &p.session_id) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let parent = match p.parent_id.as_deref() {
+        None => None,
+        Some(raw) => match uuid_field(&id, "parentId", raw) {
+            Ok(u) => Some(u),
+            Err(resp) => return resp,
+        },
+    };
+    let sessions = SessionService::new(service_context);
+    // Checked first: a move to the top level is a plain UPDATE, which would
+    // succeed against zero rows and answer a missing id as moved.
+    if let Err(resp) = require_session(&id, &sessions, child).await {
+        return resp;
+    }
+    match sessions.move_topic(child, parent).await {
+        Ok(()) => JsonRpcResponse::success(
+            id,
+            serde_json::json!({
+                "sessionId": child.to_string(),
+                "parentId": parent.map(|p| p.to_string()),
+            }),
+        ),
+        Err(AttachTopicError::NotFound) => JsonRpcResponse::error(
+            id,
+            error_codes::TASK_NOT_FOUND,
+            format!(
+                "Session not found: {}",
+                parent.map_or_else(|| child.to_string(), |p| p.to_string())
+            ),
+        ),
+        Err(AttachTopicError::Db(e)) => failed(id, "move session", e),
+        Err(refused) => {
+            JsonRpcResponse::error(id, error_codes::INVALID_PARAMS, refused.to_string())
+        }
+    }
+}
+
+/// An icon value a peer may store, or the `INVALID_PARAMS` answer that says
+/// why not. An `img:` value must name a bare file in this host's store: the
+/// host reads those files back out for `session/topics`, so a value that
+/// walks out of the store is refused before it is ever written, by the same
+/// rule the paint and the read use ([`crate::ui_core::icon_store`]).
+#[allow(clippy::result_large_err)]
+fn icon_field(id: &serde_json::Value, raw: &str) -> Result<String, JsonRpcResponse> {
+    let refuse = |why: &str| {
+        JsonRpcResponse::error(id.clone(), error_codes::INVALID_PARAMS, why.to_string())
+    };
+    let icon = raw.trim();
+    if icon.is_empty() {
+        return Err(refuse("icon must not be blank; send null to clear it"));
+    }
+    if icon.len() > ICON_MAX_BYTES {
+        return Err(refuse("icon is too long"));
+    }
+    // The shared rule refuses separators and `..`; a write also insists the
+    // name is one plain path component, so a drive prefix (`C:x.png`) cannot
+    // make the join leave the store on a host that reads it that way.
+    if let Some(name) = icon.strip_prefix(crate::ui_core::icon_store::IMG_PREFIX)
+        && (crate::ui_core::icon_store::stored_image_path(icon).is_none()
+            || !matches!(
+                std::path::Path::new(name).components().collect::<Vec<_>>()[..],
+                [std::path::Component::Normal(_)]
+            ))
+    {
+        return Err(refuse(
+            "an img: icon must name a bare file in the icon store",
+        ));
+    }
+    Ok(icon.to_string())
+}
+
+/// `session/icon`: set a session's icon, root or topic, or clear it with
+/// `icon: null` (#3376). The same column the rename dialog's picker writes.
+pub async fn handle_icon(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: IconParams = match parse(&id, params) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let session_id = match uuid_field(&id, "sessionId", &p.session_id) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let icon = match p.icon.as_deref() {
+        None => None,
+        Some(raw) => match icon_field(&id, raw) {
+            Ok(icon) => Some(icon),
+            Err(resp) => return resp,
+        },
+    };
+    let sessions = SessionService::new(service_context);
+    if let Err(resp) = require_session(&id, &sessions, session_id).await {
+        return resp;
+    }
+    match sessions.set_session_icon(session_id, icon.as_deref()).await {
+        Ok(()) => JsonRpcResponse::success(
+            id,
+            serde_json::json!({ "sessionId": session_id.to_string(), "icon": icon }),
+        ),
+        Err(e) => failed(id, "set icon", e),
     }
 }
