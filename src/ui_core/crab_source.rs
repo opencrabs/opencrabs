@@ -614,18 +614,29 @@ impl CrabSource {
     /// bytes travel (`blob/upload`) and the answer is the path the HOST wrote,
     /// because a marker naming this machine's disk is a path the host cannot
     /// open. A file over the ceiling is refused before it is read.
+    ///
+    /// The remote arm drives itself on the remote runtime ([`Self::run`]): the
+    /// read and the post both need a Tokio reactor, and the window awaits this
+    /// on gpui's executor, which has none. Awaited bare, it panicked and took
+    /// the window down on the first photo attached to a remote chat (#3378).
     pub async fn upload_attachment(&self, path: &Path) -> Result<PathBuf> {
         match self {
             Self::Local(_) => Ok(path.to_path_buf()),
-            Self::Remote(remote) => {
-                let bytes = tokio::fs::read(path).await.with_context(|| {
-                    format!("{} could not be read for the host", path.display())
-                })?;
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "attachment.bin".to_string());
-                instance_client::upload_blob(&remote.target(), &name, &bytes).await
+            Self::Remote(_) => {
+                let path = path.to_path_buf();
+                self.clone()
+                    .run("remote-upload", move |crab| async move {
+                        let remote = crab.require_remote()?;
+                        let bytes = tokio::fs::read(&path).await.with_context(|| {
+                            format!("{} could not be read for the host", path.display())
+                        })?;
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "attachment.bin".to_string());
+                        instance_client::upload_blob(&remote.target(), &name, &bytes).await
+                    })
+                    .await
             }
         }
     }
