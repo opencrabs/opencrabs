@@ -674,9 +674,24 @@ impl BackgroundTaskManager {
                 .flat_map(|g| g.procs.iter().map(|p| p.id.clone()))
                 .collect(),
         };
+        // #3360: the sweep runs at `MessageStop`, before the provider has
+        // waited on the CLI, so the CLI itself, its MCP servers and its hook
+        // shells are all still alive and all carry the marker. None of that
+        // is leftover work: it belongs to a CLI this process spawned and that
+        // CLI tears it down on exit. Adopting it opened a row that closed
+        // seconds later, and the receipt started a turn that ended the same
+        // way, forever. Work a tool shell really detached (`nohup x &`,
+        // `setsid x`) is reparented away from the CLI once that shell exits,
+        // so ancestry is the line: the pgid is not, every one of these shares
+        // the CLI's.
+        let this_process = std::process::id();
         let mut procs = Vec::new();
         for member in marked {
             if already_tracked.contains(&member.id) {
+                continue;
+            }
+            if proc_snapshot::descends_from(member.id.pid, this_process, proc_snapshot::parent_pid)
+            {
                 continue;
             }
             let task_id = Uuid::new_v4();
