@@ -797,7 +797,9 @@ impl Dashboard {
         }
         let mut confirm = false;
         let mut refresh_models = false;
-        let mut stt_download_requested = false;
+        // A key press can ask for the Whisper download. The wizard is borrowed
+        // inside the block, so the ask is taken there and read once below.
+        let stt_download_requested;
         {
             let ob = self.onboard.as_mut().expect("checked above");
             match key.as_str() {
