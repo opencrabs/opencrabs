@@ -346,9 +346,15 @@ mod tests {
 
     #[test]
     fn descent_follows_the_tree_and_stops_at_its_edges() {
-        assert!(descends_from(100, 100, fake_parent), "a pid is its own root");
+        assert!(
+            descends_from(100, 100, fake_parent),
+            "a pid is its own root"
+        );
         assert!(descends_from(200, 100, fake_parent), "the live CLI");
-        assert!(descends_from(300, 100, fake_parent), "a process under the CLI");
+        assert!(
+            descends_from(300, 100, fake_parent),
+            "a process under the CLI"
+        );
         assert!(
             !descends_from(400, 100, fake_parent),
             "an orphan reparented to init is outside the tree"
