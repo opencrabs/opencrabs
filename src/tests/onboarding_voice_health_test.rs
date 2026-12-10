@@ -238,7 +238,7 @@ fn voicebox_health_runs_real_stt_and_tts_probes_without_playback() {
         let audio = server
             .mock("GET", "/audio/health-1.wav")
             .with_status(200)
-            .with_body(b"RIFF-health-audio".to_vec())
+            .with_body(b"RIFF-health-audio")
             .create();
 
         let mut wizard = clean_wizard();
