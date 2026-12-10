@@ -31,6 +31,22 @@ pub(crate) fn popup(editor: &editor::Editor, topic_idle: bool) -> Option<AnyElem
     Some(emoji_popup_view(&items, selected).into_any_element())
 }
 
+/// The model a paired crab's footer names: the host's own, as it reported it,
+/// or `-` when it reported none (#3373).
+///
+/// Takes the facts and nothing else on purpose: a remote chrome source that
+/// can reach the local bridge will, sooner or later, fall back to it, and a
+/// host that answers no model must never be shown as running ours.
+pub(crate) fn remote_chrome_model(
+    facts: Option<&opencrabs::remote::instance_client::RemoteFacts>,
+) -> String {
+    facts
+        .and_then(|facts| facts.model.as_deref())
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .map_or_else(|| "-".to_string(), str::to_string)
+}
+
 impl Dashboard {
     /// The identity row under the field: session, provider/model, directory
     /// and branch on the left, the Seeker pill on the right.
@@ -60,8 +76,12 @@ impl Dashboard {
         // the crab's, read from its facts. Asking the local
         // bridge named this machine's last pick, which is the
         // same class of bug the footer's place had.
-        let model = if let Some(facts) = self.remote_facts() {
-            facts.model.clone().unwrap_or_default()
+        // #3373: the arm is keyed on the remote being open, not on its facts.
+        // Keyed on the facts, a host that had not answered (or answered no
+        // model) fell through to the local bridge, and the footer named this
+        // machine's model under the crab's conversation.
+        let model = if self.instance_remote_open() {
+            remote_chrome_model(self.remote_facts())
         } else {
             match agent_bridge::bridge() {
                 Some(b) => match self.chat_session {
