@@ -12,12 +12,16 @@ use crate::services::ServiceContext;
 use std::sync::Arc;
 
 /// Dispatch a JSON-RPC request to the appropriate handler.
+///
+/// `is_owner` is the caller's standing for owner-only slash commands on
+/// `message/send` (#3366), derived from its credential by the server.
 pub async fn dispatch(
     req: JsonRpcRequest,
     store: TaskStore,
     cancel_store: CancelStore,
     agent_service: Arc<AgentService>,
     service_context: ServiceContext,
+    is_owner: bool,
 ) -> JsonRpcResponse {
     match req.method.as_str() {
         "message/send" => {
@@ -28,6 +32,7 @@ pub async fn dispatch(
                 cancel_store,
                 agent_service,
                 service_context,
+                is_owner,
             )
             .await
         }

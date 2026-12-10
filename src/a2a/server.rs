@@ -390,12 +390,16 @@ async fn handle_jsonrpc(
         return handle_stream(state, req).await;
     }
 
+    // Owner-only slash commands on `message/send` follow the credential
+    // (#3366): see `slash::owner_from_scopes` for why the bar is `a2a:manage`.
+    let is_owner = handler::slash::owner_from_scopes(&granted.0);
     let response = handler::dispatch(
         req,
         state.task_store,
         state.cancel_store,
         state.agent_service,
         state.service_context.clone(),
+        is_owner,
     )
     .await;
     (StatusCode::OK, Json(response)).into_response()

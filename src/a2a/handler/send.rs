@@ -1,5 +1,6 @@
 //! Handler for `message/send` — creates a task and processes it via AgentService.
 
+use super::slash::{self, SlashContext, SlashOutcome};
 use super::{CancelStore, TaskStore, gui_stream};
 use crate::a2a::{persistence, types::*};
 use crate::brain::agent::service::AgentService;
@@ -11,6 +12,9 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 /// Handle `message/send` — create a task and spawn background processing.
+///
+/// `is_owner` gates the owner-only slash commands (#3366); the server derives
+/// it from the request's credential with [`slash::owner_from_scopes`].
 pub async fn handle_send_message(
     id: serde_json::Value,
     params: serde_json::Value,
@@ -18,6 +22,7 @@ pub async fn handle_send_message(
     cancel_store: CancelStore,
     agent_service: Arc<AgentService>,
     service_context: ServiceContext,
+    is_owner: bool,
 ) -> JsonRpcResponse {
     let send_params: SendMessageParams = match serde_json::from_value(params) {
         Ok(p) => p,
@@ -148,6 +153,7 @@ pub async fn handle_send_message(
             agent_service,
             service_context,
             bg_pool,
+            is_owner,
         )
         .await;
     });
@@ -168,6 +174,7 @@ async fn process_task(
     agent_service: Arc<AgentService>,
     service_context: ServiceContext,
     pool: crate::db::Pool,
+    is_owner: bool,
 ) {
     let session_service = SessionService::new(service_context);
     let title = format!(
@@ -196,6 +203,41 @@ async fn process_task(
                 return;
             }
         },
+    };
+
+    // A slash command runs on the host, as it does on every channel (#3366):
+    // the command table answers it, and only a non-command (or the prompt a
+    // command resolves to) reaches the agent.
+    let user_text = match slash::resolve(
+        &user_text,
+        is_owner,
+        &SlashContext {
+            agent: &agent_service,
+            sessions: &session_service,
+            store: &store,
+            cancel_store: &cancel_store,
+            pool: &pool,
+            session_id,
+            context_id: &context_id,
+            task_id: &task_id,
+        },
+    )
+    .await
+    {
+        SlashOutcome::Agent(text) => text,
+        SlashOutcome::Reply(reply) => {
+            update_task_completed(
+                &store,
+                &task_id,
+                &context_id,
+                &reply,
+                "Host command reply",
+                &pool,
+            )
+            .await;
+            tracing::info!("A2A: Task {} answered by a host command", task_id);
+            return;
+        }
     };
 
     let cancel_token = CancellationToken::new();
@@ -254,31 +296,15 @@ async fn process_task(
 
     match result {
         Ok(response) => {
-            let mut tasks = store.write().await;
-            if let Some(task) = tasks.get_mut(&task_id) {
-                task.status = TaskStatus {
-                    state: TaskState::Completed,
-                    message: Some(Message {
-                        message_id: Some(Uuid::new_v4().to_string()),
-                        context_id: Some(context_id),
-                        task_id: Some(task_id.clone()),
-                        role: Role::Agent,
-                        parts: vec![Part::text("Task completed.")],
-                        metadata: None,
-                    }),
-                    timestamp: Some(chrono::Utc::now().to_rfc3339()),
-                };
-                task.artifacts.push(Artifact {
-                    artifact_id: Some(Uuid::new_v4().to_string()),
-                    name: Some("response".to_string()),
-                    description: Some("Agent response".to_string()),
-                    parts: vec![Part::text(&response.content)],
-                    metadata: None,
-                });
-            }
-            if let Some(task) = tasks.get(&task_id) {
-                persistence::upsert_task(&pool, task).await;
-            }
+            update_task_completed(
+                &store,
+                &task_id,
+                &context_id,
+                &response.content,
+                "Agent response",
+                &pool,
+            )
+            .await;
             tracing::info!(
                 "A2A: Task {} completed ({} tokens used)",
                 task_id,
@@ -289,6 +315,48 @@ async fn process_task(
             tracing::error!("A2A: Task {} failed: {}", task_id, e);
             update_task_failed(&store, &task_id, &context_id, &e.to_string(), &pool).await;
         }
+    }
+}
+
+/// Mark a task as completed with `content` as its `response` artifact, and
+/// persist it. Shared by the agent's answer and a host command's reply
+/// (#3366), so the remote panel reads both the same way.
+///
+/// A task already `Canceled` keeps that state: a stop that landed while a
+/// host command ran must not be overwritten as `Completed`.
+async fn update_task_completed(
+    store: &TaskStore,
+    task_id: &str,
+    context_id: &str,
+    content: &str,
+    description: &str,
+    pool: &crate::db::Pool,
+) {
+    let mut tasks = store.write().await;
+    if let Some(task) = tasks.get_mut(task_id) {
+        if matches!(task.status.state, TaskState::Canceled) {
+            return;
+        }
+        task.status = TaskStatus {
+            state: TaskState::Completed,
+            message: Some(Message {
+                message_id: Some(Uuid::new_v4().to_string()),
+                context_id: Some(context_id.to_string()),
+                task_id: Some(task_id.to_string()),
+                role: Role::Agent,
+                parts: vec![Part::text("Task completed.")],
+                metadata: None,
+            }),
+            timestamp: Some(chrono::Utc::now().to_rfc3339()),
+        };
+        task.artifacts.push(Artifact {
+            artifact_id: Some(Uuid::new_v4().to_string()),
+            name: Some("response".to_string()),
+            description: Some(description.to_string()),
+            parts: vec![Part::text(content)],
+            metadata: None,
+        });
+        persistence::upsert_task(pool, task).await;
     }
 }
 

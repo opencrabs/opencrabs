@@ -520,7 +520,7 @@ async fn dispatch_answer(params: serde_json::Value) -> JsonRpcResponse {
         params,
         id: serde_json::json!(1),
     };
-    dispatch(req, new_task_store(), new_cancel_store(), agent, ctx).await
+    dispatch(req, new_task_store(), new_cancel_store(), agent, ctx, false).await
 }
 
 #[tokio::test]

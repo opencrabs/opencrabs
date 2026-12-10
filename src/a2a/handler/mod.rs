@@ -1,7 +1,8 @@
 //! JSON-RPC 2.0 handler for A2A protocol operations.
 //!
 //! Dispatches JSON-RPC methods:
-//! - `message/send`   → create task + process message via AgentService
+//! - `message/send`   → create task + process message via AgentService; a
+//!   slash command runs on the host instead ([`slash`], #3366)
 //! - `session/notify` → post a notification into a live session's queue (#23)
 //! - `tasks/get`      → retrieve task by ID
 //! - `tasks/cancel`   → cancel a running task
@@ -41,6 +42,7 @@ pub(crate) mod notify;
 mod send;
 mod session_writes;
 mod sessions;
+pub(crate) mod slash;
 mod stores;
 pub mod stream;
 pub(crate) mod tasks;

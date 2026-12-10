@@ -53,6 +53,7 @@ async fn a_duplicate_message_id_answers_with_the_first_task() {
         cancel.clone(),
         agent.clone(),
         ctx.clone(),
+        false,
     )
     .await;
     let first_id = task_id_of(&first);
@@ -64,6 +65,7 @@ async fn a_duplicate_message_id_answers_with_the_first_task() {
         cancel.clone(),
         agent.clone(),
         ctx.clone(),
+        false,
     )
     .await;
 
@@ -100,6 +102,7 @@ async fn a_send_without_a_message_id_creates_a_task_each_time() {
         cancel.clone(),
         agent.clone(),
         ctx.clone(),
+        false,
     )
     .await;
     let second = handle_send_message(
@@ -109,6 +112,7 @@ async fn a_send_without_a_message_id_creates_a_task_each_time() {
         cancel.clone(),
         agent.clone(),
         ctx.clone(),
+        false,
     )
     .await;
 
@@ -130,6 +134,7 @@ async fn distinct_message_ids_are_distinct_sends() {
         cancel.clone(),
         agent.clone(),
         ctx.clone(),
+        false,
     )
     .await;
     let second = handle_send_message(
@@ -139,6 +144,7 @@ async fn distinct_message_ids_are_distinct_sends() {
         cancel.clone(),
         agent.clone(),
         ctx.clone(),
+        false,
     )
     .await;
 

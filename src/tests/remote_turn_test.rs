@@ -241,6 +241,7 @@ async fn tasks_cancel_on_a_running_remote_turn_emits_cancelled_and_keeps_cancele
         cancels.clone(),
         agent,
         ctx.clone(),
+        false,
     )
     .await;
     let task_id = sent
