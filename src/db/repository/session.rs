@@ -156,29 +156,35 @@ impl SessionRepository {
     /// `attach_topic` has always done both; this path now matches it.
     ///
     /// The depth trigger (migration 20261101000001) refuses a parent that is
-    /// itself a topic, so the refusal comes back as an error here.
+    /// itself a topic, so the refusal comes back as an error here. The insert
+    /// and the attach share one transaction: a refused attach rolls the row
+    /// back, where two writes left a top-level orphan per attempt (#3380).
     pub async fn create_topic(&self, parent: Uuid, title: &str) -> Result<Uuid> {
         let topic = Session::new(Some(title.to_string()), None, None);
-        self.create(&topic).await?;
-        let (topic_id, parent_str) = (topic.id.to_string(), parent.to_string());
+        let id = topic.id;
+        let (topic_id, parent_str) = (id.to_string(), parent.to_string());
         self.pool
             .get()
             .await
             .context("Failed to get connection")?
             .interact(move |conn| {
-                conn.execute(
+                let tx = conn.transaction()?;
+                insert_session(&tx, &topic)?;
+                tx.execute(
                     "UPDATE sessions SET parent_id = ?2 WHERE id = ?1",
                     params![topic_id, parent_str],
                 )?;
-                conn.execute(
+                tx.execute(
                     "UPDATE sessions SET topics_enabled = 1 WHERE id = ?1",
                     params![parent_str],
-                )
+                )?;
+                tx.commit()
             })
             .await
             .map_err(interact_err)?
             .context("Failed to attach topic to its session")?;
-        Ok(topic.id)
+        tracing::debug!("Created topic {} under {}", id, parent);
+        Ok(id)
     }
 
     /// Attach an existing session as a topic of `parent`, transcript and
@@ -894,28 +900,7 @@ impl SessionRepository {
             .get()
             .await
             .context("Failed to get connection")?
-            .interact(move |conn| {
-                conn.execute(
-                    "INSERT INTO sessions (id, title, model, provider_name, created_at, updated_at,
-                                          archived_at, token_count, total_cost, working_directory, auto_title_attempted, project_id, title_source)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-                    params![
-                        s.id.to_string(),
-                        s.title,
-                        s.model,
-                        s.provider_name,
-                        s.created_at.timestamp(),
-                        s.updated_at.timestamp(),
-                        s.archived_at.map(|dt| dt.timestamp()),
-                        s.token_count,
-                        s.total_cost,
-                        s.working_directory,
-                        s.auto_title_attempted,
-                        s.project_id.map(|id| id.to_string()),
-                        s.title_source.as_str(),
-                    ],
-                )
-            })
+            .interact(move |conn| insert_session(conn, &s))
             .await
             .map_err(interact_err)?
             .context("Failed to create session")?;
@@ -1511,6 +1496,31 @@ impl SessionRepository {
             .map_err(interact_err)?
             .context("Failed to count sessions")
     }
+}
+
+/// The one INSERT behind [`SessionRepository::create`] and the topic create,
+/// so the topic path can run it inside its own transaction (#3380).
+fn insert_session(conn: &rusqlite::Connection, s: &Session) -> rusqlite::Result<usize> {
+    conn.execute(
+        "INSERT INTO sessions (id, title, model, provider_name, created_at, updated_at,
+                              archived_at, token_count, total_cost, working_directory, auto_title_attempted, project_id, title_source)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            s.id.to_string(),
+            s.title,
+            s.model,
+            s.provider_name,
+            s.created_at.timestamp(),
+            s.updated_at.timestamp(),
+            s.archived_at.map(|dt| dt.timestamp()),
+            s.token_count,
+            s.total_cost,
+            s.working_directory,
+            s.auto_title_attempted,
+            s.project_id.map(|id| id.to_string()),
+            s.title_source.as_str(),
+        ],
+    )
 }
 
 /// Extension trait for rusqlite to add `.optional()` to query results
