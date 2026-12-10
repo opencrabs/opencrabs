@@ -271,7 +271,10 @@ async fn a_send_naming_an_unreadable_session_id_is_refused() {
     )
     .await;
 
-    assert!(sent.error.is_some(), "a malformed session id must be refused");
+    assert!(
+        sent.error.is_some(),
+        "a malformed session id must be refused"
+    );
     assert!(store.read().await.is_empty());
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(session_rows(&ctx).await, before);
@@ -405,7 +408,10 @@ async fn a_stream_naming_an_archived_session_is_refused_and_creates_nothing() {
     .await;
 
     assert!(refused.is_err(), "an archived session must be refused");
-    assert!(store.read().await.is_empty(), "no task for a refused stream");
+    assert!(
+        store.read().await.is_empty(),
+        "no task for a refused stream"
+    );
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(session_rows(&ctx).await, before);
     assert_eq!(
