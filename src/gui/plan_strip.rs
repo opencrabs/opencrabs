@@ -9,8 +9,8 @@
 //! Data comes from the plan file the agent's own plan tool writes, loaded
 //! through `opencrabs::utils::plan_files::load_plan_from_path` (the TUI's
 //! loader, so the legacy statuses are normalized the same way). Nothing is
-//! cached behind a fake model: the file's mtime is the cache key, and a
-//! rewitten plan redraws on the next frame.
+//! cached behind a fake model: the file's mtime and length are the cache key,
+//! and a rewitten plan redraws on the next frame.
 
 use super::icon::disclosure_icon;
 use crate::palette;
@@ -29,14 +29,19 @@ use gpui::{
 };
 use opencrabs::tui::plan::{PlanDocument, PlanStatus, PlanTask, TaskStatus};
 
-/// The strip's state: the plan file it is showing, the mtime it last read,
+/// The strip's state: the plan file it is showing, the stamp it last read,
 /// and the parsed document.
 #[derive(Default)]
 pub struct PlanStripState {
     /// Resolved by the caller, because the plan's location depends on what
     /// the session is bound to (project > profile), which is a DB lookup.
     path: Option<PathBuf>,
-    mtime: Option<SystemTime>,
+    /// The file's mtime and length when it was last read. The mtime alone
+    /// missed a rewrite that landed in the same timestamp tick as the read
+    /// before it (a coarse clock, as tmpfs has on a 6.12 kernel): the strip kept
+    /// the stale plan and the chime never rang for the task that settled. The
+    /// length catches the common rewrite, a status that changes its name.
+    stamp: Option<(SystemTime, u64)>,
     /// A plan that came over the wire from a paired crab (#3321): the key it
     /// was fetched for, and the document the host parsed. There is no file
     /// here to stat, so this is both the source and the cache.
@@ -69,7 +74,7 @@ impl PlanStripState {
             return;
         }
         self.path = path;
-        self.mtime = None;
+        self.stamp = None;
         self.doc = None;
         self.refresh();
     }
@@ -92,7 +97,7 @@ impl PlanStripState {
             return;
         }
         self.path = None;
-        self.mtime = None;
+        self.stamp = None;
         self.doc = match self.remote.as_ref().and_then(|(_, plan)| plan.as_ref()) {
             Some(plan) => match serde_json::from_value::<PlanDocument>(plan.clone()) {
                 Ok(doc) => Some(doc),
@@ -113,35 +118,36 @@ impl PlanStripState {
 
     /// Re-read the plan when its file moved. Called from the render path,
     /// which is the only place that knows the frame is being built anyway;
-    /// the mtime is the cache key, so a rewritten plan redraws next frame.
+    /// the mtime and length are the cache key, so a rewritten plan redraws
+    /// next frame.
     pub fn refresh(&mut self) {
         // Nothing to stat: the document came over the wire and the panel reads
         // it again when it re-reads the host's conversation (#3321).
         if self.remote.is_some() {
             return;
         }
-        let mtime = self
-            .path
-            .as_ref()
-            .and_then(|p| std::fs::metadata(p).ok().and_then(|m| m.modified().ok()));
-        if self.mtime == mtime && self.doc.is_some() {
+        let stamp = self.path.as_ref().and_then(|p| {
+            let meta = std::fs::metadata(p).ok()?;
+            Some((meta.modified().ok()?, meta.len()))
+        });
+        if self.stamp == stamp && self.doc.is_some() {
             return;
         }
-        self.mtime = mtime;
+        self.stamp = stamp;
         self.doc = self
             .path
             .as_deref()
             .and_then(opencrabs::utils::plan_files::load_plan_from_path);
     }
 
-    /// The file's last write, the key this strip caches on (#2805).
+    /// The file's last write and length, the key this strip caches on (#2805).
     ///
     /// A split pane is inserted through gpui's cached view path, so a pane that
     /// was not notified replays its last frame and never reaches `refresh` on
     /// its own. The walk refreshes the strip for it and compares this around
     /// the call, which is how a rewritten plan still redraws the pane.
-    pub fn mtime(&self) -> Option<SystemTime> {
-        self.mtime
+    pub fn file_stamp(&self) -> Option<(SystemTime, u64)> {
+        self.stamp
     }
 
     /// The plan this strip last read (#2691). The window's chime pass walks

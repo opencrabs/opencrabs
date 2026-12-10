@@ -169,13 +169,13 @@ impl PaneView {
     /// transcript to its own width instead of the window's. The stamp covers
     /// everything else the draw reads from the window, and a different stamp
     /// is what redraws a pane that was cached. The plan file is re-read here on
-    /// its mtime, because a cached pane never reaches the refresh in its own
+    /// its stamp, because a cached pane never reaches the refresh in its own
     /// draw (#2691).
     pub(crate) fn sync_frame(&mut self, width: f32, stamp: u64, cx: &mut Context<Self>) {
         self.width = width;
-        let before = self.plan.mtime();
+        let before = self.plan.file_stamp();
         self.plan.refresh();
-        if self.stamp == stamp && self.plan.mtime() == before {
+        if self.stamp == stamp && self.plan.file_stamp() == before {
             return;
         }
         self.stamp = stamp;
