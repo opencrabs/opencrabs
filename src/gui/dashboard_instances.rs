@@ -1952,6 +1952,7 @@ impl Dashboard {
         &mut self,
         measure: f32,
         centred: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(remote) = self.instance_remote.as_ref() else {
@@ -2086,6 +2087,20 @@ impl Dashboard {
         // A tool the far side waits on a yes for (#3251), between the
         // conversation and the composer, where the reader already looks.
         let approval = self.remote_approval_row(cx);
+        // The composer chrome the chat draws, from the same builders (#3365).
+        // Each input already follows the crab on screen: the identity row
+        // reads its facts and its chips act on it (#3311, #3312, #3313), and
+        // the plan document is the host's own, installed by the tail read.
+        let popup = composer_chrome::popup(self.remote_editor.read(cx), self.topic_draft.is_none());
+        let identity = self.identity_footer(cx);
+        // Read-only on purpose: the approve and discard taps send `/execute`
+        // through the local turn path, which would answer on this machine.
+        let trailing: Vec<AnyElement> = self
+            .plan
+            .view(window)
+            .map(|card| card.into_any_element())
+            .into_iter()
+            .collect();
         let body = self
             .remote_transcript
             .as_ref()
@@ -2102,6 +2117,9 @@ impl Dashboard {
             move |ev, window, app| close(ev, window, app),
             move |ev, window, app| stop(ev, window, app),
             approval,
+            popup,
+            identity,
+            trailing,
         );
         // The measure and the centre, the way the local conversation gets them
         // (#2586): the transcript caps itself, and the column it sits in is

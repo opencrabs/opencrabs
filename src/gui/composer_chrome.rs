@@ -90,12 +90,15 @@ impl Dashboard {
         // provider/model pair opens `/models` and the
         // directory opens `/cd`, the same two fields the
         // terminal's footer answers a click on (#3276).
-        let identity_parts = footer_parts(
-            &self.session_title().unwrap_or_else(|| "chat".to_string()),
-            &model,
-            &cwd,
-            &branch,
-        );
+        // The name is the conversation's on screen: a paired crab's session is
+        // named by that crab (#3365). The local title lookup searched this
+        // machine's rail, which has no row for a remote session, so the chip
+        // would have named whatever local chat sat underneath the panel.
+        let title = match self.remote_transcript.as_ref() {
+            Some(remote) if self.instance_remote_open() => remote.title.to_string(),
+            _ => self.session_title().unwrap_or_else(|| "chat".to_string()),
+        };
+        let identity_parts = footer_parts(&title, &model, &cwd, &branch);
         div()
             .flex()
             .flex_row()

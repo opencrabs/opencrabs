@@ -135,6 +135,7 @@ fn read_only_hooks(
     ctx_max: u32,
     ctx_used: Option<u32>,
     speaking: bool,
+    trailing: Vec<AnyElement>,
 ) -> transcript::ViewHooks {
     transcript::ViewHooks {
         attachments: HashMap::new(),
@@ -166,9 +167,12 @@ fn read_only_hooks(
         // looking. Claiming `false` here left every remote answer below the
         // fold, and the panel read as one that had stopped updating.
         following,
-        // The read-only remote transcript carries no composer strips of its
-        // own, so nothing is handed over to scroll with the turns.
-        trailing: Vec::new(),
+        // The rows that ride under the last turn, built by the composer
+        // chrome the chat uses (#3365): the crab's live plan card scrolls with
+        // its conversation exactly as a local one does. It used to be an
+        // empty list, so the plan the host was working through was fetched
+        // and never drawn.
+        trailing,
         // These rows name files on the crab's disk, so their tiles may not
         // decode this machine's copy of that path and their links may not
         // resolve against it (#3320).
@@ -216,6 +220,14 @@ pub(crate) fn view(
     // The card a tool waiting on a yes is answered on (#3251), drawn above
     // the composer. `None` when nothing waits.
     approval: Option<AnyElement>,
+    // The composer chrome the chat draws (#3365), built by
+    // `composer_chrome` so the two surfaces cannot drift: the slash or emoji
+    // list hanging over the field, the identity row under it (session,
+    // model, directory, branch, each a door that acts on the crab on
+    // screen), and the rows that scroll under the last turn.
+    popup: Option<AnyElement>,
+    identity: AnyElement,
+    trailing: Vec<AnyElement>,
 ) -> AnyElement {
     let p = palette::current();
     let dot = match frame.health {
@@ -314,6 +326,7 @@ pub(crate) fn view(
                 frame.ctx_max,
                 frame.ctx_used,
                 frame.speaking,
+                trailing,
             ),
         )
         .into_any_element(),
@@ -345,33 +358,30 @@ pub(crate) fn view(
     // how the two composers drifted apart in the first place.
     let field = editor.into_any_element();
 
-    // The footer carries the two chords instead of a second button: Enter is
-    // the send, exactly as it is in the local composer, and Esc is the way
-    // back to this window's own crab.
+    // The footer is the chat's identity row (#3365) with the remote's own two
+    // controls on its right: stop, while the far side works, and send. The
+    // left half used to be a fixed line of key advice, so the owner lost the
+    // session, the model and the directory the moment he switched crabs,
+    // while a local chat names all three under its field.
     let footer = div()
         .flex()
         .flex_row()
         .items_center()
         .gap_2()
         .w_full()
-        .px_3()
-        .py_1()
-        .child(
-            div()
-                .flex_none()
-                .text_size(rems(0.625))
-                .text_color(rgb(if frame.running {
-                    p.accent
-                } else {
-                    p.text_faint
-                }))
-                .child(SharedString::from(if frame.running {
-                    "the other crab is working…"
-                } else {
-                    "enter envia · esc volta ao meu crab"
-                })),
-        )
-        .child(div().flex_1())
+        // The identity row pads its own left edge onto the card's column, so
+        // only the controls on the right need the card's step.
+        .pr_3()
+        .child(div().flex_1().min_w_0().child(identity))
+        .when(frame.running, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .text_size(rems(0.625))
+                    .text_color(rgb(p.accent))
+                    .child(SharedString::from("the other crab is working…")),
+            )
+        })
         .when(frame.running, |d| {
             d.child(
                 div()
@@ -469,6 +479,9 @@ pub(crate) fn view(
         .child(div().flex().flex_col().flex_1().min_h_0().child(body))
         .children(notice)
         .children(approval)
+        // The list sits directly above the card, where the chat puts it, with
+        // the card's own side step so its edges line up with the field's.
+        .children(popup.map(|list| div().mx_2().child(list)))
         .child(composer)
         .into_any_element()
 }

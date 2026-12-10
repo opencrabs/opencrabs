@@ -7,6 +7,7 @@ const GUI_MAIN: &str = concat!(
     include_str!("../gui/app.rs"),
     include_str!("../gui/dashboard_render.rs"),
     include_str!("../gui/dashboard_state.rs"),
+    include_str!("../gui/composer_chrome.rs"),
 );
 
 #[test]
@@ -31,10 +32,11 @@ fn the_footer_identity_starts_with_the_session_name() {
     // string: the session title is the first argument and the model the
     // second, so the row keeps name-then-status (#3290). The provider keeps
     // its paint in /models, where the full pair lives.
+    // The row is the composer chrome's since #3365, and the title is bound
+    // first because a paired crab names its own session; the call still reads
+    // name, then model.
     assert!(
-        GUI_MAIN.contains(
-            "footer_parts(\n                            &self.session_title().unwrap_or_else(|| \"chat\".to_string()),\n                            &model,"
-        ),
+        GUI_MAIN.contains("footer_parts(&title, &model, &cwd, &branch)"),
         "the identity keeps name-then-status"
     );
 }
