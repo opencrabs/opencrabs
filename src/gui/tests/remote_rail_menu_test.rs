@@ -91,7 +91,11 @@ fn with_manage_every_host_write_is_offered() {
         let remote = remote_rail_menu_entries(favorited, topics, is_topic, true);
         for e in &remote {
             if host_write(&e.entry.kind) {
-                assert_eq!(e.refusal, None, "{} is a write the host runs", e.entry.label);
+                assert_eq!(
+                    e.refusal, None,
+                    "{} is a write the host runs",
+                    e.entry.label
+                );
             }
         }
     }
