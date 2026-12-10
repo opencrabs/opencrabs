@@ -1,9 +1,8 @@
-#![cfg(feature = "gui")]
-
 //! The desktop voice receipt outlives the live welcome turn (#3359).
+//! It lives in the window crate because it exercises window state directly.
 
-use crate::gui::dashboard_state::SetupConfirmation;
-use crate::gui::transcript::LiveTurn;
+use crate::dashboard_state::SetupConfirmation;
+use crate::transcript::LiveTurn;
 use uuid::Uuid;
 
 #[test]

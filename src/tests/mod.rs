@@ -1285,7 +1285,6 @@ pub mod discord_voice_message_test;
 #[cfg(unix)]
 pub mod flock_retry_test;
 pub mod flow_progress_key_test;
-pub mod gui_voice_confirmation_test;
 pub mod halt_answer_test;
 pub mod kokoro_readiness_test;
 #[cfg(feature = "code-graph")]
