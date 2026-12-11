@@ -1151,48 +1151,23 @@ pub fn spawn_speak_reply(db_path: PathBuf, sink: EventSink, session_id: Uuid, te
     }
 }
 
-/// One row of the ctrl+g files browser: the tracked path plus its size. A
-/// projection of `db::models::File` so the window never reaches into the
-/// DB model crate-wide.
-pub struct SessionFile {
-    pub path: PathBuf,
-    pub size: Option<i64>,
-}
+/// One row of the ctrl+g files browser: the tracked path plus its size. The
+/// library's row (#3367), so the host's `session/files` and this window's
+/// own listing are one type and one reader.
+pub type SessionFile = opencrabs::services::session_files::TrackedFile;
 
-/// The open conversation's tracked files, the fetch behind ctrl+g. Same shape
-/// as the window's `load_view`: an own 4 MB thread with an own current-thread
-/// runtime, because gpui's workers are dispatch-queue threads with tiny
-/// stacks and sqlx needs a Tokio reactor.
-pub async fn load_files(db_path: PathBuf, session_id: Uuid) -> Result<Vec<SessionFile>, String> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let spawned = spawn_worker("gui-file-list", move |runtime| {
-        let result = runtime.block_on(async move {
-            let db = Database::connect(&db_path)
-                .await
-                .map_err(|e| format!("db connect: {e:#}"))?;
-            let service =
-                opencrabs::services::FileService::new(ServiceContext::new(db.pool().clone()));
-            let files = service
-                .list_files_for_session(session_id)
-                .await
-                .map_err(|e| format!("{e:#}"))?;
-            Ok(files
-                .into_iter()
-                .map(|f| SessionFile {
-                    path: f.path,
-                    size: f.size,
-                })
-                .collect())
-        });
-        let _ = tx.send(result);
-    });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("file list thread dropped its result".into()),
-        },
-        Err(e) => Err(format!("file list worker: {e}")),
-    }
+/// The conversation's tracked files on the crab on screen, the fetch behind
+/// ctrl+g and the rail's Files card (#3367): this machine's ledger for this
+/// crab, the host's `session/files` for a paired one, both through
+/// `CrabSource::session_files`. It runs on the crab switch's own 4 MB thread,
+/// because gpui's workers are dispatch-queue threads with tiny stacks and the
+/// ledger needs a Tokio reactor. A host's refusal comes back as a sentence.
+pub async fn load_files(crab: CrabSource, session_id: Uuid) -> Result<Vec<SessionFile>, String> {
+    crab.run("gui-file-list", move |crab| async move {
+        crab.session_files(session_id).await
+    })
+    .await
+    .map_err(|e| opencrabs::ui_core::crab_source::refusal_line("files", &e))
 }
 
 /// Delete a session on the crab the window holds, through the switch

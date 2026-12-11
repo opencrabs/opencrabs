@@ -1230,10 +1230,22 @@ impl Dashboard {
         cx.notify();
     }
 
+    /// The conversation the Files card lists (#3367): the host's session
+    /// while a paired crab is on screen, this machine's chat otherwise. Under
+    /// a paired crab it never falls back to the local chat, whose files are
+    /// this machine's.
+    pub(crate) fn files_session(&self) -> Option<Uuid> {
+        if self.instance_remote_open() {
+            return self.remote_transcript.as_ref().map(|t| t.session_id);
+        }
+        self.chat_session
+    }
+
     /// ctrl+g: the open conversation's tracked files, or back to the chat. A
     /// no-op without an open conversation, because a files browser for no
     /// session is a lie. The TUI reaches the same list with `f` on the
-    /// sessions browser (`AppMode::SessionFiles`).
+    /// sessions browser (`AppMode::SessionFiles`). A paired crab's
+    /// conversation lists the host's files (#3367).
     pub(crate) fn toggle_files(&mut self, cx: &mut Context<Self>) {
         if self.screen != Screen::Chat {
             self.screen = Screen::Chat;
@@ -1241,7 +1253,7 @@ impl Dashboard {
             cx.notify();
             return;
         }
-        let Some(sid) = self.chat_session else {
+        let Some(sid) = self.files_session() else {
             logging::info("ctrl-g ignored: no open conversation");
             return;
         };
@@ -1254,14 +1266,20 @@ impl Dashboard {
         cx.notify();
     }
 
-    /// Fetch the session's tracked files on the bridge's DB thread and apply
-    /// them only if the user still sits on the files screen of the same
-    /// session; a stale fetch paints nothing.
+    /// Fetch the session's tracked files from the crab on screen (#3367) and
+    /// apply them only if the user still sits on the files screen of the same
+    /// session on the same crab; a stale fetch paints nothing. It used to
+    /// read this machine's ledger whatever crab held the window.
     pub(crate) fn fetch_files(&mut self, sid: Uuid, cx: &mut Context<Self>) {
-        let db_path = self.db_path.clone();
+        let crab = self.crab.clone();
+        let epoch = self.crab_epoch;
         cx.spawn(async move |this, cx| {
-            let result = agent_bridge::load_files(db_path, sid).await;
+            let result = agent_bridge::load_files(crab, sid).await;
             this.update(cx, |this, cx| {
+                // Read for a crab the window has since left: dropped (#3316).
+                if this.crab_epoch != epoch {
+                    return;
+                }
                 if this.files_for == Some(sid) && this.screen == Screen::Files {
                     match result {
                         Ok(files) => this.files = files,
@@ -1336,13 +1354,20 @@ impl Dashboard {
                     .child("no files tracked yet"),
             );
         }
+        // A paired crab's paths are the host's (#3367): folding one under `~`
+        // would use this machine's home, a local fact dressed as the host's.
+        let host = self.instance_remote_open();
         for f in &self.files {
             let name = f
                 .path
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| f.path.display().to_string());
-            let mut meta = tilde_path(&f.path);
+            let mut meta = if host {
+                f.path.display().to_string()
+            } else {
+                tilde_path(&f.path)
+            };
             if let Some(size) = f.size {
                 meta.push_str(&format!(" · {}", human_size(size.max(0) as usize)));
             }

@@ -929,7 +929,9 @@ impl Dashboard {
             // frame because the rail is cached: a field it does not carry is a
             // repaint that never comes.
             nav_collapsed: self.sessions.rail_nav_collapsed,
-            files_enabled: self.chat_session.is_some(),
+            // The conversation on screen, the host's under a paired crab
+            // (#3367), whose card used to sit dim there.
+            files_enabled: self.files_session().is_some(),
         }
     }
 }

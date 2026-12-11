@@ -357,6 +357,15 @@ impl Dashboard {
         self.projects.selected_sessions.clear();
         self.projects.error = None;
         self.projects.notice = None;
+        // And the Files card's list (#3367): it is the old crab's
+        // conversation, which left with it, so an open Files screen goes back
+        // to the chat rather than list a session the new crab never had.
+        self.files.clear();
+        self.files_for = None;
+        self.files_err = None;
+        if self.screen == Screen::Files {
+            self.screen = Screen::Chat;
+        }
         self.refresh_icon_images();
     }
 
