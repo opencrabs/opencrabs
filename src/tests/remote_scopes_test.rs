@@ -48,6 +48,7 @@ const KNOWN_METHODS: &[&str] = &[
     "session/move",
     "session/icon",
     "session/approval-answer",
+    "mission/snapshot",
 ];
 
 /// The session writes and the tool approval answer: every one of them is
@@ -74,6 +75,9 @@ const MANAGE_METHODS: &[&str] = &[
     "config/remove",
     "models/switch",
     "cwd/set",
+    // #3394: the screens a paired window opens read the owner's crons,
+    // spend and RSI journal, so they ride the owner bar, not `read`.
+    "mission/snapshot",
 ];
 
 #[test]

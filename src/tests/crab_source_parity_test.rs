@@ -456,6 +456,98 @@ async fn crab_source_names_a_write_without_manage_as_a_refusal() {
     assert_eq!(failure_of(&refused), Some(Failure::Unauthorized));
 }
 
+// ── screens (#3394) ────────────────────────────────────────────────────────
+
+/// A cron job on the served ledger, so the schedule panel has a row whose
+/// every field must survive the wire.
+async fn seeded_cron(ctx: &ServiceContext) {
+    let job = crate::db::models::CronJob::new(
+        "relatório".to_string(),
+        "0 9 * * *".to_string(),
+        "UTC".to_string(),
+        "resume o dia".to_string(),
+        None,
+        None,
+        "off".to_string(),
+        true,
+        Some("telegram:1".to_string()),
+        None,
+    );
+    crate::db::repository::CronJobRepository::new(ctx.pool())
+        .insert(&job)
+        .await
+        .expect("cron job");
+}
+
+/// A pairing minted with `a2a:read` and `a2a:send` only: what a window gets
+/// from a code that did not ask for `manage`.
+fn read_send_pairing(crab: &Crab, name: &str) -> CrabSource {
+    let store = PairingStore::new(crab._dir.path().join("pairing.json"));
+    let scopes = vec!["a2a:read".to_string(), "a2a:send".to_string()];
+    let code = store.mint_code(&scopes).expect("mint");
+    let (token, _) = store.verify_code(&code, name).expect("redeem");
+    CrabSource::remote(name.to_string(), crab.url.clone(), Some(token))
+}
+
+/// `/mission-control` on a paired crab paints the host's panels (#3394). The
+/// host runs the window's own loader on its pool and answers the same struct,
+/// so the two arms agree on every field: compared as JSON, the whole
+/// snapshot, so a field one side drops fails here.
+#[tokio::test]
+async fn crab_source_reads_the_same_mission_control_local_and_remote() {
+    use crate::brain::mission_control::TimeWindow;
+    let crab = crab().await;
+    seeded(&crab.ctx, "com uso").await;
+    seeded_cron(&crab.ctx).await;
+
+    let local = crab
+        .local
+        .mission_control(TimeWindow::All)
+        .await
+        .expect("local snapshot");
+    let remote = crab
+        .remote
+        .mission_control(TimeWindow::All)
+        .await
+        .expect("remote snapshot");
+
+    assert_eq!(local.schedule.len(), 1, "the seeded cron job is listed");
+    assert_eq!(remote.window, TimeWindow::All);
+    assert_eq!(
+        serde_json::to_value(&remote).expect("encodes"),
+        serde_json::to_value(&local).expect("encodes"),
+        "the host's snapshot is the local one, field for field"
+    );
+
+    // The window travels: a narrower window is the one the host read.
+    let week = crab
+        .remote
+        .mission_control(TimeWindow::Week)
+        .await
+        .expect("remote week");
+    assert_eq!(week.window, TimeWindow::Week);
+}
+
+/// Mission Control carries the owner's crons, spend and RSI journal, so the
+/// host serves it only to `a2a:manage`, the owner bar of the slash path. A
+/// read-and-send pairing is refused by the scope gate, and the line the
+/// screen prints names the scope and the way out instead of an empty panel.
+#[tokio::test]
+async fn crab_source_names_a_mission_control_read_without_manage_as_a_refusal() {
+    use crate::brain::mission_control::TimeWindow;
+    let crab = crab().await;
+    let window = read_send_pairing(&crab, "sem-manage");
+
+    let refused = window
+        .mission_control(TimeWindow::All)
+        .await
+        .expect_err("a pairing without manage may not read the owner's panels");
+    assert_eq!(failure_of(&refused), Some(Failure::Unauthorized));
+    let line = crate::ui_core::crab_source::refusal_line("mission control", &refused);
+    assert!(line.contains("a2a:manage"), "{line}");
+    assert!(line.contains("mission control"), "{line}");
+}
+
 // ── the remote-only side: turns and live events ────────────────────────────
 
 /// A stop for a task the gateway never ran reaches `tasks/cancel` and is
