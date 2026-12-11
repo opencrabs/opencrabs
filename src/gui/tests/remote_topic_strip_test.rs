@@ -1,0 +1,242 @@
+//! A paired crab's conversation draws the topic strip the chat draws (#3408).
+//!
+//! The rail hung a host topic off its parent as a chip (#3393), and the
+//! panel the chip opened drew no strip at all: the family was visible on the
+//! rail and nowhere in the conversation it belonged to. The panel now builds
+//! the strip through the chat's own `topic_tabs` and `topic_strip`, fed by
+//! the host family the rail already reads, on the edge the chat's strip is
+//! saved on. A tab opens the host session through the remote open path, and
+//! the menu a tab opens refuses, with its reason, what only this machine's
+//! ledger can answer.
+//!
+//! The family and the refusals are plain data and are tested as such; the
+//! paint is pinned as text, because the window has no headless harness.
+
+use std::collections::HashMap;
+
+use crate::sessions::{
+    ChatMenuKind, REMOTE_NEEDS_MANAGE, REMOTE_TOPIC_CLOSE_LOCAL, REMOTE_TOPIC_INFO_LOCAL,
+    chat_menu_refusal,
+};
+use opencrabs::ui_core::topic_bar::{Family, family};
+use uuid::Uuid;
+
+/// The body of `fn <name>(`, up to the next item at the same indent.
+fn fn_body<'a>(source: &'a str, signature: &str) -> &'a str {
+    let start = source
+        .find(signature)
+        .unwrap_or_else(|| panic!("{signature} is in the source"));
+    let rest = source.get(start..).expect("find lands on a char boundary");
+    let end = [
+        "\n    fn ",
+        "\n    pub(crate) fn ",
+        "\n    pub fn ",
+        "\nfn ",
+        "\npub(crate) fn ",
+        "\npub fn ",
+    ]
+    .iter()
+    .filter_map(|marker| rest.get(1..)?.find(marker))
+    .min()
+    .map_or(rest.len(), |i| i + 1);
+    rest.get(..end).expect("a marker starts on a char boundary")
+}
+
+/// The source with its whitespace gone, so a pin does not depend on how
+/// rustfmt wraps a chain.
+fn dense(source: &str) -> String {
+    source.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// A chat with two topics, in list order, and a plain chat.
+fn host() -> (Vec<Uuid>, HashMap<Uuid, Uuid>, [Uuid; 4]) {
+    let (chat, first, second, plain) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    let parents = HashMap::from([(first, chat), (second, chat)]);
+    (
+        vec![chat, first, plain, second],
+        parents,
+        [chat, first, second, plain],
+    )
+}
+
+#[test]
+fn a_host_topic_and_its_parent_read_one_family() {
+    let (listed, parents, [chat, first, second, plain]) = host();
+    let expected = Family {
+        root: chat,
+        topics: vec![first, second],
+    };
+    assert_eq!(
+        family(chat, listed.iter().copied(), &parents),
+        expected,
+        "the parent's family is its topics, in the order the host listed them"
+    );
+    assert_eq!(
+        family(second, listed.iter().copied(), &parents),
+        expected,
+        "a topic reads the same family as its parent"
+    );
+    let lone = family(plain, listed.iter().copied(), &parents);
+    assert_eq!(lone.root, plain);
+    assert!(lone.topics.is_empty(), "a plain chat has no family to draw");
+    // An older host names no parent: no strip, the flat rail it always had.
+    assert!(
+        family(first, listed.iter().copied(), &HashMap::new())
+            .topics
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_chat_strip_reads_its_family_through_the_same_rule() {
+    // One rule for both crabs: the chat's strip used to walk its own parent
+    // map inline, so a second copy for the host would have been the drift.
+    let topics = include_str!("../dashboard_topics.rs");
+    let tabs = fn_body(topics, "pub(crate) fn topic_tabs(");
+    assert!(
+        tabs.contains("self.topic_family(surface)"),
+        "the strip reads its family in one place: {tabs}"
+    );
+    let source = fn_body(topics, "pub(crate) fn topic_family(");
+    assert_eq!(
+        source.matches("topic_bar::family(").count(),
+        2,
+        "both crabs' families are the shared rule"
+    );
+    assert!(
+        source.contains("RemoteState::Ready("),
+        "a paired crab's family is the host's list and parent map (#3393)"
+    );
+}
+
+#[test]
+fn the_remote_panel_draws_the_chat_strip_on_the_chat_edge() {
+    let instances = include_str!("../dashboard_instances.rs");
+    let leaf = dense(fn_body(instances, "pub(crate) fn remote_leaf_element("));
+    assert!(
+        leaf.contains("self.topic_tabs(TopicSurface::Remote"),
+        "the tabs are the chat's own builder"
+    );
+    assert!(
+        leaf.contains("topic_strip("),
+        "the row is the chat's own strip"
+    );
+    assert!(
+        leaf.contains("self.topic_edge"),
+        "on the edge the chat's strip is saved on"
+    );
+    assert!(
+        leaf.contains("this.cycle_topic_edge(cx)"),
+        "and its leading control moves that same edge"
+    );
+    let view = include_str!("../remote_panel.rs");
+    let signature = dense(fn_body(view, "pub(crate) fn view("));
+    assert!(
+        signature.contains("topics:Option<(topic_tabs::Edge,AnyElement)>"),
+        "the panel places the strip it is handed"
+    );
+    // No second painter: a tab cell or a strip drawn here would be the
+    // drift the shared builder exists to prevent.
+    for painter in [
+        "topic-tab-",
+        "topic-strip-tabs-",
+        "fn topic_tab(",
+        "fn topic_strip(",
+    ] {
+        assert!(
+            !view.contains(painter),
+            "the panel must not draw a topic row itself ({painter})"
+        );
+    }
+}
+
+#[test]
+fn a_remote_tab_opens_the_host_session() {
+    let topics = include_str!("../dashboard_topics.rs");
+    let tabs = fn_body(topics, "pub(crate) fn topic_tabs(");
+    let remote = tabs
+        .split("TopicSurface::Remote {")
+        .nth(1)
+        .expect("the click has a remote arm");
+    assert!(
+        remote.contains("this.open_remote_session_by_id(id, cx)"),
+        "a host tab is a fetch on the host, never a local open"
+    );
+    assert!(
+        remote.contains("this.focus_remote_leaf("),
+        "a parked pane's tab takes the caret first, like its buttons"
+    );
+}
+
+#[test]
+fn the_chat_menu_refuses_what_only_this_machine_can_answer() {
+    let kinds = [
+        ChatMenuKind::NewTopic,
+        ChatMenuKind::ViewInfo,
+        ChatMenuKind::Edit,
+        ChatMenuKind::CloseTopic,
+        ChatMenuKind::Delete,
+    ];
+    for kind in kinds {
+        assert_eq!(
+            chat_menu_refusal(kind, false, false),
+            None,
+            "the local chat runs every verb ({kind:?})"
+        );
+    }
+    for manage in [true, false] {
+        assert_eq!(
+            chat_menu_refusal(ChatMenuKind::ViewInfo, true, manage),
+            Some(REMOTE_TOPIC_INFO_LOCAL),
+            "the info panel reads this machine's ledger"
+        );
+        assert_eq!(
+            chat_menu_refusal(ChatMenuKind::CloseTopic, true, manage),
+            Some(REMOTE_TOPIC_CLOSE_LOCAL),
+            "closing writes this machine's ledger"
+        );
+    }
+    for kind in [
+        ChatMenuKind::NewTopic,
+        ChatMenuKind::Edit,
+        ChatMenuKind::Delete,
+    ] {
+        assert_eq!(
+            chat_menu_refusal(kind, true, true),
+            None,
+            "{kind:?} runs on the host"
+        );
+        assert_eq!(
+            chat_menu_refusal(kind, true, false),
+            Some(REMOTE_NEEDS_MANAGE),
+            "{kind:?} is a host write"
+        );
+    }
+    let topics = include_str!("../dashboard_topics.rs");
+    let menu = fn_body(topics, "pub(crate) fn chat_menu(");
+    assert!(menu.contains("chat_menu_refusal("));
+    assert!(
+        menu.contains("menu_item_refused("),
+        "a refused verb stays on the card with its reason"
+    );
+}
+
+#[test]
+fn the_chat_strip_never_draws_over_a_paired_crab() {
+    // The window's strip reads the chat leaf's family. With a crab open the
+    // stores are the host's and the column is the crab's panel, so a side
+    // strip from the chat would sit beside a conversation it does not name.
+    let render = dense(include_str!("../dashboard_render.rs"));
+    assert!(
+        render.contains(
+            "&&!split_draws_its_own&&!self.instance_remote_open()&&(self.open_chat_topics_on()||is_topic)"
+        ),
+        "the chat's strip steps aside for the crab's"
+    );
+    assert!(render.contains("self.topic_tabs(TopicSurface::Window,cx)"));
+}
