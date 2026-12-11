@@ -38,7 +38,7 @@ fn a_period_click_under_a_paired_crab_refuses_before_the_fetch() {
         "the refusal must fire before this machine's usage is fetched"
     );
     assert!(
-        body.contains("o uso de um crab emparelhado ainda não viaja por A2A"),
+        body.contains("using a paired crab does not travel over A2A yet"),
         "the refusal names what will not travel, the same sentence shape as reload_usage"
     );
 }

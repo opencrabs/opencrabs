@@ -651,7 +651,7 @@ impl Dashboard {
             logging::info(&format!(
                 "transcript link: refused {what} (it lives on the paired crab)"
             ));
-            self.remote_notice(format!("{what} está no crab, não nesta máquina"));
+            self.remote_notice(format!("{what} lives on the crab, not on this machine"));
             cx.notify();
             return;
         }
@@ -711,7 +711,7 @@ impl Dashboard {
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| source.display().to_string());
-        self.remote_notice(format!("a trazer {shown} do crab…"));
+        self.remote_notice(format!("fetching {shown} from the crab…"));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = crab
@@ -729,7 +729,7 @@ impl Dashboard {
                     // the ceiling, not there): a click that draws nothing is
                     // otherwise indistinguishable from a dead window.
                     logging::info(&format!("preview: {shown} did not come over: {e:#}"));
-                    this.remote_notice(format!("não consegui trazer {shown}: {e:#}"));
+                    this.remote_notice(format!("could not fetch {shown}: {e:#}"));
                 }
             });
         })

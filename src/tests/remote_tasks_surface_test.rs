@@ -284,8 +284,7 @@ fn a_failed_read_does_not_blank_the_strip() {
     );
     let strip = body(TURNS, "fn task_area(");
     assert!(
-        strip.contains("n\\u{e3}o consegui ler as tarefas do crab")
-            || strip.contains("não consegui ler as tarefas do crab"),
+        strip.contains("could not read the crab's tasks"),
         "a crab that stopped answering is named where its work would have been"
     );
 }

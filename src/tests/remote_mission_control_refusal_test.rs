@@ -42,7 +42,7 @@ fn a_paired_crab_is_refused_before_this_ledger_is_opened() {
         "the refusal must fire before this machine's ledger is opened"
     );
     assert!(
-        body.contains("o mission control de um crab emparelhado ainda não viaja por A2A"),
+        body.contains("the mission control of a paired crab does not travel over A2A yet"),
         "the refusal names what will not travel, the same sentence shape as reload_usage"
     );
     // A refusal also clears what the last crab left on the cards.

@@ -2537,7 +2537,7 @@ impl Dashboard {
             {
                 return Some(
                     task_strip(
-                        format!("n\u{e3}o consegui ler as tarefas do crab: {err}"),
+                        format!("could not read the crab's tasks: {err}"),
                         None,
                         None,
                     )

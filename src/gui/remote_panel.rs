@@ -270,7 +270,7 @@ pub(crate) fn view(
                 div()
                     .text_size(rems(0.6875))
                     .text_color(rgb(p.text_faint))
-                    .child(SharedString::from("· escolhe uma sessão na rail")),
+                    .child(SharedString::from("· pick a session on the rail")),
             )
         })
         .child(div().flex_1())
@@ -366,7 +366,7 @@ pub(crate) fn view(
                     p.text_faint
                 }))
                 .child(SharedString::from(if frame.running {
-                    "o outro crab está a trabalhar…"
+                    "the other crab is working…"
                 } else {
                     "enter envia · esc volta ao meu crab"
                 })),
@@ -399,9 +399,9 @@ pub(crate) fn view(
                 .text_color(rgb(p.accent))
                 .hover(|d| d.bg(rgb(p.panel_hi)))
                 .child(SharedString::from(if frame.sending {
-                    "a enviar…"
+                    "sending…"
                 } else {
-                    "enviar"
+                    "send"
                 }))
                 .on_click(on_send),
         );

@@ -193,8 +193,8 @@ impl Dashboard {
         Some(menu::menu_popover(
             "remote-rail-context-menu",
             vec![
-                menu::menu_item("abrir a conversa").on_click(open),
-                menu::menu_item("copiar o id da sessão").on_click(copy),
+                menu::menu_item("open the conversation").on_click(open),
+                menu::menu_item("copy the session id").on_click(copy),
             ],
             at,
         ))

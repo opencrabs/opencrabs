@@ -404,7 +404,7 @@ fn a_badge_right_click_opens_a_menu_that_names_the_crab() {
         "and it must be the row that forgets: {items}"
     );
     assert!(
-        items.contains("menu_item(\"abrir\")"),
+        items.contains("menu_item(\"open\")"),
         "with a harmless row above it, so the pointer does not land on the \
          destructive one: {items}"
     );
@@ -603,7 +603,7 @@ fn a_remote_send_follows_the_task_to_its_answer() {
     // dead for however long the other crab takes.
     let panel = include_str!("../remote_panel.rs");
     assert!(
-        panel.contains("o outro crab está a trabalhar"),
+        panel.contains("the other crab is working"),
         "the composer must name the wait it is in"
     );
     assert!(

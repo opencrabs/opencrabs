@@ -85,7 +85,7 @@ impl Dashboard {
         if self.crab.as_remote().is_some() {
             self.pending += 1;
             self.state = LoadState::Failed(SharedString::from(
-                "o uso de um crab emparelhado ainda não viaja por A2A",
+                "using a paired crab does not travel over A2A yet",
             ));
             cx.notify();
             return;
@@ -165,7 +165,7 @@ impl Dashboard {
         if self.crab.as_remote().is_some() {
             self.mc = None;
             self.mc_err =
-                Some("o mission control de um crab emparelhado ainda não viaja por A2A".into());
+                Some("the mission control of a paired crab does not travel over A2A yet".into());
             self.mc_nav.clamp(None);
             cx.notify();
             return;
