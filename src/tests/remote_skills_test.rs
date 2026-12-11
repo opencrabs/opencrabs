@@ -87,3 +87,24 @@ fn a_failed_list_says_why_instead_of_an_empty_screen() {
         "the screen prints the loader's sentence"
     );
 }
+
+/// The rows describe a crab, not a conversation: a swap drops them, so a pick
+/// made while the new crab's list is in flight cannot send the old crab's
+/// prompt to the new one, and an open skills screen reads the new crab's list.
+#[test]
+fn a_crab_swap_drops_the_old_crabs_skills() {
+    const INSTANCES: &str = include_str!("../gui/dashboard_instances.rs");
+    let clear = after(INSTANCES, "fn clear_crab_stores(&mut self)", 3000);
+    for field in [
+        "self.skills_all.clear();",
+        "self.skills_rows.clear();",
+        "self.skills_err = None;",
+    ] {
+        assert!(clear.contains(field), "the swap keeps `{field}` undone");
+    }
+    let switch = after(INSTANCES, "self.clear_crab_stores();", 3000);
+    assert!(
+        switch.contains("if self.screen == Screen::Skills {"),
+        "an open skills screen reads the new crab's list"
+    );
+}
