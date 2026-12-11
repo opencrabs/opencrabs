@@ -103,6 +103,9 @@ pub async fn dispatch(
             screens::handle_mission_snapshot(req.id, req.params, service_context).await
         }
         "usage/view" => screens::handle_usage_view(req.id, req.params, service_context).await,
+        // #3401: apply / reject one of this host's RSI proposals, on its own
+        // registry and files. `a2a:manage`: an apply installs code.
+        "mission/decide" => screens::handle_mission_decide(req.id, req.params, agent_service),
         // #3399: the skills list, `a2a:read` (a look at prompt templates).
         "skills/list" => screens::handle_skills_list(req.id),
         // #3400: the project organizer, read and write, `a2a:manage`.

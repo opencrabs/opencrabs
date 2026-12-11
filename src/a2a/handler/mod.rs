@@ -28,6 +28,9 @@
 //!   window, read by the window's own loader, behind `a2a:manage` (#3394)
 //! - `usage/view`     → this host's usage ledger for one period, the same way
 //!   and behind the same scope (#3394)
+//! - `mission/decide` → apply or reject one of this host's RSI proposals from
+//!   a paired window's inbox, with the window's own decision, behind
+//!   `a2a:manage` (#3401)
 //! - `skills/list`    → this host's skills for a paired window's `/skills`,
 //!   read by the window's own loader, behind `a2a:read` (#3399)
 //! - `projects/list`, `projects/update` → this host's project organizer,

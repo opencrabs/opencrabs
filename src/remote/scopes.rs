@@ -127,7 +127,10 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         // spend and working directory, the owner data `usage/view` already
         // keeps here, and its writes change the owner's ledger.
         | "projects/list"
-        | "projects/update" => Some(SCOPE_MANAGE),
+        | "projects/update"
+        // #3401: apply / reject an RSI proposal. An apply installs a tool, a
+        // command or a skill on this host: owner only.
+        | "mission/decide" => Some(SCOPE_MANAGE),
         _ => None,
     }
 }

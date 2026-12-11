@@ -201,3 +201,41 @@ async fn projects_answer(
         ),
     }
 }
+
+/// `mission/decide` params: the inbox row and what to do with it.
+#[derive(Deserialize)]
+struct DecideParams {
+    id: String,
+    kind: crate::brain::mission_control::McInboxKind,
+    decision: crate::brain::mission_control::decide::Decision,
+}
+
+/// `mission/decide`: apply or reject one of this host's RSI proposals with
+/// the window's own `decide`, on this host's running registry and its own
+/// `tools.toml`, `commands.toml` and skills dir (#3401). Answers the tool's
+/// message. `a2a:manage`: an apply installs a tool, a command or a skill.
+pub fn handle_mission_decide(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    agent_service: std::sync::Arc<crate::brain::agent::service::AgentService>,
+) -> JsonRpcResponse {
+    let p: DecideParams = match serde_json::from_value(params) {
+        Ok(p) => p,
+        Err(e) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INVALID_PARAMS,
+                format!("Invalid params: {e}"),
+            );
+        }
+    };
+    match crate::brain::mission_control::decide::decide(
+        agent_service.tool_registry().clone(),
+        &p.id,
+        &p.kind,
+        p.decision,
+    ) {
+        Ok(message) => JsonRpcResponse::success(id, serde_json::json!({ "message": message })),
+        Err(e) => JsonRpcResponse::error(id, error_codes::INTERNAL_ERROR, e),
+    }
+}

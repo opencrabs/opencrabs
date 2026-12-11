@@ -1131,6 +1131,24 @@ pub async fn mission_snapshot(
     screen_field(result, "snapshot", "mission/snapshot")
 }
 
+/// `mission/decide`: apply or reject one of the host's RSI proposals, run by
+/// the host's own `decide` on its registry and files; answers the tool's
+/// message (#3401). `a2a:manage`: an apply installs code on the host.
+pub async fn mission_decide(
+    target: &Target<'_>,
+    id: &str,
+    kind: crate::brain::mission_control::McInboxKind,
+    decision: crate::brain::mission_control::decide::Decision,
+) -> Result<String> {
+    let result = call(
+        target,
+        "mission/decide",
+        serde_json::json!({ "id": id, "kind": kind, "decision": decision }),
+    )
+    .await?;
+    screen_field(result, "message", "mission/decide")
+}
+
 /// `usage/view`: the host's usage ledger for `period`, built by the host's
 /// own loader and answered as the view the window paints (#3394).
 /// `a2a:manage`: it is the host's spend.

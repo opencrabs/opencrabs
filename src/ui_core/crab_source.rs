@@ -850,6 +850,37 @@ impl CrabSource {
         }
     }
 
+    /// Apply or reject one proposal in the crab's Mission Control inbox, and
+    /// answer the tool's message (#3401).
+    ///
+    /// One decision, two places it runs: the local arm runs
+    /// `mission_control::decide::decide` on this machine's files with the
+    /// running agent's `registry`, which the caller passes because this type
+    /// owns no agent (the [`Self::models`] rule); the remote arm asks the
+    /// host's `mission/decide`, which runs that same decision on the host's
+    /// own registry and files, and ignores `registry`. `a2a:manage` on the
+    /// host.
+    pub async fn decide_proposal(
+        &self,
+        registry: Option<std::sync::Arc<crate::brain::tools::ToolRegistry>>,
+        id: &str,
+        kind: crate::brain::mission_control::McInboxKind,
+        decision: crate::brain::mission_control::decide::Decision,
+    ) -> Result<String> {
+        match self {
+            Self::Local(_) => {
+                let registry = registry.ok_or_else(|| {
+                    anyhow!("the agent is not running, so no proposal can be installed live")
+                })?;
+                crate::brain::mission_control::decide::decide(registry, id, &kind, decision)
+                    .map_err(|e| anyhow!(e))
+            }
+            Self::Remote(remote) => {
+                instance_client::mission_decide(&remote.target(), id, kind, decision).await
+            }
+        }
+    }
+
     /// The crab's usage ledger for `period`, built as the view the screen
     /// paints (#3394).
     ///
