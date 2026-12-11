@@ -263,6 +263,21 @@ mod tests {
         assert_eq!(route("/not-a-command-here"), RemoteRoute::Host);
     }
 
+    /// Bare `/cd` typed into a paired crab's composer opens the picker the
+    /// folder chip opens (#3395). It went to the host as typed and came back
+    /// as channel text ("📂 /home/loonix 139 items · Page 1/24"), a dead line
+    /// in a window that has a picker for exactly that question. With a path
+    /// the line still travels: the host applies it on its own disk and answers
+    /// in the conversation, where the reader is looking.
+    #[test]
+    fn a_bare_remote_cd_opens_the_picker_here() {
+        let route = |line: &str| remote_route(&parse_command(line).expect("a command"));
+        assert_eq!(route("/cd"), RemoteRoute::Window);
+        assert_eq!(route("/cd   "), RemoteRoute::Window);
+        assert_eq!(route("/cd /srv/app"), RemoteRoute::Host);
+        assert_eq!(route("/cd ~/src"), RemoteRoute::Host);
+    }
+
     #[test]
     fn plain_text_is_not_a_command() {
         assert!(parse_command("hello there").is_none());

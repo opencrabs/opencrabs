@@ -309,3 +309,60 @@ fn the_remote_folder_chip_opens_the_host_cd_picker() {
         "the pick applies to the crab's session it was opened for"
     );
 }
+
+/// Under a paired crab the `/cd` picker is one screen with two doors and one
+/// way out (#3395). The chip and a typed bare `/cd` both land in
+/// `open_cd_picker`; Esc on the open picker closes the picker. The remote
+/// panel's Esc arm sat ahead of the picker's and answered every Esc while a
+/// crab was open, so Esc on the picker left the crab (`instance_clear`) and
+/// kept the picker up over this machine's crab, aimed at the host's session.
+/// The open is also written to the log: the report that started this had a
+/// log with nothing in it after the click, and nothing to tell a dead door
+/// from a refused one.
+#[test]
+fn the_remote_cd_picker_has_two_doors_and_esc_closes_it() {
+    let keys = include_str!("../dashboard_keys.rs");
+    let (_, escape) = keys
+        .split_once("if ev.keystroke.key == \"escape\" {")
+        .expect("the window has an Esc branch");
+    let remote = escape
+        .find("self.remote_key(&ev.keystroke, cx);\n                return;")
+        .expect("Esc still leaves an open crab from the conversation");
+    let before_remote = escape.get(..remote).expect("find lands on a char boundary");
+    let guard = before_remote
+        .rfind("if ")
+        .and_then(|at| before_remote.get(at..))
+        .expect("the remote Esc arm has a condition");
+    assert!(
+        guard.contains("self.screen == Screen::Chat && self.instance_remote_open()"),
+        "the crab's Esc answers only on the conversation; a screen over it \
+         (the /cd picker, /models) closes on its own arm first: {guard}"
+    );
+
+    let screens = include_str!("../dashboard_screens.rs");
+    let (_, picker) = screens
+        .split_once("pub(crate) fn open_cd_picker(")
+        .expect("the picker's open path exists");
+    let (picker, _) = picker
+        .split_once("\n    pub(crate) fn ")
+        .expect("the open path ends at the next item");
+    assert!(
+        picker.contains("logging::info(&format!(\"cd picker: open"),
+        "an open picker leaves a line in the log"
+    );
+    assert!(
+        picker.contains("logging::warn(\"cd picker: no conversation"),
+        "a refused open says why in the log, not only in a notice the remote \
+         panel does not draw"
+    );
+
+    let commands = include_str!("../dashboard_commands.rs");
+    let (_, cd) = commands
+        .split_once("C::Cd => {")
+        .expect("the window answers /cd");
+    let (cd, _) = cd.split_once("} else {").expect("bare and path arms");
+    assert!(
+        cd.contains("self.open_cd_picker(cx)"),
+        "a typed bare /cd opens the same picker the chip opens"
+    );
+}

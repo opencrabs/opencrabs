@@ -66,7 +66,6 @@ fn the_refusal_list_and_the_card_list_are_one_list() {
         text_commands::TextCommand::Restart,
         text_commands::TextCommand::Whisper,
         text_commands::TextCommand::Profiles,
-        text_commands::TextCommand::Cd,
     ] {
         let name = text_commands::local_only(command).expect("the command is local-only");
         assert_eq!(name, text_commands::name(command));
@@ -75,6 +74,19 @@ fn the_refusal_list_and_the_card_list_are_one_list() {
             "{name} is refused by the dispatch, so the card must grey it too"
         );
     }
+    // `/cd` follows the crab (#3312, #3374, #3395): the picker lists and
+    // applies on the host, so a bare `/cd` typed under a remote must reach it.
+    // Refused here, it wrote "acts on this machine only" into a notice the
+    // remote panel does not draw, and the line read as dead.
+    assert_eq!(
+        text_commands::local_only(text_commands::TextCommand::Cd),
+        None,
+        "/cd is answered on the crab on screen, never refused"
+    );
+    assert!(
+        !commands::is_local_only("/cd"),
+        "the card does not grey a command the dispatch runs on the crab"
+    );
     // And the screens that are not text commands.
     for name in ["/settings", "/models", "/onboard", "/evolve", "/daemon"] {
         assert!(
