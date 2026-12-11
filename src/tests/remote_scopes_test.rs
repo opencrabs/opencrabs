@@ -52,6 +52,9 @@ const KNOWN_METHODS: &[&str] = &[
     "usage/view",
     // #3399: the skills list a paired window's `/skills` opens.
     "skills/list",
+    // #3400: the project organizer a paired window's `/projects` opens.
+    "projects/list",
+    "projects/update",
 ];
 
 /// The session writes and the tool approval answer: every one of them is
@@ -82,6 +85,10 @@ const MANAGE_METHODS: &[&str] = &[
     // spend and RSI journal, so they ride the owner bar, not `read`.
     "mission/snapshot",
     "usage/view",
+    // #3400: the organizer's read carries each session's spend and working
+    // directory, and its writes change the owner's ledger.
+    "projects/list",
+    "projects/update",
 ];
 
 #[test]

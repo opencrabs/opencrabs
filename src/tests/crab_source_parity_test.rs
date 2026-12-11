@@ -715,6 +715,204 @@ async fn crab_source_lists_skills_on_a_pairing_without_manage() {
     assert!(!rows.is_empty(), "the host's skills reached the window");
 }
 
+/// `/projects` on a paired crab reads the host's ledger (#3400): the host runs
+/// the organizer's own executor (`services::project_screen`) on its pool and
+/// answers the same snapshot, so the two arms agree on every field, compared
+/// as JSON: the list, a project's detail, and both session pickers.
+#[tokio::test]
+async fn crab_source_reads_the_same_projects_local_and_remote() {
+    use crate::services::ProjectService;
+    use crate::services::project_screen::ProjectAction;
+    let crab = crab().await;
+    let assigned = seeded(&crab.ctx, "no projeto").await;
+    seeded(&crab.ctx, "solta").await;
+    let project = ProjectService::new(crab.ctx.clone())
+        .create_project(format!("paridade-{}", Uuid::new_v4()), None)
+        .await
+        .expect("project");
+    ProjectService::new(crab.ctx.clone())
+        .assign_session(assigned, project.id)
+        .await
+        .expect("assign");
+
+    for detail in [None, Some(project.id)] {
+        let local = crab
+            .local
+            .projects(ProjectAction::Refresh { detail })
+            .await
+            .expect("local projects");
+        let remote = crab
+            .remote
+            .projects(ProjectAction::Refresh { detail })
+            .await
+            .expect("remote projects");
+        assert_eq!(local.rows.len(), 1, "the seeded project is listed");
+        assert_eq!(local.unassigned.len(), 1, "the loose session is listed");
+        assert_eq!(
+            serde_json::to_value(&remote).expect("encodes"),
+            serde_json::to_value(&local).expect("encodes"),
+            "the host's organizer ({detail:?}) is the local one, field for field"
+        );
+    }
+}
+
+/// What the organizer's writes may change, keyed by name so two ledgers
+/// seeded alike compare without their ids: every project, and per session
+/// its project's name and whether it is archived.
+async fn project_ledger(
+    ctx: &ServiceContext,
+) -> (Vec<String>, Vec<(String, Option<String>, bool)>) {
+    use crate::services::ProjectService;
+    let service = ProjectService::new(ctx.clone());
+    let projects = service.list_projects().await.expect("projects");
+    let mut names: Vec<String> = projects.iter().map(|p| p.name.clone()).collect();
+    names.sort();
+    let all = SessionService::new(ctx.clone())
+        .list_sessions(crate::db::repository::SessionListOptions {
+            include_archived: true,
+            ..Default::default()
+        })
+        .await
+        .expect("list");
+    let mut sessions: Vec<(String, Option<String>, bool)> = all
+        .iter()
+        .map(|s| {
+            let project = s
+                .project_id
+                .and_then(|id| projects.iter().find(|p| p.id == id))
+                .map(|p| p.name.clone());
+            (
+                s.title.clone().unwrap_or_default(),
+                project,
+                s.archived_at.is_some(),
+            )
+        })
+        .collect();
+    sessions.sort();
+    (names, sessions)
+}
+
+/// Run the organizer's writes through one arm: create two projects, assign
+/// one session, assign two in bulk, take one back out, archive one, and
+/// delete the second project.
+async fn project_writes(source: &CrabSource, ctx: &ServiceContext, tag: &str) {
+    use crate::services::project_screen::ProjectAction;
+    let a = seeded(ctx, "um").await;
+    let b = seeded(ctx, "dois").await;
+    let c = seeded(ctx, "três").await;
+
+    let kept = format!("fica-{tag}");
+    let created = source
+        .projects(ProjectAction::Create { name: kept.clone() })
+        .await
+        .expect("create");
+    let project = created
+        .rows
+        .iter()
+        .find(|row| row.project.name == kept)
+        .expect("the created project is listed")
+        .project
+        .id;
+    let doomed_name = format!("vai-{tag}");
+    let doomed = source
+        .projects(ProjectAction::Create {
+            name: doomed_name.clone(),
+        })
+        .await
+        .expect("create the doomed one")
+        .rows
+        .iter()
+        .find(|row| row.project.name == doomed_name)
+        .expect("listed")
+        .project
+        .id;
+    source
+        .projects(ProjectAction::Assign {
+            project_id: project,
+            session_id: a,
+        })
+        .await
+        .expect("assign");
+    source
+        .projects(ProjectAction::AssignMany {
+            project_id: project,
+            session_ids: vec![b, c],
+        })
+        .await
+        .expect("assign many");
+    source
+        .projects(ProjectAction::Unassign {
+            project_id: project,
+            session_id: b,
+        })
+        .await
+        .expect("unassign");
+    source
+        .projects(ProjectAction::ArchiveMany {
+            project_id: project,
+            session_ids: vec![c],
+        })
+        .await
+        .expect("archive");
+    source
+        .projects(ProjectAction::Delete { id: doomed })
+        .await
+        .expect("delete");
+}
+
+/// The organizer's writes leave the same ledger on either arm (#3400): the
+/// host runs the same executor over `projects/update` on its own pool.
+#[tokio::test]
+async fn crab_source_project_writes_leave_the_same_ledger_local_and_remote() {
+    let by_local = crab().await;
+    let by_remote = crab().await;
+    // One name for both arms, so the ledgers compare; unique per run, so the
+    // projects directory a create ensures never meets a leftover.
+    let tag = Uuid::new_v4().to_string();
+
+    project_writes(&by_local.local, &by_local.ctx, &tag).await;
+    project_writes(&by_remote.remote, &by_remote.ctx, &tag).await;
+
+    let local = project_ledger(&by_local.ctx).await;
+    assert_eq!(local.0, vec![format!("fica-{tag}")], "the delete landed");
+    assert!(
+        local
+            .1
+            .iter()
+            .any(|(title, project, archived)| title == "três" && project.is_some() && *archived),
+        "the archive landed: {:?}",
+        local.1
+    );
+    assert_eq!(project_ledger(&by_remote.ctx).await, local);
+}
+
+/// The organizer carries each session's spend and working directory and
+/// writes the owner's ledger, so the host serves it, read and write, only to
+/// `a2a:manage`. A read-and-send pairing is refused, and the line the screen
+/// prints names the scope.
+#[tokio::test]
+async fn crab_source_names_a_projects_read_without_manage_as_a_refusal() {
+    use crate::services::project_screen::ProjectAction;
+    let crab = crab().await;
+    let window = read_send_pairing(&crab, "sem-manage-projetos");
+
+    let refused = window
+        .projects(ProjectAction::Refresh { detail: None })
+        .await
+        .expect_err("a pairing without manage may not read the owner's projects");
+    assert_eq!(failure_of(&refused), Some(Failure::Unauthorized));
+    let line = crate::ui_core::crab_source::refusal_line("projects", &refused);
+    assert!(line.contains("a2a:manage"), "{line}");
+
+    let refused = window
+        .projects(ProjectAction::Create {
+            name: "não".to_string(),
+        })
+        .await
+        .expect_err("a pairing without manage may not write the owner's projects");
+    assert_eq!(failure_of(&refused), Some(Failure::Unauthorized));
+}
+
 // ── the remote-only side: turns and live events ────────────────────────────
 
 /// A stop for a task the gateway never ran reaches `tasks/cancel` and is

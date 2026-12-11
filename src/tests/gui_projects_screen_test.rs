@@ -5,6 +5,9 @@
 use crate::tests::gui_dashboard_source::DASHBOARD;
 
 const PROJECTS: &str = include_str!("../gui/projects.rs");
+/// The organizer's executor, in the library since #3400: the window's local
+/// arm and a paired host's `projects/list` / `projects/update` both run it.
+const LEDGER: &str = include_str!("../services/project_screen.rs");
 const PROJECTS_SCREEN: &str = include_str!("../gui/projects_screen.rs");
 const PROJECTS_VIEW: &str = include_str!("../gui/projects_view.rs");
 const GUI_COMMANDS: &str = include_str!("../gui/commands.rs");
@@ -107,7 +110,7 @@ fn squeezed(source: &str) -> String {
 
 #[test]
 fn bulk_assignment_clear_and_archive_keep_their_own_service_paths() {
-    let projects = squeezed(PROJECTS);
+    let projects = squeezed(LEDGER);
     for needle in [
         "AssignMany { project_id: Uuid, session_ids: Vec<Uuid> }",
         "ClearMany { project_id: Uuid, session_ids: Vec<Uuid> }",
@@ -126,13 +129,14 @@ fn bulk_assignment_clear_and_archive_keep_their_own_service_paths() {
     assert!(DASHBOARD.contains("self.assign_selected_sessions(project_id, cx)"));
     assert!(DASHBOARD.contains("self.clear_selected_projects(project_id, cx)"));
     assert!(!PROJECTS.contains("session_merge"));
+    assert!(!LEDGER.contains("session_merge"));
 }
 
 #[test]
 fn project_actions_use_the_shared_service_and_reject_stale_results() {
     for needle in [
-        "Database::connect(&db_path).await?",
-        "ProjectService::new(ServiceContext::new(db.pool().clone()))",
+        "Database::connect(db_path).await?",
+        "ProjectService::new(ServiceContext::new(pool.clone()))",
         "service.list_projects().await?",
         "service.create_project(name, None).await?",
         "service.delete_project(id).await?",
@@ -141,13 +145,14 @@ fn project_actions_use_the_shared_service_and_reject_stale_results() {
         "service.get_sessions_for_project(id).await?",
         "service.get_unassigned_sessions().await?",
         "service.get_assignable_sessions().await?",
-        ".stack_size(4 * 1024 * 1024)",
-        ".name(\"gui-projects\".into())",
     ] {
-        assert!(PROJECTS.contains(needle), "missing service path: {needle}");
+        assert!(LEDGER.contains(needle), "missing service path: {needle}");
     }
+    // The window's read rides the crab switch's own 4 MB thread (#3400).
+    assert!(PROJECTS.contains("crab.run(\"gui-projects\""));
+    assert!(PROJECTS.contains("crab.projects(action)"));
     for needle in [
-        "crate::projects::run(db_path, action).await",
+        "crate::projects::run(crab, action).await",
         "if generation != this.projects.generation",
         "this.projects.apply(data)",
         "self.projects.next_generation()",
@@ -161,16 +166,16 @@ fn project_actions_use_the_shared_service_and_reject_stale_results() {
 
 #[test]
 fn project_rows_keep_service_order_and_escape_unwinds_the_nearest_surface() {
-    let list = PROJECTS
+    let list = LEDGER
         .find("let projects = service.list_projects().await?;")
         .expect("the worker reads the service list");
-    let iterate = PROJECTS
+    let iterate = LEDGER
         .find("for project in projects {")
         .expect("rows iterate that list directly");
-    let stats = PROJECTS
+    let stats = LEDGER
         .find("service.get_project_stats(project.id).await?")
         .expect("each row loads its own counts");
-    let push = PROJECTS
+    let push = LEDGER
         .find("rows.push(ProjectRow {")
         .expect("the same project and counts form one row");
     assert!(list < iterate && iterate < stats && stats < push);

@@ -54,10 +54,16 @@ fn session_picker_reuses_the_service_and_returns_after_success() {
         "AssignSession(Uuid)",
         "ProjectsMode::List | ProjectsMode::AssignSession(_) => self.rows.len()",
         "ProjectsMode::List | ProjectsMode::AssignSession(_) => &mut self.selected",
-        "service.assign_session(session_id, project_id).await?",
     ] {
         assert!(PROJECTS.contains(needle), "missing picker model: {needle}");
     }
+    // The write is the organizer's shared executor (#3400), which the host
+    // runs for a paired crab.
+    assert!(
+        include_str!("../services/project_screen.rs")
+            .contains("service.assign_session(session_id, project_id).await?"),
+        "missing picker write"
+    );
     for needle in [
         "this.assign_session_to_project(id, cx);",
         "self.assign_session_to_project(project_id, cx);",

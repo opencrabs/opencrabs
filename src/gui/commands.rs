@@ -289,9 +289,10 @@ mod tests {
     /// (`usage/view`). `/settings` reads `config/get` and `/tasks` reads
     /// `tasks/running`, both already the crab's. `/skills` lists the host's
     /// skills over `skills/list` and runs a pick through the crab's send
-    /// (#3399). A screen that would still read this machine (`/projects`,
-    /// the onboarding wizard) stays the host's until its data travels, never
-    /// a window showing local data.
+    /// (#3399). `/projects` reads and writes the host's ledger over
+    /// `projects/list` and `projects/update` (#3400). A screen that would
+    /// still read this machine (the onboarding wizard) stays the host's until
+    /// its data travels, never a window showing local data.
     #[test]
     fn a_remote_screen_opens_here_when_its_data_follows_the_crab() {
         let route = |line: &str| remote_route(&parse_command(line).expect("a command"));
@@ -302,10 +303,11 @@ mod tests {
             "/settings",
             "/tasks",
             "/skills",
+            "/projects",
         ] {
             assert_eq!(route(line), RemoteRoute::Window, "{line}");
         }
-        for line in ["/projects", "/onboard", "/channels", "/doctor", "/evolve"] {
+        for line in ["/onboard", "/channels", "/doctor", "/evolve"] {
             assert_eq!(route(line), RemoteRoute::Host, "{line}");
         }
     }
