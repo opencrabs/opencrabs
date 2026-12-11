@@ -85,8 +85,8 @@ impl Dashboard {
     /// is where the rows come from: a remote row adds opening the
     /// conversation and taking its id on top, and draws what the host cannot
     /// do for this pairing (a write without `a2a:manage`) and what only this
-    /// machine holds (pins, projects, split panes) disabled with its reason,
-    /// never wired.
+    /// machine holds (pins, projects) disabled with its reason, never wired.
+    /// A remote row's split opens a pane of the crab's own split (#3402).
     pub(crate) fn rail_menu_popover_for(
         &self,
         id: Uuid,
@@ -170,6 +170,16 @@ impl Dashboard {
                     }
                     sessions::MenuKind::GroupTopics => this.start_group_topics(id, cx),
                     sessions::MenuKind::MoveToTop => this.move_topic_to_top(id, cx),
+                    // A paired crab's row opens in a pane of the crab's own
+                    // split (#3402): a local leaf holds this machine's
+                    // sessions only. The split is this window's layout, so it
+                    // runs whatever the pairing's scope.
+                    sessions::MenuKind::SplitSide if remote => {
+                        this.split_remote_row(id, Layout::Side, cx)
+                    }
+                    sessions::MenuKind::SplitStack if remote => {
+                        this.split_remote_row(id, Layout::Stack, cx)
+                    }
                     sessions::MenuKind::SplitSide => this.split_row(id, Layout::Side, cx),
                     sessions::MenuKind::SplitStack => this.split_row(id, Layout::Stack, cx),
                     sessions::MenuKind::Delete => this.request_delete(id, cx),

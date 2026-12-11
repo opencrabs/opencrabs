@@ -1575,15 +1575,13 @@ pub fn rail_menu_entries(favorited: bool, topics_enabled: bool, is_topic: bool) 
 /// without the scope the host checks (#3376).
 pub const REMOTE_NEEDS_MANAGE: &str = "this pairing lacks a2a:manage; pair again with it";
 
-/// Why a paired crab's row cannot be pinned: pins are this machine's sidecar.
+/// Why a paired crab's row cannot be pinned: pins are this machine's sidecar,
+/// and the host serves no A2A method that sets one (#3402 checked).
 const REMOTE_PIN_LOCAL: &str = "pins live on this machine";
 
-/// Why a paired crab's row cannot take a project: projects are this machine's.
+/// Why a paired crab's row cannot take a project: projects are this machine's,
+/// and the host serves no A2A method that binds one (#3402 checked).
 const REMOTE_PROJECT_LOCAL: &str = "projects live on this machine";
-
-/// Why a paired crab's row cannot open a split: panes hold this machine's
-/// conversations.
-const REMOTE_SPLIT_LOCAL: &str = "split panes hold this machine's sessions";
 
 /// One row of a paired crab's rail menu: the local entry, and why it cannot
 /// run when it cannot (#3376).
@@ -1600,8 +1598,10 @@ pub struct RemoteMenuEntry {
 /// host cannot run for this pairing stays on the card with its reason rather
 /// than leaving it, so the menu's shape never depends on the credential:
 /// a host write without `a2a:manage`, and whatever only this machine holds
-/// (pins, projects, split panes) whatever the scope. The match is exhaustive
-/// on purpose, so a verb added to the local menu has to say what it does here.
+/// (pins, projects) whatever the scope. The two splits run whatever the scope:
+/// they open the row in a pane of the crab's own split, which is this window's
+/// layout and writes nothing on the host (#3402). The match is exhaustive on
+/// purpose, so a verb added to the local menu has to say what it does here.
 pub fn remote_rail_menu_entries(
     favorited: bool,
     topics_enabled: bool,
@@ -1615,7 +1615,7 @@ pub fn remote_rail_menu_entries(
             let refusal = match entry.kind {
                 MenuKind::Pin => Some(REMOTE_PIN_LOCAL),
                 MenuKind::AssignProject => Some(REMOTE_PROJECT_LOCAL),
-                MenuKind::SplitSide | MenuKind::SplitStack => Some(REMOTE_SPLIT_LOCAL),
+                MenuKind::SplitSide | MenuKind::SplitStack => None,
                 MenuKind::Rename
                 | MenuKind::EnableTopics
                 | MenuKind::NewTopic
