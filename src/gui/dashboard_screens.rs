@@ -948,6 +948,9 @@ impl Dashboard {
             _ => self.focused_pane(),
         };
         let Some(session) = target else {
+            // The log says why (#3395): under a crab this notice is not drawn,
+            // and a refused open left nothing to tell it from a dead click.
+            logging::warn("cd picker: no conversation to open it for");
             self.turn
                 .live
                 .notices
@@ -961,6 +964,10 @@ impl Dashboard {
         // disk, and this window has no idea what that path is. An empty seed
         // means exactly that, "ask the host", and `cd_refresh` fills it in.
         let remote = self.crab.host_id().is_some();
+        logging::info(&format!(
+            "cd picker: open for {session} on {}",
+            self.crab.host_id().unwrap_or("this crab")
+        ));
         if remote {
             self.cd_dir = std::path::PathBuf::new();
         } else {

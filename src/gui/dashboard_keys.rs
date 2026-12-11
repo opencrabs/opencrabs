@@ -729,7 +729,11 @@ impl Dashboard {
             // before the turn gate below: that gate cancels the *local* turn,
             // which while a remote is on screen is work the user cannot see
             // and did not ask to stop (#3133).
-            if self.instance_remote_open() {
+            // Only on the conversation (#3395): a screen over the crab (the
+            // `/cd` picker, `/models`) is nearer, and its own arm below closes
+            // it. Answered here, Esc on the picker left the crab and kept the
+            // picker up over this machine's crab.
+            if self.screen == Screen::Chat && self.instance_remote_open() {
                 self.remote_key(&ev.keystroke, cx);
                 return;
             }

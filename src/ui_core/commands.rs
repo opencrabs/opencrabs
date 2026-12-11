@@ -296,6 +296,9 @@ pub fn gui_commands() -> impl Iterator<Item = &'static SlashCommand> {
 /// `/whisper` installs a local helper, and the onboarding steps write this
 /// machine's config. Running them under another crab's name is the bug the
 /// gate exists to stop.
+///
+/// `/cd` is not here (#3395): its picker lists and applies on the crab on
+/// screen, so the row runs there and is not greyed.
 pub fn is_local_only(name: &str) -> bool {
     matches!(
         name,
@@ -304,7 +307,6 @@ pub fn is_local_only(name: &str) -> bool {
             | "/onboard"
             | "/settings"
             | "/models"
-            | "/cd"
             | "/whisper"
             | "/profiles"
             | "/daemon"

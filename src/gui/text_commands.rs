@@ -117,15 +117,18 @@ pub fn name(command: TextCommand) -> &'static str {
 
 /// The commands that only ever act on the machine the window runs on, so a
 /// crab swap cannot answer them (#3314): with a paired crab on screen,
-/// `/restart`, `/whisper`, `/profiles` and `/cd` run here and the person reads
-/// a result about a machine that is not the one the panel is drawing. `None`
+/// `/restart`, `/whisper` and `/profiles` run here and the person reads a
+/// result about a machine that is not the one the panel is drawing. `None`
 /// means the command follows whatever the window is looking at.
+///
+/// `/cd` left this list (#3395): its picker lists and applies on the crab on
+/// screen (#3312, #3374), so refusing it here only turned a bare `/cd` typed
+/// under a remote into a notice the remote panel does not draw.
 pub fn local_only(command: TextCommand) -> Option<&'static str> {
     match command {
         TextCommand::Restart => Some("/restart"),
         TextCommand::Whisper => Some("/whisper"),
         TextCommand::Profiles => Some("/profiles"),
-        TextCommand::Cd => Some("/cd"),
         _ => None,
     }
 }

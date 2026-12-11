@@ -220,6 +220,13 @@ pub enum RemoteRoute {
 /// crab, or to stay inside the window's own chrome, is kept here.
 pub fn remote_route(outcome: &Outcome) -> RemoteRoute {
     let action = match outcome {
+        // Bare `/cd` is the picker the folder chip opens, and the picker
+        // already lists and applies on the crab on screen (#3312, #3374), so
+        // both doors are one screen (#3395). Sent to the host, it came back as
+        // channel text the window cannot act on. With a path it still goes
+        // there: the host applies it on its own disk and its answer lands in
+        // the conversation, where a window notice would not be drawn.
+        Outcome::Run(GuiAction::Text(TextCommand::Cd)) => return RemoteRoute::Window,
         Outcome::Run(action) | Outcome::RunWith(action, _) => *action,
         Outcome::Missing(_) | Outcome::Unknown { .. } => return RemoteRoute::Host,
     };
