@@ -808,6 +808,160 @@ impl Dashboard {
         cx.notify();
     }
 
+    /// Open one of the reader's rows on a paired crab for a rewrite (#3367).
+    ///
+    /// The chat's own field, opened in the row the pencil is on (#2826): the
+    /// pane holds it, because the pane draws it, and the confirm runs the
+    /// local edit's order on the crab.
+    pub(crate) fn remote_edit_begin(&mut self, session: Uuid, id: Uuid, cx: &mut Context<Self>) {
+        let Some(text) = self.remote_leaf(session).and_then(|t| {
+            t.state
+                .rows
+                .iter()
+                .find(|m| m.id == id)
+                .map(|m| m.content.clone())
+        }) else {
+            return;
+        };
+        let editor = self.new_inline_editor(text, cx);
+        cx.subscribe(&editor, move |this, _editor, event, cx| {
+            if let editor::EditorEvent::Sent(text) = event {
+                this.remote_edit_confirm(session, text.clone(), cx);
+            }
+        })
+        .detach();
+        if let Some(t) = self.remote_leaf_mut(session) {
+            t.edit = Some(chat_leaf::InlineEdit {
+                target: chat_leaf::EditTarget {
+                    id,
+                    session,
+                    // The host's own sequence is the host's: the cut names
+                    // the row by id, and the host reads its sequence there.
+                    sequence: None,
+                },
+                editor,
+            });
+        }
+        logging::info(&format!("remote edit: row {id} in {session}, in place"));
+        cx.notify();
+    }
+
+    /// The open rewrite's field on a paired crab's row, with the two clicks
+    /// that end it (#3367). An associated function, so the pane builder can
+    /// mint it while it holds the pane's rows.
+    pub(crate) fn remote_inline_edit(
+        open: &chat_leaf::InlineEdit,
+        session: Uuid,
+        cx: &mut Context<Self>,
+    ) -> transcript::InlineEditView {
+        let confirm = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+            cx.stop_propagation();
+            let text = this
+                .remote_leaf(session)
+                .and_then(|t| t.edit.as_ref())
+                .map(|open| open.editor.read(cx).draft().text);
+            if let Some(text) = text {
+                this.remote_edit_confirm(session, text, cx);
+            }
+        });
+        let cancel = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+            cx.stop_propagation();
+            this.remote_edit_cancel(session, cx);
+        });
+        transcript::InlineEditView {
+            id: open.target.id,
+            editor: open.editor.clone(),
+            confirm: Rc::new(confirm),
+            cancel: Rc::new(cancel),
+        }
+    }
+
+    /// Send the rewrite open on a paired crab's row (#3367), in the local
+    /// edit's order (#2826): stop the turn the crab is running, cut every row
+    /// after the edited one on the host, then send the new words as the next
+    /// message through the remote composer's own send. The stop and the cut
+    /// run in that order on one thread, so a row the stopped turn was still
+    /// writing cannot land under the cut. An empty field sends nothing.
+    pub(crate) fn remote_edit_confirm(
+        &mut self,
+        session: Uuid,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.remote_leaf_mut(session).and_then(|t| t.edit.take()) else {
+            return;
+        };
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            cx.notify();
+            return;
+        }
+        // The rewrite goes out from this pane, so it takes the caret first.
+        self.focus_remote_leaf(session, cx);
+        let Some(crab) = self.remote_crab() else {
+            return;
+        };
+        let running = self.remote_leaf(session).and_then(|t| t.following.clone());
+        let id = open.target.id;
+        cx.spawn(async move |this, cx| {
+            let cut = crab
+                .run("remote-edit", move |crab| async move {
+                    if let Some(task) = running {
+                        // A turn that already ended answers that it cannot
+                        // be stopped, which is what a stop wants anyway.
+                        let _ = crab.require_remote()?.stop_turn(&task).await;
+                    }
+                    crab.truncate_after(session, id).await
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match cut {
+                    Ok(deleted) => {
+                        logging::info(&format!(
+                            "remote edit: the crab dropped {deleted} row(s) after {id} in {session}"
+                        ));
+                        this.reload_remote_tail(session, cx);
+                        // The pane may have lost the caret while the host
+                        // answered: the words go out only from this
+                        // conversation, never into another one.
+                        let live = this
+                            .remote_transcript
+                            .as_ref()
+                            .is_some_and(|t| t.session_id == session);
+                        if live {
+                            this.send_remote_text(text, cx);
+                        } else if let Some(t) = this.remote_leaf_mut(session) {
+                            t.notice = Some(SharedString::from(
+                                "the crab cut the conversation; send the rewrite from its pane",
+                            ));
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(t) = this.remote_leaf_mut(session) {
+                            t.notice = Some(SharedString::from(
+                                opencrabs::ui_core::crab_source::refusal_line("the edit", &e),
+                            ));
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Close a paired crab's rewrite without sending it (#3367).
+    pub(crate) fn remote_edit_cancel(&mut self, session: Uuid, cx: &mut Context<Self>) {
+        if self
+            .remote_leaf_mut(session)
+            .is_some_and(|t| t.edit.take().is_some())
+        {
+            cx.notify();
+        }
+    }
+
     /// Copy the row the menu captured (#2613/#2925). Stored rows remain
     /// selection-aware; an unsaved live entry always wins over stale picks.
     pub(crate) fn msg_copy_row(&mut self, cx: &mut Context<Self>) {

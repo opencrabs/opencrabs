@@ -660,6 +660,27 @@ pub async fn react(target: &Target<'_>, message_id: &str, emoji: &str) -> Result
         .ok_or_else(|| call_error(Failure::Other, "message/react carried no answer"))
 }
 
+/// `session/truncate-after`: drop every row after `message_id` in
+/// `session_id` on the host, the pencil's cut (#3367). Answers how many rows
+/// went. `a2a:manage` on the far side: it deletes the host's answers.
+pub async fn truncate_after(
+    target: &Target<'_>,
+    session_id: &str,
+    message_id: &str,
+) -> Result<usize> {
+    let result = call(
+        target,
+        "session/truncate-after",
+        serde_json::json!({ "sessionId": session_id, "messageId": message_id }),
+    )
+    .await?;
+    let deleted = result
+        .get("deleted")
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| call_error(Failure::Other, "session/truncate-after carried no count"))?;
+    Ok(usize::try_from(deleted).unwrap_or(usize::MAX))
+}
+
 /// `session/icon`: set a remote session's icon, or clear it with `None`
 /// (#3376). An `img:` value names a file in the HOST's store, so only a name
 /// that already lives there means anything.

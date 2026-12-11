@@ -179,9 +179,9 @@ impl RemotePanelFrame {
 }
 
 /// The row actions a paired crab's rows carry (#3367): the chat's message
-/// menu, the reaction chips and their toggles. Minted by the window, which
-/// owns the menu and the switch the writes go through; every one of them is
-/// the chat's own handler, aimed at the crab the row lives on.
+/// menu, the reaction chips and their toggles, and the pencil. Minted by the
+/// window, which owns the menu and the switch the writes go through; every one
+/// of them is the chat's own handler, aimed at the crab the row lives on.
 #[derive(Default)]
 pub(crate) struct RowActions {
     /// A right press per stored row opens the chat's message menu.
@@ -191,6 +191,10 @@ pub(crate) struct RowActions {
     /// The chips the host's rows carry, and the toggle behind each.
     pub(crate) reactions: HashMap<uuid::Uuid, Vec<(String, usize)>>,
     pub(crate) reaction_click: HashMap<(uuid::Uuid, String), transcript::ClickHandler>,
+    /// The chat's pencil on every stored row the reader wrote, and the open
+    /// rewrite drawn in its row.
+    pub(crate) edit: HashMap<uuid::Uuid, transcript::ClickHandler>,
+    pub(crate) edit_row: Option<transcript::InlineEditView>,
 }
 
 impl RowActions {
@@ -200,6 +204,8 @@ impl RowActions {
         hooks.menu_dismiss = self.menu_dismiss;
         hooks.reactions = self.reactions;
         hooks.reaction_click = self.reaction_click;
+        hooks.edit = self.edit;
+        hooks.edit_row = self.edit_row;
     }
 }
 
@@ -211,8 +217,8 @@ impl RowActions {
 /// are the pane's. Copy needs nothing from the row but its text, which the
 /// window already holds: `msg_copy_markdown` copies the string it is handed and
 /// never reads SQLite, so it is safe on a message this database has never seen.
-/// The row actions that write (the menu, the chips) are the chat's own,
-/// installed on top by [`RowActions`] (#3367).
+/// The row actions that write (the menu, the chips, the pencil) are the chat's
+/// own, installed on top by [`RowActions`] (#3367).
 #[allow(clippy::too_many_arguments)]
 fn read_only_hooks(
     copy: HashMap<uuid::Uuid, transcript::ClickHandler>,

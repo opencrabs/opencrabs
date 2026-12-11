@@ -297,6 +297,32 @@ impl MessageService {
             .map(Some)
     }
 
+    /// Drop every row after `message_id` in `session_id`, the pencil's cut
+    /// (#2826), for whichever surface asks: the window over its own ledger,
+    /// or a paired window over A2A (`session/truncate-after`, #3367).
+    ///
+    /// The edited row stays, the way `MessageRepository::delete_after` keeps
+    /// it: the rewrite is sent as the next message and speaks for everything
+    /// that followed. `Ok(None)` when the row is not one of that session's,
+    /// so a cut can never reach into another conversation; otherwise how many
+    /// rows went.
+    pub async fn truncate_after_message(
+        &self,
+        session_id: Uuid,
+        message_id: Uuid,
+    ) -> Result<Option<usize>> {
+        let Some(row) = self.get_message(message_id).await? else {
+            return Ok(None);
+        };
+        if row.session_id != session_id {
+            return Ok(None);
+        }
+        MessageRepository::new(self.context.pool())
+            .delete_after(session_id, row.sequence)
+            .await
+            .map(Some)
+    }
+
     /// Every reaction on `message_ids`, keyed by row (#2825, #3367): what a
     /// transcript read hands back beside its rows.
     pub async fn reactions_for(

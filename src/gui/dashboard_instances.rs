@@ -2517,11 +2517,30 @@ impl Dashboard {
                         this.msg_menu_close(cx);
                     }
                 });
+                // The pencil on the rows the reader wrote (#2826): the field
+                // opens in the row, and the confirm cuts and resends on the
+                // host.
+                let mut edit: std::collections::HashMap<uuid::Uuid, transcript::ClickHandler> =
+                    std::collections::HashMap::new();
+                let mine = t.state.rows.iter().filter(|r| r.role == "user");
+                for id in mine.map(|r| r.id) {
+                    let begin = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+                        cx.stop_propagation();
+                        this.remote_edit_begin(sid, id, cx);
+                    });
+                    edit.insert(id, std::rc::Rc::new(begin));
+                }
+                let edit_row = t
+                    .edit
+                    .as_ref()
+                    .map(|open| Self::remote_inline_edit(open, sid, cx));
                 remote_panel::RowActions {
                     press,
                     menu_dismiss: Some(std::rc::Rc::new(dismiss)),
                     reactions: t.state.reactions.clone(),
                     reaction_click: Self::reaction_clicks(&t.state.reactions, Some(sid), cx),
+                    edit,
+                    edit_row,
                 }
             }
             None => remote_panel::RowActions::default(),
@@ -4491,6 +4510,9 @@ pub(crate) struct RemoteTranscript {
     /// so instead of leaving the reader wondering whether the take did
     /// anything at all.
     pub(crate) speaking: bool,
+    /// The row the reader is rewriting in place (#3367), the chat's own
+    /// inline field (#2826). Held on the pane, because the pane draws it.
+    pub(crate) edit: Option<chat_leaf::InlineEdit>,
 }
 
 impl RemoteTranscript {
@@ -4515,6 +4537,7 @@ impl RemoteTranscript {
             live_ctx: None,
             spoken_wanted: false,
             speaking: false,
+            edit: None,
         }
     }
 }

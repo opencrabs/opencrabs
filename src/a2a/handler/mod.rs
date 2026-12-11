@@ -18,6 +18,8 @@
 //!   `session/move`, `session/icon` → session writes behind `a2a:manage`
 //! - `message/react` → toggle a reaction on one of this host's rows, behind
 //!   `a2a:send` like the message itself (#3367)
+//! - `session/truncate-after` → drop every row after an edited one, behind
+//!   `a2a:manage`: it deletes the host's answers (#3367)
 //! - `channel/status` → the host's channel chip answer for a paired
 //!   window (#3316)
 //! - `session/previews` → the preview line a paired peer's rail draws, built

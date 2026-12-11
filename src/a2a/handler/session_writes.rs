@@ -1,12 +1,15 @@
 //! Write-side JSON-RPC methods on a crab's sessions: `session/create`,
 //! `session/rename`, `session/delete`, `session/topic-create`,
 //! `session/topic-attach`, `session/topics-set`, `session/topics-merge`,
-//! `session/move` and `session/icon`, and the row menu's writes on a
-//! session's messages: `message/react` (#3367).
+//! `session/move` and `session/icon`, and the writes a paired window's rows
+//! make on a session's messages: `session/truncate-after` and
+//! `message/react` (#3367).
 //!
-//! All of them but `session/create` are `a2a:manage`, an elevated scope: a
-//! paired client holds it only when the operator typed `--scopes ...,manage`,
-//! and the scope gate in `a2a::server` refuses them before dispatch otherwise.
+//! All of them but `session/create` and `message/react` are `a2a:manage`,
+//! `session/truncate-after` included (it deletes the host's answers), an
+//! elevated scope: a paired client holds it only when the operator typed
+//! `--scopes ...,manage`, and the scope gate in `a2a::server` refuses them
+//! before dispatch otherwise.
 //! `session/create` is `a2a:send` (#3396): a send without a context already
 //! opens a session, so naming it first grants a sender nothing new.
 //! `message/react` is `a2a:send` too (#3367): a reaction is the reader's own
@@ -73,6 +76,13 @@ struct TopicAttachParams {
 struct TopicsSetParams {
     session_id: String,
     enabled: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TruncateParams {
+    session_id: String,
+    message_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -603,5 +613,53 @@ pub async fn handle_react(
             format!("Message not found: {message_id}"),
         ),
         Err(e) => failed(id, "toggle the reaction", e),
+    }
+}
+
+/// `session/truncate-after`: drop every row after `messageId` in
+/// `sessionId`, the cut an edited message makes before its rewrite is sent
+/// (#2826, #3367). The edited row stays. Answers how many rows went, through
+/// the same `MessageService::truncate_after_message` the window's own switch
+/// runs. A missing session, or a row that is not one of its own, is
+/// `TASK_NOT_FOUND`, and nothing goes.
+pub async fn handle_truncate_after(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: TruncateParams = match parse(&id, params) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let session_id = match uuid_field(&id, "sessionId", &p.session_id) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let message_id = match uuid_field(&id, "messageId", &p.message_id) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let sessions = SessionService::new(service_context.clone());
+    if let Err(resp) = require_session(&id, &sessions, session_id).await {
+        return resp;
+    }
+    match MessageService::new(service_context)
+        .truncate_after_message(session_id, message_id)
+        .await
+    {
+        Ok(Some(deleted)) => JsonRpcResponse::success(
+            id,
+            serde_json::json!({
+                "sessionId": session_id.to_string(),
+                "messageId": message_id.to_string(),
+                "deleted": deleted,
+            }),
+        ),
+        Ok(None) => JsonRpcResponse::error(
+            id,
+            error_codes::TASK_NOT_FOUND,
+            format!("Message not found in session {session_id}: {message_id}"),
+        ),
+        Err(e) => failed(id, "truncate the session", e),
     }
 }

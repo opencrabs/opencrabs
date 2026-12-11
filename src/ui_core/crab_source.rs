@@ -1028,6 +1028,31 @@ impl CrabSource {
         }
     }
 
+    /// Drop every row after `message_id` in `session_id`, the cut an edited
+    /// message makes before its rewrite is sent (#2826, #3367). The edited
+    /// row stays. Answers how many rows went.
+    ///
+    /// Both arms run `MessageService::truncate_after_message`: this
+    /// machine's over its ledger, a paired crab's on the host behind
+    /// `session/truncate-after`, which needs `a2a:manage`. A row that is not
+    /// one of that session's is an error on both arms, and nothing goes.
+    pub async fn truncate_after(&self, session_id: Uuid, message_id: Uuid) -> Result<usize> {
+        match self {
+            Self::Local(local) => MessageService::new(local.context().await?)
+                .truncate_after_message(session_id, message_id)
+                .await?
+                .ok_or_else(|| anyhow!("Message not found in session {session_id}: {message_id}")),
+            Self::Remote(remote) => {
+                instance_client::truncate_after(
+                    &remote.target(),
+                    &session_id.to_string(),
+                    &message_id.to_string(),
+                )
+                .await
+            }
+        }
+    }
+
     /// Open an empty conversation and answer its id: the window's New
     /// (#3396). Titled `title`, or "New Chat" when it names none, the title
     /// both crabs give a fresh session.
