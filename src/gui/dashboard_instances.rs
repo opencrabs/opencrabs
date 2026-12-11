@@ -5354,7 +5354,7 @@ mod group_tests {
         assert_eq!(row.flags.cost, 0.42, "the spend is a fact");
         assert_eq!(row.flags.stamp_at, stamp, "the stamp is a fact");
         assert_eq!(
-            row.flags.preview.as_deref(),
+            row.flags.preview.as_ref().map(|model| model.as_str()),
             Some("a model"),
             "the model is a fact"
         );
