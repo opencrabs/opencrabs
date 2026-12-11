@@ -3338,7 +3338,7 @@ impl Dashboard {
                 )),
             (ShareTunnel::Failed(why), None) => block
                 .child(line(format!("tunnel: {why}"), shown.warn))
-                .child(button("instance-share-tunnel-retry", "tentar outra vez").on_click(open)),
+                .child(button("instance-share-tunnel-retry", "try again").on_click(open)),
         };
         block.into_any_element()
     }
