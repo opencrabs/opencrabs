@@ -27,6 +27,8 @@ mod remote_local_gate_test;
 mod remote_panel_test;
 // A paired crab's rail menu offers the local action set (#3376).
 mod remote_rail_menu_test;
+// A paired crab's topics hang off their parent as chips (#3393).
+mod remote_rail_topics_test;
 mod session_restore_test;
 mod settings_paste_test;
 mod share_address_test;
