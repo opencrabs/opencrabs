@@ -131,11 +131,12 @@ fn the_wizard_wears_the_modal_card_and_the_voice_sections_stay_close() {
     }
 }
 
-/// Enabled is a persistent cyan pick, not the amber keyboard caret. Every
-/// provider, model and voice row keeps that distinction in its border, wash
-/// and selection dot, including when the caret is somewhere else.
+/// Enabled is a persistent brand-cyan pick, while the keyboard caret follows
+/// the live theme accent (#3389). Every provider, model and voice row keeps
+/// that distinction in its border, wash and selection dot, including when the
+/// caret is somewhere else.
 #[test]
-fn enabled_voice_choices_are_cyan_and_focus_stays_amber() {
+fn enabled_voice_choices_are_cyan_and_focus_follows_the_accent() {
     const RENDER: &str = include_str!("../dashboard_render.rs");
     let voice = RENDER
         .split("if ob.step() == onboard::OnboardingStep::VoiceSetup")
@@ -165,8 +166,8 @@ fn enabled_voice_choices_are_cyan_and_focus_stays_amber() {
             "focused"
         };
         assert!(
-            row.contains(&format!("}} else if {focus} {{")) && row.contains("shown.amber"),
-            "the keyboard caret stays amber on {id}: {row}"
+            row.contains(&format!("}} else if {focus} {{")) && row.contains("shown.accent"),
+            "the keyboard caret follows the live theme accent on {id}: {row}"
         );
         assert!(
             row.matches("shown.teal").count() >= 2
@@ -174,4 +175,35 @@ fn enabled_voice_choices_are_cyan_and_focus_stays_amber() {
             "the enabled border or dot and its wash are cyan on {id}: {row}"
         );
     }
+}
+
+/// The two section summaries are cards, not floating lines. Their active
+/// border, marker and title follow the same live accent as the row caret, and
+/// the active wash uses the accent-derived selection color (#3389).
+#[test]
+fn voice_sections_are_structured_cards_with_accent_selection() {
+    const RENDER: &str = include_str!("../dashboard_render.rs");
+    let sections = RENDER
+        .split("onboard-voice-section-{index}")
+        .nth(1)
+        .and_then(|rest| rest.split(".on_click").next())
+        .expect("the voice section card paints its own style");
+
+    for structure in [".w_full()", ".px_3()", ".py_2()", ".border_1()"] {
+        assert!(
+            sections.contains(structure),
+            "the section card keeps its {structure} structure: {sections}"
+        );
+    }
+    assert!(
+        sections.contains(".border_color(rgb(if here {")
+            && sections.contains("shown.accent")
+            && sections.contains("shown.track"),
+        "the active section wears the live accent and the inactive one stays quiet: {sections}"
+    );
+    assert!(
+        sections.contains(".bg(rgb(if here { shown.selection } else { shown.panel }))")
+            && sections.matches("shown.accent").count() >= 3,
+        "the selected border, marker and title share the accent and its wash: {sections}"
+    );
 }

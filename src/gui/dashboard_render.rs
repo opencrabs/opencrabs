@@ -1754,13 +1754,13 @@ impl Render for Dashboard {
                                         .py_2()
                                         .rounded(px(6.0))
                                         .border_1()
-                                        // Amber is the keyboard caret. Cyan is
-                                        // the enabled pick, even while this
-                                        // same row owns the caret.
+                                        // The live theme accent is the keyboard
+                                        // caret. Brand cyan is the enabled pick,
+                                        // even while this same row owns the caret.
                                         .border_color(rgb(if here {
                                             shown.teal
                                         } else if focused {
-                                            shown.amber
+                                            shown.accent
                                         } else {
                                             shown.track
                                         }))
@@ -1773,7 +1773,7 @@ impl Render for Dashboard {
                                             if focused { "\u{25b8}" } else { " " },
                                             Size::Xs,
                                             if focused {
-                                                shown.amber
+                                                shown.accent
                                             } else {
                                                 shown.text_faint
                                             },
@@ -1840,7 +1840,7 @@ impl Render for Dashboard {
                                             .border_color(rgb(if picked {
                                                 shown.teal
                                             } else if focused {
-                                                shown.amber
+                                                shown.accent
                                             } else {
                                                 shown.track
                                             }))
@@ -1853,7 +1853,7 @@ impl Render for Dashboard {
                                                 if focused { "\u{25b8}" } else { " " },
                                                 Size::Xs,
                                                 if focused {
-                                                    shown.amber
+                                                    shown.accent
                                                 } else {
                                                     shown.text_faint
                                                 },
@@ -1953,7 +1953,7 @@ impl Render for Dashboard {
                                             .rounded(px(6.0))
                                             .border_1()
                                             .border_color(rgb(if focused {
-                                                shown.amber
+                                                shown.accent
                                             } else {
                                                 shown.panel
                                             }))
@@ -2020,7 +2020,7 @@ impl Render for Dashboard {
                                         .border_color(rgb(if here {
                                             shown.teal
                                         } else if focused {
-                                            shown.amber
+                                            shown.accent
                                         } else {
                                             shown.track
                                         }))
@@ -2033,7 +2033,7 @@ impl Render for Dashboard {
                                             if focused { "\u{25b8}" } else { " " },
                                             Size::Xs,
                                             if focused {
-                                                shown.amber
+                                                shown.accent
                                             } else {
                                                 shown.text_faint
                                             },
@@ -2112,7 +2112,7 @@ impl Render for Dashboard {
                                                 .border_color(rgb(if vhere {
                                                     shown.teal
                                                 } else if vfocused {
-                                                    shown.amber
+                                                    shown.accent
                                                 } else {
                                                     shown.track
                                                 }))
@@ -2125,7 +2125,7 @@ impl Render for Dashboard {
                                                     if vfocused { "\u{25b8}" } else { " " },
                                                     Size::Xs,
                                                     if vfocused {
-                                                        shown.amber
+                                                        shown.accent
                                                     } else {
                                                         shown.text_faint
                                                     },
@@ -2327,17 +2327,15 @@ impl Render for Dashboard {
                                 }
                             }
 
-                            // The two sections down the left, each naming what it
-                            // currently holds. These are the stops of one answer,
-                            // not features, so they paint as nav rows rather than
-                            // boxed cards. The voices are not a third stop: they
-                            // belong to the speech engine that offers them
-                            // (#3262).
-                            let mut sections = div().flex().flex_col().gap_1().min_w_0();
+                            // The two sections down the left are selectable cards,
+                            // each naming what it currently holds. The active card
+                            // wears the live accent; the voices stay inside speech
+                            // rather than becoming a third stop (#3262, #3389).
+                            let mut sections = div().flex().flex_col().gap_2().min_w_0();
                             if picker_layout.onboarding_columns_stacked {
                                 // A narrow or zoomed window has no room for a
                                 // rail beside the rows, so the two stops read
-                                // as full-width rows above the section they
+                                // as full-width cards above the section they
                                 // open instead of squeezing it (#3262).
                                 sections = sections.w_full();
                             } else {
@@ -2353,13 +2351,18 @@ impl Render for Dashboard {
                                         .flex()
                                         .flex_col()
                                         .gap_1()
+                                        .w_full()
                                         .min_w_0()
-                                        .px_2()
-                                        .py_1()
+                                        .px_3()
+                                        .py_2()
                                         .rounded(px(6.0))
-                                        .when_some(here.then_some(()), |row, _| {
-                                            row.bg(rgb(shown.panel))
-                                        })
+                                        .border_1()
+                                        .border_color(rgb(if here {
+                                            shown.accent
+                                        } else {
+                                            shown.track
+                                        }))
+                                        .bg(rgb(if here { shown.selection } else { shown.panel }))
                                         .child(
                                             div()
                                                 .flex()
@@ -2370,7 +2373,7 @@ impl Render for Dashboard {
                                                     if here { "\u{25b8}" } else { " " },
                                                     Size::Xs,
                                                     if here {
-                                                        shown.amber
+                                                        shown.accent
                                                     } else {
                                                         shown.text_faint
                                                     },
@@ -2379,7 +2382,7 @@ impl Render for Dashboard {
                                                     title,
                                                     Size::Sm,
                                                     if here {
-                                                        shown.text_strong
+                                                        shown.accent
                                                     } else {
                                                         shown.text_muted
                                                     },
