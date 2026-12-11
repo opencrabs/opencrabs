@@ -326,11 +326,11 @@ pub fn badge_tint(host_id: &str) -> usize {
 /// "last seen" in the panel, from a pair of unix timestamps.
 pub fn age_label(now: u64, ts: u64) -> String {
     if ts == 0 {
-        return "nunca".to_string();
+        return "never".to_string();
     }
     let secs = now.saturating_sub(ts);
     match secs {
-        0..=59 => "agora".to_string(),
+        0..=59 => "just now".to_string(),
         60..=3599 => format!("{} min", secs / 60),
         3600..=86_399 => format!("{} h", secs / 3600),
         _ => format!("{} d", secs / 86_400),
@@ -350,7 +350,7 @@ pub fn health_mark(health: Health) -> &'static str {
 pub fn badge_title(entry: &InstanceEntry, now: u64) -> String {
     let state = match entry.health {
         Health::Up { latency_ms } => format!("online, {latency_ms} ms"),
-        Health::Down { since } => format!("offline há {}", age_label(now, since)),
+        Health::Down { since } => format!("offline for {}", age_label(now, since)),
         Health::Unknown => "por verificar".to_string(),
     };
     format!("{} ({}) , {}", entry.label(), entry.url(), state)

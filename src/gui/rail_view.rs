@@ -1013,7 +1013,7 @@ impl RailView {
             })
     }
 
-    /// "este crab": the way home. A left click takes this machine's crab
+    /// "this crab": the way home. A left click takes this machine's crab
     /// again; the right click is this machine's own menu (a code for another
     /// crab, the pairing form, this machine's settings).
     fn crab_home_row(&self, held: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -1030,12 +1030,12 @@ impl RailView {
             .on_click(home)
             .on_mouse_down(MouseButton::Right, ask)
             .child(crate::instance_strip::home_square(held))
-            .child(div().flex_1().min_w_0().truncate().child("este crab"))
+            .child(div().flex_1().min_w_0().truncate().child("this crab"))
             .into_any_element()
     }
 
     /// A paired crab. A left click takes it; the right click is its own card
-    /// (abrir, mudar ícone, nova morada, esquecer), opened on purpose so the
+    /// (open, change icon, new address, forget), opened on purpose so the
     /// row that forgets it is never one slip away from a pick.
     fn crab_row(
         &self,
@@ -1075,7 +1075,7 @@ impl RailView {
         .into_any_element()
     }
 
-    /// "emparelhar um crab": the pairing form.
+    /// "pair a crab": the pairing form.
     fn crab_pair_row(&self, pressed: bool, cx: &mut Context<Self>) -> AnyElement {
         let link = self.dashboard.clone();
         let pair = cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
@@ -1090,7 +1090,7 @@ impl RailView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child("emparelhar um crab"),
+                    .child("pair a crab"),
             )
             .into_any_element()
     }

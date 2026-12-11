@@ -72,7 +72,7 @@ pub(crate) struct StripFrame {
 
 impl StripFrame {
     /// Build from the window's model. `now` is the same clock the panel prints,
-    /// so "offline há 5 min" cannot disagree between the two.
+    /// so "offline for 5 min" cannot disagree between the two.
     pub(crate) fn from_model(
         model: &crate::instances::Instances,
         now: u64,
@@ -98,8 +98,8 @@ impl StripFrame {
 ///
 /// `None` is `[gui] instance_rail` off, and then there is not one row: the
 /// Seeker must not offer a feature the window does not draw. With it on there
-/// is a "trocar para" row for this crab and one per paired crab, the pairing
-/// row, and per crab the "esquecer" and "nova morada" rows.
+/// is a "switch to" row for this crab and one per paired crab, the pairing
+/// row, and per crab the "forget" and "new address" rows.
 pub(crate) fn seeker_items(frame: Option<&StripFrame>) -> Vec<PaletteItem> {
     let Some(frame) = frame else {
         return Vec::new();
@@ -114,36 +114,36 @@ pub(crate) fn seeker_items(frame: Option<&StripFrame>) -> Vec<PaletteItem> {
         .with_keywords(keywords)
     };
     let mut items = vec![crab(
-        "trocar para este crab".to_string(),
-        "volta ao crab desta máquina".to_string(),
-        "crab instance remote switch home local troca casa",
+        "switch to this crab".to_string(),
+        "back to this machine's crab".to_string(),
+        "crab instance remote switch home local",
         CrabPick::Switch(None),
     )];
     for badge in &frame.badges {
         items.push(crab(
-            format!("trocar para {}", badge.label),
+            format!("switch to {}", badge.label),
             badge.title.to_string(),
-            "crab instance remote switch open troca abrir",
+            "crab instance remote switch open",
             CrabPick::Switch(Some(badge.host_id.clone())),
         ));
     }
     items.push(crab(
-        "emparelhar um crab".to_string(),
-        "liga esta janela a um crab noutra máquina".to_string(),
-        "crab instance remote pair add connect emparelhar novo",
+        "pair a crab".to_string(),
+        "connect this desktop app to a crab on another machine".to_string(),
+        "crab instance remote pair add connect new",
         CrabPick::Pair,
     ));
     for badge in &frame.badges {
         items.push(crab(
-            format!("esquecer {}", badge.label),
-            "apaga o emparelhamento; voltar a falar com ele pede um código novo".to_string(),
-            "crab instance remote forget remove unpair esquecer apagar",
+            format!("forget {}", badge.label),
+            "removes the pairing; talking to it again needs a new code".to_string(),
+            "crab instance remote forget remove unpair delete",
             CrabPick::Forget(badge.host_id.clone()),
         ));
         items.push(crab(
-            format!("nova morada de {}", badge.label),
-            "aceita só um endereço onde o mesmo crab responde".to_string(),
-            "crab instance remote address url repoint moved endereço morada",
+            format!("new address for {}", badge.label),
+            "accepts only an address where the same crab answers".to_string(),
+            "crab instance remote address url repoint moved",
             CrabPick::Repoint(badge.host_id.clone()),
         ));
     }

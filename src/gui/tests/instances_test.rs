@@ -112,13 +112,13 @@ fn badge_glyph_is_one_character_and_never_an_empty_circle() {
 
 #[test]
 fn age_label_buckets() {
-    assert_eq!(age_label(1_000, 0), "nunca");
-    assert_eq!(age_label(1_000, 990), "agora");
+    assert_eq!(age_label(1_000, 0), "never");
+    assert_eq!(age_label(1_000, 990), "just now");
     assert_eq!(age_label(1_000, 700), "5 min");
     assert_eq!(age_label(10_000, 1_000), "2 h");
     assert_eq!(age_label(200_000, 1_000), "2 d");
     // A clock that went backwards must not print a huge number.
-    assert_eq!(age_label(500, 900), "agora");
+    assert_eq!(age_label(500, 900), "just now");
 }
 
 #[test]
