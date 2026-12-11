@@ -182,6 +182,32 @@ async fn crab_source_lists_the_same_sessions_local_and_remote() {
     assert_eq!(remote, local, "same rows, same order");
 }
 
+/// The rail groups a topic under its parent (#2701), so the parent of every
+/// listed row has to come through the remote arm too. Without it a remote
+/// rail painted every topic as one more loose row (#3393).
+#[tokio::test]
+async fn crab_source_lists_the_same_topic_parents_local_and_remote() {
+    let crab = crab().await;
+    let parent = seeded(&crab.ctx, "pai").await;
+    let child = seeded(&crab.ctx, "filho").await;
+    seeded(&crab.ctx, "solta").await;
+    SessionRepository::new(crab.ctx.pool())
+        .attach_topic(child, parent)
+        .await
+        .expect("attach");
+
+    let (_, local) = crab.local.list_rail(50).await.expect("local rail");
+    let (_, remote) = crab.remote.list_rail(50).await.expect("remote rail");
+
+    assert_eq!(
+        local.get(&child),
+        Some(&parent),
+        "the topic names its parent"
+    );
+    assert_eq!(local.len(), 1, "only the topic has a parent");
+    assert_eq!(remote, local, "the remote arm reads the same family");
+}
+
 #[tokio::test]
 async fn crab_source_reads_the_same_transcript_local_and_remote() {
     let crab = crab().await;
