@@ -593,6 +593,8 @@ pub mod remote_usage_test;
 pub mod remote_skills_test;
 // The project organizer reads and writes the crab on screen's ledger (#3400).
 pub mod remote_projects_test;
+// The rail's Projects, Files and Schedules cards read the crab on screen (#3367).
+pub mod remote_rail_test;
 // The microphone and the speaker of a paired window (#3322).
 pub mod remote_voice_surface_test;
 // A remote row's tile and link never read, decode or open this disk (#3320).
