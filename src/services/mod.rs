@@ -9,6 +9,8 @@ pub mod force_default;
 pub mod message;
 pub mod project;
 pub mod project_match;
+/// The project organizer's executor, shared by the window and `projects/*` (#3400).
+pub mod project_screen;
 pub mod remote_approval;
 pub mod remote_turn;
 pub mod session;

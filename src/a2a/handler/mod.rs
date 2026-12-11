@@ -30,6 +30,9 @@
 //!   and behind the same scope (#3394)
 //! - `skills/list`    → this host's skills for a paired window's `/skills`,
 //!   read by the window's own loader, behind `a2a:read` (#3399)
+//! - `projects/list`, `projects/update` → this host's project organizer,
+//!   read and written by the window's own executor, behind `a2a:manage`
+//!   (#3400)
 //!
 //! [`gui_stream`] serves one session's live events on `GET /gui/events`
 //! (SSE) and `GET /gui/events/ws` (WebSocket).

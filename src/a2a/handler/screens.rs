@@ -117,3 +117,87 @@ pub fn handle_skills_list(id: serde_json::Value) -> JsonRpcResponse {
         ),
     }
 }
+
+/// `projects/list` params: the project whose sessions the detail shows.
+#[derive(Deserialize, Default)]
+struct ProjectsListParams {
+    #[serde(default)]
+    detail: Option<uuid::Uuid>,
+}
+
+/// `projects/update` params: one organizer write.
+#[derive(Deserialize)]
+struct ProjectsUpdateParams {
+    action: crate::services::project_screen::ProjectAction,
+}
+
+/// `projects/list`: the project organizer, read here by the executor the
+/// window's `/projects` runs (#3400). `a2a:manage`: the snapshot carries each
+/// session's spend and working directory, which `usage/view` already keeps
+/// behind the owner bar.
+pub async fn handle_projects_list(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: ProjectsListParams = if params.is_null() {
+        ProjectsListParams::default()
+    } else {
+        match serde_json::from_value(params) {
+            Ok(p) => p,
+            Err(e) => {
+                return JsonRpcResponse::error(
+                    id,
+                    error_codes::INVALID_PARAMS,
+                    format!("Invalid params: {e}"),
+                );
+            }
+        }
+    };
+    let action = crate::services::project_screen::ProjectAction::Refresh { detail: p.detail };
+    projects_answer(id, service_context, action).await
+}
+
+/// `projects/update`: one organizer write (create, delete, assign, unassign,
+/// the bulk moves, archive) run here by the same executor, answered with the
+/// organizer read back (#3400). `a2a:manage`: it writes the owner's ledger.
+pub async fn handle_projects_update(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: ProjectsUpdateParams = match serde_json::from_value(params) {
+        Ok(p) => p,
+        Err(e) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INVALID_PARAMS,
+                format!("Invalid params: {e}"),
+            );
+        }
+    };
+    projects_answer(id, service_context, p.action).await
+}
+
+/// Run one organizer action on this host's pool and answer its snapshot.
+async fn projects_answer(
+    id: serde_json::Value,
+    service_context: ServiceContext,
+    action: crate::services::project_screen::ProjectAction,
+) -> JsonRpcResponse {
+    let data =
+        match crate::services::project_screen::run_on_pool(service_context.pool(), action).await {
+            Ok(data) => data,
+            Err(e) => {
+                return JsonRpcResponse::error(id, error_codes::INTERNAL_ERROR, format!("{e:#}"));
+            }
+        };
+    match serde_json::to_value(&data) {
+        Ok(data) => JsonRpcResponse::success(id, serde_json::json!({ "projects": data })),
+        Err(e) => JsonRpcResponse::error(
+            id,
+            error_codes::INTERNAL_ERROR,
+            format!("Could not encode the projects: {e}"),
+        ),
+    }
+}

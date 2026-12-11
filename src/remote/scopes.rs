@@ -122,7 +122,12 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         // asks of an owner-only command. A look, but not a look for any
         // reader.
         | "mission/snapshot"
-        | "usage/view" => Some(SCOPE_MANAGE),
+        | "usage/view"
+        // #3400: the project organizer. Its read carries each session's
+        // spend and working directory, the owner data `usage/view` already
+        // keeps here, and its writes change the owner's ledger.
+        | "projects/list"
+        | "projects/update" => Some(SCOPE_MANAGE),
         _ => None,
     }
 }

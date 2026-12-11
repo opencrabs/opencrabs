@@ -882,6 +882,26 @@ impl CrabSource {
         }
     }
 
+    /// One project organizer action on the crab, and the organizer read
+    /// back (#3400).
+    ///
+    /// One executor, two places it runs: the local arm opens this machine's
+    /// ledger with `services::project_screen::run_at`, the remote arm asks
+    /// the host's `projects/list` (a `Refresh`) or `projects/update` (every
+    /// write), which run that same executor on the host's own pool. Both are
+    /// `a2a:manage` on the host, and a refusal says so ([`refusal_line`]).
+    pub async fn projects(
+        &self,
+        action: crate::services::project_screen::ProjectAction,
+    ) -> Result<crate::services::project_screen::ProjectsData> {
+        match self {
+            Self::Local(local) => {
+                crate::services::project_screen::run_at(&local.db_path, action).await
+            }
+            Self::Remote(remote) => instance_client::projects(&remote.target(), &action).await,
+        }
+    }
+
     /// What the crab on screen is running right now (#3323).
     ///
     /// The local arm refuses with a sentence instead of answering: the local

@@ -105,6 +105,11 @@ pub async fn dispatch(
         "usage/view" => screens::handle_usage_view(req.id, req.params, service_context).await,
         // #3399: the skills list, `a2a:read` (a look at prompt templates).
         "skills/list" => screens::handle_skills_list(req.id),
+        // #3400: the project organizer, read and write, `a2a:manage`.
+        "projects/list" => screens::handle_projects_list(req.id, req.params, service_context).await,
+        "projects/update" => {
+            screens::handle_projects_update(req.id, req.params, service_context).await
+        }
         "cwd/list" => cwd::handle_cwd_list(req.id, req.params, agent_service.clone()),
         "cwd/set" => cwd::handle_cwd_set(req.id, req.params, agent_service.clone()).await,
         "models/list" => models::handle_models_list(req.id, req.params, agent_service),

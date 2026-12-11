@@ -1156,6 +1156,24 @@ pub async fn skills_list(target: &Target<'_>) -> Result<Vec<crate::brain::skills
     screen_field(result, "skills", "skills/list")
 }
 
+/// `projects/list` or `projects/update`: one organizer action run by the
+/// host's own executor, answered as the snapshot the window paints (#3400).
+/// A `Refresh` is the read; every other action is a write. Both are
+/// `a2a:manage`.
+pub async fn projects(
+    target: &Target<'_>,
+    action: &crate::services::project_screen::ProjectAction,
+) -> Result<crate::services::project_screen::ProjectsData> {
+    let (method, params) = match action {
+        crate::services::project_screen::ProjectAction::Refresh { detail } => {
+            ("projects/list", serde_json::json!({ "detail": detail }))
+        }
+        write => ("projects/update", serde_json::json!({ "action": write })),
+    };
+    let result = call_with_timeout(target, method, params, SCREEN_TIMEOUT).await?;
+    screen_field(result, "projects", method)
+}
+
 /// One screen's payload out of a result object, as the type the screen reads.
 fn screen_field<T: serde::de::DeserializeOwned>(
     mut result: serde_json::Value,
