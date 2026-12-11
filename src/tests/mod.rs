@@ -1506,3 +1506,4 @@ pub mod gui_completed_plan_append_3142_test;
 pub mod gui_turn_append_3032_test;
 pub mod proc_snapshot_identity_test;
 pub mod queue_stop_flush_3334_test;
+pub mod remote_attachment_thumbnail_3403_test;
