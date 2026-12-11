@@ -366,3 +366,35 @@ fn the_remote_cd_picker_has_two_doors_and_esc_closes_it() {
         "a typed bare /cd opens the same picker the chip opens"
     );
 }
+
+/// The `/models` picker on a paired crab names the HOST's pair in its header,
+/// or a dash (#3366 follow-up). Seen 11 Dec 15:24: the picker listed the BB
+/// catalogue with `combo` ticked, and its header read this machine's
+/// `claude-cli / opus-5-5 · this session`.
+#[test]
+fn a_remote_models_header_names_the_host_pair_or_a_dash() {
+    use crate::composer_chrome::remote_models_pair;
+    use opencrabs::remote::instance_client::RemoteFacts;
+
+    assert_eq!(remote_models_pair(None), "- / -");
+    assert_eq!(remote_models_pair(Some(&RemoteFacts::unknown())), "- / -");
+    let combo = RemoteFacts {
+        provider: Some("opencrabs".to_string()),
+        model: Some("combo".to_string()),
+        ..RemoteFacts::unknown()
+    };
+    assert_eq!(remote_models_pair(Some(&combo)), "opencrabs / combo");
+
+    // And the header reads it while a crab is open, before any local bridge.
+    let modal = include_str!("../models_modal.rs");
+    let remote = modal
+        .find("remote_models_pair(")
+        .expect("the models header must read the host pair on a crab");
+    let bridge = modal
+        .find("agent_bridge::bridge()")
+        .expect("the local pair still comes from the bridge");
+    assert!(
+        remote < bridge,
+        "the crab branch is decided before the local bridge is read"
+    );
+}
