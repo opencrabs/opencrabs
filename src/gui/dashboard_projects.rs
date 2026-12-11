@@ -92,13 +92,17 @@ impl Dashboard {
 
     /// Only the newest generation may paint, so stale reads cannot overwrite
     /// a newer action or a screen the user already left.
+    ///
+    /// Every action runs on the crab on screen (#3400): this machine's ledger
+    /// for this crab, the host's own executor for a paired one. A crab swap
+    /// bumps the generation, so an answer from the crab just left is dropped.
     pub(crate) fn request_projects(&mut self, action: ProjectAction, cx: &mut Context<Self>) {
         self.projects.loading = true;
         self.projects.error = None;
         self.projects.notice = None;
         self.projects.next_generation();
         let generation = self.projects.generation;
-        let db_path = self.db_path.clone();
+        let crab = self.crab.clone();
         let membership_update = match &action {
             ProjectAction::AssignMany {
                 project_id,
@@ -124,7 +128,7 @@ impl Dashboard {
             _ => None,
         };
         cx.spawn(async move |this, cx| {
-            let result = crate::projects::run(db_path, action).await;
+            let result = crate::projects::run(crab, action).await;
             let updated = this.update(cx, |this, cx| {
                 if generation != this.projects.generation {
                     return;

@@ -239,6 +239,11 @@ impl Dashboard {
         if self.screen == Screen::Skills {
             self.open_skills(cx);
         }
+        // And the organizer, back on its list (#3400): a detail or a picker
+        // named a project or a session of the crab just left.
+        if self.screen == Screen::Projects {
+            self.open_projects(cx);
+        }
         logging::info(&format!(
             "instances: swapped to {}",
             self.crab.host_id().unwrap_or("this crab")
@@ -290,6 +295,18 @@ impl Dashboard {
         self.skills_all.clear();
         self.skills_rows.clear();
         self.skills_err = None;
+        // So is the project organizer (#3400): its ids are the old crab's
+        // ledger, and an answer still in flight from it is turned away by
+        // the generation.
+        self.projects.next_generation();
+        self.projects.loading = false;
+        self.projects.rows.clear();
+        self.projects.sessions.clear();
+        self.projects.unassigned.clear();
+        self.projects.assignable.clear();
+        self.projects.selected_sessions.clear();
+        self.projects.error = None;
+        self.projects.notice = None;
         self.refresh_icon_images();
     }
 
