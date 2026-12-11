@@ -67,9 +67,16 @@ fn the_transcript_has_no_thread_of_its_own() {
         !TRANSCRIPT.contains("std::thread::Builder::new()"),
         "a transcript path still builds its own thread"
     );
+    // Two lane calls remain here (the read and the edit resend). The reaction
+    // toggle left this file for `CrabSource::toggle_reaction`, which the window
+    // reaches through `crab.run` on either crab (#3367), so it opens no thread.
     assert!(
-        TRANSCRIPT.matches("agent_bridge::spawn_worker(").count() >= 3,
+        TRANSCRIPT.matches("agent_bridge::spawn_worker(").count() >= 2,
         "the transcript should reach the lane for its reads and writes"
+    );
+    assert!(
+        !TRANSCRIPT.contains("pub async fn toggle_reaction("),
+        "the reaction write goes through the crab switch, not a transcript thread"
     );
 }
 
