@@ -30,9 +30,14 @@ impl Tool for AnalyzeImageTool {
     }
 
     fn description(&self) -> &str {
+        // The last two sentences are load-bearing (#3390): a detached call
+        // answers with a receipt, and the model must know that is not the
+        // analysis.
         "Analyze an image file (local path) or URL using Google Gemini vision. \
          Use when: the current model doesn't support vision, you need to analyze a saved file, \
-         or the user explicitly requests Google vision analysis."
+         or the user explicitly requests Google vision analysis. \
+         A slow call detaches: it comes back as a receipt that says it was started in the \
+         background, and the analysis is delivered to this session when the call ends."
     }
 
     fn input_schema(&self) -> Value {

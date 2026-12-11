@@ -101,3 +101,33 @@ fn receipt_tells_the_turn_the_result_is_still_coming() {
     assert!(!receipt.contains("tasks_list"));
     assert!(!receipt.contains("exit code"));
 }
+
+/// A detached call answers with a receipt, not with the tool's content. The
+/// model meets that receipt unannounced unless the tool's own description
+/// says it can happen, so every tool that can detach warns about it. Both
+/// tools registered under `analyze_image` are checked: either one can be
+/// the active tool, by configuration.
+#[test]
+fn every_tool_that_can_detach_says_so_in_its_description() {
+    use crate::brain::tools::analyze_image::AnalyzeImageTool;
+    use crate::brain::tools::doc_parser::DocParserTool;
+    use crate::brain::tools::provider_vision::ProviderVisionTool;
+    use crate::brain::tools::Tool;
+
+    let descriptions = [
+        (
+            "analyze_image (Gemini)",
+            AnalyzeImageTool::new(String::new(), "gemini-test".to_string()).description(),
+        ),
+        ("analyze_image (provider)", ProviderVisionTool::new().description()),
+        ("parse_document", DocParserTool.description()),
+    ];
+    for (tool, description) in descriptions {
+        assert!(description.contains("detach"), "{tool}: must say the call can detach");
+        assert!(description.contains("receipt"), "{tool}: must name the receipt");
+        assert!(
+            description.contains("delivered to this session"),
+            "{tool}: must say where the result goes"
+        );
+    }
+}

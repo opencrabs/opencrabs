@@ -158,7 +158,10 @@ impl Tool for DocParserTool {
         For PDFs, `mode` sets how pages are read: `hybrid` (the default) returns text pages as \
         text and reads pages that carry a figure, a drawing or a photograph through the vision \
         model; `vision` reads every requested page through the vision model; `text` is the text \
-        layer alone."
+        layer alone. \
+        A PDF read through the vision model can run long and detach: the call then comes back as \
+        a receipt that says it was started in the background, and the extracted text is delivered \
+        to this session when it ends. The text layer alone stays in the turn."
     }
 
     fn input_schema(&self) -> Value {
