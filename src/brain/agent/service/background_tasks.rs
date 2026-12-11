@@ -1657,7 +1657,12 @@ impl BackgroundTaskManager {
             // `send` hands the outcome straight back when the receiver is
             // gone, so nothing is lost between the two endings.
             if let Err(unsent) = tx.send(ToolProbe::Finished(outcome)) {
-                let outcome = unsent.0;
+                let outcome = match unsent {
+                    ToolProbe::Finished(outcome) => outcome,
+                    ToolProbe::Detached => {
+                        unreachable!("we only ever send Finished here")
+                    }
+                };
                 // The tool's receiver is already gone: the call was
                 // cancelled before this result landed. The outcome must
                 // still reach the session, so it rides the ordinary
