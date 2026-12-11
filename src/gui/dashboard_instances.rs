@@ -3163,7 +3163,9 @@ impl Dashboard {
                             line(text.to_string(), 0.6875, shown.text_normal).into_any_element()
                         }),
                     ))
-                    .child(button("instance-share-copy-config", "copy", false).on_click(copy_snippet))
+                    .child(
+                        button("instance-share-copy-config", "copy", false).on_click(copy_snippet),
+                    )
                     .into_any_element(),
             );
         }
