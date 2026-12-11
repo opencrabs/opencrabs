@@ -319,9 +319,10 @@ fn a_folded_column_builds_the_new_row_only() {
         "the fold rides the frame: a cached rail repaints only when the frame changes"
     );
     assert!(
-        RAIL_VIEW.contains("files_enabled: self.chat_session.is_some()")
-            || DASH_RAIL.contains("files_enabled: self.chat_session.is_some()"),
-        "the Files door is dim while no conversation is open"
+        RAIL_VIEW.contains("files_enabled: self.files_session().is_some()")
+            || DASH_RAIL.contains("files_enabled: self.files_session().is_some()"),
+        "the Files door is dim while no conversation is open (#3367: the \
+         conversation on screen, the host's under a paired crab)"
     );
 }
 

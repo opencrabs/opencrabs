@@ -850,9 +850,10 @@ fn the_schedules_card_sets_its_panel_before_entering() {
     );
 }
 
-/// #3338: the Files card follows `chat_session`. No conversation open means the
-/// card is dim and inert rather than a door into an empty screen, and the frame
-/// carries the answer because the rail is cached.
+/// #3338: the Files card follows the open conversation. No conversation open
+/// means the card is dim and inert rather than a door into an empty screen, and
+/// the frame carries the answer because the rail is cached. Since #3367 the
+/// conversation is the one on screen: the host's under a paired crab.
 #[test]
 fn the_files_card_follows_the_open_conversation() {
     let rail = include_str!("../rail_view.rs");
@@ -867,7 +868,7 @@ fn the_files_card_follows_the_open_conversation() {
     );
     let dash_rail = include_str!("../dashboard_rail.rs");
     assert!(
-        dash_rail.contains("files_enabled: self.chat_session.is_some()"),
+        dash_rail.contains("files_enabled: self.files_session().is_some()"),
         "the frame resolves the door from the open conversation"
     );
 }
