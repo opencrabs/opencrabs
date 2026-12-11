@@ -3685,10 +3685,7 @@ pub(crate) fn share_config_snippet_on(
     a2a: &opencrabs::config::A2aConfig,
     addrs: &HostAddrs,
 ) -> Option<String> {
-    let host = addrs
-        .preferred()
-        .unwrap_or("this-machines-ip")
-        .to_string();
+    let host = addrs.preferred().unwrap_or("this-machines-ip").to_string();
     let loopback = is_loopback_bind(&a2a.bind);
     let no_key = a2a
         .api_key
