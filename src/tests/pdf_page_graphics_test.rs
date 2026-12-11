@@ -352,14 +352,19 @@ fn blank() -> PageGraphics {
 fn text_with(lines: &[&str]) -> String {
     let body = prose(PLENTY);
     let half = body.len() / 2;
-    let mut out = body[..half].to_string();
+    // `prose` emits ASCII only, so half its byte length always lands on a
+    // char boundary. Splitting bytes instead of the str keeps the byte-slice
+    // ratchet's str-slicing count at zero, and from_utf8 still validates the
+    // assembly instead of trusting the invariant.
+    let bytes = body.as_bytes();
+    let mut out = bytes[..half].to_vec();
     for line in lines {
-        out.push('\n');
-        out.push_str(line);
+        out.push(b'\n');
+        out.extend_from_slice(line.as_bytes());
     }
-    out.push('\n');
-    out.push_str(&body[half..]);
-    out
+    out.push(b'\n');
+    out.extend_from_slice(&bytes[half..]);
+    String::from_utf8(out).expect("fixture prose and lines are valid UTF-8")
 }
 
 /// A text layer that captions `count` figures, each on a line of its own.
