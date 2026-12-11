@@ -367,7 +367,7 @@ pub(crate) fn view(
                 .text_color(rgb(p.text_faint))
                 .hover(|d| d.text_color(rgb(p.red)))
                 .on_click(on_remove)
-                .child(SharedString::from("desligar")),
+                .child(SharedString::from("disconnect")),
         );
 
     // The body is the window's own transcript painter. Read-only falls out of
