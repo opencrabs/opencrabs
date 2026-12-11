@@ -1296,6 +1296,7 @@ pub mod notify_policy_test;
 pub mod notify_queue_reap_order_test;
 pub mod notify_queue_test;
 pub mod notify_receipts_test;
+pub mod pdf_page_graphics_test;
 pub mod pdf_page_range_parser_test;
 pub mod pdf_smart_routing_test;
 pub mod pdf_to_images_test;
