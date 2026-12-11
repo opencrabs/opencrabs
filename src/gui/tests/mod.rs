@@ -25,6 +25,8 @@ mod pool_door_test;
 mod prompt_files_test;
 mod remote_local_gate_test;
 mod remote_panel_test;
+// A paired crab's composer queues while the far side works (#3365).
+mod remote_queue_test;
 // A paired crab's rail menu offers the local action set (#3376).
 mod remote_rail_menu_test;
 // A paired crab's topics hang off their parent as chips (#3393).
