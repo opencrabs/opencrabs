@@ -92,9 +92,15 @@ async fn seeded(ctx: &ServiceContext) -> (Session, Vec<Message>) {
     (session, rows)
 }
 
-/// `parent` is the row's parent as the ledger's `topic_parents()` names it:
-/// `Session` carries no parent column, so the caller states it.
-fn assert_session_matches(remote: &RemoteSession, local: &Session, parent: Option<Uuid>) {
+/// `parent` is the row's parent as the ledger's `topic_parents()` names it,
+/// and `pinned` whether the favorites sidecar holds it: `Session` carries
+/// neither column, so the caller states them.
+fn assert_session_matches(
+    remote: &RemoteSession,
+    local: &Session,
+    parent: Option<Uuid>,
+    pinned: bool,
+) {
     let RemoteSession {
         id,
         title,
@@ -102,6 +108,8 @@ fn assert_session_matches(remote: &RemoteSession, local: &Session, parent: Optio
         created_at,
         model,
         parent_id,
+        pinned: remote_pinned,
+        project_id,
     } = remote;
     assert_eq!(id, &local.id.to_string());
     assert_eq!(Some(title.as_str()), local.title.as_deref());
@@ -109,6 +117,8 @@ fn assert_session_matches(remote: &RemoteSession, local: &Session, parent: Optio
     assert_eq!(*created_at, local.created_at.timestamp());
     assert_eq!(model, &local.model);
     assert_eq!(parent_id, &parent.map(|p| p.to_string()));
+    assert_eq!(*remote_pinned, pinned);
+    assert_eq!(project_id, &local.project_id.map(|p| p.to_string()));
 }
 
 fn assert_message_matches(remote: &RemoteMessage, local: &Message) {
@@ -150,7 +160,69 @@ async fn session_list_over_a2a_matches_the_local_session() {
     let remote = parse_sessions(&result).expect("parse");
 
     assert_eq!(remote.len(), 1, "one session seeded, one listed");
-    assert_session_matches(&remote[0], &session, None);
+    assert_session_matches(&remote[0], &session, None, false);
+}
+
+/// Every `session/list` row says whether the host has it pinned and which
+/// project holds it (#3409), so a paired window's rail draws the host's pin
+/// and its Pin / Unpin reads what the host stored, not this machine's sidecar.
+#[tokio::test]
+async fn session_list_over_a2a_carries_each_rows_pin_and_project() {
+    let ctx = helpers::placeholder_service_context().await;
+    let (pinned, _) = seeded(&ctx).await;
+    let (plain, _) = seeded(&ctx).await;
+    SessionService::new(ctx.clone())
+        .set_favorite(pinned.id, true)
+        .await
+        .expect("pin");
+    let project = crate::db::models::Project::new("organizer".to_string(), None);
+    let projects = crate::db::repository::ProjectRepository::new(ctx.pool());
+    projects.create(&project).await.expect("project");
+    projects
+        .assign_session(pinned.id, project.id)
+        .await
+        .expect("assign");
+
+    let result = call(&ctx, "session/list", serde_json::json!({})).await;
+    let rows = result["sessions"].as_array().expect("sessions array");
+    let row = |id: Uuid| {
+        rows.iter()
+            .find(|r| r["id"] == id.to_string())
+            .expect("the row is listed")
+            .clone()
+    };
+    assert_eq!(row(pinned.id)["pinned"], true);
+    assert_eq!(row(pinned.id)["projectId"], project.id.to_string());
+    assert_eq!(row(plain.id)["pinned"], false);
+    assert!(
+        row(plain.id)
+            .get("projectId")
+            .is_some_and(serde_json::Value::is_null),
+        "a row in no project says null, not nothing"
+    );
+
+    let remote = parse_sessions(&result).expect("parse");
+    let by_id = |id: Uuid| {
+        remote
+            .iter()
+            .find(|r| r.id == id.to_string())
+            .expect("parsed")
+    };
+    // Read back after the writes: the assignment is a column of the row.
+    let sessions = SessionService::new(ctx.clone());
+    let pinned_row = sessions
+        .get_session(pinned.id)
+        .await
+        .expect("read")
+        .expect("exists");
+    let plain_row = sessions
+        .get_session(plain.id)
+        .await
+        .expect("read")
+        .expect("exists");
+    assert_eq!(pinned_row.project_id, Some(project.id));
+    assert_session_matches(by_id(pinned.id), &pinned_row, None, true);
+    assert_session_matches(by_id(plain.id), &plain_row, None, false);
 }
 
 /// Every `session/list` row names its parent, null for a top-level chat
@@ -206,8 +278,8 @@ async fn session_list_over_a2a_names_each_rows_parent() {
         .await
         .expect("read")
         .expect("exists");
-    assert_session_matches(by_id(child.id), &child_row, Some(parent.id));
-    assert_session_matches(by_id(parent.id), &parent_row, None);
+    assert_session_matches(by_id(child.id), &child_row, Some(parent.id), false);
+    assert_session_matches(by_id(parent.id), &parent_row, None, false);
 }
 
 #[tokio::test]

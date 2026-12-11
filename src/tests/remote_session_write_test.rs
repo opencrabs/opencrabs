@@ -52,6 +52,9 @@ const WRITE_METHODS: &[&str] = &[
     // host had no write for.
     "session/move",
     "session/icon",
+    // #3409: the rail's Pin on a paired crab's row, the sidecar the host's
+    // own rail reads.
+    "session/pin",
 ];
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -124,6 +127,8 @@ struct Shape {
     topics_enabled: bool,
     /// The row's own icon, root or topic (#3376).
     icon: Option<String>,
+    /// Whether the row is pinned in the favorites sidecar (#3409).
+    pinned: bool,
     messages: usize,
 }
 
@@ -158,6 +163,11 @@ async fn shape(ctx: &ServiceContext, id: Uuid) -> Shape {
         .into_iter()
         .find(|(row, _)| *row == id)
         .map(|(_, icon)| icon);
+    let pinned = SessionService::new(ctx.clone())
+        .session_favorites()
+        .await
+        .expect("favorites")
+        .contains(&id.to_string());
     let messages = MessageService::new(ctx.clone())
         .list_messages_for_session(id)
         .await
@@ -178,6 +188,7 @@ async fn shape(ctx: &ServiceContext, id: Uuid) -> Shape {
         is_topic,
         topics_enabled,
         icon,
+        pinned,
         messages,
     }
 }
@@ -294,6 +305,7 @@ async fn params_for(ctx: &ServiceContext, method: &str) -> serde_json::Value {
             serde_json::json!({ "sessionId": target, "parentId": parent })
         }
         "session/icon" => serde_json::json!({ "sessionId": target, "icon": "topic:crab_wave" }),
+        "session/pin" => serde_json::json!({ "sessionId": target, "pinned": true }),
         other => panic!("no params for {other}"),
     }
 }
@@ -869,6 +881,50 @@ async fn icon_over_a2a_matches_the_local_icon_and_clears() {
     assert_eq!(shape(&remote, r).await.icon, None);
 }
 
+/// The rail's Pin on a paired crab's row (#3409): the host's favorites
+/// sidecar takes the pin through the same `SessionService::set_favorite` the
+/// window's own Pin runs, and `pinned: false` takes it back out.
+#[tokio::test]
+async fn pin_over_a2a_matches_the_local_pin_and_unpins() {
+    let (remote, local) = (
+        helpers::placeholder_service_context().await,
+        helpers::placeholder_service_context().await,
+    );
+    let agent = helpers::placeholder_agent_service().await;
+    let (r, l) = (seed(&remote, "fixa").await, seed(&local, "fixa").await);
+    let (r_before, l_before) = (row(&remote, r).await, row(&local, l).await);
+
+    let answer = write(
+        &remote,
+        &agent,
+        "session/pin",
+        serde_json::json!({ "sessionId": r.to_string(), "pinned": true }),
+    )
+    .await;
+    assert_eq!(sid(&answer), r);
+    assert_eq!(answer["pinned"], true);
+    SessionService::new(local.clone())
+        .set_favorite(l, true)
+        .await
+        .expect("local pin");
+    let (rs, ls) = (shape(&remote, r).await, shape(&local, l).await);
+    assert_eq!(rs, ls);
+    assert!(rs.pinned, "the host's sidecar holds the pin: {rs:?}");
+    // A pin is a view of the row, never activity on it: the row keeps its
+    // place on the host's rail exactly as it does on this one.
+    assert_eq!(row(&remote, r).await.updated_at, r_before.updated_at);
+    assert_eq!(row(&local, l).await.updated_at, l_before.updated_at);
+
+    write(
+        &remote,
+        &agent,
+        "session/pin",
+        serde_json::json!({ "sessionId": r.to_string(), "pinned": false }),
+    )
+    .await;
+    assert!(!shape(&remote, r).await.pinned, "pinned: false unpins");
+}
+
 #[tokio::test]
 async fn an_image_icon_must_name_a_bare_file_in_the_hosts_store() {
     // The host reads `img:` files back out for `session/topics`, so a value
@@ -926,6 +982,10 @@ async fn a_write_on_a_missing_session_is_not_found_and_writes_nothing() {
             "session/icon",
             serde_json::json!({ "sessionId": ghost, "icon": "topic:crab_wave" }),
         ),
+        (
+            "session/pin",
+            serde_json::json!({ "sessionId": ghost, "pinned": true }),
+        ),
     ] {
         let resp = dispatch_with(&ctx, &agent, method, params).await;
         assert_eq!(
@@ -954,6 +1014,7 @@ async fn bad_params_are_invalid_params() {
         ),
         ("session/delete", serde_json::json!({})),
         ("session/topics-set", serde_json::json!({ "sessionId": id })),
+        ("session/pin", serde_json::json!({ "sessionId": id })),
         (
             "session/topic-attach",
             serde_json::json!({ "sessionId": id, "parentId": id }),

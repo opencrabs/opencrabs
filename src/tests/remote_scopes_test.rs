@@ -50,6 +50,8 @@ const KNOWN_METHODS: &[&str] = &[
     "session/topics-merge",
     "session/move",
     "session/icon",
+    // #3409: the rail's Pin on a paired crab's row.
+    "session/pin",
     "session/approval-answer",
     "mission/snapshot",
     "usage/view",
@@ -79,6 +81,9 @@ const MANAGE_METHODS: &[&str] = &[
     // #3376: a topic's parent and a session's icon are ledger writes too.
     "session/move",
     "session/icon",
+    // #3409: a pin writes the host's favorites sidecar, a ledger write like
+    // the icon beside it.
+    "session/pin",
     "session/approval-answer",
     "blob/upload",
     "blob/fetch",

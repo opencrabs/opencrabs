@@ -220,8 +220,13 @@ async fn crab_source_lists_the_same_topic_parents_local_and_remote() {
         .await
         .expect("attach");
 
-    let (_, local) = crab.local.list_rail(50).await.expect("local rail");
-    let (_, remote) = crab.remote.list_rail(50).await.expect("remote rail");
+    let local = crab.local.list_rail(50).await.expect("local rail").parents;
+    let remote = crab
+        .remote
+        .list_rail(50)
+        .await
+        .expect("remote rail")
+        .parents;
 
     assert_eq!(
         local.get(&child),
@@ -230,6 +235,82 @@ async fn crab_source_lists_the_same_topic_parents_local_and_remote() {
     );
     assert_eq!(local.len(), 1, "only the topic has a parent");
     assert_eq!(remote, local, "the remote arm reads the same family");
+}
+
+/// The rail draws a pinned row's pin and lifts it to the top (#2353), so the
+/// pinned set has to come with the page from either crab. A paired crab's row
+/// used to be drawn unpinned whatever its host held, and its Pin wrote this
+/// machine's sidecar under the host's id (#3409).
+#[tokio::test]
+async fn crab_source_lists_the_same_pins_local_and_remote() {
+    let crab = crab().await;
+    let pinned = seeded(&crab.ctx, "fixa").await;
+    seeded(&crab.ctx, "solta").await;
+    SessionService::new(crab.ctx.clone())
+        .set_favorite(pinned, true)
+        .await
+        .expect("pin");
+
+    let local = crab.local.list_rail(50).await.expect("local rail").pinned;
+    let remote = crab.remote.list_rail(50).await.expect("remote rail").pinned;
+
+    assert_eq!(
+        local,
+        std::collections::HashSet::from([pinned]),
+        "only the pinned row"
+    );
+    assert_eq!(remote, local, "the remote arm reads the host's sidecar");
+}
+
+/// Pin and unpin through either arm leave the same sidecar (#3409): the
+/// local arm writes this machine's, the remote arm the host's over
+/// `session/pin`, both through `SessionService::set_favorite`.
+#[tokio::test]
+async fn crab_source_pins_the_same_local_and_remote() {
+    let by_local = crab().await;
+    let by_remote = crab().await;
+    for (crab, source) in [
+        (&by_local, &by_local.local),
+        (&by_remote, &by_remote.remote),
+    ] {
+        let kept = seeded(&crab.ctx, "fica").await;
+        let dropped = seeded(&crab.ctx, "sai").await;
+        source.set_favorite(kept, true).await.expect("pin");
+        source.set_favorite(dropped, true).await.expect("pin");
+        source.set_favorite(dropped, false).await.expect("unpin");
+        let pins = SessionService::new(crab.ctx.clone())
+            .session_favorites()
+            .await
+            .expect("favorites");
+        assert_eq!(pins, vec![kept.to_string()], "{dropped} was unpinned");
+    }
+}
+
+/// A pin is a host write: a pairing without `a2a:manage` is refused, and the
+/// switch names the refusal as the pairing's (#3409).
+#[tokio::test]
+async fn a_pin_needs_manage() {
+    let crab = crab().await;
+    let id = seeded(&crab.ctx, "só leitura").await;
+    let store = PairingStore::new(crab._dir.path().join("pairing.json"));
+    let scopes = vec!["a2a:read".to_string(), "a2a:send".to_string()];
+    let code = store.mint_code(&scopes).expect("mint");
+    let (token, _) = store.verify_code(&code, "read-only").expect("redeem");
+    let read_only = CrabSource::remote("read-only".to_string(), crab.url.clone(), Some(token));
+
+    let refused = read_only
+        .set_favorite(id, true)
+        .await
+        .expect_err("a read-only pairing may not pin");
+    assert_eq!(failure_of(&refused), Some(Failure::Unauthorized));
+    assert!(
+        SessionService::new(crab.ctx.clone())
+            .session_favorites()
+            .await
+            .expect("favorites")
+            .is_empty(),
+        "the refusal wrote nothing"
+    );
 }
 
 #[tokio::test]
@@ -1677,6 +1758,7 @@ async fn crab_source_watch_closes_when_dropped() {
 #[test]
 fn a_remote_session_row_keeps_what_the_rail_reads() {
     let id = Uuid::new_v4();
+    let project = Uuid::new_v4();
     let row = session_from_remote(&RemoteSession {
         id: id.to_string(),
         title: "plano".to_string(),
@@ -1684,6 +1766,8 @@ fn a_remote_session_row_keeps_what_the_rail_reads() {
         created_at: 1_795_176_000,
         model: Some("m".to_string()),
         parent_id: None,
+        pinned: true,
+        project_id: Some(project.to_string()),
     })
     .expect("a UUID id converts");
     assert_eq!(row.id, id);
@@ -1691,6 +1775,11 @@ fn a_remote_session_row_keeps_what_the_rail_reads() {
     assert_eq!(row.model.as_deref(), Some("m"));
     assert_eq!(row.updated_at.timestamp(), 1_795_183_391);
     assert_eq!(row.created_at.timestamp(), 1_795_176_000);
+    assert_eq!(
+        row.project_id,
+        Some(project),
+        "the host's project rides the row (#3409)"
+    );
 
     let untitled = session_from_remote(&RemoteSession {
         id: id.to_string(),
@@ -1699,6 +1788,8 @@ fn a_remote_session_row_keeps_what_the_rail_reads() {
         created_at: 0,
         model: None,
         parent_id: None,
+        pinned: false,
+        project_id: None,
     })
     .expect("converts");
     assert_eq!(untitled.title, None, "an empty title is no title");
@@ -1711,6 +1802,8 @@ fn a_remote_session_row_keeps_what_the_rail_reads() {
             created_at: 0,
             model: None,
             parent_id: None,
+            pinned: false,
+            project_id: None,
         })
         .is_none(),
         "a row the rail cannot key is dropped"
