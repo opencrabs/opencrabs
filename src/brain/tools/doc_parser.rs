@@ -252,7 +252,7 @@ impl Tool for DocParserTool {
             .unwrap_or_default();
 
         let (text, metadata) = match extension.as_str() {
-            "pdf" => self.parse_pdf(&path, &input).await?,
+            "pdf" => self.parse_pdf(&path, &input, context).await?,
             "doc" => self.parse_legacy_doc(&path).await?,
             "docx" => self.parse_docx(&path).await?,
             "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" => self.parse_excel(&path).await?,
@@ -331,6 +331,7 @@ impl DocParserTool {
         &self,
         path: &Path,
         input: &DocParserInput,
+        context: &ToolExecutionContext,
     ) -> Result<(String, ParsedMetadata)> {
         let mode = PdfMode::parse(input.mode.as_deref()).unwrap_or(PdfMode::Hybrid);
         if mode == PdfMode::Text {
@@ -341,7 +342,7 @@ impl DocParserTool {
             input.pages.as_deref().unwrap_or_default(),
             input.page_range.as_deref(),
         );
-        match read_hybrid(path, &requested, mode).await? {
+        match read_hybrid(path, &requested, mode, context).await? {
             Some((text, page_count)) => Ok((
                 text,
                 ParsedMetadata {
