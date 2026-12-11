@@ -631,6 +631,26 @@ fn redact_secrets_core(text: &str) -> String {
         while let Some(abs_pos) = find_case_insensitive(&result[search_from..], prefix) {
             let true_pos = search_from + abs_pos;
             let after = true_pos + prefix.len();
+            // A prefix in the middle of a word is not a key's start (#3403).
+            // Matched case-insensitively, `ATTA` (Trello) fired inside
+            // `channel_attachments/`, so every picture a paired window
+            // uploaded was stored as `channel_atta[REDACTED]`: a dead path
+            // the agent could not open, a mangled tile caption, and a row
+            // `blob/fetch` could no longer grant. A real key follows a
+            // space, a quote, `=`, `:` or the start of the text, never a
+            // letter, a digit or `_`. The matched bytes are ASCII, so `after`
+            // is a char boundary.
+            if result[..true_pos]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                search_from = after;
+                if search_from >= result.len() {
+                    break;
+                }
+                continue;
+            }
             // Guard: after can exceed result.len() when Unicode chars in the
             // prefix region expanded on to_lowercase(). find_case_insensitive
             // avoids this, but we keep the guard as defence-in-depth.

@@ -19,7 +19,7 @@
 
 use gpui::prelude::*;
 use gpui::{AnyElement, ObjectFit, Pixels, SharedString, div, img, rems, rgb};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -243,10 +243,92 @@ fn remember_failure(source: &Path, stamp: u64) {
     }
 }
 
+/// The local copies of a paired crab's pictures (#3403).
+///
+/// A remote row names a path on the HOST's disk, and `picture` decodes this
+/// machine's. Rather than a second render path, the tile asks here for the
+/// copy that stands in for the host's file and paints that through `picture`,
+/// exactly like a local attachment. Two sources fill it: the original a send
+/// just uploaded (the window read it before the bytes left), and the copy
+/// `blob/fetch` writes under `remote_cache/<host>/` for every picture a read of
+/// the host's rows names.
+///
+/// Keyed by the host's path for one host at a time: two crabs can both name
+/// `/home/x/shot.png`, so naming another host empties the map instead of
+/// letting one crab's picture paint in the other's chat.
+#[derive(Default)]
+struct RemoteCopies {
+    host: String,
+    copies: HashMap<PathBuf, PathBuf>,
+    /// Host paths already asked for, fetched or refused, so a tail read every
+    /// follow tick does not ask again for a file the host will not hand over.
+    asked: HashSet<PathBuf>,
+}
+
+static REMOTE_COPIES: OnceLock<Mutex<RemoteCopies>> = OnceLock::new();
+
+fn remote_copies<T>(host: Option<&str>, f: impl FnOnce(&mut RemoteCopies) -> T) -> Option<T> {
+    let mut copies = REMOTE_COPIES
+        .get_or_init(|| Mutex::new(RemoteCopies::default()))
+        .lock()
+        .ok()?;
+    if let Some(host) = host
+        && copies.host != host
+    {
+        *copies = RemoteCopies {
+            host: host.to_string(),
+            ..Default::default()
+        };
+    }
+    Some(f(&mut copies))
+}
+
+/// The file on THIS machine that stands in for a host's picture, if the window
+/// holds one.
+pub fn remote_copy(source: &Path) -> Option<PathBuf> {
+    remote_copies(None, |c| c.copies.get(source).cloned()).flatten()
+}
+
+/// Record the local file that stands in for `source` on `host`.
+pub fn remember_remote_copy(host: &str, source: PathBuf, copy: PathBuf) {
+    remote_copies(Some(host), |c| {
+        c.asked.insert(source.clone());
+        c.copies.insert(source, copy);
+    });
+}
+
+/// Claim the fetch of one host picture: `true` once per path per host, and
+/// never for a path that already has a copy.
+pub fn claim_remote_fetch(host: &str, source: &Path) -> bool {
+    remote_copies(Some(host), |c| {
+        !c.copies.contains_key(source) && c.asked.insert(source.to_path_buf())
+    })
+    .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use image::GenericImageView;
+
+    /// The registry the remote tile reads (#3403): a copy is found by the
+    /// host's path, is asked for once, and never paints in another host's chat.
+    /// One test, because the map is process-wide and tests run in parallel.
+    #[test]
+    fn a_remote_copy_belongs_to_its_host() {
+        let source = PathBuf::from("/host/.opencrabs/channel_attachments/a2a/1-shot-3403.png");
+        let copy = PathBuf::from("/here/remote_cache/h/1-shot-3403.png");
+        assert!(claim_remote_fetch("crab-a-3403", &source));
+        assert!(!claim_remote_fetch("crab-a-3403", &source), "asked once");
+        remember_remote_copy("crab-a-3403", source.clone(), copy.clone());
+        assert_eq!(remote_copy(&source), Some(copy));
+        assert!(!claim_remote_fetch("crab-a-3403", &source));
+        assert!(
+            claim_remote_fetch("crab-b-3403", &source),
+            "another host asks anew"
+        );
+        assert_eq!(remote_copy(&source), None, "crab a's copy is gone");
+    }
 
     /// A path whose file is gone must not reach `img(..)`.
     ///

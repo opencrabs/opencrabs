@@ -899,6 +899,7 @@ impl Dashboard {
                             // opened at the top read as a stale copy (#2698).
                             transcript.scroll.scroll_to_bottom();
                         }
+                        this.fetch_remote_pictures(cx);
                     }
                     Err(e) => {
                         if let Some(transcript) = this.remote_transcript.as_mut() {
@@ -1063,10 +1064,70 @@ impl Dashboard {
                         cx.notify();
                     }
                 }
+                this.fetch_remote_pictures(cx);
                 if speak_now {
                     this.speak_remote_answer(session_id, cx);
                 }
             });
+        })
+        .detach();
+    }
+
+    /// Bring over every picture the crab's rows on screen name and this window
+    /// holds no copy of (#3403).
+    ///
+    /// A remote row names a file on the host, so its tile had nothing to paint
+    /// and drew an empty picture glyph. `blob/fetch` hands over exactly the
+    /// files the session's rows name; the copy lands under
+    /// `remote_cache/<host>/` and is registered for the tile, which paints it
+    /// through the same `thumbs::picture` a local attachment goes through.
+    /// Each path is asked for once per host: a tail read runs every other
+    /// follow tick, and a refusal ("not named", "too large", "gone") does not
+    /// change between ticks.
+    fn fetch_remote_pictures(&mut self, cx: &mut Context<Self>) {
+        let Some(crab) = self.remote_crab() else {
+            return;
+        };
+        let Some(host) = crab.host_id().map(str::to_string) else {
+            return;
+        };
+        let Some(transcript) = self.remote_transcript.as_ref() else {
+            return;
+        };
+        let session = transcript.session_id;
+        let wanted: Vec<std::path::PathBuf> =
+            transcript::attachment_paths_with_live(&transcript.state, &transcript.live)
+                .into_iter()
+                .map(std::path::PathBuf::from)
+                .filter(|path| crate::editor::Attachment::for_display(path.clone()).is_image())
+                .filter(|path| crate::thumbs::claim_remote_fetch(&host, path))
+                .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            for source in wanted {
+                let path = source.clone();
+                let fetched = crab
+                    .clone()
+                    .run("remote-fetch", move |crab| async move {
+                        crab.fetch_attachment(session, &path).await
+                    })
+                    .await;
+                match fetched {
+                    Ok(copy) => {
+                        crate::thumbs::remember_remote_copy(&host, source, copy);
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    }
+                    // The glyph stays and the reason goes to the log: a
+                    // tile is not the place for "this session never named
+                    // that file".
+                    Err(e) => logging::info(&format!(
+                        "remote picture: {} did not come over: {e:#}",
+                        source.display()
+                    )),
+                }
+            }
         })
         .detach();
     }
@@ -2393,6 +2454,9 @@ impl Dashboard {
         // Cloned before the spawn takes `crab`: the follow loop needs its own
         // copy, and an `async move` closure takes every name it touches.
         let follow_crab = crab.clone();
+        // The host the uploads land on, which keys the copies the sent bubble
+        // paints from (#3403).
+        let host = crab.host_id().map(str::to_string);
 
         cx.spawn(async move |this, cx| {
             // The bytes before the words (#3319). A marker on this box names a
@@ -2416,6 +2480,18 @@ impl Dashboard {
                     }
                     match crab.upload_attachment(&marker.path).await {
                         Ok(path) => {
+                            // The original this window just read is the
+                            // picture behind the host's path (#3403): the sent
+                            // bubble and the row that replaces it both name
+                            // the host's file, and both paint from this copy
+                            // without a round trip for bytes that never left.
+                            if let Some(host) = host.as_deref() {
+                                crate::thumbs::remember_remote_copy(
+                                    host,
+                                    path.clone(),
+                                    marker.path.clone(),
+                                );
+                            }
                             swaps.push((marker, Some(path.display().to_string())));
                         }
                         Err(e) => {
@@ -2426,6 +2502,10 @@ impl Dashboard {
                 }
                 body = opencrabs::ui_core::attachments::rewrite_markers(&text, &swaps);
             }
+            // The echo carries the host's paths, the ones the stored row will
+            // name, so the bubble's tiles find the same copies before and
+            // after the row lands (#3403).
+            let echo = body.clone();
             let ctx = context_id.clone();
             // The session on screen, for a host session that has no context
             // yet: the host binds one to it instead of opening a new session
@@ -2465,7 +2545,7 @@ impl Dashboard {
                             // The question shows at once, the way a local
                             // send echoes it, and the stream fills the rest.
                             transcript.live = transcript::LiveTurn::default();
-                            transcript.live.begin(text.clone());
+                            transcript.live.begin(echo.clone());
                             transcript.live_done = false;
                             // #3322: a take was sent, so the answer is owed a
                             // voice. The turn's own end is what spends this.

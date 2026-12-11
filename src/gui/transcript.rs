@@ -3815,11 +3815,19 @@ fn history_attachments(
 /// the file name under it. The box owns the size, not the caption.
 fn attachment_cell(path: &std::path::Path, side: f32, remote: bool) -> Div {
     let attachment = Attachment::for_display(path.to_path_buf());
-    // A paired crab's tile states the kind, never the bytes (#3320):
-    // `thumbs::picture` would decode whatever sits at that path on THIS disk
-    // and `FileFacts::probe` would stat it, which is a read of a file that has
-    // nothing to do with the row.
-    let tile: AnyElement = if attachment.is_image() && !remote {
+    // A paired crab's path is never decoded on THIS disk (#3320): whatever
+    // sits there has nothing to do with the row. Its picture paints from the
+    // copy the window holds for it instead (#3403): the original a send
+    // uploaded, or what `blob/fetch` brought over. Same `thumbs::picture` call
+    // as a local tile; until a copy lands, the kind glyph below stands in.
+    let picture = if !attachment.is_image() {
+        None
+    } else if remote {
+        crate::thumbs::remote_copy(path)
+    } else {
+        Some(path.to_path_buf())
+    };
+    let tile: AnyElement = if let Some(picture) = picture {
         div()
             .w(px(side))
             .h(px(side))
@@ -3833,7 +3841,7 @@ fn attachment_cell(path: &std::path::Path, side: f32, remote: bool) -> Div {
             // box and the radius lands inside the tile's own arc. `Cover` on
             // the original painted a larger quad and its arc sat outside the
             // tile's, which is what let pixels past the corner (#2796).
-            .child(crate::thumbs::picture(path, px(concentric_radius(1.0))))
+            .child(crate::thumbs::picture(&picture, px(concentric_radius(1.0))))
             .into_any_element()
     } else {
         // A document and a clip have nothing to draw, so the box states what a

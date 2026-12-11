@@ -58,10 +58,12 @@ fn a_remote_tile_states_the_kind_and_reads_no_disk() {
         cell.contains("fn attachment_cell(path: &std::path::Path, side: f32, remote: bool)"),
         "the tile has to know whose disk its path names"
     );
-    // The picture is the decode: it draws only for a local image.
+    // The picture is the decode: a local image decodes its own path, a remote
+    // one only the copy the window holds for it (#3403), never the host's
+    // path read against this disk.
     assert!(
-        cell.contains("if attachment.is_image() && !remote {"),
-        "a remote image may not be decoded from this machine's copy"
+        cell.contains("} else if remote {\n        crate::thumbs::remote_copy(path)\n"),
+        "a remote image may not be decoded from this machine's copy of its path"
     );
     // The caption is the stat.
     let probe = cell.find("FileFacts::probe(").expect("the stat is here");
