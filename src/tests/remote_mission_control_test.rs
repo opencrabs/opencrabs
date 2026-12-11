@@ -69,18 +69,34 @@ fn the_loader_goes_through_the_crab_switch_only() {
     );
 }
 
+/// Apply / reject decide the proposal of the crab on screen (#3401). #3394
+/// refused a decision under a paired crab, because it ran this machine's
+/// `RsiProposalsTool` on this machine's files; it now goes through
+/// `CrabSource::decide_proposal`, which a paired crab answers on the host
+/// (`mission/decide`), so the refusal is gone.
 #[test]
-fn a_decision_on_a_paired_crabs_inbox_does_not_run_here() {
+fn a_decision_runs_on_the_crab_on_screen() {
     let body = after(SCREENS, "pub(crate) fn decide_selected", 3000);
-    let guard = body
-        .find("if self.crab.as_remote().is_some()")
-        .expect("the paired-crab guard exists");
-    let decide = body
-        .find("mission_control::decide(")
-        .expect("the local decision exists");
     assert!(
-        guard < decide,
-        "the host's proposal ids must not reach this machine's RsiProposalsTool"
+        body.contains("let crab = self.crab.clone();"),
+        "the decision carries the crab on screen"
+    );
+    assert!(
+        body.contains("mission_control::decide(crab, registry,"),
+        "the decision is handed the crab, not this machine's agent alone"
+    );
+    assert!(
+        !body.contains("Decide it on that crab."),
+        "the paired-crab refusal is gone: a decision travels"
+    );
+    let door = after(LOADER, "pub async fn decide(", 1200);
+    assert!(
+        door.contains("crab.decide_proposal(registry"),
+        "one door for both arms: CrabSource::decide_proposal"
+    );
+    assert!(
+        !LOADER.contains("pub fn decide_with("),
+        "the decision is the library's, run by the host as the same code"
     );
 }
 

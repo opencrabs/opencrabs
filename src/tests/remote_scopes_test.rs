@@ -55,6 +55,8 @@ const KNOWN_METHODS: &[&str] = &[
     // #3400: the project organizer a paired window's `/projects` opens.
     "projects/list",
     "projects/update",
+    // #3401: apply / reject from a paired crab's Mission Control inbox.
+    "mission/decide",
 ];
 
 /// The session writes and the tool approval answer: every one of them is
@@ -89,6 +91,8 @@ const MANAGE_METHODS: &[&str] = &[
     // directory, and its writes change the owner's ledger.
     "projects/list",
     "projects/update",
+    // #3401: a decision installs a tool, a command or a skill on the host.
+    "mission/decide",
 ];
 
 #[test]

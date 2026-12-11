@@ -49,6 +49,15 @@ struct Crab {
 }
 
 async fn crab() -> Crab {
+    crab_in_home(None).await
+}
+
+/// [`crab`], with the host's `opencrabs_home()` pointed at `home` for every
+/// request it serves (#3401). The override is a task-local, so it is set
+/// around each request's handler, the future that reads the home: the
+/// served host then decides proposals in its own scratch home, never in the
+/// home of the machine running the test.
+async fn crab_in_home(home: Option<std::path::PathBuf>) -> Crab {
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("crab.db");
     let db = Database::connect(&db_path).await.expect("connect");
@@ -67,6 +76,17 @@ async fn crab() -> Crab {
         remote_state_dir: dir.path().to_path_buf(),
     };
     let app = build_router(state, &[]);
+    let app = match home {
+        Some(home) => app.layer(axum::middleware::from_fn(
+            move |req: axum::extract::Request, next: axum::middleware::Next| {
+                let home = home.clone();
+                async move {
+                    crate::config::profile::with_home_override_async(home, next.run(req)).await
+                }
+            },
+        )),
+        None => app,
+    };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
@@ -911,6 +931,183 @@ async fn crab_source_names_a_projects_read_without_manage_as_a_refusal() {
         .await
         .expect_err("a pairing without manage may not write the owner's projects");
     assert_eq!(failure_of(&refused), Some(Failure::Unauthorized));
+}
+
+/// A home holding the same two RSI proposals any other home seeded by this
+/// gets: a command to apply and a tool to reject. `tools.toml` is seeded so
+/// the tool path resolves inside the home, never to the live one.
+fn seeded_proposals(home: &std::path::Path) -> (String, String) {
+    std::fs::write(home.join("tools.toml"), "").expect("tools.toml");
+    let store = crate::brain::rsi_proposals::ProposalsStore::with_dir(home.join("rsi"));
+    let command = store
+        .add_command_proposal(
+            "rsi-cycle",
+            "asked every morning",
+            crate::brain::commands::UserCommand {
+                name: "/resumo".to_string(),
+                description: "resume o dia".to_string(),
+                action: "prompt".to_string(),
+                prompt: "resume o dia de ontem".to_string(),
+            },
+        )
+        .expect("a command proposal");
+    let tool = store
+        .add_tool_proposal(
+            "rsi-cycle",
+            "repetitive work",
+            crate::brain::tools::dynamic::DynamicToolDef {
+                name: "ola_tool".to_string(),
+                description: "say hello".to_string(),
+                executor: crate::brain::tools::dynamic::ExecutorType::Shell,
+                enabled: true,
+                requires_approval: false,
+                method: None,
+                url: None,
+                headers: std::collections::HashMap::new(),
+                timeout_secs: 5,
+                command: Some("echo ola".to_string()),
+                params: Vec::new(),
+            },
+        )
+        .expect("a tool proposal");
+    (command, tool)
+}
+
+/// What the decisions left in a home: proposals still pending, and the
+/// commands `commands.toml` now holds.
+fn rsi_state(home: &std::path::Path) -> (usize, Vec<String>) {
+    let pending =
+        crate::brain::rsi_proposals::ProposalsStore::with_dir(home.join("rsi")).pending_count();
+    let mut commands: Vec<String> = crate::brain::CommandLoader::from_brain_path(home)
+        .load()
+        .into_iter()
+        .map(|c| c.name)
+        .collect();
+    commands.sort();
+    (pending, commands)
+}
+
+/// Apply and reject from a paired crab's inbox decide the HOST's proposals
+/// (#3401): the host runs the window's own `decide` on its own registry and
+/// paths over `mission/decide`. Two homes seeded alike, one decided by each
+/// arm, end alike, and the tool's message is the same line on both.
+#[tokio::test]
+async fn crab_source_decides_the_same_proposal_local_and_remote() {
+    use crate::brain::mission_control::McInboxKind;
+    use crate::brain::mission_control::decide::Decision;
+    let local_home = tempfile::tempdir().expect("local home");
+    let remote_home = tempfile::tempdir().expect("remote home");
+    let (local_cmd, local_tool) = seeded_proposals(local_home.path());
+    let (remote_cmd, remote_tool) = seeded_proposals(remote_home.path());
+    let crab = crab_in_home(Some(remote_home.path().to_path_buf())).await;
+    let registry = std::sync::Arc::new(crate::brain::tools::ToolRegistry::new());
+
+    let local =
+        crate::config::profile::with_home_override_async(local_home.path().to_path_buf(), async {
+            let applied = crab
+                .local
+                .decide_proposal(
+                    Some(registry.clone()),
+                    &local_cmd,
+                    McInboxKind::ProposedCommand,
+                    Decision::Apply,
+                )
+                .await
+                .expect("local apply");
+            let rejected = crab
+                .local
+                .decide_proposal(
+                    Some(registry.clone()),
+                    &local_tool,
+                    McInboxKind::ProposedTool,
+                    Decision::Reject,
+                )
+                .await
+                .expect("local reject");
+            (applied, rejected)
+        })
+        .await;
+    let applied = crab
+        .remote
+        .decide_proposal(
+            None,
+            &remote_cmd,
+            McInboxKind::ProposedCommand,
+            Decision::Apply,
+        )
+        .await
+        .expect("remote apply");
+    let rejected = crab
+        .remote
+        .decide_proposal(
+            None,
+            &remote_tool,
+            McInboxKind::ProposedTool,
+            Decision::Reject,
+        )
+        .await
+        .expect("remote reject");
+
+    assert_eq!(
+        applied.replace(&remote_cmd, "<id>"),
+        local.0.replace(&local_cmd, "<id>"),
+        "the tool's own line, whichever arm asked"
+    );
+    assert_eq!(
+        rejected.replace(&remote_tool, "<id>"),
+        local.1.replace(&local_tool, "<id>")
+    );
+    let decided = rsi_state(local_home.path());
+    assert_eq!(decided.0, 0, "both proposals left the inbox");
+    assert_eq!(decided.1, vec!["/resumo".to_string()], "the command landed");
+    assert_eq!(
+        rsi_state(remote_home.path()),
+        decided,
+        "the host's home ends as the local one"
+    );
+}
+
+/// A decision installs code on the host, so `mission/decide` is the owner
+/// bar's: a read-and-send pairing is refused, and the line names the scope.
+#[tokio::test]
+async fn crab_source_names_a_decision_without_manage_as_a_refusal() {
+    use crate::brain::mission_control::McInboxKind;
+    use crate::brain::mission_control::decide::Decision;
+    let crab = crab().await;
+    let window = read_send_pairing(&crab, "sem-manage-rsi");
+
+    let refused = window
+        .decide_proposal(
+            None,
+            "prop_cmd_nenhuma",
+            McInboxKind::ProposedCommand,
+            Decision::Reject,
+        )
+        .await
+        .expect_err("a pairing without manage may not decide the owner's proposals");
+    assert_eq!(failure_of(&refused), Some(Failure::Unauthorized));
+    let line = crate::ui_core::crab_source::refusal_line("proposal decisions", &refused);
+    assert!(line.contains("a2a:manage"), "{line}");
+}
+
+/// The local arm owns no agent: without the window's registry it says so
+/// instead of installing a tool no running agent would see.
+#[tokio::test]
+async fn a_local_decision_without_the_agents_registry_is_refused() {
+    use crate::brain::mission_control::McInboxKind;
+    use crate::brain::mission_control::decide::Decision;
+    let crab = crab().await;
+    let refused = crab
+        .local
+        .decide_proposal(
+            None,
+            "prop_cmd_nenhuma",
+            McInboxKind::ProposedCommand,
+            Decision::Apply,
+        )
+        .await
+        .expect_err("no registry, no decision");
+    assert!(format!("{refused:#}").contains("agent"), "{refused:#}");
 }
 
 // ── the remote-only side: turns and live events ────────────────────────────
