@@ -126,15 +126,11 @@ fn every_tool_that_can_detach_says_so_in_its_description() {
     use crate::brain::tools::doc_parser::DocParserTool;
     use crate::brain::tools::provider_vision::ProviderVisionTool;
 
+    let gemini_tool = AnalyzeImageTool::new(String::new(), "gemini-test".to_string());
+    let provider_tool = ProviderVisionTool::new();
     let descriptions = [
-        (
-            "analyze_image (Gemini)",
-            AnalyzeImageTool::new(String::new(), "gemini-test".to_string()).description(),
-        ),
-        (
-            "analyze_image (provider)",
-            ProviderVisionTool::new().description(),
-        ),
+        ("analyze_image (Gemini)", gemini_tool.description()),
+        ("analyze_image (provider)", provider_tool.description()),
         ("parse_document", DocParserTool.description()),
     ];
     for (tool, description) in descriptions {
