@@ -111,7 +111,12 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         | "config/set"
         | "config/remove"
         | "models/switch"
-        | "cwd/set" => Some(SCOPE_MANAGE),
+        | "cwd/set"
+        // #3394: the screens a paired window opens read the owner's crons,
+        // spend and RSI journal, the standing `slash::owner_from_scopes`
+        // asks of an owner-only command. A look, but not a look for any
+        // reader.
+        | "mission/snapshot" => Some(SCOPE_MANAGE),
         _ => None,
     }
 }

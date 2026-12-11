@@ -6,14 +6,15 @@
 //! without leaking the underlying storage shape.
 
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 
 /// Optional rich detail for an inbox item, used by the detail popup
 /// to render type-specific content beyond the generic summary line.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum McInboxDetail {}
 
 /// One actionable item in the inbox panel — typically an RSI proposal.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McInboxItem {
     /// Stable id for action-by-id flows (apply/reject). For RSI proposals
     /// this is `prop_tool_<uuid>` or `prop_cmd_<uuid>` from the inbox file.
@@ -35,7 +36,7 @@ pub struct McInboxItem {
     pub detail: Option<McInboxDetail>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum McInboxKind {
     /// RSI-proposed dynamic tool (lands in `tools.toml` on apply).
     ProposedTool,
@@ -57,7 +58,7 @@ impl McInboxKind {
 }
 
 /// One entry in the activity feed — RSI-emitted events worth surfacing.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McActivity {
     /// `None` when the journal entry carried no parseable date. Optional
     /// rather than defaulted because the old `Utc::now()` fallback rendered
@@ -74,7 +75,7 @@ pub struct McActivity {
     pub source: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum McActivityLevel {
     Info,
     Success,
@@ -83,7 +84,7 @@ pub enum McActivityLevel {
 }
 
 /// One scheduled / pending-action row.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McScheduleItem {
     pub id: String,
     pub label: String,
@@ -116,7 +117,7 @@ pub struct McScheduleItem {
     pub last_run_duration_secs: Option<i64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum McScheduleKind {
     /// Recurring cron job from `~/.opencrabs/cron/*.toml`.
     Cron,
@@ -134,7 +135,7 @@ impl McScheduleKind {
 }
 
 /// One tool's usage and reliability, for the analytics panel.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McToolStat {
     pub name: String,
     pub total: i64,
@@ -144,7 +145,7 @@ pub struct McToolStat {
 }
 
 /// One brain file's on-disk size, for the analytics panel.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McBrainFile {
     pub name: String,
     pub kb: f64,
@@ -152,7 +153,7 @@ pub struct McBrainFile {
 
 /// Time window for analytics queries. The TUI's D/W/M filter tabs and the
 /// report tool convert this to an epoch-seconds bound for the DB queries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum TimeWindow {
     Day,
     Week,
@@ -176,7 +177,7 @@ impl TimeWindow {
 }
 
 /// Phantom tool-call detection stats for the analytics panel.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct McPhantomStats {
     pub total: i64,
     pub resolved: i64,
@@ -187,7 +188,7 @@ pub struct McPhantomStats {
 }
 
 /// Streaming-recovery stats for the analytics panel.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct McStreamingStats {
     pub total: i64,
     pub total_tools: i64,
@@ -196,7 +197,7 @@ pub struct McStreamingStats {
 }
 
 /// Brain-file verification gate stats for the analytics panel.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct McBrainVerifyStats {
     pub passes: i64,
     pub rollbacks: i64,
@@ -204,7 +205,7 @@ pub struct McBrainVerifyStats {
 }
 
 /// One model's tool-execution reliability, for the per-model breakdown.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct McModelToolStat {
     pub model: String,
     pub total: i64,
@@ -216,8 +217,9 @@ pub struct McModelToolStat {
 /// Snapshot for the Mission Control analytics panel. Built from data
 /// OpenCrabs already owns: the `tool_executions` and `feedback_ledger`
 /// tables and the active profile's brain `.md` files. No secrets, no message
-/// content, nothing leaves the machine.
-#[derive(Debug, Clone, Default)]
+/// content. It leaves the machine only as `mission/snapshot`, to a paired
+/// window whose credential holds `a2a:manage` (#3394).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct McAnalytics {
     pub tool_total_calls: i64,
     pub tool_total_fails: i64,
@@ -253,7 +255,7 @@ pub struct McAnalytics {
 /// `decision_stats`. `would_hit` is what shadow mode measured but did not
 /// act on; `live_hit` is reuse actually taken. Release-day keep-or-cut is
 /// judged from these.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct McDecisionStat {
     pub tier_id: String,
     pub calls: i64,

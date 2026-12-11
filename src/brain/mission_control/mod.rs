@@ -17,7 +17,8 @@
 //! ├── types.rs              # McInboxItem, McActivity, McScheduleItem
 //! ├── inbox_service.rs      # RSI proposals → Vec<McInboxItem>     (C9)
 //! ├── activity_service.rs   # improvements log + ledger → Vec<McActivity> (C10)
-//! └── schedule_service.rs   # cron + pending approvals → Vec<McScheduleItem> (C10)
+//! ├── schedule_service.rs   # cron + pending approvals → Vec<McScheduleItem> (C10)
+//! └── snapshot.rs           # the four reads in one Snapshot (window + A2A, #3394)
 //! ```
 //!
 //! The skeleton lands in C8; services land in C9/C10.
@@ -26,6 +27,7 @@ pub mod activity_service;
 pub mod analytics_service;
 pub mod inbox_service;
 pub mod schedule_service;
+pub mod snapshot;
 pub mod staleness;
 pub mod types;
 

@@ -3,8 +3,8 @@
 
 use super::stores::{CancelStore, TaskStore};
 use super::{
-    approvals, blob, channel, config, cwd, models, notify, send, session_writes, sessions, tasks,
-    voice,
+    approvals, blob, channel, config, cwd, models, notify, screens, send, session_writes, sessions,
+    tasks, voice,
 };
 use crate::a2a::types::*;
 use crate::brain::agent::service::AgentService;
@@ -96,6 +96,12 @@ pub async fn dispatch(
         // clip to this host's own row.
         "voice/speak" => voice::handle_voice_speak(req.id, req.params, service_context).await,
         "voice/transcribe" => voice::handle_voice_transcribe(req.id, req.params).await,
+        // The screens a paired window opens on this host (#3394): each runs
+        // the window's own loader on this pool and answers the type the
+        // screen paints. `a2a:manage` (gated in `a2a::server`): owner data.
+        "mission/snapshot" => {
+            screens::handle_mission_snapshot(req.id, req.params, service_context).await
+        }
         "cwd/list" => cwd::handle_cwd_list(req.id, req.params, agent_service.clone()),
         "cwd/set" => cwd::handle_cwd_set(req.id, req.params, agent_service.clone()).await,
         "models/list" => models::handle_models_list(req.id, req.params, agent_service),

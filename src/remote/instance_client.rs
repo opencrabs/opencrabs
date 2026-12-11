@@ -36,6 +36,10 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(8);
 /// generous on purpose: a slow tailnet link must not drop a screenshot that
 /// would have arrived in another few seconds (#3319).
 pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a screen's read waits (#3394). Mission Control and the usage
+/// ledger aggregate the host's whole ledger, several queries deep, which a
+/// long-lived crab takes longer than [`CALL_TIMEOUT`] to answer.
+pub const SCREEN_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Where one remote instance lives and how to authenticate to it.
 #[derive(Debug, Clone)]
@@ -1079,6 +1083,41 @@ impl RemoteChannelStatus {
 pub async fn channel_status(target: &Target<'_>) -> Result<RemoteChannelStatus> {
     let result = call(target, "channel/status", serde_json::json!({})).await?;
     parse_channel_status(&result)
+}
+
+/// `mission/snapshot`: the host's Mission Control, read by the host's own
+/// loader and answered as the same struct the window paints (#3394).
+/// `a2a:manage`: the panels carry crons, spend and RSI.
+pub async fn mission_snapshot(
+    target: &Target<'_>,
+    window: crate::brain::mission_control::TimeWindow,
+) -> Result<crate::brain::mission_control::snapshot::Snapshot> {
+    let result = call_with_timeout(
+        target,
+        "mission/snapshot",
+        serde_json::json!({ "window": window }),
+        SCREEN_TIMEOUT,
+    )
+    .await?;
+    screen_field(result, "snapshot", "mission/snapshot")
+}
+
+/// One screen's payload out of a result object, as the type the screen reads.
+fn screen_field<T: serde::de::DeserializeOwned>(
+    mut result: serde_json::Value,
+    field: &str,
+    method: &str,
+) -> Result<T> {
+    let value = result
+        .get_mut(field)
+        .map(serde_json::Value::take)
+        .ok_or_else(|| call_error(Failure::Other, format!("{method} carried no {field}")))?;
+    serde_json::from_value(value).map_err(|e| {
+        call_error(
+            Failure::Other,
+            format!("{method} answered a {field} this build cannot read: {e}"),
+        )
+    })
 }
 
 /// Hand one file to the host and get back the path IT wrote.

@@ -24,6 +24,8 @@
 //!   request, behind `a2a:manage`
 //! - `blob/upload`    → keep a peer's attachment on this host and answer its
 //!   path, behind `a2a:manage` (#3319)
+//! - `mission/snapshot` → this host's Mission Control panels for a paired
+//!   window, read by the window's own loader, behind `a2a:manage` (#3394)
 //!
 //! [`gui_stream`] serves one session's live events on `GET /gui/events`
 //! (SSE) and `GET /gui/events/ws` (WebSocket).
@@ -41,6 +43,7 @@ mod dispatch;
 pub mod gui_stream;
 mod models;
 pub(crate) mod notify;
+mod screens;
 mod send;
 mod session_writes;
 mod sessions;

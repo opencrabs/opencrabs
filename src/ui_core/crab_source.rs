@@ -828,6 +828,28 @@ impl CrabSource {
         }
     }
 
+    /// The crab's Mission Control: inbox, activity, schedule and analytics
+    /// for `window` (#3394).
+    ///
+    /// One loader, two places it runs: the local arm reads this machine's
+    /// ledger with `mission_control::snapshot::load_at`, the remote arm asks
+    /// the host's `mission/snapshot`, which runs the same reads on the host's
+    /// own pool. A pairing without `a2a:manage` is refused by the host's scope
+    /// gate, and the error says so ([`refusal_line`]).
+    pub async fn mission_control(
+        &self,
+        window: crate::brain::mission_control::TimeWindow,
+    ) -> Result<crate::brain::mission_control::snapshot::Snapshot> {
+        match self {
+            Self::Local(local) => {
+                crate::brain::mission_control::snapshot::load_at(&local.db_path, window).await
+            }
+            Self::Remote(remote) => {
+                instance_client::mission_snapshot(&remote.target(), window).await
+            }
+        }
+    }
+
     /// What the crab on screen is running right now (#3323).
     ///
     /// The local arm refuses with a sentence instead of answering: the local
@@ -1028,6 +1050,29 @@ impl RemoteCrab {
     /// Watch one session's live events while the returned value lives.
     pub fn watch(&self, session_id: Uuid) -> EventWatch {
         instance_client::watch_events(&self.base_url, self.token.as_deref(), session_id)
+    }
+}
+
+/// The line a screen prints when the crab on screen would not serve it
+/// (#3394).
+///
+/// A screen read from a paired crab fails three ways that mean different
+/// things to the reader: the pairing lacks the scope (the host's own refusal,
+/// kept verbatim, with the way out), the host runs a build without the method,
+/// or the read itself broke. Printed as-is by the screen, so a refusal never
+/// reads as an empty panel.
+pub fn refusal_line(what: &str, err: &anyhow::Error) -> String {
+    match instance_client::failure_of(err) {
+        Some(instance_client::Failure::Unauthorized) => format!(
+            "the crab refused {what}: {err}. It shows its owner data only to a pairing with \
+             a2a:manage; pair again with a code that includes it \
+             (opencrabs connect --scopes read,send,manage)."
+        ),
+        Some(instance_client::Failure::MethodNotFound) => format!(
+            "the crab does not serve {what}: it runs a version without it. Update the crab \
+             to read it from here."
+        ),
+        _ => format!("{what} could not be read: {err:#}"),
     }
 }
 
