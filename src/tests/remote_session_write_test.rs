@@ -7,6 +7,7 @@
 //!   the keyless loopback posture), and the ledger is left as it was. The same
 //!   write goes through for a token that carries `manage`. Driven through the
 //!   real router, so the scope check in `a2a::server` is the one under test.
+//!   `session/create` is the one write behind `a2a:send` instead (#3396).
 //! - Parity. A write over A2A leaves the ledger exactly as the local service
 //!   call for the same action does. Each test runs the action twice, once
 //!   through `dispatch` and once through `SessionService`, on two fresh
@@ -37,8 +38,10 @@ use crate::services::{MessageService, ServiceContext, SessionService};
 
 /// Every method this slice adds. The gate tests walk all of them, so a write
 /// added to the dispatcher without a scope shows up here as a pass-through.
+///
+/// `session/create` is not one of them (#3396): it rides `a2a:send`, and its
+/// own gate tests are below the manage ones.
 const WRITE_METHODS: &[&str] = &[
-    "session/create",
     "session/rename",
     "session/delete",
     "session/topic-create",
@@ -403,6 +406,111 @@ async fn every_write_works_for_a_token_that_carries_manage() {
 #[tokio::test]
 async fn every_write_works_for_the_owner_api_key() {
     assert_every_write_allowed(Some("cfg-key"), Credential::Key("cfg-key")).await;
+}
+
+// ── session/create rides the send scope (#3396) ───────────────────────────
+
+/// One call through a fresh gateway: `scopes` names the pairing to mint, or
+/// `None` for no bearer at all. Answers the reply and whether the ledger
+/// changed.
+async fn call_as(
+    api_key: Option<&str>,
+    scopes: Option<&[&str]>,
+    method: &str,
+    ip: &str,
+) -> (serde_json::Value, bool) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ctx = helpers::placeholder_service_context().await;
+    let app = build_router(state_with(api_key, dir.path(), ctx.clone()).await, &[]);
+    let store = PairingStore::new(dir.path().join("pairing.json"));
+    let token = match scopes {
+        Some(scopes) => Some(paired_token(&app, &store, scopes, ip).await),
+        None => None,
+    };
+    let params = params_for(&ctx, method).await;
+    let before = ledger(&ctx).await;
+    let body = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    let (status, answer) = post(&app, "/a2a/v1", body, token.as_deref(), None).await;
+    assert_eq!(status, StatusCode::OK, "{method}: {answer}");
+    let changed = ledger(&ctx).await != before;
+    (answer, changed)
+}
+
+/// The window's New opens the session on the host before the first message
+/// (#3396), over the pairing it holds, which is `read,send`. A send without a
+/// context already made the host open a session, so naming it first grants
+/// nothing a send-scoped peer could not do: the keyless loopback posture
+/// (the base scopes) may too.
+#[tokio::test]
+async fn session_create_is_allowed_to_a_send_scoped_peer() {
+    let cases: [(Option<&str>, Option<&[&str]>); 3] = [
+        (Some("cfg-key"), Some(&[SCOPE_READ, SCOPE_SEND][..])),
+        (Some("cfg-key"), Some(&[SCOPE_SEND][..])),
+        (None, None),
+    ];
+    for (i, (key, scopes)) in cases.into_iter().enumerate() {
+        let (answer, changed) =
+            call_as(key, scopes, "session/create", &format!("10.0.3.{i}")).await;
+        assert!(answer["error"].is_null(), "{scopes:?} refused: {answer}");
+        assert!(answer["result"]["sessionId"].is_string(), "{answer}");
+        assert!(changed, "{scopes:?}: the session was not created");
+    }
+}
+
+/// Without `send`, a peer may not open a session: a read-only pairing is
+/// refused naming the scope it lacks, and `manage` alone does not imply it.
+#[tokio::test]
+async fn session_create_is_refused_without_send() {
+    let cases: [&[&str]; 2] = [&[SCOPE_READ][..], &[SCOPE_MANAGE][..]];
+    for (i, scopes) in cases.into_iter().enumerate() {
+        let (answer, changed) = call_as(
+            Some("cfg-key"),
+            Some(scopes),
+            "session/create",
+            &format!("10.0.4.{i}"),
+        )
+        .await;
+        assert_eq!(
+            answer["error"]["code"].as_i64(),
+            Some(error_codes::INSUFFICIENT_SCOPE),
+            "{scopes:?} must be refused: {answer}"
+        );
+        let message = answer["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains(SCOPE_SEND), "{scopes:?}: {message}");
+        assert!(!changed, "{scopes:?} changed the ledger");
+    }
+}
+
+/// The move is `session/create` alone: the same send-only peer that may open
+/// a session is still refused the writes that change one it did not make.
+#[tokio::test]
+async fn a_send_only_peer_may_create_but_not_delete_or_rename() {
+    let (created, changed) = call_as(
+        Some("cfg-key"),
+        Some(&[SCOPE_SEND][..]),
+        "session/create",
+        "10.0.5.1",
+    )
+    .await;
+    assert!(created["error"].is_null(), "create refused: {created}");
+    assert!(changed, "create wrote nothing");
+    for (i, method) in ["session/delete", "session/rename"].iter().enumerate() {
+        let (answer, changed) = call_as(
+            Some("cfg-key"),
+            Some(&[SCOPE_SEND][..]),
+            method,
+            &format!("10.0.5.{}", i + 2),
+        )
+        .await;
+        assert_eq!(
+            answer["error"]["code"].as_i64(),
+            Some(error_codes::INSUFFICIENT_SCOPE),
+            "{method} must be refused: {answer}"
+        );
+        let message = answer["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains(SCOPE_MANAGE), "{method}: {message}");
+        assert!(!changed, "{method} changed the ledger");
+    }
 }
 
 // ── parity with the local service ──────────────────────────────────────────

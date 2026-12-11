@@ -51,9 +51,9 @@ const KNOWN_METHODS: &[&str] = &[
 ];
 
 /// The session writes and the tool approval answer: every one of them is
-/// `a2a:manage` and nothing else.
+/// `a2a:manage` and nothing else. `session/create` is not here (#3396): it
+/// rides `a2a:send`, see `a_send_scope_may_open_a_session_and_nothing_more`.
 const MANAGE_METHODS: &[&str] = &[
-    "session/create",
     "session/rename",
     "session/delete",
     "session/topic-create",
@@ -161,8 +161,26 @@ fn scope_assignment_matrix() {
     assert_eq!(scope_for_method("message/stream"), Some(SCOPE_SEND));
     assert_eq!(scope_for_method("tasks/cancel"), Some(SCOPE_SEND));
     assert_eq!(scope_for_method("session/notify"), Some(SCOPE_SEND));
+    assert_eq!(scope_for_method("session/create"), Some(SCOPE_SEND));
     for m in MANAGE_METHODS {
         assert_eq!(scope_for_method(m), Some(SCOPE_MANAGE), "{m}");
+    }
+}
+
+/// #3396: a window's New opens the session on the host before the first
+/// message, so a `read,send` pairing has to be allowed `session/create`. It
+/// grants nothing new: a `message/send` without a context already makes the
+/// host open a session. Every other session write stays `a2a:manage`.
+#[test]
+fn a_send_scope_may_open_a_session_and_nothing_more() {
+    let send_only = vec![SCOPE_SEND.to_string()];
+    let create = scope_for_method("session/create").expect("session/create is gated");
+    assert!(allows(&send_only, create), "send may name a new session");
+    assert!(!is_elevated(create), "opening a session is not elevated");
+    for m in ["session/delete", "session/rename"] {
+        let s = scope_for_method(m).expect("a session write is gated");
+        assert_eq!(s, SCOPE_MANAGE, "{m}");
+        assert!(!allows(&send_only, s), "send may not {m}");
     }
 }
 
