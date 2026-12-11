@@ -256,7 +256,7 @@ fn a_remote_pane_paints_through_the_panel_the_single_crab_view_draws() {
     // same leaf builder, which is the remote panel, which is the transcript
     // the local leaves draw with. The split walk only lays them out.
     let split = include_str!("../dashboard_remote_split.rs");
-    let walk = fn_body(split, "fn remote_tree_node(");
+    let walk = fn_body(split, "fn remote_pane_leaf(");
     assert!(
         walk.contains("self.remote_leaf_element(leaf,"),
         "every pane is drawn by the leaf builder: {walk}"
@@ -336,5 +336,123 @@ fn a_crab_swap_puts_the_split_away_and_a_return_brings_it_back() {
     assert!(
         sent.contains("this.remote_field_sent(&editor, text.clone(), cx)"),
         "a send from a parked pane's field focuses that pane first"
+    );
+}
+
+/// Source with every run of whitespace folded to one space, so a `rustfmt`
+/// reflow reads the same as the line it wrapped.
+fn flat(src: &str) -> String {
+    src.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn a_remote_split_is_laid_out_by_the_local_pane_walk() {
+    // #3407: the remote split had a walk of its own, without the local one's
+    // geometry, so its right column sat at content height over a dead band,
+    // and without its dividers. The remote split hands its panes to the one
+    // walk the local split draws with; it builds the leaves and nothing else.
+    let split = include_str!("../dashboard_remote_split.rs");
+    let element = flat(fn_body(split, "pub(crate) fn remote_split_element("));
+    assert!(
+        element.contains("pane_element(&tree, &mut ctx, &mut path)"),
+        "the remote tree is drawn by the local walk: {element}"
+    );
+    assert!(
+        element.contains("tree: SplitTree::Remote,")
+            && element.contains("areas: &self.remote_split_areas,"),
+        "its dividers name the remote tree and measure into its own areas: {element}"
+    );
+    assert!(
+        element.contains("tree.normalize(span);"),
+        "its shares are clamped to the pixel floor the way a local split's are: {element}"
+    );
+    assert!(
+        !split.contains("fn remote_tree_node(") && !split.contains(".flex_basis("),
+        "no second split geometry is left to drift from the local one"
+    );
+    let walk = flat(include_str!("../pane_layout.rs"));
+    assert!(
+        walk.contains("if let Some(element) = ctx.leaves.remove(session) { return element; }"),
+        "the walk takes a leaf its caller drew, which is how a remote pane rides it"
+    );
+}
+
+#[test]
+fn a_remote_divider_drags_and_its_ratio_is_written_down() {
+    // #3407: the divider is the local one, and the drag it starts names the
+    // tree it moves, so a remote split resizes through the same handler and
+    // the release writes the remote layout file rather than the local one.
+    let walk = flat(include_str!("../pane_layout.rs"));
+    assert!(
+        walk.contains("this.begin_divider_drag(tree, &drag_path, ix, ev, cx);"),
+        "the rule starts a drag on the tree the walk is drawing"
+    );
+    let panes = flat(include_str!("../dashboard_panes.rs"));
+    assert!(
+        panes.contains("pub(crate) tree: SplitTree,"),
+        "a drag in flight remembers which tree it moves"
+    );
+    let tree_mut = flat(fn_body(
+        include_str!("../dashboard_panes.rs"),
+        "pub(crate) fn split_tree_mut(",
+    ));
+    assert!(
+        tree_mut.contains("SplitTree::Remote =>") && tree_mut.contains("split.tree"),
+        "the remote drag lands on the remote split's own tree: {tree_mut}"
+    );
+    let persist = flat(fn_body(
+        include_str!("../dashboard_panes.rs"),
+        "pub(crate) fn persist_split(",
+    ));
+    assert!(
+        persist.contains("SplitTree::Remote => self.persist_remote_layout()"),
+        "a remote ratio is written to the remote layout file: {persist}"
+    );
+    let begin = flat(fn_body(
+        include_str!("../dashboard_panes.rs"),
+        "pub(crate) fn begin_divider_drag(",
+    ));
+    assert!(
+        begin.contains("self.split_tree_mut(target)")
+            && begin.contains("self.persist_split(target)"),
+        "the press and the double click's reset both address the named tree: {begin}"
+    );
+    let render = flat(include_str!("../dashboard_render.rs"));
+    assert!(
+        render.contains("this.split_tree_mut(drag.tree)")
+            && render.contains("this.split_areas_of(drag.tree)"),
+        "the move maps onto the dragged tree and its own measured span"
+    );
+    assert!(
+        render.contains(
+            "if let Some(drag) = this.split_drag.take() { this.persist_split(drag.tree); }"
+        ),
+        "the release writes the tree that was dragged"
+    );
+}
+
+#[test]
+fn a_dragged_remote_ratio_comes_back_from_the_file() {
+    let dir = tempfile::tempdir().expect("temp home");
+    let file = dir.path().join("gui_remote_layout.json");
+    let (a, b, _) = ids();
+    let mut split = pair(a, b);
+    assert!(
+        split.tree.drag_divider(&[], 0, 200.0, 1000.0),
+        "the root divider of a remote split moves"
+    );
+    let shares: Vec<f32> = match &split.tree {
+        PaneTree::Split { children, .. } => children.iter().map(PaneTree::share).collect(),
+        PaneTree::Leaf { .. } => panic!("a pair is a split"),
+    };
+    assert!(shares[0] > 0.5, "the left pane grew: {shares:?}");
+    let mut layouts = SavedRemoteLayouts::default();
+    layouts.put(CRAB, split.saved());
+    save(&file, &layouts);
+    let saved = restorable(&load(&file), CRAB, true).expect("the split comes back");
+    let restored = RemoteSplit::restore(CRAB.to_string(), saved, |id| id.to_string());
+    assert_eq!(
+        restored.tree, split.tree,
+        "the dragged ratio survives a restart"
     );
 }
