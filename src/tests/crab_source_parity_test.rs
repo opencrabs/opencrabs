@@ -1323,6 +1323,52 @@ async fn crab_source_watch_delivers_a_session_event() {
     assert_eq!(got, vec![event]);
 }
 
+/// The host's follow-up options reach a paired window on the event stream
+/// (#3367), every label and style intact, so the window draws the same
+/// buttons the host's own chat draws under the answer.
+#[tokio::test]
+async fn crab_source_watch_delivers_the_hosts_follow_up_options() {
+    use crate::brain::tools::suggest_options::{SuggestionItem, SuggestionStyle};
+    let crab = crab().await;
+    let session = Uuid::new_v4();
+    let watch = crab
+        .remote
+        .require_remote()
+        .expect("remote arm")
+        .watch(session);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !gui_stream::hub().is_watched(session) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the watch never subscribed"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let event = Event::Turn {
+        session_id: session,
+        progress: ProgressEvent::SuggestedOptions(vec![
+            SuggestionItem::new("Sim, avança 🦀", SuggestionStyle::Primary),
+            SuggestionItem::new("Não", SuggestionStyle::Danger),
+            SuggestionItem::default_styled("Explica melhor"),
+        ]),
+    };
+    assert_eq!(gui_stream::publish(&event), 1);
+
+    let mut got = Vec::new();
+    while got.is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the offer never arrived"
+        );
+        let (events, open) = watch.drain();
+        assert!(open, "the stream stays open while the watch lives");
+        got.extend(events);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(got, vec![event], "the offer arrives as the host made it");
+}
+
 /// Dropping the watch closes the socket, and the host's subscription goes
 /// with it. Only the WebSocket path notices a quiet close; SSE learns it on
 /// its next write.
