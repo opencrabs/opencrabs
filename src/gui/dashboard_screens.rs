@@ -156,27 +156,18 @@ impl Dashboard {
         if self.mc_loading {
             return;
         }
-        // #3336: the snapshot is four reads of `self.db_path`, which is always
-        // this machine's ledger. Nothing in `mission_control` travels over A2A,
-        // so under a paired crab the four cards would answer for the wrong box,
-        // and after #3316 that answer is fresh rather than stale. Say so
-        // instead of painting: same sentence shape as `reload_usage`, which
-        // refuses the usage ledger for the same reason.
-        if self.crab.as_remote().is_some() {
-            self.mc = None;
-            self.mc_err =
-                Some("the mission control of a paired crab does not travel over A2A yet".into());
-            self.mc_nav.clamp(None);
-            cx.notify();
-            return;
-        }
+        // The snapshot is read from the crab on screen (#3394): this
+        // machine's ledger for this crab, the host's own loader over
+        // `mission/snapshot` for a paired one. It used to read `self.db_path`
+        // whatever the panel showed, and then refused under a paired crab
+        // (#3336) rather than paint the wrong box.
         self.mc_loading = true;
         self.mc_err = None;
-        let db_path = self.db_path.clone();
+        let crab = self.crab.clone();
         let window = self.mc_window;
         let epoch = self.crab_epoch;
         cx.spawn(async move |this, cx| {
-            let result = mission_control::load(db_path, window).await;
+            let result = mission_control::load(crab, window).await;
             this.update(cx, |this, cx| {
                 // Read for a crab the window has since left: dropped, and the
                 // slot stays held by the read that crab started, so this
@@ -191,11 +182,10 @@ impl Dashboard {
                             this.mc = Some(snapshot);
                             this.mc_err = None;
                         }
-                        // The view prints this verbatim (#3336), so the read's
-                        // own failure names itself here.
-                        Err(e) => {
-                            this.mc_err = Some(format!("a leitura do snapshot falhou: {e}").into())
-                        }
+                        // The view prints this verbatim (#3336). The line is
+                        // already a sentence (`crab_source::refusal_line`), so
+                        // a host's refusal reads as one, not as a broken read.
+                        Err(e) => this.mc_err = Some(e.into()),
                     }
                     // A fresh read can be shorter than the last one; the
                     // selection follows it instead of pointing past the end.
@@ -344,6 +334,21 @@ impl Dashboard {
             mission_control::Decision::Apply => "Apply",
             mission_control::Decision::Reject => "Reject",
         };
+        // The inbox on screen is the paired crab's (#3394), and the decision
+        // runs this machine's `RsiProposalsTool` on this machine's files: an
+        // apply here would install nothing there and could install a stranger
+        // here. Say so until a decision travels.
+        if self.crab.as_remote().is_some() {
+            self.mc_notice = Some(mission_control::Notice {
+                text: format!(
+                    "{verb} acts on this machine's proposals, and the inbox on screen is the \
+                     paired crab's. Decide it on that crab."
+                ),
+                ok: false,
+            });
+            cx.notify();
+            return;
+        }
         let Some(bridge) = agent_bridge::bridge() else {
             self.mc_notice = Some(mission_control::Notice {
                 text: format!("{verb} failed: the agent is not running"),

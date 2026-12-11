@@ -11,41 +11,27 @@
 //! queue threads with small stacks and no reactor, and sqlx panics there.
 
 use opencrabs::brain::agent::AgentService;
+use opencrabs::brain::mission_control::McInboxKind;
 /// The analytics window is part of the snapshot's own interface (the panels
 /// label their numbers with it, and the keys move it), so the window
 /// re-exports it rather than making every caller reach into the crate.
 pub use opencrabs::brain::mission_control::TimeWindow;
-use opencrabs::brain::mission_control::{
-    ACTIVITY_LIMIT, McActivity, McAnalytics, McInboxItem, McInboxKind, McScheduleItem,
-    activity_service, analytics_service, inbox_service, schedule_service,
-};
+/// The snapshot is the library's (#3394): the host serves the same struct
+/// over `mission/snapshot`, so the window paints one type whichever crab
+/// answered.
+pub use opencrabs::brain::mission_control::snapshot::Snapshot;
 use opencrabs::brain::prompt_builder::BrainLoader;
 use opencrabs::brain::tools::ToolRegistry;
 use opencrabs::brain::tools::dynamic::DynamicToolLoader;
 use opencrabs::brain::tools::rsi_proposals::RsiProposalsTool;
-use opencrabs::db::{Database, Pool};
 use opencrabs::tui::app::mission_control::log_viewer::{self, LogViewerState};
+use opencrabs::ui_core::crab_source::CrabSource;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 /// How many activity rows a card shows before its window follows the
 /// selection. The snapshot itself keeps the shared 100-entry fetch limit.
 pub const ACTIVITY_ROWS: usize = 12;
-
-/// Everything one Mission Control screen draws, read once.
-#[derive(Debug, Clone, Default)]
-pub struct Snapshot {
-    /// RSI proposals waiting on a decision, newest first.
-    pub inbox: Vec<McInboxItem>,
-    /// Recent RSI activity, newest first.
-    pub activity: Vec<McActivity>,
-    /// Every cron job, enabled and paused.
-    pub schedule: Vec<McScheduleItem>,
-    /// Usage and reliability numbers for the analytics window.
-    pub analytics: McAnalytics,
-    /// The window those analytics were read for.
-    pub window: TimeWindow,
-}
 
 /// Which panel the keyboard is on, in the terminal's own order
 /// (`tui::app::mission_control::McPanel`): Tab and `l` walk it forward, `h`
@@ -427,60 +413,30 @@ pub async fn decide(
     }
 }
 
-/// Read the snapshot for `window` on a thread that owns its reactor.
+/// Read the snapshot for `window` from the crab on screen (#3394).
 ///
-/// The thread is 4 MB and named, exactly like [`super::agent_bridge::load_files`],
-/// because the caller waits on it from a gpui task.
-pub async fn load(db_path: PathBuf, window: TimeWindow) -> Result<Snapshot, String> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-mission-control".into())
-        .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    let _ = tx.send(Err(format!("tokio runtime failed: {e}")));
-                    return;
-                }
-            };
-            let result = runtime.block_on(async move {
-                let db = Database::connect(&db_path)
-                    .await
-                    .map_err(|e| format!("db connect: {e:#}"))?;
-                Ok(read_from_pool(db.pool().clone(), window).await)
-            });
-            let _ = tx.send(result);
-        });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("mission control thread dropped its result".into()),
-        },
-        Err(e) => Err(format!("mission control thread failed to spawn: {e}")),
-    }
-}
-
-/// The four reads, given a pool. Separate from [`load`] so a test can point it
-/// at an in-memory database instead of the live one.
-pub async fn read_from_pool(pool: Pool, window: TimeWindow) -> Snapshot {
-    Snapshot {
-        inbox: inbox_service::list(),
-        activity: activity_service::recent(ACTIVITY_LIMIT),
-        schedule: schedule_service::list(pool.clone()).await,
-        analytics: analytics_service::summary(pool, window).await,
-        window,
-    }
+/// [`CrabSource::run`] gives the read its own 4 MB thread and reactor, the
+/// rule every database path in the window follows, because the caller waits
+/// on it from a gpui task. The local arm opens this machine's ledger; the
+/// remote arm asks the host, which runs the same loader on its own. A
+/// refusal (a pairing without `a2a:manage`, a host on an older build) comes
+/// back as the sentence the screen prints.
+pub async fn load(crab: CrabSource, window: TimeWindow) -> Result<Snapshot, String> {
+    crab.run("gui-mission-control", move |crab| async move {
+        crab.mission_control(window).await
+    })
+    .await
+    .map_err(|e| opencrabs::ui_core::crab_source::refusal_line("mission control", &e))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opencrabs::brain::mission_control::snapshot::read_from_pool;
+    use opencrabs::brain::mission_control::{McActivity, McInboxItem, McScheduleItem};
     use opencrabs::brain::rsi_proposals::ProposalsStore;
     use opencrabs::config::profile::with_home_override;
+    use opencrabs::db::Database;
 
     fn runtime() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_current_thread()
