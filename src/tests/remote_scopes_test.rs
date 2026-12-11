@@ -22,6 +22,9 @@ const KNOWN_METHODS: &[&str] = &[
     // #3335: the rail previews are a look at the host's newest rows, so they
     // ride the read scope like every other rail surface.
     "session/previews",
+    // #3367: the files one session tracked, for a paired window's Files
+    // card. A path and a size per row, read from the host's own ledger.
+    "session/files",
     "channel/status",
     "blob/upload",
     "blob/fetch",
@@ -179,6 +182,9 @@ fn scope_assignment_matrix() {
     // #3399: the skills list is a look, like a transcript; running a pick
     // rides the send scope as any other turn does.
     assert_eq!(scope_for_method("skills/list"), Some(SCOPE_READ));
+    // #3367: the Files card's listing is a look at one session, less than
+    // its transcript (whose tool calls carry the same paths and contents).
+    assert_eq!(scope_for_method("session/files"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("message/send"), Some(SCOPE_SEND));
     assert_eq!(scope_for_method("message/stream"), Some(SCOPE_SEND));
     assert_eq!(scope_for_method("tasks/cancel"), Some(SCOPE_SEND));

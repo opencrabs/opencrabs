@@ -1126,6 +1126,143 @@ async fn a_local_decision_without_the_agents_registry_is_refused() {
     assert!(format!("{refused:#}").contains("agent"), "{refused:#}");
 }
 
+/// Two files tracked on one session and one on another, straight on the
+/// served ledger: the rows the write and edit tools leave. The tracked rows
+/// carry a `content` the Files card never shows, so a leak of that column
+/// shows up as the word below on the wire.
+async fn seeded_files(ctx: &ServiceContext) -> Uuid {
+    use crate::services::FileService;
+    let files = FileService::new(ctx.clone());
+    let tracked = seeded(ctx, "com ficheiros").await;
+    let other = seeded(ctx, "outra").await;
+    for path in ["/projeto/src/main.rs", "/projeto/LEIAME.md"] {
+        files
+            .track_file(
+                tracked,
+                std::path::PathBuf::from(path),
+                Some("conteúdo-secreto".to_string()),
+            )
+            .await
+            .expect("track");
+    }
+    files
+        .track_file(other, std::path::PathBuf::from("/outro/alheio.txt"), None)
+        .await
+        .expect("track the other session's file");
+    tracked
+}
+
+/// The rail's Files card on a paired crab lists the host's tracked files
+/// (#3367): the host runs the window's own reader
+/// (`services::session_files`) on its pool, so the two arms agree row for
+/// row. Only the session asked for is listed, and a session with nothing
+/// tracked is an empty list on both arms, not an error.
+#[tokio::test]
+async fn crab_source_lists_the_same_session_files_local_and_remote() {
+    let crab = crab().await;
+    let tracked = seeded_files(&crab.ctx).await;
+
+    let local = crab
+        .local
+        .session_files(tracked)
+        .await
+        .expect("local files");
+    let remote = crab
+        .remote
+        .session_files(tracked)
+        .await
+        .expect("remote files");
+    assert_eq!(local.len(), 2, "the session's own files, and only those");
+    assert!(
+        local.iter().all(|f| f.path.starts_with("/projeto")),
+        "another session's file is not this session's: {local:?}"
+    );
+    assert_eq!(
+        serde_json::to_value(&remote).expect("encodes"),
+        serde_json::to_value(&local).expect("encodes"),
+        "the host's files are the local ones, row for row"
+    );
+
+    let empty = seeded(&crab.ctx, "sem ficheiros").await;
+    assert!(
+        crab.local
+            .session_files(empty)
+            .await
+            .expect("local")
+            .is_empty()
+    );
+    assert!(
+        crab.remote
+            .session_files(empty)
+            .await
+            .expect("remote")
+            .is_empty()
+    );
+}
+
+/// What travels is a path and a size: the tracked row's `content` column
+/// stays on the host, and the host reads no file off its disk for the
+/// answer. A session that is not a UUID is refused as bad params, so the
+/// listing is always one session's rows and nothing else.
+#[tokio::test]
+async fn session_files_carry_paths_and_sizes_and_nothing_else() {
+    use crate::remote::instance_client::{Target, call};
+    let crab = crab().await;
+    let tracked = seeded_files(&crab.ctx).await;
+    let target = Target::new(&crab.url, Some(KEY));
+
+    let answer = call(
+        &target,
+        "session/files",
+        serde_json::json!({ "session": tracked.to_string() }),
+    )
+    .await
+    .expect("session/files answers");
+    let rows = answer
+        .get("files")
+        .and_then(|f| f.as_array())
+        .expect("a files array");
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        let mut keys: Vec<&str> = row
+            .as_object()
+            .expect("a row is an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort();
+        assert_eq!(keys, vec!["path", "size"], "{row}");
+    }
+    assert!(
+        !answer.to_string().contains("conteúdo-secreto"),
+        "a tracked file's content never leaves the host: {answer}"
+    );
+
+    let refused = call(
+        &target,
+        "session/files",
+        serde_json::json!({ "session": "../../etc" }),
+    )
+    .await
+    .expect_err("a session that is not a UUID is refused");
+    assert!(format!("{refused:#}").contains("UUID"), "{refused:#}");
+}
+
+/// The Files card is a look at what one session touched, less than the
+/// transcript a read pairing already reads (the tool calls there carry the
+/// same paths and their contents): a read-and-send pairing lists it.
+#[tokio::test]
+async fn crab_source_lists_session_files_on_a_pairing_without_manage() {
+    let crab = crab().await;
+    let tracked = seeded_files(&crab.ctx).await;
+    let window = read_send_pairing(&crab, "sem-manage-ficheiros");
+    let rows = window
+        .session_files(tracked)
+        .await
+        .expect("a read pairing lists the session's files");
+    assert_eq!(rows.len(), 2, "the host's files reached the window");
+}
+
 // ── the remote-only side: turns and live events ────────────────────────────
 
 /// A stop for a task the gateway never ran reaches `tasks/cancel` and is
