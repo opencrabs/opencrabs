@@ -8,6 +8,9 @@ use super::*;
 use crate::dashboard_instances::RemoteState;
 use opencrabs::ui_core::crab_source::CrabSource;
 
+/// The click a chat menu row runs when its verb is allowed.
+type MenuRun = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
 /// The sentence a paired crab's image pick reports instead of copying a file
 /// into this machine's store (#3333). A built-in icon travels to the host over
 /// `session/icon` (#3376); a picture would name a file only this machine has.
@@ -106,15 +109,12 @@ impl Dashboard {
         let remote = self.instance_remote_open();
         let manage = self.remote_may_manage();
         let mut items: Vec<Stateful<Div>> = Vec::new();
-        let mut push =
-            |kind: sessions::ChatMenuKind,
-             label: &'static str,
-             run: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>| {
-                match sessions::chat_menu_refusal(kind, remote, manage) {
-                    Some(reason) => items.push(menu::menu_item_refused(label, reason)),
-                    None => items.push(sessions::menu_item(label).on_click(run)),
-                }
-            };
+        let mut push = |kind: sessions::ChatMenuKind, label: &'static str, run: MenuRun| {
+            match sessions::chat_menu_refusal(kind, remote, manage) {
+                Some(reason) => items.push(menu::menu_item_refused(label, reason)),
+                None => items.push(sessions::menu_item(label).on_click(run)),
+            }
+        };
         if self.topic_draft_parent().is_some() {
             let new_topic = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
                 this.start_topic_draft(cx);
