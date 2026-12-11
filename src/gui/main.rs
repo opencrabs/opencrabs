@@ -234,7 +234,6 @@ use opencrabs::ui_core::palette::{
 use opencrabs::ui_core::docs;
 use opencrabs::ui_core::help_keys;
 
-
 use gpui::{
     AnyElement, AnyView, App, Application, ClickEvent, ClipboardItem, Context, Div, DragMoveEvent,
     Entity, ExternalPaths, FocusHandle, Image, KeyDownEvent, KeystrokeEvent, MouseButton,
