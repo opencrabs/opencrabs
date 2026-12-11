@@ -170,7 +170,7 @@ fn a_remote_row_opens_the_chats_message_menu() {
     }
     let view = flat(fn_body(PANEL, "pub(crate) fn view("));
     assert!(
-        view.contains("rows.install(&mut hooks);"),
+        view.contains("rows.install(&muthooks);"),
         "the transcript draws with them: {view}"
     );
 }
