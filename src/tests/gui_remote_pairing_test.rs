@@ -256,7 +256,7 @@ fn the_approval_card_keeps_its_buttons_on_screen() {
     let view = fn_body(PANEL, "pub(crate) fn view(");
     assert!(view.contains("approval: Option<AnyElement>"));
     assert!(at(view, ".children(approval)") < at(view, ".child(composer)"));
-    let element = fn_body(INSTANCES, "pub(crate) fn remote_panel_element(");
+    let element = fn_body(INSTANCES, "pub(crate) fn remote_leaf_element(");
     assert!(element.contains("self.remote_approval_row(cx)"));
 }
 

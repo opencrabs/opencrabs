@@ -101,18 +101,48 @@ fn with_manage_every_host_write_is_offered() {
     }
 }
 
+/// The verbs that act on this window's layout rather than on the host's
+/// ledger (#3402).
+fn window_side(kind: &MenuKind) -> bool {
+    matches!(kind, MenuKind::SplitSide | MenuKind::SplitStack)
+}
+
 #[test]
 fn what_only_this_machine_holds_is_disabled_with_a_reason_whatever_the_scope() {
-    // Pins, projects and split panes are this window's state, not the host's
-    // ledger: no scope makes them reachable, and the row still says so.
+    // Pins and projects are this window's state, not the host's ledger, and
+    // the host serves no method that sets either: no scope makes them
+    // reachable, and the row still says so (#3402 kept them greyed).
     for manage in [true, false] {
         let remote = remote_rail_menu_entries(false, false, false, manage);
         for e in &remote {
-            if !host_write(&e.entry.kind) {
+            if !host_write(&e.entry.kind) && !window_side(&e.entry.kind) {
                 let reason = e.refusal.unwrap_or_default();
                 assert!(
                     !reason.is_empty(),
                     "{} cannot run on the host and must say why",
+                    e.entry.label
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_remote_row_splits_whatever_the_scope() {
+    // A split pane can hold a paired crab's conversation (#3402): the split is
+    // this window's layout, not a write on the host, so no scope gates it.
+    for (favorited, topics, is_topic) in STATES {
+        for manage in [true, false] {
+            let remote = remote_rail_menu_entries(favorited, topics, is_topic, manage);
+            let splits: Vec<_> = remote
+                .iter()
+                .filter(|e| window_side(&e.entry.kind))
+                .collect();
+            assert_eq!(splits.len(), 2, "Split | and Split _ are both on the card");
+            for e in splits {
+                assert_eq!(
+                    e.refusal, None,
+                    "{} opens a remote pane, manage {manage}",
                     e.entry.label
                 );
             }
@@ -196,4 +226,23 @@ fn one_rail_menu_serves_both_crabs() {
         1,
         "one card is placed, for both crabs"
     );
+}
+
+/// The one menu sends a remote row's split to a pane of the crab's own split
+/// and a local row's to the local tree (#3402): a local split leaf can only
+/// hold this machine's sessions.
+#[test]
+fn the_one_menu_splits_a_remote_row_into_a_remote_pane() {
+    let rail = include_str!("../dashboard_rail.rs");
+    let menu = rail_fn(rail, "pub(crate) fn rail_menu_popover_for(");
+    for layout in ["Layout::Side", "Layout::Stack"] {
+        assert!(
+            menu.contains(&format!("this.split_remote_row(id, {layout}, cx)")),
+            "a remote row splits into a remote pane along {layout}: {menu}"
+        );
+        assert!(
+            menu.contains(&format!("this.split_row(id, {layout}, cx)")),
+            "a local row still splits the local tree along {layout}: {menu}"
+        );
+    }
 }

@@ -29,6 +29,8 @@ mod remote_panel_test;
 mod remote_rail_menu_test;
 // A paired crab's topics hang off their parent as chips (#3393).
 mod remote_rail_topics_test;
+// A paired crab's conversation opens in a split pane (#3402).
+mod remote_split_test;
 mod session_restore_test;
 mod settings_paste_test;
 mod share_address_test;

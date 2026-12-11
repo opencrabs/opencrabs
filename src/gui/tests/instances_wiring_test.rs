@@ -760,7 +760,7 @@ fn the_remote_panel_sits_on_the_chats_own_measure() {
     // or centres it: it has to do both itself, from the same two facts the
     // local column is laid out by.
     let source = include_str!("../dashboard_instances.rs");
-    let body = fn_body(source, "pub(crate) fn remote_panel_element(")
+    let body = fn_body(source, "pub(crate) fn remote_leaf_element(")
         .expect("the panel is the only place that frames a remote");
     assert!(
         body.contains("centred: bool"),
@@ -802,7 +802,7 @@ fn a_remote_transcript_follows_its_own_bottom() {
         "a hardcoded false is the bug this test exists for"
     );
     let source = include_str!("../dashboard_instances.rs");
-    let body = fn_body(source, "pub(crate) fn remote_panel_element(")
+    let body = fn_body(source, "pub(crate) fn remote_leaf_element(")
         .expect("the panel is the only place that frames a remote");
     assert!(
         body.contains("follow.update(") && body.contains("scroll_to_bottom()"),
@@ -1011,7 +1011,7 @@ fn a_new_conversation_follows_the_crab_on_screen() {
         door.contains("RemoteNew::Failed("),
         "a refused create is said in the panel, not dropped: {door}"
     );
-    let panel = fn_body(dash, "pub(crate) fn remote_panel_element(").expect("the panel");
+    let panel = fn_body(dash, "pub(crate) fn remote_leaf_element(").expect("the panel");
     assert!(
         panel.contains("Some(RemoteNew::Failed(e)) => e.clone()"),
         "the panel draws the refusal: {panel}"
