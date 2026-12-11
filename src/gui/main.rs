@@ -109,6 +109,9 @@ mod composer_orb;
 mod rail_view;
 mod remote_approval;
 mod remote_panel;
+// A paired crab's conversations in split panes, and the file that puts
+// them back (#3402).
+mod remote_split;
 // What a PAIRED crab is running, read over the wire and cached for the
 // strip, the card, the detail and the rail (#3323).
 mod remote_tasks;
