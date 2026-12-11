@@ -881,16 +881,6 @@ impl CrabSource {
         }
     }
 
-    /// Set a session's icon, or clear it with `None` (#3376).
-    pub async fn set_session_icon(&self, id: Uuid, icon: Option<&str>) -> Result<()> {
-        match self {
-            Self::Local(local) => local.sessions().await?.set_session_icon(id, icon).await,
-            Self::Remote(remote) => {
-                instance_client::set_icon(&remote.target(), &id.to_string(), icon).await
-            }
-        }
-    }
-
     /// Fold every topic of `parent` back into it. Answers how many came home.
     pub async fn merge_topics(&self, parent: Uuid) -> Result<usize> {
         match self {

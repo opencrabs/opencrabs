@@ -612,19 +612,6 @@ pub async fn merge_topics(target: &Target<'_>, session_id: &str) -> Result<usize
     Ok(usize::try_from(merged).unwrap_or(usize::MAX))
 }
 
-/// `session/icon`: set a remote session's icon, or clear it with `None`
-/// (#3376). An `img:` value names a file in the HOST's store, so only a name
-/// that already lives there means anything.
-pub async fn set_icon(target: &Target<'_>, session_id: &str, icon: Option<&str>) -> Result<()> {
-    call(
-        target,
-        "session/icon",
-        serde_json::json!({ "sessionId": session_id, "icon": icon }),
-    )
-    .await?;
-    Ok(())
-}
-
 /// `session/approval-answer`: answer the tool a remote turn waits on
 /// (#3249). `a2a:manage` on the far side, like the session writes: a yes runs
 /// a tool on that crab. A request that no longer waits answers
