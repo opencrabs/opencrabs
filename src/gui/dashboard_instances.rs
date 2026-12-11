@@ -425,7 +425,8 @@ impl Dashboard {
             Ok(None) => {
                 // The crab was forgotten from another window while the editor
                 // was open. Saying so beats writing a mark nobody will see.
-                self.instance_error = Some(SharedString::from("that crab is no longer in the list"));
+                self.instance_error =
+                    Some(SharedString::from("that crab is no longer in the list"));
             }
             Err(e) => {
                 self.instance_error = Some(SharedString::from(format!("icon: {e:#}")));
@@ -1963,9 +1964,9 @@ impl Dashboard {
             // A conversation that has not started yet says so, instead of
             // asking for a pick the reader has already made: `/new` on a crab
             // empties the panel and the next message opens the session (#3133).
-            (_, None) if self.remote_new => Some(SharedString::from(
-                "new conversation: type below to start",
-            )),
+            (_, None) if self.remote_new => {
+                Some(SharedString::from("new conversation: type below to start"))
+            }
             (_, None) => Some(SharedString::from(
                 "pick a session on the rail to read the conversation",
             )),
@@ -2654,8 +2655,7 @@ impl Dashboard {
                         this.crab_switch(Some(&paired.host_id), cx);
                     }
                     Err(e) => {
-                        this.instance_error =
-                            Some(SharedString::from(format!("pairing: {e:#}")));
+                        this.instance_error = Some(SharedString::from(format!("pairing: {e:#}")));
                         this.instance_pairing = Some(PairingForm {
                             url: TextField::from_text(&url),
                             code: TextField::new(),
@@ -3163,10 +3163,7 @@ impl Dashboard {
                             line(text.to_string(), 0.6875, shown.text_normal).into_any_element()
                         }),
                     ))
-                    .child(
-                        button("instance-share-copy-config", "copy", false)
-                            .on_click(copy_snippet),
-                    )
+                    .child(button("instance-share-copy-config", "copy", false).on_click(copy_snippet))
                     .into_any_element(),
             );
         }

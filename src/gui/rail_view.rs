@@ -1085,13 +1085,7 @@ impl RailView {
             .text_color(rgb(palette::current().text_muted))
             .on_click(pair)
             .child(crate::instance_strip::pair_square(pressed))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child("pair a crab"),
-            )
+            .child(div().flex_1().min_w_0().truncate().child("pair a crab"))
             .into_any_element()
     }
 }
