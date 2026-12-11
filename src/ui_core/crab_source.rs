@@ -1004,6 +1004,34 @@ impl CrabSource {
         }
     }
 
+    /// Move `child` under `parent`, or back to the top level with `None`
+    /// (#3376): the rail menu's "Move to top level".
+    pub async fn move_topic(&self, child: Uuid, parent: Option<Uuid>) -> Result<()> {
+        match self {
+            Self::Local(local) => Ok(local.sessions().await?.move_topic(child, parent).await?),
+            Self::Remote(remote) => {
+                let parent = parent.map(|p| p.to_string());
+                instance_client::move_session(
+                    &remote.target(),
+                    &child.to_string(),
+                    parent.as_deref(),
+                )
+                .await
+            }
+        }
+    }
+
+    /// Set a session's icon, or clear it with `None` (#3376): the rename and
+    /// new-topic prompts' picker.
+    pub async fn set_session_icon(&self, id: Uuid, icon: Option<&str>) -> Result<()> {
+        match self {
+            Self::Local(local) => local.sessions().await?.set_session_icon(id, icon).await,
+            Self::Remote(remote) => {
+                instance_client::set_icon(&remote.target(), &id.to_string(), icon).await
+            }
+        }
+    }
+
     /// Fold every topic of `parent` back into it. Answers how many came home.
     pub async fn merge_topics(&self, parent: Uuid) -> Result<usize> {
         match self {

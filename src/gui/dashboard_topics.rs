@@ -7,10 +7,11 @@
 use super::*;
 use opencrabs::ui_core::crab_source::CrabSource;
 
-/// The sentence a paired crab's icon change reports instead of writing this
-/// machine's ledger or store (#3333).
+/// The sentence a paired crab's image pick reports instead of copying a file
+/// into this machine's store (#3333). A built-in icon travels to the host over
+/// `session/icon` (#3376); a picture would name a file only this machine has.
 const ICON_READ_ONLY_REMOTE: &str =
-    "a paired crab keeps its own icons; setting one over the wire is not wired yet";
+    "a paired crab reads pictures from its own store; pick one of the built-in icons";
 
 /// The name prompt's submit (#3380): whether a create or rename is in flight,
 /// and the refusal the last one came back with.
@@ -461,31 +462,25 @@ impl Dashboard {
         }
         // A rename prompt renames the topic in place and changes nothing else.
         if let Some(target) = self.topic_rename {
-            let db_path = self.db_path.clone();
             let crab = self.crab();
             // The icon rides along with the rename (#2791): the draft was
             // seeded from the stored value, so only a real change writes.
             let stored_icon = self.sessions.topic_icons.get(&target).cloned();
             let draft_icon = self.topic_draft_icon.clone();
-            // #3333: the title travels to the host, the icon does not. Its
-            // bytes live in a store only the host may write, so on a paired
-            // crab the icon change is reported, not written into this
-            // machine's ledger where nothing would ever read it back.
-            let remote = crab.as_remote().is_some();
             cx.spawn(async move |this, cx| {
-                match sessions::rename_session(crab, target, name).await {
+                match sessions::rename_session(crab.clone(), target, name).await {
                     Ok(()) => {
+                        // It lands on the crab the title went to: this
+                        // machine's ledger, or the host's over `session/icon`
+                        // (#3376). A paired crab's picture cannot be in the
+                        // draft: the pick refuses it before it is stored.
                         let icon_err = if sessions::icon_write_needed(
                             stored_icon.as_deref(),
                             draft_icon.as_deref(),
                         ) {
-                            if remote {
-                                Some(ICON_READ_ONLY_REMOTE.to_string())
-                            } else {
-                                sessions::set_topic_icon(db_path, target, draft_icon)
-                                    .await
-                                    .err()
-                            }
+                            sessions::set_session_icon(crab, target, draft_icon)
+                                .await
+                                .err()
                         } else {
                             None
                         };
@@ -533,8 +528,8 @@ impl Dashboard {
         let db_path = self.db_path.clone();
         let crab = self.crab();
         let remote = crab.as_remote().is_some();
-        let picked = self.topic_draft_icon.clone();
-        let icon = picked
+        let icon = self
+            .topic_draft_icon
             .clone()
             .unwrap_or_else(|| DEFAULT_TOPIC_ICON.to_string());
         let title = name.clone();
@@ -550,32 +545,24 @@ impl Dashboard {
             // a paired crab's parent: the host makes its topic directly
             // (#3376).
             let created = if remote {
-                sessions::create_topic(crab, parent, name).await
+                sessions::create_topic(crab.clone(), parent, name).await
             } else {
-                match telegram_topics::create_forum_topic_if_forum(
-                    db_path.clone(),
-                    parent,
-                    name.clone(),
-                )
-                .await
+                match telegram_topics::create_forum_topic_if_forum(db_path, parent, name.clone())
+                    .await
                 {
                     Ok(Some(topic)) => Ok(topic),
-                    Ok(None) => sessions::create_topic(crab, parent, name).await,
+                    Ok(None) => sessions::create_topic(crab.clone(), parent, name).await,
                     Err(e) => Err(e),
                 }
             };
             match created {
                 Ok(topic) => {
-                    // A default mark is dropped quietly; a chosen image is
-                    // reported, because the human picked it and it will not
-                    // land until the write exists (#3333).
-                    let icon_note = if remote {
-                        picked.as_ref().map(|_| ICON_READ_ONLY_REMOTE.to_string())
-                    } else {
-                        sessions::set_topic_icon(db_path, topic, Some(icon))
-                            .await
-                            .err()
-                    };
+                    // The mark lands on the crab that made the topic: this
+                    // machine's ledger, or the host's over `session/icon`
+                    // (#3376).
+                    let icon_note = sessions::set_session_icon(crab, topic, Some(icon))
+                        .await
+                        .err();
                     this.update(cx, |this, cx| {
                         if let Some(note) = icon_note {
                             this.turn.live.notices.push(format!("topic icon: {note}"));
@@ -752,6 +739,29 @@ impl Dashboard {
         })
         .detach();
         cx.notify();
+    }
+
+    /// The rail menu's "Move to top level" (#3376): take a topic out of its
+    /// group, transcript untouched, on the crab on screen. This machine's
+    /// ledger, or the host's over `session/move` behind `a2a:manage`. A
+    /// refusal lands in the notices; either way the rail and the topic state
+    /// are read again, so the row shows where the crab says it sits.
+    pub(crate) fn move_topic_to_top(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let crab = self.crab();
+        cx.spawn(async move |this, cx| {
+            let moved = sessions::move_to_top(crab, id).await;
+            this.update(cx, |this, cx| {
+                if let Err(e) = moved {
+                    logging::error(&format!("move topic {id}: {e}"));
+                    this.turn.live.notices.push(format!("move topic: {e}"));
+                }
+                this.refresh_rail(cx);
+                this.refresh_topic_state(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Dismiss the picker and hand the keyboard back to whatever opened it.

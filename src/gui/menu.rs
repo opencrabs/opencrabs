@@ -29,6 +29,9 @@ pub enum MenuKind {
     DisableTopics,
     /// Attach existing sessions as topics of this row, transcripts untouched.
     GroupTopics,
+    /// Take a topic out of its group to the top level, transcript untouched
+    /// (#3376).
+    MoveToTop,
     SplitSide,
     SplitStack,
 }

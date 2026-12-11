@@ -75,6 +75,18 @@ impl Dashboard {
     /// both record their press point, so the card lands under the pointer
     /// rather than beside the rail: a chip sits mid-row, and the row's right
     /// edge is not where the click happened.
+    ///
+    /// One card for both crabs (#3376). A paired crab's row is the other
+    /// crab's session: its menu used to be a second function, first the local
+    /// verbs writing a remote id into this window's tables (#3133), then
+    /// "open" and "copy id" and nothing else. The rows are now the local
+    /// menu's own, and every verb goes through the same door, which writes
+    /// through the crab switch to whichever crab is on screen. The only fork
+    /// is where the rows come from: a remote row adds opening the
+    /// conversation and taking its id on top, and draws what the host cannot
+    /// do for this pairing (a write without `a2a:manage`) and what only this
+    /// machine holds (pins, projects, split panes) disabled with its reason,
+    /// never wired.
     pub(crate) fn rail_menu_popover_for(
         &self,
         id: Uuid,
@@ -83,150 +95,94 @@ impl Dashboard {
         if self.sessions.rail_menu != Some(id) {
             return None;
         }
-        // A remote rail is not this window's rail. Its rows are the other
-        // crab's sessions, so every verb below (pin, rename, topics, split,
-        // delete) is a writer aimed at a database this window does not own:
-        // pressed on a remote row they wrote a remote id into local tables and
-        // changed nothing (#3133). The remote's menu is built where the remote's
-        // state lives, and runs the same verbs on the host (#3376).
-        if self.instance_remote_open() {
-            return self.remote_rail_menu(id, cx);
-        }
-        let favorite = self.sessions.is_favorite(id);
+        let remote = self.instance_remote_open();
+        // The topic state is the crab's own: this machine's stores, or the
+        // host's read over `session/topics` (#3315).
         let topics_on = self.sessions.is_topic_enabled(id);
         let is_topic = self.sessions.parents.contains_key(&id);
-        let items = sessions::rail_menu_entries(favorite, topics_on, is_topic)
-            .into_iter()
-            .map(|entry| {
-                let kind = entry.kind;
-                let pick = cx.listener(move |this, _ev, _window, cx| {
-                    cx.stop_propagation();
-                    this.sessions.rail_menu = None;
-                    match kind {
-                        sessions::MenuKind::Pin => this.toggle_favorite(id, cx),
-                        sessions::MenuKind::Rename => this.start_rename(id, cx),
-                        // Assign project... is emitted only for parent sessions.
-                        sessions::MenuKind::AssignProject => {
-                            this.open_session_project_assignment(id, cx)
-                        }
-                        sessions::MenuKind::EnableTopics => this.enable_topics(id, cx),
-                        // Turning topics off folds the family into this row,
-                        // so the menu only arms the dialog (#2863).
-                        sessions::MenuKind::DisableTopics => this.request_disable_topics(id, cx),
-                        sessions::MenuKind::NewTopic => {
-                            // The prompt hangs the topic under the pane
-                            // holding the caret, so the row opens there first
-                            // and the prompt only follows a pick that landed
-                            // (#2397, #2819).
-                            if this.open_picked_in_focused_pane(id, true, cx) {
-                                this.start_topic_draft(cx);
-                            }
-                        }
-                        sessions::MenuKind::GroupTopics => this.start_group_topics(id, cx),
-                        sessions::MenuKind::SplitSide => this.split_row(id, Layout::Side, cx),
-                        sessions::MenuKind::SplitStack => this.split_row(id, Layout::Stack, cx),
-                        sessions::MenuKind::Delete => this.request_delete(id, cx),
-                    }
-                });
-                sessions::menu_item(entry.label).on_click(pick)
-            })
-            .collect::<Vec<_>>();
-        // The press point is the anchor: the card opens under the pointer
-        // that asked for it, whichever row or chip that was (#2690).
-        let at = self
-            .rail_menu_at
-            .unwrap_or(gpui::point(gpui::px(0.0), gpui::px(0.0)));
-        Some(sessions::menu_popover("rail-context-menu", items, at))
-    }
-
-    /// The menu a remote rail row offers: the local menu, run on the host.
-    ///
-    /// A remote row is the other crab's session. Its menu used to be the
-    /// local one, whose verbs wrote to *this* window's database with a remote
-    /// id: the menu answered, the card closed, and the session was exactly as
-    /// it had been ("as opcoes de enable topics etc nao funcionam"). Then it
-    /// became "open" and "copy id" and nothing else (#3133).
-    ///
-    /// Since #3376 the rows are the local menu's own
-    /// ([`sessions::remote_rail_menu_entries`]), and each verb goes through the
-    /// same door the local one does, which writes through the crab switch to
-    /// the host. What the host cannot do for this pairing (a write without
-    /// `a2a:manage`) and what only this machine holds (pins, projects, split
-    /// panes) is drawn disabled with its reason and never wired. Opening the
-    /// conversation and taking its id stay on top.
-    pub(crate) fn remote_rail_menu(
-        &self,
-        id: uuid::Uuid,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if self.sessions.rail_menu != Some(id) {
-            return None;
-        }
-        let session_id = id.to_string();
-        // The title the row is already showing, so opening from the menu lands
-        // on the same conversation the row names.
-        let title = self
-            .remote_row_title(id)
-            .unwrap_or_else(|| session_id.clone());
-        let open_title = title.clone();
-        let open = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
-            cx.stop_propagation();
-            this.sessions.rail_menu = None;
-            this.open_remote_session(id, open_title.clone(), cx);
-        });
-        let copy_id = session_id.clone();
-        let copy = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
-            cx.stop_propagation();
-            this.sessions.rail_menu = None;
-            cx.write_to_clipboard(ClipboardItem::new_string(copy_id.clone()));
-            cx.notify();
-        });
-        let mut items = vec![
-            menu::menu_item("open the conversation").on_click(open),
-            menu::menu_item("copy the session id").on_click(copy),
-        ];
-        // The topic state is the host's, read over `session/topics` (#3315);
-        // pins are this machine's sidecar, so a host row is never pinned here.
-        let topics_on = self.sessions.is_topic_enabled(id);
-        let is_topic = self.sessions.parents.contains_key(&id);
-        let manage = self.remote_may_manage();
-        for row in sessions::remote_rail_menu_entries(false, topics_on, is_topic, manage) {
+        let mut items = Vec::new();
+        let rows = if remote {
+            // The title the row is already showing, so opening from the menu
+            // lands on the same conversation the row names.
+            let session_id = id.to_string();
+            let title = self
+                .remote_row_title(id)
+                .unwrap_or_else(|| session_id.clone());
+            let open = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+                cx.stop_propagation();
+                this.sessions.rail_menu = None;
+                this.open_remote_session(id, title.clone(), cx);
+            });
+            let copy = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+                cx.stop_propagation();
+                this.sessions.rail_menu = None;
+                cx.write_to_clipboard(ClipboardItem::new_string(session_id.clone()));
+                cx.notify();
+            });
+            items.push(menu::menu_item("open the conversation").on_click(open));
+            items.push(menu::menu_item("copy the session id").on_click(copy));
+            // Pins are this machine's sidecar, so a host row is never pinned
+            // here.
+            sessions::remote_rail_menu_entries(false, topics_on, is_topic, self.remote_may_manage())
+        } else {
+            let favorite = self.sessions.is_favorite(id);
+            sessions::rail_menu_entries(favorite, topics_on, is_topic)
+                .into_iter()
+                .map(|entry| sessions::RemoteMenuEntry {
+                    entry,
+                    refusal: None,
+                })
+                .collect()
+        };
+        for row in rows {
             let sessions::RemoteMenuEntry { entry, refusal } = row;
             if let Some(reason) = refusal {
                 items.push(menu::menu_item_refused(entry.label, reason));
                 continue;
             }
             let kind = entry.kind;
-            let title = title.clone();
             let pick = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
                 cx.stop_propagation();
                 this.sessions.rail_menu = None;
                 match kind {
+                    sessions::MenuKind::Pin => this.toggle_favorite(id, cx),
                     sessions::MenuKind::Rename => this.start_rename(id, cx),
+                    // Assign project... is emitted only for parent sessions.
+                    sessions::MenuKind::AssignProject => {
+                        this.open_session_project_assignment(id, cx)
+                    }
                     sessions::MenuKind::EnableTopics => this.enable_topics(id, cx),
-                    // The fold asks first, as it does locally (#2863).
+                    // Turning topics off folds the family into this row,
+                    // so the menu only arms the dialog (#2863).
                     sessions::MenuKind::DisableTopics => this.request_disable_topics(id, cx),
                     sessions::MenuKind::NewTopic => {
                         // The prompt hangs the topic under the conversation
-                        // the panel shows, so the row opens there first.
-                        this.open_remote_session(id, title.clone(), cx);
-                        this.start_topic_draft(cx);
+                        // on screen, so the row opens there first and the
+                        // prompt only follows a pick that landed (#2397,
+                        // #2819): the pane holding the caret here, the
+                        // crab's panel on a paired crab.
+                        if remote {
+                            this.open_remote_session_by_id(id, cx);
+                            this.start_topic_draft(cx);
+                        } else if this.open_picked_in_focused_pane(id, true, cx) {
+                            this.start_topic_draft(cx);
+                        }
                     }
                     sessions::MenuKind::GroupTopics => this.start_group_topics(id, cx),
+                    sessions::MenuKind::MoveToTop => this.move_topic_to_top(id, cx),
+                    sessions::MenuKind::SplitSide => this.split_row(id, Layout::Side, cx),
+                    sessions::MenuKind::SplitStack => this.split_row(id, Layout::Stack, cx),
                     sessions::MenuKind::Delete => this.request_delete(id, cx),
-                    // Refused above with their reason: never wired to a click.
-                    sessions::MenuKind::Pin
-                    | sessions::MenuKind::AssignProject
-                    | sessions::MenuKind::SplitSide
-                    | sessions::MenuKind::SplitStack => {}
                 }
             });
             items.push(menu::menu_item(entry.label).on_click(pick));
         }
+        // The press point is the anchor: the card opens under the pointer
+        // that asked for it, whichever row or chip that was (#2690).
         let at = self
             .rail_menu_at
             .unwrap_or(gpui::point(gpui::px(0.0), gpui::px(0.0)));
-        Some(menu::menu_popover("remote-rail-context-menu", items, at))
+        Some(sessions::menu_popover("rail-context-menu", items, at))
     }
 
     /// Drop every composer's context menu: a press outside the card is the

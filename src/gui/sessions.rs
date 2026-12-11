@@ -1221,41 +1221,29 @@ pub fn icon_write_needed(stored: Option<&str>, draft: Option<&str>) -> bool {
     }
 }
 
-/// Give one topic an icon, or clear it with None. The caller re-reads afterwards.
-pub async fn set_topic_icon(
-    db_path: std::path::PathBuf,
+/// Give one session an icon, or clear it with None, on the crab on screen
+/// (#3376): this machine's ledger, or the host's over `session/icon`. The
+/// caller re-reads afterwards.
+pub async fn set_session_icon(
+    crab: CrabSource,
     id: uuid::Uuid,
     icon: Option<String>,
 ) -> Result<(), String> {
-    let (tx, rx) = futures::channel::oneshot::channel::<Result<(), String>>();
-    let spawned = std::thread::Builder::new()
-        .name("topic-icon-write".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => rt
-                    .block_on(async {
-                        let db = Database::connect(&db_path).await?;
-                        let repo = SessionRepository::new(db.pool().clone());
-                        repo.set_topic_icon(id, icon.as_deref()).await
-                    })
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("tokio runtime failed: {e}")),
-            };
-            if tx.send(result).is_err() {
-                crate::logging::error("topic icon result dropped: the window closed first");
-            }
-        });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("topic icon write thread dropped its result".into()),
-        },
-        Err(e) => Err(format!("topic icon write thread failed to spawn: {e}")),
-    }
+    crab.run("topic-icon-write", move |crab| async move {
+        crab.set_session_icon(id, icon.as_deref()).await
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))
+}
+
+/// Take a topic out of its group to the top level, on the crab on screen
+/// (#3376): this machine's ledger, or the host's over `session/move`.
+pub async fn move_to_top(crab: CrabSource, id: uuid::Uuid) -> Result<(), String> {
+    crab.run("topic-move", move |crab| async move {
+        crab.move_topic(id, None).await
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Turn topics on or off for one session. The caller re-reads afterwards.
@@ -1559,6 +1547,14 @@ pub fn rail_menu_entries(favorited: bool, topics_enabled: bool, is_topic: bool) 
         kind: MenuKind::GroupTopics,
         label: "Group topics...",
     });
+    // A topic leaves its group from the row it stands on (#3376): back to
+    // the top level, where Group topics... can hang it under another family.
+    if is_topic {
+        entries.push(MenuEntry {
+            kind: MenuKind::MoveToTop,
+            label: "Move to top level",
+        });
+    }
     // Split | and Split _ start a split from this row (#2438).
     entries.push(MenuEntry {
         kind: MenuKind::SplitSide,
@@ -1625,6 +1621,7 @@ pub fn remote_rail_menu_entries(
                 | MenuKind::NewTopic
                 | MenuKind::DisableTopics
                 | MenuKind::GroupTopics
+                | MenuKind::MoveToTop
                 | MenuKind::Delete => host_write,
             };
             RemoteMenuEntry { entry, refusal }
