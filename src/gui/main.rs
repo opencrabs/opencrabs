@@ -50,6 +50,8 @@ mod dashboard_nav;
 mod dashboard_panes;
 mod dashboard_projects;
 mod dashboard_rail;
+// A paired crab's conversations in split panes: the window side (#3402).
+mod dashboard_remote_split;
 mod dashboard_render;
 mod dashboard_screens;
 mod dashboard_sessions;

@@ -43,6 +43,8 @@ pub const DASHBOARD: &str = concat!(
     // The composer chrome (#3365): the identity row and the popup list the
     // chat draws moved here so a remote crab's panel draws them too.
     include_str!("../gui/composer_chrome.rs"),
+    // A paired crab's conversations in split panes (#3402).
+    include_str!("../gui/dashboard_remote_split.rs"),
     // The rail itself (#2933): rows, chips and the filter menu are built in
     // their own module now, so a "the dashboard contains this" scan has to read
     // it too.

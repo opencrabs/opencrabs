@@ -155,6 +155,9 @@ pub(crate) struct RemotePanelFrame {
     /// it, because a spoken question that got a text answer is a thing the
     /// reader has to be able to explain to themselves.
     pub(crate) speaking: bool,
+    /// The panel is one pane of a remote split (#3402): the banner's button
+    /// closes this pane instead of leaving the crab.
+    pub(crate) closes_pane: bool,
 }
 
 impl RemotePanelFrame {
@@ -367,7 +370,11 @@ pub(crate) fn view(
                 .text_color(rgb(p.text_faint))
                 .hover(|d| d.text_color(rgb(p.red)))
                 .on_click(on_remove)
-                .child(SharedString::from("disconnect")),
+                .child(SharedString::from(if frame.closes_pane {
+                    "close pane"
+                } else {
+                    "disconnect"
+                })),
         );
 
     // The body is the window's own transcript painter. Read-only falls out of

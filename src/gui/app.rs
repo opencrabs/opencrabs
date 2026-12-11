@@ -384,9 +384,12 @@ pub(crate) fn run() {
                     // the same event the chat's own field emits. One path for
                     // the key and the "enviar" button, so the two cannot
                     // disagree about what is being sent.
-                    cx.subscribe(&remote_editor, |this, _editor, event, cx| {
+                    // A split remote pane parks its own field (#3402), and
+                    // this one can be the parked one, so the send names the
+                    // field it came from and that pane takes the caret first.
+                    cx.subscribe(&remote_editor, |this, editor, event, cx| {
                         if let editor::EditorEvent::Sent(text) = event {
-                            this.send_remote_text(text.clone(), cx);
+                            this.remote_field_sent(&editor, text.clone(), cx);
                         }
                     })
                     .detach();
@@ -814,6 +817,8 @@ pub(crate) fn run() {
                         remote_transcript: None,
                         remote_editor,
                         remote_new: None,
+                        remote_split: None,
+                        remote_layouts: crate::remote_split::load(&crate::remote_split::path()),
                         composer: chat_leaf::Composer::new(editor),
                         history: dashboard_history,
                         agent_rx,

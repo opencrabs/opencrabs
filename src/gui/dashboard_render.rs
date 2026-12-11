@@ -3232,8 +3232,14 @@ impl Render for Dashboard {
         // A selected remote replaces the conversation column: same slot, same
         // measure, different source. The strip picked the crab, so what sits
         // here is that crab's transcript, not this window's.
+        // A crab split across panes (#3402) lays them over the whole column:
+        // each pane keeps its own span, the way a local split does.
         let right = if self.instance_remote_open() && self.screen == Screen::Chat {
-            self.remote_panel_element(chat_measure_px, centred_chat, window, cx)
+            if self.remote_split_open() {
+                self.remote_split_element(pane_width, window, cx)
+            } else {
+                self.remote_panel_element(chat_measure_px, centred_chat, window, cx)
+            }
         } else {
             right.into_any_element()
         };

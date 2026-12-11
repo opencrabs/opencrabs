@@ -195,6 +195,10 @@ impl Dashboard {
             .update(cx, |editor, _| editor.set_voice_crab(voice_crab));
         self.crab_epoch = self.crab_epoch.wrapping_add(1);
         self.remote_transcript = None;
+        // The split's panes are the crab being left's conversations (#3402).
+        // The file still holds them, so coming back to that crab puts them
+        // back; nothing parked here may be drawn under the next crab.
+        self.remote_split = None;
         // The stream belonged to a conversation on the crab being left, and
         // so did every tool it was waiting on a yes for: an answer from here
         // would go to the new crab, which never asked.
@@ -224,6 +228,9 @@ impl Dashboard {
             Some(host_id) => {
                 self.instances.select(host_id);
                 self.instance_fetch_remote(host_id.to_string(), cx);
+                // The panes the last visit to this crab left, if it is still
+                // paired and they still make a split (#3402).
+                self.restore_remote_split(host_id, cx);
             }
         }
         self.refresh_rail(cx);
@@ -812,24 +819,13 @@ impl Dashboard {
         if let Some(RemoteNew::Creating { held }) = self.remote_new.take() {
             self.give_back_held(held, cx);
         }
-        self.remote_transcript = Some(RemoteTranscript {
-            session_id,
-            facts: None,
-            context_id: None,
-            title: SharedString::from(title),
-            state: Default::default(),
-            has_rows: false,
-            notice: None,
-            sending: false,
-            following: None,
-            scroll: ScrollHandle::new(),
-            follow: Follow::new(),
-            live: transcript::LiveTurn::default(),
-            live_done: false,
-            live_ctx: None,
-            spoken_wanted: false,
-            speaking: false,
-        });
+        // With the crab's conversations split (#3402), a row some pane already
+        // holds takes the caret there, and any other row moves the live pane,
+        // the way a rail pick moves the local chat leaf.
+        if self.remote_pick_lands_in_split(session_id, cx) {
+            return;
+        }
+        self.remote_transcript = Some(RemoteTranscript::opening(session_id, title));
         cx.notify();
 
         cx.spawn(async move |this, cx| {
@@ -886,17 +882,20 @@ impl Dashboard {
                 .await;
 
             let _ = this.update(cx, |this, cx| {
-                let still_here = this
+                // The read lands on the pane that asked for it (#3402): the
+                // live slot, or the pane it parked in when the caret moved to
+                // another pane of the split before the host answered. The
+                // plan strip draws the live pane's plan only.
+                let live = this
                     .remote_transcript
                     .as_ref()
                     .is_some_and(|t| t.session_id == session_id);
-                if !still_here {
-                    return;
+                if live {
+                    this.plan.set_remote_document(Some((plan_key, plan)));
                 }
-                this.plan.set_remote_document(Some((plan_key, plan)));
                 match result {
                     Ok((title, context_id, state, has_rows)) => {
-                        if let Some(transcript) = this.remote_transcript.as_mut() {
+                        if let Some(transcript) = this.remote_leaf_mut(session_id) {
                             // The facts feed the remote panel's own gauge and
                             // the footer, never `self.ctx_max`: that field is
                             // the denominator for the LOCAL transcript, which
@@ -928,7 +927,7 @@ impl Dashboard {
                         this.fetch_remote_pictures(cx);
                     }
                     Err(e) => {
-                        if let Some(transcript) = this.remote_transcript.as_mut() {
+                        if let Some(transcript) = this.remote_leaf_mut(session_id) {
                             transcript.notice =
                                 Some(SharedString::from(format!("could not read: {e:#}")));
                         }
@@ -1013,18 +1012,21 @@ impl Dashboard {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let still_here = this
+                // The plan strip draws one conversation's plan: the live
+                // pane's. A parked pane's read only refreshes its own rows.
+                let live = this
                     .remote_transcript
                     .as_ref()
                     .is_some_and(|t| t.session_id == session_id);
-                if !still_here {
-                    return;
+                if live {
+                    this.plan.set_remote_document(Some((plan_key, plan)));
                 }
-                this.plan.set_remote_document(Some((plan_key, plan)));
                 // A spoken answer is asked for outside the borrow below, once
                 // the rows are in: `speak_remote_answer` needs `this` whole.
                 let mut speak_now = false;
-                let Some(transcript) = this.remote_transcript.as_mut() else {
+                // The pane that asked, live or parked in a split (#3402).
+                // Gone means the reader moved on: the read is dropped.
+                let Some(transcript) = this.remote_leaf_mut(session_id) else {
                     return;
                 };
                 match result {
@@ -1175,7 +1177,7 @@ impl Dashboard {
         let Some(crab) = self.remote_crab() else {
             return;
         };
-        if let Some(t) = self.remote_transcript.as_mut() {
+        if let Some(t) = self.remote_leaf_mut(session_id) {
             t.speaking = true;
             cx.notify();
         }
@@ -1186,11 +1188,7 @@ impl Dashboard {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let still_here = this
-                    .remote_transcript
-                    .as_ref()
-                    .is_some_and(|t| t.session_id == session_id);
-                if still_here && let Some(t) = this.remote_transcript.as_mut() {
+                if let Some(t) = this.remote_leaf_mut(session_id) {
                     t.speaking = false;
                     if let Err(e) = &answer {
                         t.notice = Some(SharedString::from(format!("did not speak: {e:#}")));
@@ -2174,13 +2172,8 @@ impl Dashboard {
 
     /// The panel column: the banner, the transcript and the remote composer.
     ///
-    /// `centred` is the same fact the local conversation is laid out by
-    /// (`chat_measure_px < primary_width`): a single pane draws at a readable
-    /// measure and centres it, a split pane keeps its own span. Without it the
-    /// remote stretched across the whole pane while the local chat sat on a
-    /// 760 px column, so the two screens had different axes and the remote read
-    /// as a different product. The owner's words: "nao parece estar centrado
-    /// como o chat normal".
+    /// The single remote view is the live pane of [`Self::remote_leaf_element`]
+    /// (#3402): one builder draws it and every pane of a remote split.
     pub(crate) fn remote_panel_element(
         &mut self,
         measure: f32,
@@ -2188,10 +2181,50 @@ impl Dashboard {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(remote) = self.instance_remote.as_ref() else {
+        self.remote_leaf_element(None, measure, centred, window, cx)
+    }
+
+    /// One remote pane: the banner, the transcript and the remote composer.
+    ///
+    /// `leaf` is `None` for the live slot (the conversation the panel's own
+    /// transcript, field, stream and follow serve) and `Some(id)` for a pane
+    /// parked in a remote split (#3402). Both go through this one builder and
+    /// the same `remote_panel::view`, so a parked pane is the same product as
+    /// the live one; the caret moving onto it swaps it into the live slot.
+    ///
+    /// `centred` is the same fact the local conversation is laid out by
+    /// (`chat_measure_px < primary_width`): a single pane draws at a readable
+    /// measure and centres it, a split pane keeps its own span. Without it the
+    /// remote stretched across the whole pane while the local chat sat on a
+    /// 760 px column, so the two screens had different axes and the remote read
+    /// as a different product. The owner's words: "nao parece estar centrado
+    /// como o chat normal".
+    pub(crate) fn remote_leaf_element(
+        &mut self,
+        leaf: Option<uuid::Uuid>,
+        measure: f32,
+        centred: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.instance_remote.is_none() {
             return div().into_any_element();
+        }
+        let live = leaf.is_none();
+        // The conversation this pane draws: the live slot's, or the one the
+        // pane parked.
+        let session = match leaf {
+            Some(id) => Some(id),
+            None => self.remote_transcript.as_ref().map(|t| t.session_id),
         };
-        let entry = self.instances.get(&remote.host_id);
+        // The pane a close takes out of a split: this one, even while its live
+        // slot waits on a New and names no session yet.
+        let pane = leaf.or_else(|| {
+            self.remote_split
+                .as_ref()
+                .filter(|split| split.is_split())
+                .map(|split| split.live)
+        });
         // Re-arm the follow on every pass, the way a split leaf does in
         // `PaneView::snap_if_following`. One snap at the moment the state is
         // installed is not enough: the layout that follows can leave the newest
@@ -2199,14 +2232,57 @@ impl Dashboard {
         // of the bottom for the rest of the conversation. Only the reader's own
         // scroll up releases it, so a reader parked in history keeps their place
         // (#2698).
-        if let Some(t) = self.remote_transcript.as_mut() {
+        if let Some(t) = session.and_then(|id| self.remote_leaf_mut(id)) {
             let offset = scrolled_from_top(f32::from(t.scroll.offset().y));
             let max = f32::from(t.scroll.max_offset().height);
             if t.follow.update(offset, max) {
                 t.scroll.scroll_to_bottom();
             }
         }
-        let transcript = self.remote_transcript.as_ref();
+        // What only the live pane carries: the approval card, the popup over
+        // its field, the identity row whose chips act on the conversation the
+        // caret is in, and the plan strip, which draws one plan. A parked pane
+        // names its own identity without the doors; its first click makes it
+        // the live pane and gives them back.
+        // A tool the far side waits on a yes for (#3251), between the
+        // conversation and the composer, where the reader already looks.
+        let approval = if live {
+            self.remote_approval_row(cx)
+        } else {
+            None
+        };
+        // The composer chrome the chat draws, from the same builders (#3365).
+        // Each input already follows the crab on screen: the identity row
+        // reads its facts and its chips act on it (#3311, #3312, #3313), and
+        // the plan document is the host's own, installed by the tail read.
+        let popup = if live {
+            composer_chrome::popup(self.remote_editor.read(cx), self.topic_draft.is_none())
+        } else {
+            None
+        };
+        let identity = if live {
+            self.identity_footer(cx)
+        } else {
+            self.remote_parked_identity(session)
+        };
+        // Read-only on purpose: the approve and discard taps send `/execute`
+        // through the local turn path, which would answer on this machine.
+        let trailing: Vec<AnyElement> = if live {
+            self.plan
+                .view(window)
+                .map(|card| card.into_any_element())
+                .into_iter()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // The field this pane draws: the live slot's, or the one it parked.
+        let editor = self.remote_field_of(session);
+        let Some(remote) = self.instance_remote.as_ref() else {
+            return div().into_any_element();
+        };
+        let entry = self.instances.get(&remote.host_id);
+        let transcript = session.and_then(|id| self.remote_leaf(id));
         let notice = match (&remote.state, transcript) {
             (RemoteState::Loading, _) => Some(SharedString::from("talking to the crab…")),
             (RemoteState::Failed(e), _) => Some(SharedString::from(e.clone())),
@@ -2242,27 +2318,33 @@ impl Dashboard {
             // like one the far side had answered in text only.
             speaking: transcript.is_some_and(|t| t.speaking),
             copied: self.copied_row(),
-            // #3313: the gauge reads the crab's facts, never this machine's.
-            ctx_max: self
-                .remote_facts()
+            // #3313: the gauge reads the crab's facts, never this machine's:
+            // this pane's own, so two panes of a split each read their own.
+            ctx_max: transcript
+                .and_then(|t| t.facts.as_ref())
                 .and_then(|f| f.context_window)
                 .unwrap_or(0),
             // #3381: the host's prompt size, live from its stream or stamped
             // on its newest answer. The facts' count is the session's
             // cumulative spend, which is why this read 396K/200K 198%.
             ctx_used: transcript.and_then(|t| remote_panel::ctx_used(&t.state.rows, t.live_ctx)),
+            // In a split the banner's button closes this pane (#3402); alone,
+            // it leaves the crab.
+            closes_pane: pane.is_some(),
         };
         // One fold click per turn anchor, minted here because only this `cx`
         // can build one and only this view owns the state the click mutates.
+        // The click finds its pane by session, live or parked (#3402).
         let mut handlers: std::collections::HashMap<String, transcript::ClickHandler> =
             std::collections::HashMap::new();
-        if let Some(t) = self.remote_transcript.as_ref() {
+        if let Some(t) = transcript {
+            let sid = t.session_id;
             for anchor in t.state.anchors() {
                 let key = anchor.clone();
                 handlers.insert(
                     anchor,
                     std::rc::Rc::new(cx.listener(move |this, _ev, _window, cx| {
-                        if let Some(t) = this.remote_transcript.as_mut() {
+                        if let Some(t) = this.remote_leaf_mut(sid) {
                             t.state.toggle_turn(&key);
                         }
                         cx.notify();
@@ -2274,13 +2356,13 @@ impl Dashboard {
         // card that is on screen is the one a click folds. A release that ended
         // a drag is a copy, not a fold (#2678).
         let live_click: transcript::ClickHandler =
-            std::rc::Rc::new(cx.listener(|this, ev: &ClickEvent, _window, cx| {
+            std::rc::Rc::new(cx.listener(move |this, ev: &ClickEvent, _window, cx| {
                 if let ClickEvent::Mouse(click) = ev
                     && (click.up.position - click.down.position).magnitude() > 2.0
                 {
                     return;
                 }
-                if let Some(t) = this.remote_transcript.as_mut() {
+                if let Some(t) = session.and_then(|id| this.remote_leaf_mut(id)) {
                     t.state.live_expanded = !t.state.live_expanded;
                 }
                 cx.notify();
@@ -2292,7 +2374,8 @@ impl Dashboard {
         // never stored, which every remote row is.
         let mut copy: std::collections::HashMap<uuid::Uuid, transcript::ClickHandler> =
             std::collections::HashMap::new();
-        if let Some(t) = self.remote_transcript.as_ref() {
+        if let Some(t) = transcript {
+            let sid = t.session_id;
             for row in t.state.rows.iter().filter(|r| r.role == "assistant") {
                 let id = row.id;
                 // The text is read at the click, not copied here: this runs
@@ -2302,7 +2385,7 @@ impl Dashboard {
                     id,
                     std::rc::Rc::new(cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
                         cx.stop_propagation();
-                        let content = this.remote_transcript.as_ref().and_then(|t| {
+                        let content = this.remote_leaf(sid).and_then(|t| {
                             t.state
                                 .rows
                                 .iter()
@@ -2316,43 +2399,33 @@ impl Dashboard {
                 );
             }
         }
-        let send = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+        // A parked pane's buttons act on it, so it takes the caret first: the
+        // send, the stop and the follow all run from the live slot.
+        let send = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+            if let Some(id) = leaf {
+                this.focus_remote_leaf(id, cx);
+            }
             this.send_remote(cx);
         });
         // "desligar" closes the view; it does not touch the store. Forgetting a
         // crab is its badge's right-click menu, because that costs the pairing
-        // and a fresh code is a round trip to the other machine.
-        let close = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
-            this.instance_disconnect(cx);
+        // and a fresh code is a round trip to the other machine. In a split it
+        // closes this pane and leaves the crab open (#3402).
+        let close = cx.listener(move |this, _ev: &ClickEvent, _window, cx| match pane {
+            Some(id) => this.close_remote_leaf(id, cx),
+            None => this.instance_disconnect(cx),
         });
         // Borrowed after the frame is built: `state` is not `Clone`, and cloning
         // 200 KB of rows per paint to satisfy a frame field would be a worse bug
         // than the divergence this panel is fixing. `None` when no session is
         // open, which is exactly when there is no body to paint.
-        let stop = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+        let stop = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+            if let Some(id) = leaf {
+                this.focus_remote_leaf(id, cx);
+            }
             this.stop_remote_turn(cx);
         });
-        // A tool the far side waits on a yes for (#3251), between the
-        // conversation and the composer, where the reader already looks.
-        let approval = self.remote_approval_row(cx);
-        // The composer chrome the chat draws, from the same builders (#3365).
-        // Each input already follows the crab on screen: the identity row
-        // reads its facts and its chips act on it (#3311, #3312, #3313), and
-        // the plan document is the host's own, installed by the tail read.
-        let popup = composer_chrome::popup(self.remote_editor.read(cx), self.topic_draft.is_none());
-        let identity = self.identity_footer(cx);
-        // Read-only on purpose: the approve and discard taps send `/execute`
-        // through the local turn path, which would answer on this machine.
-        let trailing: Vec<AnyElement> = self
-            .plan
-            .view(window)
-            .map(|card| card.into_any_element())
-            .into_iter()
-            .collect();
-        let body = self
-            .remote_transcript
-            .as_ref()
-            .map(|t| (&t.state, &t.scroll, &t.live));
+        let body = transcript.map(|t| (&t.state, &t.scroll, &t.live));
         let panel = remote_panel::view(
             &frame,
             body,
@@ -2361,7 +2434,7 @@ impl Dashboard {
             handlers,
             Some(live_click),
             copy,
-            self.remote_editor.clone(),
+            editor,
             move |ev, window, app| send(ev, window, app),
             move |ev, window, app| close(ev, window, app),
             move |ev, window, app| stop(ev, window, app),
@@ -2547,7 +2620,10 @@ impl Dashboard {
             let sent_task = result.as_ref().ok().map(|t| t.id.clone());
 
             let _ = this.update(cx, |this, cx| {
-                if let Some(transcript) = this.remote_transcript.as_mut() {
+                // The pane the words were sent from, even if the caret has
+                // moved to another pane of the split since (#3402).
+                let sent_from = session_id.and_then(|id| this.remote_leaf_mut(id));
+                if let Some(transcript) = sent_from {
                     transcript.sending = false;
                     match &result {
                         Ok(task) => {
@@ -2588,7 +2664,7 @@ impl Dashboard {
                     // error is the one thing a composer must never do. The
                     // field is an entity, so the words go back into it rather
                     // than into a copy the paint would have to notice.
-                    let editor = this.remote_editor.clone();
+                    let editor = this.remote_field_of(session_id);
                     editor.update(cx, |editor, cx| {
                         editor.restore_draft(text.clone(), cx);
                         editor.focus_pending = true;
@@ -2622,10 +2698,11 @@ impl Dashboard {
                 // a conversation the reader is no longer looking at.
                 let (alive, streamed) = this
                     .update(cx, |this, _| {
-                        let alive = this.remote_transcript.as_ref().is_some_and(|t| {
-                            t.session_id == follow_session
-                                && t.following.as_deref() == Some(task_id.as_str())
-                        });
+                        // A pane parked in a split keeps its follow (#3402):
+                        // the answer lands in it while another has the caret.
+                        let alive = this
+                            .remote_leaf(follow_session)
+                            .is_some_and(|t| t.following.as_deref() == Some(task_id.as_str()));
                         let streamed = this
                             .remote_watch
                             .as_ref()
@@ -2638,7 +2715,7 @@ impl Dashboard {
                 }
                 if std::time::Instant::now() > deadline {
                     let _ = this.update(cx, |this, cx| {
-                        if let Some(t) = this.remote_transcript.as_mut()
+                        if let Some(t) = this.remote_leaf_mut(follow_session)
                             && t.following.as_deref() == Some(task_id.as_str())
                         {
                             t.following = None;
@@ -2672,7 +2749,7 @@ impl Dashboard {
                 match probe {
                     Ok(snapshot) if snapshot.settled() => {
                         let _ = this.update(cx, |this, cx| {
-                            if let Some(t) = this.remote_transcript.as_mut()
+                            if let Some(t) = this.remote_leaf_mut(follow_session)
                                 && t.following.as_deref() == Some(task_id.as_str())
                             {
                                 t.following = None;
@@ -3075,6 +3152,8 @@ impl Dashboard {
         match store.remove(host_id) {
             Ok(true) => {
                 self.instances.remove(host_id);
+                // Its panes name sessions no pairing can read any more.
+                self.forget_remote_layout(host_id);
                 if self
                     .instance_remote
                     .as_ref()
@@ -4233,6 +4312,32 @@ pub(crate) struct RemoteTranscript {
     /// so instead of leaving the reader wondering whether the take did
     /// anything at all.
     pub(crate) speaking: bool,
+}
+
+impl RemoteTranscript {
+    /// A conversation just asked for: no rows yet, the reader on the newest
+    /// row once they land. The panel's open and a split pane's first read
+    /// start from the same state (#3402).
+    pub(crate) fn opening(session_id: uuid::Uuid, title: String) -> Self {
+        Self {
+            session_id,
+            facts: None,
+            context_id: None,
+            title: SharedString::from(title),
+            state: Default::default(),
+            has_rows: false,
+            notice: None,
+            sending: false,
+            following: None,
+            scroll: ScrollHandle::new(),
+            follow: Follow::new(),
+            live: transcript::LiveTurn::default(),
+            live_done: false,
+            live_ctx: None,
+            spoken_wanted: false,
+            speaking: false,
+        }
+    }
 }
 
 /// The pairing form's state, which is also "the form is open".

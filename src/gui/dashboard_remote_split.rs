@@ -1,0 +1,475 @@
+//! A paired crab's conversations in split panes (#3402): the window side.
+//!
+//! The tree, the live pane and the parked state are `remote_split`'s plain
+//! data. What lives here is everything that needs the window: the live slot
+//! the remote panel already serves (`remote_transcript`, `remote_editor`, the
+//! event stream that follows it), the swap that moves a pane in and out of
+//! that slot, the menu door that splits a row, the file writes, and the walk
+//! that lays the panes out.
+//!
+//! The walk lays panes out and nothing else. Every pane, live or parked, is
+//! drawn by `remote_leaf_element`, the builder the single remote view uses, so
+//! a remote pane has no painter of its own to drift from the one the reader
+//! already knows.
+
+use super::*;
+use crate::composer_chrome::{remote_chrome_model, remote_chrome_place};
+use crate::dashboard_instances::{RemoteNew, RemoteTranscript};
+use crate::remote_split::{self, Closed, RemoteSplit};
+use crate::status::footer_parts;
+
+/// A pane parked in a remote split: the conversation it was drawing and the
+/// field it was typed in, kept whole until the caret comes back.
+pub(crate) struct RemoteLeaf {
+    pub(crate) transcript: RemoteTranscript,
+    pub(crate) editor: Entity<editor::Editor>,
+}
+
+impl Dashboard {
+    /// The remote conversation `session` draws from, live or parked.
+    pub(crate) fn remote_leaf(&self, session: Uuid) -> Option<&RemoteTranscript> {
+        if let Some(t) = self
+            .remote_transcript
+            .as_ref()
+            .filter(|t| t.session_id == session)
+        {
+            return Some(t);
+        }
+        self.remote_split
+            .as_ref()?
+            .parked
+            .get(&session)
+            .map(|leaf| &leaf.transcript)
+    }
+
+    /// The same, to write into: a read, a send's answer or a fold lands on the
+    /// pane that asked for it, wherever the caret has gone since.
+    pub(crate) fn remote_leaf_mut(&mut self, session: Uuid) -> Option<&mut RemoteTranscript> {
+        if self
+            .remote_transcript
+            .as_ref()
+            .is_some_and(|t| t.session_id == session)
+        {
+            return self.remote_transcript.as_mut();
+        }
+        self.remote_split
+            .as_mut()?
+            .parked
+            .get_mut(&session)
+            .map(|leaf| &mut leaf.transcript)
+    }
+
+    /// The field the pane drawing `session` types into: a parked pane's own,
+    /// or the live slot's.
+    pub(crate) fn remote_field_of(&self, session: Option<Uuid>) -> Entity<editor::Editor> {
+        session
+            .and_then(|id| self.remote_split.as_ref()?.parked.get(&id))
+            .map(|leaf| leaf.editor.clone())
+            .unwrap_or_else(|| self.remote_editor.clone())
+    }
+
+    /// A remote field emitted a send. A parked pane's field can hold the
+    /// caret for the frame before its pane takes the live slot, so the pane
+    /// owning the field is focused first and the words go out from there. A
+    /// field no pane owns any more gets its words back rather than losing them.
+    pub(crate) fn remote_field_sent(
+        &mut self,
+        editor: &Entity<editor::Editor>,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        if editor.entity_id() != self.remote_editor.entity_id() {
+            let owner = self.remote_split.as_ref().and_then(|split| {
+                split.find_parked(|leaf| leaf.editor.entity_id() == editor.entity_id())
+            });
+            match owner {
+                Some(id) => self.focus_remote_leaf(id, cx),
+                None => {
+                    editor.update(cx, |editor, cx| editor.restore_draft(text, cx));
+                    return;
+                }
+            }
+        }
+        self.send_remote_text(text, cx);
+    }
+
+    /// A fresh remote field: the chat's own `Editor` on the window's shared
+    /// history, its send routed like the panel's, its microphone on the crab
+    /// on screen (#3322).
+    fn new_remote_field(&mut self, cx: &mut Context<Self>) -> Entity<editor::Editor> {
+        let field = cx.new({
+            let history = self.history.clone();
+            let history_path = composer::default_history_path();
+            move |cx| editor::Editor::new_with_history(history, history_path, cx)
+        });
+        let voice_crab = self.crab.as_remote().map(|_| self.crab.clone());
+        field.update(cx, |editor, _| editor.set_voice_crab(voice_crab));
+        cx.subscribe(&field, |this, editor, event, cx| {
+            if let editor::EditorEvent::Sent(text) = event {
+                this.remote_field_sent(&editor, text.clone(), cx);
+            }
+        })
+        .detach();
+        field
+    }
+
+    /// Split | and Split _ on a paired crab's row (#3402): the pane on screen
+    /// parks and the row opens beside it, live, through the panel's own open.
+    pub(crate) fn split_remote_row(&mut self, id: Uuid, layout: Layout, cx: &mut Context<Self>) {
+        let Some(host_id) = self.instance_remote.as_ref().map(|r| r.host_id.clone()) else {
+            return;
+        };
+        // A New on its way owns the live slot until its session lands.
+        if matches!(self.remote_new, Some(RemoteNew::Creating { .. })) {
+            return;
+        }
+        // Nothing on screen to split from: the row opens in the panel itself,
+        // the way a local split with no conversation open has nothing to grow
+        // from either.
+        let Some(live) = self.remote_transcript.as_ref().map(|t| t.session_id) else {
+            self.open_remote_session_by_id(id, cx);
+            return;
+        };
+        if live == id
+            || self
+                .remote_split
+                .as_ref()
+                .is_some_and(|split| split.tree.contains(id))
+        {
+            if let Some(t) = self.remote_transcript.as_mut() {
+                t.notice = Some(SharedString::from(
+                    "That session is already open in a pane.",
+                ));
+            }
+            cx.notify();
+            return;
+        }
+        // The pane being split keeps its field and its draft; the newcomer
+        // gets a field of its own.
+        let fresh = self.new_remote_field(cx);
+        let outgoing_field = std::mem::replace(&mut self.remote_editor, fresh);
+        let Some(outgoing) = self.remote_transcript.take() else {
+            self.remote_editor = outgoing_field;
+            return;
+        };
+        let split = self
+            .remote_split
+            .get_or_insert_with(|| RemoteSplit::new(host_id, live));
+        if let Err(back) = split.split_live(
+            layout,
+            id,
+            RemoteLeaf {
+                transcript: outgoing,
+                editor: outgoing_field,
+            },
+        ) {
+            self.remote_transcript = Some(back.transcript);
+            self.remote_editor = back.editor;
+            if !self.remote_split_open() {
+                self.remote_split = None;
+            }
+            return;
+        }
+        // The stream and the plan strip follow the live slot; the pump opens
+        // the stream on the newcomer on its next tick.
+        self.remote_watch = None;
+        self.remote_watch_closed_at = None;
+        self.plan.set_remote_document(None);
+        self.plan_for = None;
+        self.open_remote_session_by_id(id, cx);
+        self.remote_editor.update(cx, |editor, _| {
+            editor.focus_pending = true;
+        });
+        self.persist_remote_layout();
+        cx.notify();
+    }
+
+    /// A rail or Seeker pick while the crab is split (#3402). A row some pane
+    /// parks takes the caret there; any other row moves the live pane, the
+    /// tree keeping its shape. `true` when the pick was answered here and the
+    /// panel's open has nothing left to do.
+    pub(crate) fn remote_pick_lands_in_split(
+        &mut self,
+        session: Uuid,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(split) = self.remote_split.as_mut() else {
+            return false;
+        };
+        if split.parked.contains_key(&session) {
+            self.focus_remote_leaf(session, cx);
+            return true;
+        }
+        if split.rename_live(session) {
+            self.persist_remote_layout();
+        }
+        false
+    }
+
+    /// Give the caret to the pane holding `session`: its parked state takes
+    /// the live slot and the live pane parks (#3402).
+    pub(crate) fn focus_remote_leaf(&mut self, session: Uuid, cx: &mut Context<Self>) {
+        // The live slot is waiting on a New: the pane it lands in must still
+        // be the live one when it does.
+        if matches!(self.remote_new, Some(RemoteNew::Creating { .. })) {
+            return;
+        }
+        let Some(split) = self.remote_split.as_mut() else {
+            return;
+        };
+        if split.live == session || !split.parked.contains_key(&session) {
+            return;
+        }
+        let outgoing = self.remote_transcript.take().map(|transcript| RemoteLeaf {
+            transcript,
+            editor: self.remote_editor.clone(),
+        });
+        match split.focus(session, outgoing) {
+            Ok(incoming) => self.install_remote_live(incoming, cx),
+            Err(back) => {
+                self.remote_transcript = back.map(|leaf| leaf.transcript);
+                return;
+            }
+        }
+        self.persist_remote_layout();
+        cx.notify();
+    }
+
+    /// Close the pane holding `session`, if a remote split holds one. The
+    /// live pane hands its slot to the neighbour the tree names; down to one
+    /// pane, the split ends and that pane is the single remote view again.
+    pub(crate) fn close_remote_leaf(&mut self, session: Uuid, cx: &mut Context<Self>) {
+        let Some(split) = self.remote_split.as_mut() else {
+            return;
+        };
+        match split.close(session) {
+            Closed::Absent => return,
+            Closed::Parked(_) => {}
+            Closed::Live { next, state } => {
+                debug_assert_eq!(next, state.transcript.session_id);
+                self.install_remote_live(state, cx);
+            }
+        }
+        if !self
+            .remote_split
+            .as_ref()
+            .is_some_and(|split| split.is_split())
+        {
+            self.remote_split = None;
+        }
+        self.persist_remote_layout();
+        cx.notify();
+    }
+
+    /// Put a parked pane into the live slot: its transcript, its field, and
+    /// the stream, the plan strip and the keyboard that follow the slot.
+    fn install_remote_live(&mut self, leaf: RemoteLeaf, cx: &mut Context<Self>) {
+        let session = leaf.transcript.session_id;
+        self.remote_transcript = Some(leaf.transcript);
+        self.remote_editor = leaf.editor;
+        self.remote_editor.update(cx, |editor, _| {
+            editor.focus_pending = true;
+        });
+        self.remote_watch = None;
+        self.remote_watch_closed_at = None;
+        self.remote_approval_painted = None;
+        self.plan.set_remote_document(None);
+        self.plan_for = None;
+        // The pane kept its rows while it was parked. What the crab wrote
+        // since lands now, and the read brings the plan and the facts back.
+        self.reload_remote_tail(session, cx);
+    }
+
+    /// Write the open crab's split to the file, or forget it when the crab is
+    /// down to one pane.
+    pub(crate) fn persist_remote_layout(&mut self) {
+        let host = self
+            .remote_split
+            .as_ref()
+            .map(|split| split.host_id.clone())
+            .or_else(|| self.instance_remote.as_ref().map(|r| r.host_id.clone()));
+        let Some(host) = host else {
+            return;
+        };
+        let saved = self.remote_split.as_ref().and_then(|split| split.saved());
+        self.remote_layouts.put(&host, saved);
+        remote_split::save(&remote_split::path(), &self.remote_layouts);
+    }
+
+    /// A forgotten crab takes its saved panes with it.
+    pub(crate) fn forget_remote_layout(&mut self, host: &str) {
+        self.remote_layouts.put(host, None);
+        remote_split::save(&remote_split::path(), &self.remote_layouts);
+    }
+
+    /// Put back the panes the last visit to `host` left (#3402). Nothing when
+    /// the crab is no longer paired or the file holds no split for it: the
+    /// crab opens on its single view, as it always has. A pane whose session
+    /// the host has since lost says so in its own notice when its read fails.
+    pub(crate) fn restore_remote_split(&mut self, host: &str, cx: &mut Context<Self>) {
+        let paired = self.instances.get(host).is_some();
+        let Some(saved) = remote_split::restorable(&self.remote_layouts, host, paired) else {
+            return;
+        };
+        let Some(live) = saved.focus else {
+            return;
+        };
+        let split = RemoteSplit::restore(host.to_string(), saved, |id| RemoteLeaf {
+            transcript: RemoteTranscript::opening(id, String::new()),
+            editor: self.new_remote_field(cx),
+        });
+        let parked: Vec<Uuid> = split.parked.keys().copied().collect();
+        self.remote_split = Some(split);
+        // The live pane opens through the panel's own door; every parked pane
+        // reads its tail through the same read a follow tick takes.
+        self.open_remote_session(live, String::new(), cx);
+        for id in parked.iter().copied() {
+            self.reload_remote_tail(id, cx);
+        }
+        logging::info(&format!(
+            "gui remote layout: restored {} panes on {host}",
+            parked.len() + 1
+        ));
+        cx.notify();
+    }
+
+    /// A parked pane's identity row: the session, the crab's model and its
+    /// place, read from that pane's own facts. Text only: the chips act on the
+    /// conversation holding the caret, and the first press on this pane gives
+    /// it the caret and the live row with its doors.
+    pub(crate) fn remote_parked_identity(&self, session: Option<Uuid>) -> AnyElement {
+        let t = session.and_then(|id| self.remote_leaf(id));
+        let title = t
+            .map(|t| t.title.to_string())
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| "chat".to_string());
+        let facts = t.and_then(|t| t.facts.as_ref());
+        let model = remote_chrome_model(facts);
+        let (cwd, branch) = remote_chrome_place(facts);
+        let line = footer_parts(&title, &model, &cwd, &branch)
+            .into_iter()
+            .map(|part| part.text)
+            .collect::<Vec<_>>()
+            .join(" · ");
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .w_full()
+            .px(transcript::card_row_inset())
+            .py_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .px(transcript::hover_pill_inset())
+                    .text_xs()
+                    .text_color(rgb(palette::current().text_faint))
+                    .child(SharedString::from(line)),
+            )
+            .into_any_element()
+    }
+
+    /// Whether the open crab's conversations are split across panes.
+    pub(crate) fn remote_split_open(&self) -> bool {
+        self.remote_split
+            .as_ref()
+            .is_some_and(|split| split.is_split())
+    }
+
+    /// The open crab's split, laid out across the conversation column.
+    pub(crate) fn remote_split_element(
+        &mut self,
+        width: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some((tree, live)) = self
+            .remote_split
+            .as_ref()
+            .filter(|split| split.is_split())
+            .map(|split| (split.tree.clone(), split.live))
+        else {
+            return div().into_any_element();
+        };
+        self.remote_tree_node(&tree, live, width, window, cx)
+    }
+
+    /// One node of the remote split: a pane, drawn by the leaf builder, or a
+    /// split laying its children along its axis by the tree's shares.
+    fn remote_tree_node(
+        &mut self,
+        node: &PaneTree,
+        live: Uuid,
+        width: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match node {
+            PaneTree::Leaf { session, .. } => {
+                let id = *session;
+                let leaf = (id != live).then_some(id);
+                // A split pane takes its own span, never the single pane's
+                // centred measure (#2586).
+                let measure = chat_measure(width, true);
+                let body = self.remote_leaf_element(leaf, measure, false, window, cx);
+                let p = palette::current();
+                div()
+                    .id(SharedString::from(format!("remote-pane-{id}")))
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .size_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .rounded(px(transcript::MESSAGE_RADIUS))
+                    .border_1()
+                    .border_color(rgb(if leaf.is_none() { p.accent } else { p.panel_hi }))
+                    .overflow_hidden()
+                    // A press anywhere in a parked pane gives it the caret:
+                    // its field, its buttons and its follow all run from the
+                    // live slot.
+                    .when_some(leaf, |d, id| {
+                        d.on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev: &MouseDownEvent, _window, cx| {
+                                this.focus_remote_leaf(id, cx);
+                            }),
+                        )
+                    })
+                    .child(body)
+                    .into_any_element()
+            }
+            PaneTree::Split {
+                layout, children, ..
+            } => {
+                let stacked = layout.is_stacked();
+                let mut row = div()
+                    .flex()
+                    .flex_1()
+                    .size_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .gap_2()
+                    .when(stacked, |d| d.flex_col())
+                    .when(!stacked, |d| d.flex_row());
+                for child in children {
+                    let span = split_pane_width(width, stacked, child.share());
+                    let element = self.remote_tree_node(child, live, span, window, cx);
+                    row = row.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_shrink()
+                            .flex_basis(gpui::relative(child.share()))
+                            .min_w_0()
+                            .min_h_0()
+                            .child(element),
+                    );
+                }
+                row.into_any_element()
+            }
+        }
+    }
+}

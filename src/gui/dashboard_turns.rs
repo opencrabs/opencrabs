@@ -1425,6 +1425,9 @@ impl Dashboard {
                             self.screen = Screen::Chat;
                         }
                     }
+                    // A pane of a remote split holding it closes, and a
+                    // neighbour takes the live slot when it was live (#3402).
+                    self.close_remote_leaf(id, cx);
                     // A paired crab's conversation deleted from its rail
                     // leaves the panel the same way (#3376): the transcript
                     // on screen names a row the host no longer has.

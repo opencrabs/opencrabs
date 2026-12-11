@@ -917,6 +917,15 @@ pub(crate) struct Dashboard {
     /// A New on the open crab whose session the host has not answered yet,
     /// or refused (#3396). `None` is the normal state.
     pub(crate) remote_new: Option<dashboard_instances::RemoteNew>,
+    /// The open crab's conversations in split panes (#3402): the tree of its
+    /// session ids, which one the live slot above is drawing, and what every
+    /// other pane parked. `None` while one remote conversation fills the
+    /// column, which is the single panel the window has always drawn.
+    pub(crate) remote_split:
+        Option<crate::remote_split::RemoteSplit<crate::dashboard_remote_split::RemoteLeaf>>,
+    /// Every paired crab's split as the file keeps it, so a swap back to a
+    /// crab puts its panes back (#3402). Read once when the window opens.
+    pub(crate) remote_layouts: crate::remote_split::SavedRemoteLayouts,
     /// The last instance error, said in one line at the bottom of the strip's
     /// column. `None` is the normal state.
     pub(crate) instance_error: Option<SharedString>,
