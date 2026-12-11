@@ -158,7 +158,7 @@ fn a_remote_tab_opens_the_host_session() {
     let topics = include_str!("../dashboard_topics.rs");
     let tabs = fn_body(topics, "pub(crate) fn topic_tabs(");
     let remote = tabs
-        .split("TopicSurface::Remote {")
+        .split("TopicSurface::Remote { leaf, .. } =>")
         .nth(1)
         .expect("the click has a remote arm");
     assert!(
