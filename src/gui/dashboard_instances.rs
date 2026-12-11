@@ -235,6 +235,10 @@ impl Dashboard {
         if self.screen == Screen::MissionControl {
             self.fetch_mission_control(cx);
         }
+        // Likewise the skills screen (#3399): the new crab's list.
+        if self.screen == Screen::Skills {
+            self.open_skills(cx);
+        }
         logging::info(&format!(
             "instances: swapped to {}",
             self.crab.host_id().unwrap_or("this crab")
@@ -281,6 +285,11 @@ impl Dashboard {
         self.remote_tasks_at = None;
         self.remote_tasks_error = None;
         self.remote_task_tails.clear();
+        // The skills list is the crab's too (#3399): a pick from the old
+        // crab's rows would send its prompt to the crab now on screen.
+        self.skills_all.clear();
+        self.skills_rows.clear();
+        self.skills_err = None;
         self.refresh_icon_images();
     }
 
