@@ -289,7 +289,7 @@ impl Dashboard {
                         .on_click(cx.listener(
                             move |this, _ev, _window, cx| {
                                 this.projects.session_selected = index;
-                                this.open_session(id, cx);
+                                this.open_project_session(id, cx);
                             },
                         ));
                         content = content.child(card);

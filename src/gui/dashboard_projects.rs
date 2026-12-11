@@ -183,6 +183,18 @@ impl Dashboard {
         cx.notify();
     }
 
+    /// Open a session picked in a project's detail. On a paired crab the id
+    /// is the host's (#3400), so it opens through the crab's own door; a
+    /// local open would look it up in this machine's ledger.
+    pub(crate) fn open_project_session(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        if self.instance_remote_open() {
+            self.close_projects(cx);
+            self.open_remote_session_by_id(id, cx);
+            return;
+        }
+        self.open_session(id, cx);
+    }
+
     pub(crate) fn begin_project_create(&mut self, cx: &mut Context<Self>) {
         self.projects.delete_confirm = false;
         self.projects.creating = true;
@@ -383,7 +395,7 @@ impl Dashboard {
                 "down" => self.projects.move_selection(1),
                 "enter" => {
                     if let Some(id) = self.projects.selected_session().map(|session| session.id) {
-                        self.open_session(id, cx);
+                        self.open_project_session(id, cx);
                     }
                 }
                 "a" => self.begin_project_assign(project_id, cx),
