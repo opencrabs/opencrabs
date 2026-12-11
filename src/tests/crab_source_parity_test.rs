@@ -170,6 +170,10 @@ fn assert_row_matches(remote: &Message, local: &Message) {
         tokens_per_sec: _,
         input_tokens: _,
         continuation: _,
+        // Reactions are not a column of the row: both arms hand them back
+        // beside the rows, keyed by id, and `transcript_reactions` compares
+        // them there (#3367).
+        reactions: _,
     } = RemoteMessage::default();
     assert_eq!(remote.id, local.id);
     assert_eq!(remote.session_id, local.session_id);
@@ -564,6 +568,188 @@ async fn crab_source_moves_and_sets_icons_the_same_local_and_remote() {
         "the icon landed"
     );
     assert_eq!(row("pai").2, None, "the cleared icon is gone");
+}
+
+// ── row actions (#3367) ────────────────────────────────────────────────────
+
+/// The row ids of one session, oldest first.
+async fn row_ids(ctx: &ServiceContext, session: Uuid) -> Vec<Uuid> {
+    MessageService::new(ctx.clone())
+        .list_messages_for_session(session)
+        .await
+        .expect("rows")
+        .iter()
+        .map(|m| m.id)
+        .collect()
+}
+
+/// A transcript's reactions, keyed by the row's place in the session rather
+/// than its id, so two ledgers seeded alike compare.
+fn reactions_by_place(
+    ids: &[Uuid],
+    reactions: &std::collections::HashMap<Uuid, Vec<(String, usize)>>,
+) -> Vec<(usize, Vec<(String, usize)>)> {
+    let mut out: Vec<(usize, Vec<(String, usize)>)> = reactions
+        .iter()
+        .map(|(id, list)| {
+            let place = ids
+                .iter()
+                .position(|known| known == id)
+                .expect("a reaction names a row of the session");
+            (place, list.clone())
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The row menu's reactions through one arm: a crab on the question, two on
+/// the answer, and the first answer crab taken back. Answers which way each
+/// toggle went.
+async fn reactions(source: &CrabSource, ctx: &ServiceContext) -> (Uuid, Vec<bool>) {
+    let session = seeded(ctx, "reações").await;
+    let ids = row_ids(ctx, session).await;
+    let mut went = Vec::new();
+    for (row, name) in [
+        (ids[0], "crab_heart"),
+        (ids[1], "crab_party"),
+        (ids[1], "crab_think"),
+        (ids[1], "crab_party"),
+    ] {
+        went.push(
+            source
+                .toggle_reaction(row, name)
+                .await
+                .expect("a reaction on a stored row lands"),
+        );
+    }
+    (session, went)
+}
+
+/// A reaction toggled on a paired crab's row lands on the host's ledger
+/// exactly as one toggled here lands on this one (#3367), and the next
+/// transcript read hands the chips back on both arms.
+#[tokio::test]
+async fn crab_source_reacts_the_same_local_and_remote() {
+    let by_local = crab().await;
+    let by_remote = crab().await;
+
+    let (local_session, local_went) = reactions(&by_local.local, &by_local.ctx).await;
+    let (remote_session, remote_went) = reactions(&by_remote.remote, &by_remote.ctx).await;
+
+    assert_eq!(
+        local_went,
+        vec![true, true, true, false],
+        "add, add, add, take back"
+    );
+    assert_eq!(remote_went, local_went, "each toggle went the same way");
+
+    let local_ids = row_ids(&by_local.ctx, local_session).await;
+    let remote_ids = row_ids(&by_remote.ctx, remote_session).await;
+    let local = by_local
+        .local
+        .transcript(local_session, 40)
+        .await
+        .expect("local read");
+    let remote = by_remote
+        .remote
+        .transcript(remote_session, 40)
+        .await
+        .expect("remote read");
+    let local_chips = reactions_by_place(&local_ids, &local.reactions);
+    assert_eq!(
+        local_chips,
+        vec![
+            (0, vec![("crab_heart".to_string(), 1)]),
+            (1, vec![("crab_think".to_string(), 1)]),
+        ],
+        "the question keeps its crab, the answer keeps the one not taken back"
+    );
+    assert_eq!(
+        reactions_by_place(&remote_ids, &remote.reactions),
+        local_chips,
+        "the host's ledger holds the same chips"
+    );
+}
+
+/// One ledger read through both doors hands back the same chips (#3367): the
+/// remote arm reads them off `session/transcript`, the local arm off the
+/// sidecar table, keyed by the same row ids.
+#[tokio::test]
+async fn crab_source_reads_the_same_reactions_local_and_remote() {
+    let crab = crab().await;
+    let (session, _) = reactions(&crab.local, &crab.ctx).await;
+
+    let local = crab
+        .local
+        .transcript(session, 40)
+        .await
+        .expect("local read");
+    let remote = crab
+        .remote
+        .transcript(session, 40)
+        .await
+        .expect("remote read");
+
+    assert_eq!(local.reactions.len(), 2, "two rows carry chips");
+    assert_eq!(remote.reactions, local.reactions);
+}
+
+/// A reaction is the reader's own mark on a row, the same class of write as
+/// the message that row answers: a `read,send` pairing may toggle one, and a
+/// read-only one is refused by the gate (#3367).
+#[tokio::test]
+async fn a_reaction_rides_the_send_scope() {
+    let crab = crab().await;
+    let session = seeded(&crab.ctx, "com pares").await;
+    let row = row_ids(&crab.ctx, session).await[1];
+
+    let sender = read_send_pairing(&crab, "sender");
+    assert!(
+        sender
+            .toggle_reaction(row, "crab_heart")
+            .await
+            .expect("a send-scoped pairing may react"),
+        "the reaction landed"
+    );
+
+    let store = PairingStore::new(crab._dir.path().join("pairing.json"));
+    let code = store.mint_code(&["a2a:read".to_string()]).expect("mint");
+    let (token, _) = store.verify_code(&code, "reader").expect("redeem");
+    let reader = CrabSource::remote("reader".to_string(), crab.url.clone(), Some(token));
+    let refused = reader
+        .toggle_reaction(row, "crab_party")
+        .await
+        .expect_err("a read-only pairing may not react");
+    assert_eq!(failure_of(&refused), Some(Failure::Unauthorized));
+}
+
+/// A row that does not exist is refused on both arms, and nothing is written:
+/// a chip has to belong to a message someone can read.
+#[tokio::test]
+async fn crab_source_refuses_a_reaction_on_a_missing_row_on_both_arms() {
+    let crab = crab().await;
+    let missing = Uuid::new_v4();
+    assert!(
+        crab.local
+            .toggle_reaction(missing, "crab_heart")
+            .await
+            .is_err()
+    );
+    assert!(
+        crab.remote
+            .toggle_reaction(missing, "crab_heart")
+            .await
+            .is_err()
+    );
+    let session = seeded(&crab.ctx, "em branco").await;
+    let row = row_ids(&crab.ctx, session).await[0];
+    assert!(
+        crab.remote.toggle_reaction(row, "  ").await.is_err(),
+        "a blank picture is no reaction"
+    );
+    let read = crab.local.transcript(session, 40).await.expect("read");
+    assert!(read.reactions.is_empty(), "no refused toggle wrote a chip");
 }
 
 // ── screens (#3394) ────────────────────────────────────────────────────────

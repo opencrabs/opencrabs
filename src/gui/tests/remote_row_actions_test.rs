@@ -133,3 +133,107 @@ fn up_from_the_remote_field_reaches_the_offer() {
         "the remote field names the session on screen: {leaf}"
     );
 }
+
+// ── the row menu, reactions and quotes ─────────────────────────────────────
+
+const PANEL: &str = include_str!("../remote_panel.rs");
+const MESSAGES: &str = include_str!("../dashboard_messages.rs");
+const TRANSCRIPT: &str = include_str!("../transcript.rs");
+
+/// A right press on a paired crab's row opens the chat's own message menu,
+/// with the pane's session as the row's surface, so its actions know where
+/// the row lives.
+#[test]
+fn a_remote_row_opens_the_chats_message_menu() {
+    let leaf = flat(fn_body(INSTANCES, "pub(crate) fn remote_leaf_element("));
+    assert!(
+        leaf.contains("this.msg_menu_open(row,Some(sid),ev.position,cx)"),
+        "the press opens the one message menu: {leaf}"
+    );
+    assert!(
+        leaf.contains("remote_panel::RowActions{"),
+        "and the pane hands the panel its row actions"
+    );
+    let install = flat(fn_body(PANEL, "fn install("));
+    for hook in [
+        "hooks.message_press=self.press;",
+        "hooks.menu_dismiss=self.menu_dismiss;",
+        "hooks.reactions=self.reactions;",
+        "hooks.reaction_click=self.reaction_click;",
+    ] {
+        assert!(install.contains(hook), "{hook} is installed: {install}");
+    }
+    let view = flat(fn_body(PANEL, "pub(crate) fn view("));
+    assert!(
+        view.contains("rows.install(&mut hooks);"),
+        "the transcript draws with them: {view}"
+    );
+}
+
+/// The chips are minted by one builder for the chat and for a paired crab,
+/// and the read that fills a remote pane carries the host's chips.
+#[test]
+fn the_chips_are_one_builder_fed_by_the_host() {
+    let render = flat(RENDER);
+    assert!(
+        render.contains("Self::reaction_clicks(&self.chat_state.transcript.reactions,None,cx)"),
+        "the chat mints its chips through the shared builder"
+    );
+    let leaf = flat(fn_body(INSTANCES, "pub(crate) fn remote_leaf_element("));
+    assert!(
+        leaf.contains("Self::reaction_clicks(&t.state.reactions,Some(sid),cx)"),
+        "and so does the remote pane: {leaf}"
+    );
+    assert_eq!(
+        flat(INSTANCES)
+            .matches("remote_panel::state_for(session_id,read.messages,read.reactions)")
+            .count(),
+        2,
+        "the open and the tail read both hand the host's chips to the state"
+    );
+}
+
+/// A pick toggles the reaction on the crab the row lives on, through the one
+/// switch both crabs answer, and lands on the pane that drew the row.
+#[test]
+fn a_reaction_is_written_where_the_row_lives() {
+    let pick = flat(fn_body(MESSAGES, "pub(crate) fn msg_react_pick("));
+    assert!(
+        pick.contains("crab.toggle_reaction(id,&picked)"),
+        "the toggle goes through the crab switch: {pick}"
+    );
+    assert!(
+        pick.contains("self.remote_crab()") && pick.contains("CrabSource::local("),
+        "a paired crab's row reacts on the host, a local one here"
+    );
+    assert!(
+        pick.contains("this.remote_leaf_mut(session)"),
+        "the chip lands on the remote pane that drew the row"
+    );
+    assert!(
+        !TRANSCRIPT.contains("pub async fn toggle_reaction("),
+        "the window keeps no second toggle beside the switch's"
+    );
+}
+
+/// Reply on a paired crab's row quotes it into the field that sends to that
+/// crab, and Forward, which writes into this machine's sessions, is not
+/// offered for a row that lives on another one.
+#[test]
+fn a_remote_quote_lands_in_the_remote_field() {
+    let composer = flat(fn_body(MESSAGES, "fn composer_for("));
+    assert!(
+        composer.contains("self.remote_field_of(Some(session))"),
+        "the quote rides the remote composer: {composer}"
+    );
+    let reply = flat(fn_body(MESSAGES, "fn reply_rows("));
+    assert!(
+        reply.contains("self.focus_remote_leaf(session,cx)"),
+        "and the pane the row is in takes the caret: {reply}"
+    );
+    let items = flat(fn_body(MESSAGES, "pub(crate) fn msg_menu_items("));
+    assert!(
+        items.contains("!remote_row&&!self.forward_destinations_from(row.session_id).is_empty()"),
+        "Forward stays a local row's action: {items}"
+    );
+}

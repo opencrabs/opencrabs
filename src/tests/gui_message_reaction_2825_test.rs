@@ -21,7 +21,9 @@ fn the_reaction_read_never_fails_a_transcript_load() {
         .split("async fn reactions_for(")
         .nth(1)
         .expect("one function builds the reaction map")
-        .split("pub async fn toggle_reaction(")
+        // The toggle left this file for the crab switch (#3367), so the read
+        // ends where the next function begins.
+        .split("pub async fn truncate_after(")
         .next()
         .unwrap_or_default();
     assert!(

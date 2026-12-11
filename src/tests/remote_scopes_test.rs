@@ -60,6 +60,8 @@ const KNOWN_METHODS: &[&str] = &[
     "projects/update",
     // #3401: apply / reject from a paired crab's Mission Control inbox.
     "mission/decide",
+    // #3367: a reaction on a row of a paired crab's conversation.
+    "message/react",
 ];
 
 /// The session writes and the tool approval answer: every one of them is
@@ -190,6 +192,9 @@ fn scope_assignment_matrix() {
     assert_eq!(scope_for_method("tasks/cancel"), Some(SCOPE_SEND));
     assert_eq!(scope_for_method("session/notify"), Some(SCOPE_SEND));
     assert_eq!(scope_for_method("session/create"), Some(SCOPE_SEND));
+    // #3367: a reaction is the reader's own mark on a row it was sent, the
+    // same class of write as the message itself, and it destroys nothing.
+    assert_eq!(scope_for_method("message/react"), Some(SCOPE_SEND));
     for m in MANAGE_METHODS {
         assert_eq!(scope_for_method(m), Some(SCOPE_MANAGE), "{m}");
     }
