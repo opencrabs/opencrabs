@@ -36,11 +36,15 @@ fn labels_remote(entries: &[RemoteMenuEntry]) -> Vec<&'static str> {
     entries.iter().map(|e| e.entry.label).collect()
 }
 
-/// The verbs the host performs for a pairing that holds `a2a:manage`.
+/// The verbs the host performs for a pairing that holds `a2a:manage`. Pin and
+/// Assign project joined them in #3409: the host's `session/pin` and
+/// `projects/update` take them.
 fn host_write(kind: &MenuKind) -> bool {
     matches!(
         kind,
-        MenuKind::Rename
+        MenuKind::Pin
+            | MenuKind::AssignProject
+            | MenuKind::Rename
             | MenuKind::EnableTopics
             | MenuKind::NewTopic
             | MenuKind::DisableTopics
@@ -107,21 +111,52 @@ fn window_side(kind: &MenuKind) -> bool {
     matches!(kind, MenuKind::SplitSide | MenuKind::SplitStack)
 }
 
+/// Pin and Assign project run on the host (#3409). They were greyed with
+/// "pins live on this machine" and "projects live on this machine" because
+/// the host served no method that set either; `session/pin` and
+/// `projects/update` now do, behind `a2a:manage`, so they are offered with it
+/// and refused with the manage reason without it, like every other host write.
 #[test]
-fn what_only_this_machine_holds_is_disabled_with_a_reason_whatever_the_scope() {
-    // Pins and projects are this window's state, not the host's ledger, and
-    // the host serves no method that sets either: no scope makes them
-    // reachable, and the row still says so (#3402 kept them greyed).
-    for manage in [true, false] {
-        let remote = remote_rail_menu_entries(false, false, false, manage);
-        for e in &remote {
-            if !host_write(&e.entry.kind) && !window_side(&e.entry.kind) {
-                let reason = e.refusal.unwrap_or_default();
-                assert!(
-                    !reason.is_empty(),
-                    "{} cannot run on the host and must say why",
-                    e.entry.label
+fn pin_and_assign_project_run_on_the_host_with_manage() {
+    for (favorited, topics, is_topic) in STATES {
+        for manage in [true, false] {
+            let remote = remote_rail_menu_entries(favorited, topics, is_topic, manage);
+            let expected = (!manage).then_some(REMOTE_NEEDS_MANAGE);
+            let pin = remote
+                .iter()
+                .find(|e| matches!(e.entry.kind, MenuKind::Pin))
+                .expect("every row offers Pin or Unpin");
+            assert_eq!(
+                pin.refusal, expected,
+                "{} on a paired crab, manage {manage}",
+                pin.entry.label
+            );
+            let project = remote
+                .iter()
+                .find(|e| matches!(e.entry.kind, MenuKind::AssignProject));
+            // A topic shares its parent's project, so only a parent row
+            // carries the verb, on either crab.
+            assert_eq!(project.is_some(), !is_topic);
+            if let Some(project) = project {
+                assert_eq!(
+                    project.refusal, expected,
+                    "Assign project on a paired crab, manage {manage}"
                 );
+            }
+        }
+    }
+}
+
+/// No verb of a paired crab's menu is refused for living on this machine any
+/// more (#3409): every refusal left is the scope the pairing lacks.
+#[test]
+fn every_remote_refusal_is_the_missing_manage_scope() {
+    for (favorited, topics, is_topic) in STATES {
+        for manage in [true, false] {
+            for e in remote_rail_menu_entries(favorited, topics, is_topic, manage) {
+                if let Some(reason) = e.refusal {
+                    assert_eq!(reason, REMOTE_NEEDS_MANAGE, "{}", e.entry.label);
+                }
             }
         }
     }
@@ -225,6 +260,70 @@ fn one_rail_menu_serves_both_crabs() {
         rail.matches("menu_popover(").count(),
         1,
         "one card is placed, for both crabs"
+    );
+}
+
+/// A paired crab's row offers Pin or Unpin by the host's pin, not a literal
+/// "unpinned", and the one favorite writer pins on the crab on screen
+/// (#3409). It used to write this machine's sidecar whatever crab the row
+/// belonged to, which is how a remote row's pin icon pinned a local id that
+/// does not exist here.
+#[test]
+fn a_remote_row_pins_on_the_host_through_the_one_favorite_writer() {
+    let rail = include_str!("../dashboard_rail.rs");
+    let menu = rail_fn(rail, "pub(crate) fn rail_menu_popover_for(");
+    assert!(
+        !menu.contains("remote_rail_menu_entries(false"),
+        "the remote menu reads the host's pin: {menu}"
+    );
+    // Read with its whitespace collapsed: rustfmt breaks the call over lines.
+    let collapsed: String = menu.split_whitespace().collect();
+    assert!(
+        collapsed.contains("remote_rail_menu_entries(self.sessions.is_favorite(id),"),
+        "the remote menu's Pin / Unpin is the host's pin, read into the rail's set: {menu}"
+    );
+    let sessions = include_str!("../dashboard_sessions.rs");
+    let toggle = rail_fn(sessions, "pub(crate) fn toggle_favorite(");
+    assert!(
+        toggle.contains("let crab = self.crab();")
+            && toggle.contains("sessions::set_favorite(crab, id, !pinned)"),
+        "the pin is written on the crab on screen: {toggle}"
+    );
+    let refresh = rail_fn(sessions, "pub(crate) fn refresh_favorites(");
+    assert!(
+        refresh.contains("self.refresh_remote_rail(cx);"),
+        "a paired crab's pins are read back with its rows: {refresh}"
+    );
+    let helper = include_str!("../sessions.rs");
+    let set = helper
+        .split("pub async fn set_favorite(")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("sessions::set_favorite exists");
+    assert!(
+        set.contains("crab: CrabSource") && set.contains("crab.set_favorite(id, pinned)"),
+        "the window's pin is the crab switch's, on either crab: {set}"
+    );
+}
+
+/// Assign project... on a paired crab opens the project picker on the host's
+/// organizer (#3409): the picker runs every read and write through
+/// `projects::run` on the crab on screen, the door `/projects` already takes
+/// to the host (#3400), so the list is the host's projects and the pick is the
+/// host's `projects/update`.
+#[test]
+fn assign_project_on_a_remote_row_runs_the_hosts_organizer() {
+    let projects = include_str!("../dashboard_projects.rs");
+    let request = rail_fn(projects, "pub(crate) fn request_projects(");
+    assert!(
+        request.contains("let crab = self.crab.clone();")
+            && request.contains("crate::projects::run(crab, action)"),
+        "the organizer runs on the crab on screen: {request}"
+    );
+    let assign = rail_fn(projects, "pub(crate) fn open_session_project_assignment(");
+    assert!(
+        assign.contains("ProjectsMode::AssignSession(session_id)"),
+        "the rail's Assign project... opens the same picker on either crab: {assign}"
     );
 }
 

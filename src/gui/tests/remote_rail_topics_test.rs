@@ -6,7 +6,7 @@
 //! grouped by the same rule the local rail reads, `sessions::chip_children_of`,
 //! over the parent map the host's `session/list` sends.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::dashboard_instances::remote_rail_rows_of;
 use crate::sessions::chip_children_of;
@@ -37,10 +37,45 @@ fn rows_of(
     remote_rail_rows_of(
         sessions,
         parents,
+        &HashSet::new(),
         selected,
         &HashMap::new(),
         &HashMap::new(),
     )
+}
+
+/// A row the host has pinned draws the pin and sits on top of the rail, as a
+/// pinned local row does (#3409). The rest keep the host's order, and a topic
+/// still rides its parent's strip.
+#[test]
+fn a_host_pinned_row_draws_its_pin_on_top() {
+    let (sessions, parents) = crab();
+    let (chat, stray, plain) = (sessions[0].id, sessions[2].id, sessions[3].id);
+    let pinned = HashSet::from([plain]);
+    let rows = remote_rail_rows_of(
+        &sessions,
+        &parents,
+        &pinned,
+        None,
+        &HashMap::new(),
+        &HashMap::new(),
+    );
+    let ids: Vec<Uuid> = rows.iter().map(|r| r.card.id).collect();
+    assert_eq!(
+        ids,
+        vec![plain, chat, stray],
+        "the pinned row leads; the rest keep the host's order"
+    );
+    let favorite: Vec<bool> = rows.iter().map(|r| r.favorite).collect();
+    assert_eq!(
+        favorite,
+        vec![true, false, false],
+        "only the host's pin is drawn"
+    );
+    assert!(
+        rows[1].chips.is_some(),
+        "the parent keeps its topic strip wherever it sits"
+    );
 }
 
 #[test]
