@@ -78,7 +78,7 @@ pub(crate) fn follow_reads_tail(tick: u32, streamed: bool) -> bool {
 /// `reqwest` panics with *"there is no reactor running, must be called from the
 /// context of a Tokio 1.x runtime"* when it is built outside one, and gpui's
 /// background executor is not a Tokio runtime. It only looked fine because
-/// nothing had paired yet: the panic fires on the first `emparelhar`, and it
+/// nothing had paired yet: the panic fires on the first `pair`, and it
 /// took the window down with it (2026-11-20 23:46Z).
 ///
 /// This used to build a fresh current-thread runtime per call, and a fresh
@@ -116,7 +116,7 @@ impl Dashboard {
                 logging::info(&format!("instances: could not read the store: {e:#}"));
                 self.instances = Instances::default();
                 self.instance_error = Some(SharedString::from(format!(
-                    "instâncias: não consegui ler o ficheiro ({e})"
+                    "instances: could not read the file ({e})"
                 )));
             }
         }
@@ -125,14 +125,14 @@ impl Dashboard {
 
     /// Open a crab whether or not it is already the selection.
     ///
-    /// The menu's "abrir" means open, not toggle: picking the crab you are
+    /// The menu's "open" means open, not toggle: picking the crab you are
     /// already reading from a menu must not close it, which is the one thing a
     /// badge click does differently.
     pub(crate) fn instance_open(&mut self, host_id: &str, cx: &mut Context<Self>) {
         self.crab_switch(Some(host_id), cx);
     }
 
-    /// Back to the local crab: the "este crab" row under the logo.
+    /// Back to the local crab: the "this crab" row under the logo.
     pub(crate) fn instance_clear(&mut self, cx: &mut Context<Self>) {
         self.crab_switch(None, cx);
     }
@@ -323,7 +323,7 @@ impl Dashboard {
         self.pending += 1;
         if self.crab.as_remote().is_some() {
             self.state = LoadState::Failed(SharedString::from(
-                "o uso de um crab emparelhado ainda não viaja por A2A",
+                "using a paired crab does not travel over A2A yet",
             ));
             return;
         }
@@ -414,7 +414,7 @@ impl Dashboard {
             Ok(Some(mut known)) => {
                 known.glyph = glyph;
                 if let Err(e) = store.upsert(known.clone()) {
-                    self.instance_error = Some(SharedString::from(format!("ícone: {e:#}")));
+                    self.instance_error = Some(SharedString::from(format!("icon: {e:#}")));
                     cx.notify();
                     return;
                 }
@@ -425,10 +425,10 @@ impl Dashboard {
             Ok(None) => {
                 // The crab was forgotten from another window while the editor
                 // was open. Saying so beats writing a mark nobody will see.
-                self.instance_error = Some(SharedString::from("esse crab já não está na lista"));
+                self.instance_error = Some(SharedString::from("that crab is no longer in the list"));
             }
             Err(e) => {
-                self.instance_error = Some(SharedString::from(format!("ícone: {e:#}")));
+                self.instance_error = Some(SharedString::from(format!("icon: {e:#}")));
             }
         }
         cx.notify();
@@ -780,7 +780,7 @@ impl Dashboard {
                     Err(e) => {
                         if let Some(transcript) = this.remote_transcript.as_mut() {
                             transcript.notice =
-                                Some(SharedString::from(format!("não consegui ler: {e:#}")));
+                                Some(SharedString::from(format!("could not read: {e:#}")));
                         }
                     }
                 }
@@ -906,7 +906,7 @@ impl Dashboard {
                     }
                     Err(e) => {
                         transcript.notice =
-                            Some(SharedString::from(format!("não consegui ler: {e:#}")));
+                            Some(SharedString::from(format!("could not read: {e:#}")));
                         cx.notify();
                     }
                 }
@@ -953,7 +953,7 @@ impl Dashboard {
                 if still_here && let Some(t) = this.remote_transcript.as_mut() {
                     t.speaking = false;
                     if let Err(e) = &answer {
-                        t.notice = Some(SharedString::from(format!("não falou: {e:#}")));
+                        t.notice = Some(SharedString::from(format!("did not speak: {e:#}")));
                     }
                 }
                 if let Ok(path) = answer {
@@ -1129,7 +1129,7 @@ impl Dashboard {
             if let Err(e) = result {
                 let _ = this.update(cx, |this, cx| {
                     if let Some(t) = this.remote_transcript.as_mut() {
-                        t.notice = Some(SharedString::from(format!("não parou: {e:#}")));
+                        t.notice = Some(SharedString::from(format!("did not stop: {e:#}")));
                     }
                     cx.notify();
                 });
@@ -1386,9 +1386,9 @@ impl Dashboard {
                         .text_size(rems(0.75))
                         .text_color(rgb(shown.bg))
                         .child(SharedString::from(if form.busy {
-                            "a emparelhar…"
+                            "pairing…"
                         } else {
-                            "emparelhar"
+                            "pair"
                         }))
                         .on_click(submit),
                 )
@@ -1403,8 +1403,8 @@ impl Dashboard {
         modal_shell::render(
             modal_shell::ModalView {
                 id: "instance-pair-modal",
-                title: "Emparelhar um crab".to_string(),
-                subtitle: "o outro crab mostra o URL e um código de uso único".to_string(),
+                title: "Pair a crab".to_string(),
+                subtitle: "the other crab shows the URL and a one-time code".to_string(),
                 actions: None,
                 header_close: true,
                 body: div()
@@ -1414,7 +1414,7 @@ impl Dashboard {
                     .children(body)
                     .into_any_element(),
                 footer: Some(
-                    modal_shell::footer("tab campos · enter emparelha · esc fecha".to_string())
+                    modal_shell::footer("tab fields · enter pairs · esc closes".to_string())
                         .into_any_element(),
                 ),
                 width: 26.0 * self.rem,
@@ -1538,7 +1538,7 @@ impl Dashboard {
                         let store = InstanceStore::new(InstanceStore::default_path());
                         if let Err(e) = store.replace_confirmed(moved.clone()) {
                             this.instance_error = Some(SharedString::from(format!(
-                                "nova morada: não consegui guardar: {e:#}"
+                                "new address: could not save: {e:#}"
                             )));
                             if let Some(form) = this.instance_repoint.as_mut() {
                                 form.busy = false;
@@ -1560,7 +1560,7 @@ impl Dashboard {
                     }
                     Err(e) => {
                         this.instance_error =
-                            Some(SharedString::from(format!("nova morada: {e:#}")));
+                            Some(SharedString::from(format!("new address: {e:#}")));
                         if let Some(form) = this.instance_repoint.as_mut() {
                             form.busy = false;
                         }
@@ -1596,7 +1596,7 @@ impl Dashboard {
                     .text_size(rems(0.6875))
                     .text_color(rgb(shown.text_faint))
                     .child(SharedString::from(
-                        "o endereço novo tem de aceitar a credencial deste crab e responder como ele",
+                        "the new address must accept this crab's credential and respond as that crab",
                     )),
             )
             .child(
@@ -1676,13 +1676,13 @@ impl Dashboard {
         modal_shell::render(
             modal_shell::ModalView {
                 id: "instance-repoint-modal",
-                title: "Nova morada".to_string(),
+                title: "New address".to_string(),
                 subtitle: form.label.clone(),
                 actions: None,
                 header_close: true,
                 body,
                 footer: Some(
-                    modal_shell::footer("enter confirma · esc fecha".to_string())
+                    modal_shell::footer("enter confirms · esc closes".to_string())
                         .into_any_element(),
                 ),
                 width: 26.0 * self.rem,
@@ -1763,7 +1763,7 @@ impl Dashboard {
                     .text_size(rems(0.6875))
                     .text_color(rgb(shown.text_faint))
                     .child(SharedString::from(format!(
-                        "o ícone de {} na coluna da esquerda: uma letra (até {GLYPH_MAX_CHARS} caracteres, vazio volta à inicial) ou uma imagem abaixo",
+                        "the icon of {} in the left column: a letter (up to {GLYPH_MAX_CHARS} characters, empty goes back to the initial) or an image below",
                         form.label
                     ))),
             )
@@ -1834,7 +1834,7 @@ impl Dashboard {
                 div()
                     .text_size(rems(0.6875))
                     .text_color(rgb(shown.text_faint))
-                    .child(SharedString::from("ou escolhe uma imagem")),
+                    .child(SharedString::from("or pick an image")),
             )
             .child(
                 div()
@@ -1863,7 +1863,7 @@ impl Dashboard {
                     div()
                         .text_size(rems(0.6875))
                         .text_color(rgb(shown.text_faint))
-                        .child(SharedString::from("cheio: apaga uma letra para trocar")),
+                        .child(SharedString::from("full: remove a letter to change it")),
                 )
             })
             .when_some(self.instance_error.clone(), |d, err| {
@@ -1890,7 +1890,7 @@ impl Dashboard {
                             .bg(rgb(shown.accent))
                             .text_size(rems(0.75))
                             .text_color(rgb(shown.bg))
-                            .child(SharedString::from("guardar"))
+                            .child(SharedString::from("save"))
                             .on_click(submit),
                     )
                     .child(
@@ -1898,7 +1898,7 @@ impl Dashboard {
                             .text_size(rems(0.6875))
                             .text_color(rgb(shown.text_faint))
                             .child(SharedString::from(
-                                "enter guarda · esc fecha · vazio volta à inicial",
+                                "enter saves · esc closes · empty goes back to the initial",
                             )),
                     ),
             )
@@ -1906,7 +1906,7 @@ impl Dashboard {
         modal_shell::render(
             modal_shell::ModalView {
                 id: "instance-glyph-modal",
-                title: "Ícone do badge".to_string(),
+                title: "Badge icon".to_string(),
                 subtitle: form.label.clone(),
                 actions: None,
                 header_close: true,
@@ -1964,10 +1964,10 @@ impl Dashboard {
             // asking for a pick the reader has already made: `/new` on a crab
             // empties the panel and the next message opens the session (#3133).
             (_, None) if self.remote_new => Some(SharedString::from(
-                "conversa nova: escreve em baixo para começar",
+                "new conversation: type below to start",
             )),
             (_, None) => Some(SharedString::from(
-                "escolhe uma sessão na rail para ler a conversa",
+                "pick a session on the rail to read the conversation",
             )),
         };
         let frame = RemotePanelFrame {
@@ -2229,7 +2229,7 @@ impl Dashboard {
                             transcript.following = Some(task.id.clone());
                             transcript.notice = (!untravelled.is_empty()).then(|| {
                                 SharedString::from(format!(
-                                    "não viajaram: {}",
+                                    "did not travel: {}",
                                     untravelled.join("; ")
                                 ))
                             });
@@ -2244,7 +2244,7 @@ impl Dashboard {
                         }
                         Err(e) => {
                             transcript.notice =
-                                Some(SharedString::from(format!("não enviou: {e:#}")));
+                                Some(SharedString::from(format!("did not send: {e:#}")));
                         }
                     }
                 }
@@ -2308,7 +2308,7 @@ impl Dashboard {
                         {
                             t.following = None;
                             t.notice = Some(SharedString::from(
-                                "a tarefa continua no outro crab; reabre a sessão",
+                                "the task keeps running on the other crab; reopen the session",
                             ));
                         }
                         cx.notify();
@@ -2540,8 +2540,8 @@ impl Dashboard {
 
     /// Fetch one remote's session list, off the UI thread.
     ///
-    /// A failure is stored and shown, never swallowed: "não respondeu" and "não
-    /// tem sessões" are different things to tell the owner, and the panel draws
+    /// A failure is stored and shown, never swallowed: "did not answer" and
+    /// "has no sessions" are different things to tell the owner, and the panel draws
     /// them differently.
     pub(crate) fn instance_fetch_remote(&mut self, host_id: String, cx: &mut Context<Self>) {
         let Some(entry) = self.instances.get(&host_id) else {
@@ -2600,7 +2600,7 @@ impl Dashboard {
         let label = form.label.trimmed().to_string();
         if url.is_empty() || code.is_empty() {
             self.instance_error = Some(SharedString::from(
-                "emparelhar: preciso do URL e do código".to_string(),
+                "pairing needs the URL and the code".to_string(),
             ));
             cx.notify();
             return;
@@ -2646,7 +2646,7 @@ impl Dashboard {
                         };
                         if let Err(e) = store.upsert(known.clone()) {
                             this.instance_error = Some(SharedString::from(format!(
-                                "emparelhou, mas não consegui guardar: {e:#}"
+                                "paired, but could not save: {e:#}"
                             )));
                         }
                         this.instances.upsert(known);
@@ -2655,7 +2655,7 @@ impl Dashboard {
                     }
                     Err(e) => {
                         this.instance_error =
-                            Some(SharedString::from(format!("emparelhar: {e:#}")));
+                            Some(SharedString::from(format!("pairing: {e:#}")));
                         this.instance_pairing = Some(PairingForm {
                             url: TextField::from_text(&url),
                             code: TextField::new(),
@@ -2750,15 +2750,15 @@ impl Dashboard {
             this.toggle_settings(cx);
         });
         vec![
-            menu::menu_item("gerar código de acesso remoto").on_click(share),
-            menu::menu_item("emparelhar um crab").on_click(pair),
-            menu::menu_item("definições desta máquina").on_click(settings),
+            menu::menu_item("generate remote access code").on_click(share),
+            menu::menu_item("pair a crab").on_click(pair),
+            menu::menu_item("settings for this machine").on_click(settings),
         ]
     }
 
     /// A badge's menu: open it, or forget it.
     ///
-    /// "abrir" is the left-click's job, repeated here because a menu whose only
+    /// "open" is the left-click's job, repeated here because a menu whose only
     /// row is destructive is a trap: the pointer lands on it and a slip of the
     /// hand costs the pairing. Forgetting keeps the name in the row so nobody
     /// deletes the wrong crab.
@@ -2803,10 +2803,10 @@ impl Dashboard {
             this.instance_glyph_begin(&mark_host, &mark_label, cx);
         });
         vec![
-            menu::menu_item("abrir").on_click(open),
-            menu::menu_item("mudar ícone").on_click(mark),
-            menu::menu_item("nova morada").on_click(repoint),
-            menu::menu_item_owned(SharedString::from(format!("esquecer {label}"))).on_click(forget),
+            menu::menu_item("open").on_click(open),
+            menu::menu_item("change icon").on_click(mark),
+            menu::menu_item("new address").on_click(repoint),
+            menu::menu_item_owned(SharedString::from(format!("forget {label}"))).on_click(forget),
         ]
     }
 
@@ -2830,7 +2830,7 @@ impl Dashboard {
         let code = match store.mint_code(&scopes) {
             Ok(code) => code,
             Err(e) => {
-                self.instance_error = Some(SharedString::from(format!("código: {e:#}")));
+                self.instance_error = Some(SharedString::from(format!("code: {e:#}")));
                 cx.notify();
                 return;
             }
@@ -2838,9 +2838,9 @@ impl Dashboard {
         // A tunnel that is already running is the truth about how another crab
         // reaches this one, and it outranks the bind address. Measured on the
         // lenovo (21 Nov): cloudflared was publishing 127.0.0.1:18790 on a
-        // public hostname while the card told the owner "só aceita ligações
-        // locais" and handed out an address nothing outside the box could
-        // reach. The card may not contradict the machine it describes.
+        // public hostname while the card told the owner "this machine only
+        // accepts local connections" and handed out an address nothing outside
+        // the box could reach. The card may not contradict the machine it describes.
         let mut live = ShareTunnel::Idle;
         let mut blocked = None;
         let (url, warning, snippet) = match Config::load() {
@@ -2857,7 +2857,7 @@ impl Dashboard {
             }
             Err(e) => (
                 "http://127.0.0.1:18790".to_string(),
-                Some(format!("não consegui ler a config: {e}")),
+                Some(format!("could not read the config: {e}")),
                 None,
             ),
         };
@@ -2882,7 +2882,7 @@ impl Dashboard {
     /// Open a public tunnel and repoint the card at it.
     ///
     /// This is a separate click on purpose. A quick tunnel publishes a URL on
-    /// the internet, and doing that behind a button labelled "gerar código"
+    /// the internet, and doing that behind a button labelled "generate code"
     /// would be the same class of surprise as minting a code nobody asked for.
     /// The code is untouched: only the address the card hands out changes, and
     /// the link and QR are rebuilt around it.
@@ -2903,7 +2903,7 @@ impl Dashboard {
         let a2a = match Config::load() {
             Ok(config) => config.a2a,
             Err(e) => {
-                share.tunnel = ShareTunnel::Failed(format!("não consegui ler a config: {e}"));
+                share.tunnel = ShareTunnel::Failed(format!("could not read the config: {e}"));
                 cx.notify();
                 return;
             }
@@ -3053,7 +3053,7 @@ impl Dashboard {
             .min_w_0()
             .gap_2()
             .child(line(
-                "endereço deste crab".to_string(),
+                "this crab's address".to_string(),
                 0.6875,
                 shown.text_faint,
             ))
@@ -3078,7 +3078,7 @@ impl Dashboard {
                             .text_size(rems(0.6875))
                             .text_color(rgb(shown.text_faint))
                             .child(SharedString::from(format!(
-                                "código de uso único, {} min",
+                                "one-time code, {} min",
                                 share.ttl_secs / 60
                             ))),
                     ),
@@ -3095,16 +3095,16 @@ impl Dashboard {
                     .items_center()
                     .gap_2()
                     .child(
-                        button("instance-share-copy-all", "copiar tudo", true).on_click(copy_all),
+                        button("instance-share-copy-all", "copy all", true).on_click(copy_all),
                     )
                     .child(
-                        button("instance-share-copy-code", "copiar código", false)
+                        button("instance-share-copy-code", "copy code", false)
                             .on_click(copy_code),
                     )
-                    .child(button("instance-share-new", "novo código", false).on_click(fresh)),
+                    .child(button("instance-share-new", "new code", false).on_click(fresh)),
             )
             .child(line(
-                "copiar tudo leva o link: no outro crab preenche endereço, código e nome de uma vez"
+                "copy all carries the link: the other crab fills in address, code and name in one go"
                     .to_string(),
                 0.6875,
                 shown.text_faint,
@@ -3129,7 +3129,7 @@ impl Dashboard {
         // the block's keys, so one line says what to do with it instead.
         let setup_line = match (share.warning.clone(), share.snippet.as_ref()) {
             (Some(_), Some(_)) => Some(
-                "outro crab ainda não chega a esta máquina: cola este bloco no config.toml e reabre a janela"
+                "the other crab cannot reach this machine yet: paste this block into config.toml and reopen the desktop app"
                     .to_string(),
             ),
             (warning, _) => warning,
@@ -3164,7 +3164,7 @@ impl Dashboard {
                         }),
                     ))
                     .child(
-                        button("instance-share-copy-config", "copiar", false)
+                        button("instance-share-copy-config", "copy", false)
                             .on_click(copy_snippet),
                     )
                     .into_any_element(),
@@ -3224,8 +3224,8 @@ impl Dashboard {
         modal_shell::render(
             modal_shell::ModalView {
                 id: "instance-share-modal",
-                title: "Acesso remoto a este crab".to_string(),
-                subtitle: "o outro crab lê o QR ou cola o link".to_string(),
+                title: "Remote access to this crab".to_string(),
+                subtitle: "the other crab reads the QR code or pastes the link".to_string(),
                 actions: None,
                 header_close: true,
                 // Scroll is state in GPUI: `overflow_y_scroll` lives on
@@ -3251,7 +3251,7 @@ impl Dashboard {
                     .into_any_element(),
                 footer: Some(
                     modal_shell::footer(
-                        "esc fecha · fechar não revoga o código, fecha o túnel que o cartão abriu"
+                        "esc closes · closing does not revoke the code, it closes the tunnel the card opened"
                             .to_string(),
                     )
                     .into_any_element(),
@@ -3309,35 +3309,35 @@ impl Dashboard {
                     .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .child(button("instance-share-tunnel", "abrir túnel público").on_click(open))
+                    .child(button("instance-share-tunnel", "open public tunnel").on_click(open))
                     .child(line(
-                        "só para quando o outro crab está noutra rede: o endereço direto vem primeiro"
+                        "only for when the other crab is on a different network: the direct address comes first"
                             .to_string(),
                         shown.text_faint,
                     )),
             ),
             (ShareTunnel::Starting, _) => block.child(line(
-                "a abrir o túnel público… (o primeiro arranque descarrega o cloudflared)"
+                "opening the public tunnel… (the first start downloads cloudflared)"
                     .to_string(),
                 shown.text_normal,
             )),
             (ShareTunnel::Up(url), _) => block
                 .child(line(
-                    "túnel público ativo: o link e o QR já usam este endereço".to_string(),
+                    "public tunnel active: the link and the QR already use this address".to_string(),
                     shown.green,
                 ))
                 .child(line(url.clone(), shown.text_faint))
                 .child(line(
                     if self.instance_share_owned.is_some() {
-                        "fecha quando fechares este cartão ou a janela".to_string()
+                        "closes when you close this card or the desktop app".to_string()
                     } else {
-                        "já estava aberto por `opencrabs connect`; desliga-o com `opencrabs connect --stop`"
+                        "already open from `opencrabs connect`; stop it with `opencrabs connect --stop`"
                             .to_string()
                     },
                     shown.text_hint,
                 )),
             (ShareTunnel::Failed(why), None) => block
-                .child(line(format!("túnel: {why}"), shown.warn))
+                .child(line(format!("tunnel: {why}"), shown.warn))
                 .child(button("instance-share-tunnel-retry", "tentar outra vez").on_click(open)),
         };
         block.into_any_element()
@@ -3376,7 +3376,7 @@ fn share_qr(share: &ShareView) -> AnyElement {
             .text_size(rems(0.75))
             .text_color(rgb(shown.warn))
             .child(SharedString::from(
-                "não consegui desenhar o QR: usa o link copiado",
+                "could not draw the QR code: use the copied link",
             ))
             .into_any_element();
     }
@@ -3417,9 +3417,9 @@ const QR_MODULE_PX: f32 = 4.0;
 /// must press on the far side.
 pub(crate) fn share_steps() -> [&'static str; 3] {
     [
-        "no outro crab (com [gui] instance_rail ligado): clica no logótipo da barra lateral e escolhe «emparelhar», ou botão direito em «este crab» e «emparelhar um crab»",
-        "cola o link copiado: preenche o endereço, o código e o nome de uma vez",
-        "carrega em «emparelhar»: o crab aparece na lista e as sessões dele abrem",
+        "on the other crab (with [gui] instance_rail on): click the sidebar logo and choose \"pair\", or right-click \"this crab\" and \"pair a crab\"",
+        "paste the copied link: it fills in the address, the code and the name in one go",
+        "press \"pair\": the crab shows up in the list and its sessions open",
     ]
 }
 
@@ -3431,7 +3431,7 @@ pub(crate) fn share_steps() -> [&'static str; 3] {
 /// by `host_id`) without a new code. The QR needs a client that reads codes;
 /// two desktops paste the link. Discovery on the local network does not
 /// exist, so a crab never appears without a code.
-pub(crate) const SHARE_FOOTNOTE: &str = "na mesma rede (LAN ou Tailscale) usa o endereço direto; o túnel é para redes diferentes e muda de endereço quando reinicia: cola o novo em «nova morada» no outro crab, sem código novo. entre dois PCs o caminho é o link colado; o QR serve um cliente que saiba ler códigos. descoberta automática na rede ainda não existe: sem código, um crab não aparece na lista.";
+pub(crate) const SHARE_FOOTNOTE: &str = "on the same network (LAN or Tailscale) use the direct address; the tunnel is for different networks and changes address on restart: paste the new one into \"new address\" on the other crab, no new code. between two PCs the path is the pasted link; the QR serves a client that can read codes. automatic discovery on the network does not exist yet: without a code, a crab does not show up in the list.";
 
 /// Where the address on the card comes from.
 ///
@@ -3505,7 +3505,7 @@ fn open_public_tunnel(a2a: &opencrabs::config::A2aConfig) -> Result<PublicTunnel
 pub(crate) fn tunnel_blocked(a2a: &opencrabs::config::A2aConfig) -> Option<&'static str> {
     if !a2a.enabled {
         return Some(
-            "túnel público indisponível: o gateway A2A está desligado nesta máquina. liga-o em [a2a] enabled = true e reabre a janela.",
+            "public tunnel unavailable: the A2A gateway is off on this machine. turn it on with [a2a] enabled = true and reopen the desktop app.",
         );
     }
     let no_key = a2a
@@ -3515,7 +3515,7 @@ pub(crate) fn tunnel_blocked(a2a: &opencrabs::config::A2aConfig) -> Option<&'sta
         .unwrap_or("")
         .is_empty();
     no_key.then_some(
-        "túnel público indisponível: esta máquina não tem api_key em [a2a], e sem ela qualquer pessoa com o link teria acesso total. põe a chave (o bloco abaixo já a traz) e reabre a janela.",
+        "public tunnel unavailable: this machine has no api_key in [a2a], and without it anyone with the link would have full access. set the key (the block below already carries it) and reopen the desktop app.",
     )
 }
 
@@ -3613,7 +3613,7 @@ pub(crate) fn share_target_on(
         return (
             format!("http://127.0.0.1:{}", a2a.port),
             Some(
-                "o gateway A2A está desligado nesta máquina: põe [a2a] enabled = true e volta a abrir a janela."
+                "the A2A gateway is off on this machine: set [a2a] enabled = true and open the desktop app again."
                     .to_string(),
             ),
         );
@@ -3631,12 +3631,12 @@ pub(crate) fn share_target_on(
             format!("http://127.0.0.1:{}", a2a.port),
             Some(match addrs.tailnet.as_deref() {
                 Some(ip) => format!(
-                    "esta máquina só aceita ligações locais, por isso outro crab não chega aqui. Para a abrir só às tuas máquinas na tailnet: [a2a] bind = \"{ip}\" e advertise_url = \"http://{ip}:{}\" (com api_key), depois fecha e reabre a janela.",
+                    "this machine only accepts local connections, so another crab cannot reach it. To open it only to your machines on the tailnet: [a2a] bind = \"{ip}\" and advertise_url = \"http://{ip}:{}\" (with api_key), then close and reopen the desktop app.",
                     a2a.port
                 ),
                 None => format!(
-                    "esta máquina só aceita ligações locais, por isso outro crab não chega aqui. Para abrir à rede: [a2a] bind = \"0.0.0.0\" e advertise_url = \"http://{}:{}\", depois fecha e reabre a janela.",
-                    addrs.lan.as_deref().unwrap_or("o-ip-desta-máquina"),
+                    "this machine only accepts local connections, so another crab cannot reach it. To open it to the network: [a2a] bind = \"0.0.0.0\" and advertise_url = \"http://{}:{}\", then close and reopen the desktop app.",
+                    addrs.lan.as_deref().unwrap_or("this-machines-ip"),
                     a2a.port
                 ),
             }),
@@ -3655,7 +3655,7 @@ pub(crate) fn share_target_on(
         .unwrap_or("")
         .is_empty();
     let warning = no_key.then(|| {
-        "sem api_key, qualquer crab na tua rede pode chamar /a2a/v1. Põe uma em [a2a] api_key."
+        "without api_key, any crab on your network can call /a2a/v1. set one in [a2a] api_key."
             .to_string()
     });
     (format!("http://{host}:{}", a2a.port), warning)
@@ -3681,7 +3681,7 @@ pub(crate) fn share_config_snippet(a2a: &opencrabs::config::A2aConfig) -> Option
 
 /// [`share_config_snippet`] over a known set of addresses. With a tailnet the
 /// block binds to it and names its `100.x` address rather than every
-/// interface: the owner's machines reach it and the café wifi does not.
+/// interface: the owner's machines reach it and the coffee-shop wifi does not.
 pub(crate) fn share_config_snippet_on(
     a2a: &opencrabs::config::A2aConfig,
     addrs: &HostAddrs,
@@ -3749,7 +3749,7 @@ fn this_host_label() -> String {
                 .map(|h| h.trim().to_string())
                 .filter(|h| !h.is_empty())
         })
-        .unwrap_or_else(|| "este crab".to_string())
+        .unwrap_or_else(|| "this crab".to_string())
 }
 
 /// The link as QR modules, row-major, and the side length.
@@ -3894,9 +3894,9 @@ impl PairingForm {
     /// The three fields, in the order Tab walks them.
     pub(crate) fn fields(&self) -> [(&'static str, &TextField); 3] {
         [
-            ("URL do crab", &self.url),
-            ("código de emparelhamento", &self.code),
-            ("nome (opcional)", &self.label),
+            ("crab URL", &self.url),
+            ("pairing code", &self.code),
+            ("name (optional)", &self.label),
         ]
     }
 
@@ -4007,8 +4007,8 @@ pub(crate) fn percent_encode(value: &str) -> String {
 ///
 /// Everything downstream follows from the address: the link, the QR, and the
 /// two blocks that only existed because the bind was unreachable. Clearing them
-/// here (rather than in the caller) is what keeps "túnel activo" and "esta
-/// máquina só aceita ligações locais" from being on screen at the same time.
+/// here (rather than in the caller) is what keeps "public tunnel active" and
+/// "this machine only accepts local connections" from being on screen at once.
 pub(crate) fn apply_tunnel(share: &mut ShareView, url: String, label: &str) {
     share.tunnel = ShareTunnel::Up(url.clone());
     share.url = url;

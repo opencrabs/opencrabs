@@ -86,12 +86,12 @@ fn the_card_prints_the_steps_the_other_crab_actually_has() {
     );
     // Step one names the menu row the other crab's mark really offers.
     assert!(
-        steps[0].contains("emparelhar um crab"),
+        steps[0].contains("pair a crab"),
         "step 1 must name the menu row: {}",
         steps[0]
     );
     assert!(
-        steps[0].contains("botão direito"),
+        steps[0].contains("right-click"),
         "step 1 must say how the menu opens: {}",
         steps[0]
     );
@@ -103,7 +103,7 @@ fn the_card_prints_the_steps_the_other_crab_actually_has() {
     );
     // Step three ends on the button that submits the form.
     assert!(
-        steps[2].contains("emparelhar"),
+        steps[2].contains("pair"),
         "step 3 must end on the submit: {}",
         steps[2]
     );
@@ -298,7 +298,7 @@ fn card_on_loopback() -> ShareView {
         code,
         qr: Vec::new(),
         width: 0,
-        warning: Some("esta máquina só aceita ligações locais".into()),
+        warning: Some("this machine only accepts local connections".into()),
         snippet: Some("[a2a]\nbind = \"0.0.0.0\"".into()),
         tunnel: ShareTunnel::Idle,
         tunnel_blocked: None,
@@ -396,7 +396,7 @@ fn a_badge_right_click_opens_a_menu_that_names_the_crab() {
     let items = fn_body(dash, "fn instance_badge_menu_items")
         .expect("the badge's rows are built somewhere");
     assert!(
-        items.contains("esquecer {label}"),
+        items.contains("forget {label}"),
         "the destructive row must carry the crab's name: {items}"
     );
     assert!(
@@ -470,7 +470,7 @@ fn the_workspace_mark_is_the_way_home() {
     // to his own crab was toggling a badge off. The mark carried a right-click
     // menu and no left click at all, so the one control that names "my crab"
     // was the one that could not select it (#3133). The mark is now the
-    // "este crab" row under the logo (#3250), and the same rule holds there.
+    // "this crab" row under the logo (#3250), and the same rule holds there.
     let source = include_str!("../rail_view.rs");
     let body = fn_body(source, "fn crab_home_row").expect("the row the owner clicks to go home");
     assert!(

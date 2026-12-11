@@ -125,7 +125,7 @@ fn the_share_card_fits_the_window_and_scrolls_inside_its_box() {
 fn the_tunnel_button_needs_an_api_key() {
     let block = fn_body(INSTANCES, "fn share_tunnel_block(");
     let blocked = at(block, "Some(blocked))");
-    let button = at(block, "\"abrir túnel público\"");
+    let button = at(block, "\"open public tunnel\"");
     assert!(
         blocked < button,
         "the blocked arm is matched before the button"
@@ -133,8 +133,8 @@ fn the_tunnel_button_needs_an_api_key() {
     let gate = fn_body(INSTANCES, "pub(crate) fn tunnel_blocked(");
     assert!(gate.contains("api_key"));
     assert!(
-        gate.contains("túnel público indisponível"),
-        "a Portuguese sentence"
+        gate.contains("public tunnel unavailable"),
+        "the gate must say why"
     );
 
     let open = fn_body(INSTANCES, "pub(crate) fn instance_share_tunnel(");
