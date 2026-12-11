@@ -58,6 +58,153 @@ pub fn render_pdf_pages(
 }
 
 // ---------------------------------------------------------------------------
+// Single-page render
+// ---------------------------------------------------------------------------
+
+/// Render exactly one page of `pdf_path` as a PNG in `output_dir`, and return
+/// its path. `page` is 1-indexed.
+///
+/// `render_pdf_pages` always starts at page 1, so reaching page 90 with it
+/// costs a render of all 90 pages. This one draws the page asked for and
+/// nothing else (#3384).
+///
+/// `output_dir` must hold this page's render alone. A failed render cleans the
+/// directory out, and a shared directory would take every other page's render
+/// with it.
+pub fn render_pdf_page(
+    pdf_path: &str,
+    page: usize,
+    output_dir: &str,
+) -> Result<PathBuf, String> {
+    let pdf = PathBuf::from(pdf_path);
+    let out = PathBuf::from(output_dir);
+
+    if !pdf.exists() {
+        return Err(format!("PDF file not found: {}", pdf_path));
+    }
+    if page == 0 {
+        return Err("Page numbers start at 1".to_string());
+    }
+
+    fs::create_dir_all(&out)
+        .map_err(|e| format!("Failed to create output directory '{}': {}", output_dir, e))?;
+
+    // Same order of preference as `render_pdf_pages_inner`: pdfium, then
+    // pdftoppm.
+    let result = render_page_with_pdfium(&pdf, page, &out).or_else(|e| {
+        tracing::debug!("pdfium-render unavailable or failed: {}", e);
+        render_page_with_pdftoppm(&pdf, page, &out)
+    });
+
+    if result.is_err() {
+        tracing::warn!(
+            "PDF render of page {} failed, cleaning up partial output",
+            page
+        );
+        cleanup_dir(&out);
+    }
+    result
+}
+
+/// Draw one page with pdfium, by its index in the document.
+#[cfg(feature = "pdfium")]
+fn render_page_with_pdfium(
+    pdf_path: &Path,
+    page: usize,
+    output_dir: &Path,
+) -> Result<PathBuf, String> {
+    use pdfium_render::prelude::*;
+
+    let pdfium = shared_pdfium()?;
+
+    let document = pdfium
+        .load_pdf_from_file(pdf_path, None)
+        .map_err(|e| format!("Failed to open PDF '{}': {}", pdf_path.display(), e))?;
+
+    let pdfium_page = document
+        .pages()
+        .get((page - 1) as PdfPageIndex)
+        .map_err(|e| format!("Failed to get page {}: {}", page, e))?;
+
+    let bitmap = pdfium_page
+        .render_with_config(&PdfRenderConfig::new().set_target_width(2000))
+        .map_err(|e| format!("Failed to render page {}: {}", page, e))?;
+
+    let file_path = output_dir.join(format!("page_{page:04}.png"));
+
+    bitmap
+        .as_image()
+        .map_err(|e| format!("Failed to convert page {} to image: {}", page, e))?
+        .save(&file_path)
+        .map_err(|e| format!("Failed to save page {}: {}", page, e))?;
+
+    Ok(file_path)
+}
+
+/// Without the `pdfium` feature there is no pdfium to ask.
+#[cfg(not(feature = "pdfium"))]
+fn render_page_with_pdfium(
+    _pdf_path: &Path,
+    _page: usize,
+    _output_dir: &Path,
+) -> Result<PathBuf, String> {
+    Err("pdfium feature not enabled".to_string())
+}
+
+/// Draw one page with `pdftoppm`, as poppler's fallback when pdfium is
+/// missing.
+fn render_page_with_pdftoppm(
+    pdf_path: &Path,
+    page: usize,
+    output_dir: &Path,
+) -> Result<PathBuf, String> {
+    which::which("pdftoppm").map_err(|_| "pdftoppm not found in PATH".to_string())?;
+
+    let pdf_path_str = pdf_path
+        .to_str()
+        .ok_or_else(|| "PDF path is not valid UTF-8".to_string())?;
+    let out_dir_str = output_dir
+        .to_str()
+        .ok_or_else(|| "Output directory path is not valid UTF-8".to_string())?;
+
+    // `-singlefile` writes the first page of the range alone and names it
+    // after the prefix, with no page number.
+    let output = std::process::Command::new("pdftoppm")
+        .args([
+            "-png",
+            "-r",
+            "200",
+            "-f",
+            &page.to_string(),
+            "-l",
+            &page.to_string(),
+            "-singlefile",
+            pdf_path_str,
+            &format!("{out_dir_str}/page"),
+        ])
+        .output()
+        .map_err(|e| format!("Failed to execute pdftoppm: {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "pdftoppm failed on page {}: {}",
+            page,
+            stderr.trim()
+        ));
+    }
+
+    let file_path = output_dir.join("page.png");
+    if file_path.is_file() {
+        Ok(file_path)
+    } else {
+        Err(format!(
+            "pdftoppm wrote no file for page {page}"
+        ))
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Dispatch: pdfium-render → pdftoppm → error
 // ---------------------------------------------------------------------------
 

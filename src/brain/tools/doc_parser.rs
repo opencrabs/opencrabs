@@ -2,6 +2,8 @@
 //!
 //! Parses various document formats (PDF, DOCX, TXT, etc.) to extract text content.
 
+use super::doc_parser_pdf::{PdfMode, requested_pages};
+use super::doc_parser_vision::read_hybrid;
 use super::error::{Result, ToolError};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
 use super::vba_modules;
@@ -72,6 +74,13 @@ struct DocParserInput {
     /// the agent to use than `pages` for contiguous spans.
     #[serde(skip_serializing_if = "Option::is_none")]
     page_range: Option<String>,
+
+    /// Optional: How a PDF is read (PDF only). `hybrid` reads text pages as
+    /// text and a page that carries a drawing through the vision model,
+    /// `vision` reads every page that way, `text` keeps the text layer alone.
+    /// Any other value reads as `hybrid`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mode: Option<String>,
 
     /// Optional: Include metadata in output
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -145,7 +154,11 @@ impl Tool for DocParserTool {
         For spreadsheets (Excel/CSV), extracts all sheets and formats as readable tables. \
         For multi-page PDFs prefer `page_range` (string like \"1-30\" or \"5,7,10-15\") \
         over `pages` (raw array) — it's shorter and more natural for spans. \
-        Returns full document text with `--- Page N ---` markers when a range is requested."
+        Returns full document text with `--- Page N ---` markers when a range is requested. \
+        For PDFs, `mode` sets how pages are read: `hybrid` (the default) returns text pages as \
+        text and reads pages that carry a figure, a drawing or a photograph through the vision \
+        model; `vision` reads every requested page through the vision model; `text` is the text \
+        layer alone."
     }
 
     fn input_schema(&self) -> Value {
@@ -169,6 +182,11 @@ impl Tool for DocParserTool {
                 "page_range": {
                     "type": "string",
                     "description": "Optional: Page range like \"1-30\", \"5,7,10-15\", or \"3\". Easier than `pages` for spans. Merged with `pages` when both are supplied."
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": ["text", "hybrid", "vision"],
+                    "description": "Optional: How a PDF is read (PDF only). \"hybrid\" (default): text pages as text, pages with figures, drawings or photos read by the vision model. \"vision\": every requested page read by the vision model. \"text\": the text layer alone."
                 },
                 "include_metadata": {
                     "type": "boolean",
@@ -303,11 +321,44 @@ struct ParsedMetadata {
 }
 
 impl DocParserTool {
+    /// Read a PDF the way `mode` asks.
+    ///
+    /// `hybrid`, the default, and `vision` go through `doc_parser_vision`,
+    /// and fall back to the read before `mode` existed when the document does
+    /// not open, since no page can then be measured. `text` is always that
+    /// read, byte for byte what the tool did before `mode`.
+    async fn parse_pdf(
+        &self,
+        path: &Path,
+        input: &DocParserInput,
+    ) -> Result<(String, ParsedMetadata)> {
+        let mode = PdfMode::parse(input.mode.as_deref()).unwrap_or(PdfMode::Hybrid);
+        if mode == PdfMode::Text {
+            return self.parse_pdf_text(path, input).await;
+        }
+
+        let requested = requested_pages(
+            input.pages.as_deref().unwrap_or_default(),
+            input.page_range.as_deref(),
+        );
+        match read_hybrid(path, &requested, mode).await? {
+            Some((text, page_count)) => Ok((
+                text,
+                ParsedMetadata {
+                    page_count: Some(page_count),
+                    title: None,
+                    author: None,
+                },
+            )),
+            None => self.parse_pdf_text(path, input).await,
+        }
+    }
+
     /// Parse PDF document. When `pages` and/or `page_range` are
     /// supplied, only those pages (deduped + sorted) are returned
     /// with `--- Page N ---` headers. If both produce no valid
     /// page numbers we fall back to the full document.
-    async fn parse_pdf(
+    async fn parse_pdf_text(
         &self,
         path: &Path,
         input: &DocParserInput,

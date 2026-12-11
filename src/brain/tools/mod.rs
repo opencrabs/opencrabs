@@ -37,6 +37,8 @@ pub mod brave_search;
 pub mod code_exec;
 pub mod doc_gen;
 pub mod doc_parser;
+pub mod doc_parser_pdf;
+pub mod doc_parser_vision;
 pub mod exa_search;
 pub mod keenable_search;
 pub mod notebook;

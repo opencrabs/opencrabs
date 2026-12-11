@@ -43,6 +43,11 @@ pub enum NoTextLayer {
     PageCountMismatch { text_pages: usize, pdf_pages: usize },
     /// Not one page holds a character.
     Blank,
+    /// The reader was still running when the caller stopped waiting for it.
+    /// The reader cannot be interrupted, so the caller decides how long a
+    /// document may take and reports the limit, not the document, as the
+    /// reason (#3384).
+    TimedOut,
 }
 
 /// Read the text layer of every page, refusing it when it cannot be paired
