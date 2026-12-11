@@ -11,6 +11,8 @@
 //! its icon against its name on each edge, and how the open entry is marked.
 //! The GUI owns the drawing; the tests below own the rules.
 
+use std::collections::HashMap;
+
 use uuid::Uuid;
 
 /// How a chip lays out its icon against its name.
@@ -96,6 +98,34 @@ pub fn bar_entries(root: Uuid, topics: &[Uuid]) -> Vec<BarEntry> {
             .map(BarEntry::Topic),
     );
     out
+}
+
+/// One conversation's topic family: the root its topics hang off, and those
+/// topics in the order the list holds them (#3408).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Family {
+    pub root: Uuid,
+    pub topics: Vec<Uuid>,
+}
+
+/// The family `open` belongs to, read from the sessions a crab lists and the
+/// parent of every listed topic.
+///
+/// One rule for both crabs: the chat's strip reads this machine's ledger
+/// through it, and a paired crab's panel reads the host's list and the parent
+/// map its `session/list` sends (#3393). A topic opens the same family as its
+/// parent, and a session nothing hangs off has no topics, so no strip.
+pub fn family(
+    open: Uuid,
+    listed: impl IntoIterator<Item = Uuid>,
+    parents: &HashMap<Uuid, Uuid>,
+) -> Family {
+    let root = parents.get(&open).copied().unwrap_or(open);
+    let topics = listed
+        .into_iter()
+        .filter(|id| parents.get(id) == Some(&root))
+        .collect();
+    Family { root, topics }
 }
 
 /// How a chip lays its icon and name out on this edge.

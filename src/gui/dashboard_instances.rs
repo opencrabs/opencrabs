@@ -17,6 +17,7 @@
 //!   [`instance_client::PROBE_TIMEOUT`].
 
 use super::*;
+use crate::dashboard_topics::TopicSurface;
 use crate::instance_strip::StripFrame;
 use crate::instances::{GLYPH_MAX_CHARS, Health, Instances, glyph_is_picture, normalise_glyph};
 use crate::menu;
@@ -2364,6 +2365,38 @@ impl Dashboard {
             }
             trailing.extend(self.plan.view(window).map(|card| card.into_any_element()));
         }
+        // The topic strip the chat draws, from the same builders (#3408): the
+        // host family the rail hangs its chips from (#3393), on the edge the
+        // chat's strip is saved on, its tabs opening the host's sessions. A
+        // split keeps the local split's rule: every pane's strip sits on top,
+        // and only the pane carrying the family draws one (#2687, #2761).
+        let topics = session.and_then(|sid| {
+            let read = self.topic_family(TopicSurface::Remote { session: sid, leaf })?;
+            if pane.is_some() && read.family.root != sid {
+                return None;
+            }
+            let edge = if pane.is_some() {
+                topic_tabs::Edge::Top
+            } else {
+                self.topic_edge
+            };
+            let (tabs, pill) = self.topic_tabs(TopicSurface::Remote { session: sid, leaf }, cx);
+            let toggle_edge = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+                cx.stop_propagation();
+                this.cycle_topic_edge(cx);
+            });
+            // Keyed per conversation, never "window": two remote panes must
+            // not share a control's hover or a scroller's state.
+            let strip = topic_strip(
+                &format!("remote-{sid}"),
+                edge,
+                toggle_edge,
+                tabs,
+                self.chat_topics_expanded,
+                pill,
+            );
+            Some((edge, strip.into_any_element()))
+        });
         // The field this pane draws: the live slot's, or the one it parked.
         // It names the conversation it types into, the way a split leaf's
         // field does: Up off its top asks for that session's offer (#3367).
@@ -2590,6 +2623,7 @@ impl Dashboard {
             popup,
             identity,
             trailing,
+            topics,
         );
         // The measure and the centre, the way the local conversation gets them
         // (#2586): the transcript caps itself, and the column it sits in is

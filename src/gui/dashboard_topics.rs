@@ -5,6 +5,7 @@
 //! `main.rs` so a rail change and an onboarding change stop sharing a file.
 
 use super::*;
+use crate::dashboard_instances::RemoteState;
 use opencrabs::ui_core::crab_source::CrabSource;
 
 /// The sentence a paired crab's image pick reports instead of copying a file
@@ -12,6 +13,31 @@ use opencrabs::ui_core::crab_source::CrabSource;
 /// `session/icon` (#3376); a picture would name a file only this machine has.
 const ICON_READ_ONLY_REMOTE: &str =
     "a paired crab reads pictures from its own store; pick one of the built-in icons";
+
+/// Where a topic strip is drawn, which decides whose family it reads and
+/// where a tab's click lands (#3408).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TopicSurface {
+    /// The unsplit window's chat.
+    Window,
+    /// One leaf of a local split (#2686): the session that leaf draws.
+    Pane(Uuid),
+    /// A paired crab's panel: the host session it draws, and the parked pane
+    /// of a remote split it is drawn in, `None` for the live slot (#3402).
+    Remote { session: Uuid, leaf: Option<Uuid> },
+}
+
+/// What a topic strip reads before it draws (#3408).
+pub(crate) struct TopicFamilyRead {
+    /// The session on screen, whose tab is marked.
+    pub(crate) open: Uuid,
+    pub(crate) family: topic_bar::Family,
+    /// The label each topic's tab prints, before the two-word cut (#2477).
+    pub(crate) names: HashMap<Uuid, String>,
+    /// A paired crab's sessions with work in flight, from its own roster.
+    /// `None` on this machine, where the leaf drawing a topic knows.
+    pub(crate) running: Option<HashMap<Uuid, SharedString>>,
+}
 
 /// The name prompt's submit (#3380): whether a create or rename is in flight,
 /// and the refusal the last one came back with.
@@ -72,12 +98,31 @@ impl Dashboard {
     pub(crate) fn chat_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let target = self.topic_menu?;
         let is_topic = self.sessions.parents.contains_key(&target);
+        // A paired crab's strip opens this same card (#3408). What the host
+        // runs for this pairing stays wired; what only this machine's ledger
+        // answers is drawn disabled with its reason, never run on the local
+        // crab under the host's id.
+        let remote = self.instance_remote_open();
+        let manage = self.remote_may_manage();
         let mut items: Vec<Stateful<Div>> = Vec::new();
+        let mut push =
+            |kind: sessions::ChatMenuKind,
+             label: &'static str,
+             run: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>| {
+                match sessions::chat_menu_refusal(kind, remote, manage) {
+                    Some(reason) => items.push(menu::menu_item_refused(label, reason)),
+                    None => items.push(sessions::menu_item(label).on_click(run)),
+                }
+            };
         if self.topic_draft_parent().is_some() {
             let new_topic = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
                 this.start_topic_draft(cx);
             });
-            items.push(sessions::menu_item("New topic").on_click(new_topic));
+            push(
+                sessions::ChatMenuKind::NewTopic,
+                "New topic",
+                Box::new(new_topic),
+            );
         }
         let (view_label, edit_label, delete_label) = if is_topic {
             ("View topic info", "Edit topic", "Delete topic")
@@ -88,12 +133,12 @@ impl Dashboard {
             this.topic_menu = None;
             this.open_topic_info(target, cx);
         });
-        items.push(sessions::menu_item(view_label).on_click(view));
+        push(sessions::ChatMenuKind::ViewInfo, view_label, Box::new(view));
         let edit = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
             this.topic_menu = None;
             this.start_rename(target, cx);
         });
-        items.push(sessions::menu_item(edit_label).on_click(edit));
+        push(sessions::ChatMenuKind::Edit, edit_label, Box::new(edit));
         if is_topic {
             let close_label = if self.sessions.is_closed(target) {
                 "Reopen topic"
@@ -104,13 +149,21 @@ impl Dashboard {
                 this.topic_menu = None;
                 this.toggle_closed_topic(target, cx);
             });
-            items.push(sessions::menu_item(close_label).on_click(close));
+            push(
+                sessions::ChatMenuKind::CloseTopic,
+                close_label,
+                Box::new(close),
+            );
         }
         let delete = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
             this.topic_menu = None;
             this.request_delete(target, cx);
         });
-        items.push(sessions::menu_item(delete_label).on_click(delete));
+        push(
+            sessions::ChatMenuKind::Delete,
+            delete_label,
+            Box::new(delete),
+        );
         // Under the press that opened it (#2690), through the same popover the
         // rail uses. The card used to sit at the column's top corner, which is
         // where the header used to be: not where the user clicked, and in a
@@ -164,7 +217,7 @@ impl Dashboard {
             return None;
         }
         let pane_key = session.to_string();
-        let (tabs, pill) = self.topic_tabs(Some(session), cx);
+        let (tabs, pill) = self.topic_tabs(TopicSurface::Pane(session), cx);
         let toggle_edge = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
             cx.stop_propagation();
             this.cycle_topic_edge(cx);
@@ -195,44 +248,26 @@ impl Dashboard {
     /// (#2949): the row draws it outside its scroller so the fold control
     /// stays put while a long family scrolls under the reader.
     ///
-    /// `pane` names the leaf the strip is drawn in, `None` for the unsplit
-    /// window (#2686). Every read and every click resolves against it, so a
-    /// pane's strip shows that pane's family and a click moves that pane.
+    /// `surface` names where the strip is drawn (#2686, #3408): the unsplit
+    /// window, a local leaf, or a paired crab's panel. Every read and every
+    /// click resolves against it, so a pane's strip shows that pane's family
+    /// and a click moves that pane, and a crab's strip shows the host's family
+    /// and a click opens the host's session.
     pub(crate) fn topic_tabs(
         &self,
-        pane: Option<Uuid>,
+        surface: TopicSurface,
         cx: &mut Context<Self>,
     ) -> (Vec<AnyElement>, Option<AnyElement>) {
-        let Some(open) = pane.or(self.chat_session) else {
+        let Some(read) = self.topic_family(surface) else {
             return (Vec::new(), None);
         };
-        let root = self.sessions.parents.get(&open).copied().unwrap_or(open);
-        if !self.sessions.is_topic_enabled(root) {
-            return (Vec::new(), None);
-        }
-        // The topic store outranks the stored session name (#2490): a rename
-        // in Telegram reaches this label on the next refresh pass. With no live
-        // name yet, the chip strips the row's platform prefix and channel key
-        // instead of printing them (#2762).
-        let name = |id: Uuid| {
-            let stored = self
-                .sessions
-                .items
-                .iter()
-                .find(|s| s.id == id)
-                .and_then(|s| s.title.as_deref());
-            rail::chip_name(
-                stored,
-                self.sessions.topic_titles.get(&id).map(String::as_str),
-            )
-        };
-        let topics: Vec<Uuid> = self
-            .sessions
-            .items
-            .iter()
-            .filter(|s| self.sessions.parents.get(&s.id) == Some(&root))
-            .map(|s| s.id)
-            .collect();
+        let TopicFamilyRead {
+            open,
+            family: topic_bar::Family { root, topics },
+            names,
+            running,
+        } = read;
+        let name = |id: Uuid| names.get(&id).cloned().unwrap_or_default();
         // A horizontal bar leads with the icon, a rail stacks it above the name
         // (#2480). Both edges hug their content, so one chip can never fill the
         // rail the way it did before.
@@ -246,7 +281,16 @@ impl Dashboard {
             .iter()
             .map(|id| topic_bar::TopicChip {
                 id: *id,
-                activity: self.topic_is_busy(*id, cx),
+                // A crab's work in flight is the host's roster and the
+                // pane that follows a turn there (#3408); a local topic's is
+                // the leaf drawing it.
+                activity: match &running {
+                    Some(running) => {
+                        running.contains_key(id)
+                            || self.remote_leaf(*id).is_some_and(|t| t.following.is_some())
+                    }
+                    None => self.topic_is_busy(*id, cx),
+                },
             })
             .collect();
         let limit = topic_bar::bar_limit(self.chat_topics_expanded, topics.len());
@@ -265,16 +309,28 @@ impl Dashboard {
                 // the conversation in the chat leaf, which left the pick armed
                 // on a pane nobody chose (#3097, the chat row's half of
                 // #2760).
-                if this.split_pick.is_some() {
+                // A crab's tab never answers it: the waiting pane holds this
+                // machine's sessions, and the tab names one on the host.
+                if this.split_pick.is_some() && !matches!(surface, TopicSurface::Remote { .. }) {
                     // The row was expanded to pick with, so the pick folds it
                     // back, the way a rail pick folds its card (#3020).
                     this.chat_topics_expanded = false;
                     this.choose_split(id, cx);
                     return;
                 }
-                match pane {
-                    Some(leaf) => this.open_topic_in_pane(leaf, id, cx),
-                    None => this.open_session(id, cx),
+                match surface {
+                    TopicSurface::Pane(leaf) => this.open_topic_in_pane(leaf, id, cx),
+                    TopicSurface::Window => this.open_session(id, cx),
+                    // A crab's tab names a session on the host (#3408): the
+                    // pick is the remote open, never a local open of an id
+                    // this window has never seen. A parked pane's tab takes
+                    // the caret first, the way its send and stop do (#3402).
+                    TopicSurface::Remote { leaf, .. } => {
+                        if let Some(leaf) = leaf {
+                            this.focus_remote_leaf(leaf, cx);
+                        }
+                        this.open_remote_session_by_id(id, cx);
+                    }
                 }
             });
             // A right press on a tab opens the same menu the `...` draws,
@@ -363,6 +419,80 @@ impl Dashboard {
             pill = Some(overflow_chip("\u{2212}".to_string(), shape, fold));
         }
         (cells, pill)
+    }
+
+    /// The family a strip draws on `surface` (#3408): the session on screen,
+    /// its root and topics by the shared `topic_bar::family` rule, and the
+    /// name each topic's tab prints. `None` when nothing there carries topics.
+    ///
+    /// The window and a local leaf read this machine's ledger, gated on the
+    /// root's topics flag as they always were. A paired crab's panel reads the
+    /// host's list and the parent of every listed topic, the very rows its
+    /// rail hangs chips from (#3393), so a family the rail shows is the family
+    /// the panel's strip shows. An older host names no parent, and its panel
+    /// draws no strip, the way its rail stays flat.
+    pub(crate) fn topic_family(&self, surface: TopicSurface) -> Option<TopicFamilyRead> {
+        let open = match surface {
+            TopicSurface::Window => self.chat_session?,
+            TopicSurface::Pane(id) => id,
+            TopicSurface::Remote { session, .. } => {
+                let RemoteState::Ready(rows, parents) = &self.instance_remote.as_ref()?.state
+                else {
+                    return None;
+                };
+                let family = topic_bar::family(session, rows.iter().map(|s| s.id), parents);
+                if family.topics.is_empty() {
+                    return None;
+                }
+                // The name the rail's chip prints for the same row (#3393).
+                let names = rows
+                    .iter()
+                    .filter(|s| family.topics.contains(&s.id))
+                    .map(|s| (s.id, rail::chip_name(s.title.as_deref(), None)))
+                    .collect();
+                return Some(TopicFamilyRead {
+                    open: session,
+                    family,
+                    names,
+                    running: Some(self.remote_rail_running()),
+                });
+            }
+        };
+        let family = topic_bar::family(
+            open,
+            self.sessions.items.iter().map(|s| s.id),
+            &self.sessions.parents,
+        );
+        if !self.sessions.is_topic_enabled(family.root) {
+            return None;
+        }
+        // The topic store outranks the stored session name (#2490): a rename
+        // in Telegram reaches this label on the next refresh pass. With no live
+        // name yet, the chip strips the row's platform prefix and channel key
+        // instead of printing them (#2762).
+        let names = family
+            .topics
+            .iter()
+            .map(|id| {
+                let stored = self
+                    .sessions
+                    .items
+                    .iter()
+                    .find(|s| s.id == *id)
+                    .and_then(|s| s.title.as_deref());
+                let name = rail::chip_name(
+                    stored,
+                    self.sessions.topic_titles.get(id).map(String::as_str),
+                );
+                (*id, name)
+            })
+            .collect();
+        Some(TopicFamilyRead {
+            open,
+            family,
+            names,
+            running: None,
+        })
     }
 
     /// Whether a turn is in flight in one topic (#2762).

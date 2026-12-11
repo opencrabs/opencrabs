@@ -27,6 +27,7 @@ use gpui::{
 
 use crate::instances::Health;
 use crate::palette;
+use crate::topic_tabs;
 use crate::transcript;
 use opencrabs::db::models::Message;
 
@@ -332,6 +333,11 @@ pub(crate) fn view(
     popup: Option<AnyElement>,
     identity: AnyElement,
     trailing: Vec<AnyElement>,
+    // The chat's topic strip for the host family this session belongs to
+    // (#3408), built by the window through the chat's own `topic_tabs` and
+    // `topic_strip`, and the edge it is saved on. `None` when the session
+    // carries no topics. This module only places it.
+    topics: Option<(topic_tabs::Edge, AnyElement)>,
 ) -> AnyElement {
     let p = palette::current();
     let dot = match frame.health {
@@ -582,6 +588,48 @@ pub(crate) fn view(
                 .child(notice)
         });
 
+    // The strip takes the side it was saved on, the chat's placement
+    // (#2402, #3408): above the transcript, immediately above the field, or
+    // beside the conversation under the banner that names the crab.
+    let (mut top, mut bottom, mut side) = (None, None, None);
+    match topics {
+        Some((topic_tabs::Edge::Top, strip)) => top = Some(strip),
+        Some((topic_tabs::Edge::Bottom, strip)) => bottom = Some(strip),
+        Some((edge, strip)) => side = Some((edge, strip)),
+        None => {}
+    }
+
+    let conversation = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .children(top)
+        .child(div().flex().flex_col().flex_1().min_h_0().child(body))
+        .children(notice)
+        .children(approval)
+        // The queue sits over the card the way it sits over the chat's.
+        .children(queue.map(|strip| div().mx_2().child(strip)))
+        // The bottom row sits right above the field, where the chat puts it.
+        .children(bottom)
+        // The list sits directly above the card, where the chat puts it, with
+        // the card's own side step so its edges line up with the field's.
+        .children(popup.map(|list| div().mx_2().child(list)))
+        .child(composer);
+
+    let below_banner: AnyElement = match side {
+        Some((edge, strip)) => {
+            let row = div().flex().flex_row().flex_1().min_w_0().min_h_0();
+            if edge == topic_tabs::Edge::Left {
+                row.child(strip).child(conversation).into_any_element()
+            } else {
+                row.child(conversation).child(strip).into_any_element()
+            }
+        }
+        None => conversation.into_any_element(),
+    };
+
     div()
         .flex()
         .flex_col()
@@ -597,14 +645,6 @@ pub(crate) fn view(
         .bg(rgb(transcript::surface_fill(p.bg)))
         .overflow_hidden()
         .child(banner)
-        .child(div().flex().flex_col().flex_1().min_h_0().child(body))
-        .children(notice)
-        .children(approval)
-        // The queue sits over the card the way it sits over the chat's.
-        .children(queue.map(|strip| div().mx_2().child(strip)))
-        // The list sits directly above the card, where the chat puts it, with
-        // the card's own side step so its edges line up with the field's.
-        .children(popup.map(|list| div().mx_2().child(list)))
-        .child(composer)
+        .child(below_banner)
         .into_any_element()
 }

@@ -1583,6 +1583,47 @@ const REMOTE_PIN_LOCAL: &str = "pins live on this machine";
 /// and the host serves no A2A method that binds one (#3402 checked).
 const REMOTE_PROJECT_LOCAL: &str = "projects live on this machine";
 
+/// Why a paired crab's topic shows no info panel: the panel reads this
+/// machine's ledger, and the host serves no A2A method that answers it (#3408).
+pub const REMOTE_TOPIC_INFO_LOCAL: &str = "topic info reads this machine's ledger";
+
+/// Why a paired crab's topic cannot be closed from here: the closed flag is
+/// written to this machine's ledger, and the host serves no A2A method that
+/// sets it (#3408).
+pub const REMOTE_TOPIC_CLOSE_LOCAL: &str = "closing a topic writes this machine's ledger";
+
+/// The verbs of the chat's menu, the card a right press on a topic tab opens
+/// (#2480).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatMenuKind {
+    NewTopic,
+    ViewInfo,
+    Edit,
+    CloseTopic,
+    Delete,
+}
+
+/// Why one verb of the chat's menu cannot run, or `None` when it can (#3408).
+///
+/// A paired crab's strip opens this same menu. New topic, rename and delete
+/// already travel to the host (#3376), so they ask only for `a2a:manage`; the
+/// info panel and the closed flag live in this machine's ledger, so on a crab
+/// they stay on the card disabled with the reason instead of acting on the
+/// local crab under the host's id. Exhaustive on purpose: a verb added to the
+/// menu has to say what it does on a crab.
+pub fn chat_menu_refusal(kind: ChatMenuKind, remote: bool, manage: bool) -> Option<&'static str> {
+    if !remote {
+        return None;
+    }
+    match kind {
+        ChatMenuKind::ViewInfo => Some(REMOTE_TOPIC_INFO_LOCAL),
+        ChatMenuKind::CloseTopic => Some(REMOTE_TOPIC_CLOSE_LOCAL),
+        ChatMenuKind::NewTopic | ChatMenuKind::Edit | ChatMenuKind::Delete => {
+            (!manage).then_some(REMOTE_NEEDS_MANAGE)
+        }
+    }
+}
+
 /// One row of a paired crab's rail menu: the local entry, and why it cannot
 /// run when it cannot (#3376).
 pub struct RemoteMenuEntry {

@@ -5,6 +5,7 @@
 //! earlier (#2690).
 
 use super::*;
+use crate::dashboard_topics::TopicSurface;
 use opencrabs::ui_core::hints::{CONTEXT_TIGHT, Hint, HintState, dismissible};
 
 /// The text rows of the current step, read from the wizard's own slot table so
@@ -2577,15 +2578,19 @@ impl Render for Dashboard {
             .panes
             .as_ref()
             .is_some_and(|tree| tree.leaves().len() > 1);
+        // A paired crab's panel draws its own strip, from the host's family
+        // (#3408). The chat's row reads this machine's chat leaf, so beside a
+        // crab it would name a conversation that is not on screen.
         if self.screen == Screen::Chat
             && !split_draws_its_own
+            && !self.instance_remote_open()
             && (self.open_chat_topics_on() || is_topic)
         {
             // The tabs (#2400): the family's parent, then its topics. The
             // leading button moves the whole row to another side (#2402).
             // The `...` menu is NOT here any more (#2480): it lives at the
             // conversation's top right, over the chat it acts on.
-            let (tabs, pill) = self.topic_tabs(None, cx);
+            let (tabs, pill) = self.topic_tabs(TopicSurface::Window, cx);
             let toggle_edge = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
                 cx.stop_propagation();
                 this.cycle_topic_edge(cx);
