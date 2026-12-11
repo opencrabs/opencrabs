@@ -98,6 +98,9 @@ fn route_file(bytes: &[u8]) -> FileRouting {
         Err(NoTextLayer::Blank) => {
             return all_visual("no text layer: blank", String::new());
         }
+        Err(NoTextLayer::TimedOut) => {
+            return all_visual("no text layer: timed out", String::new());
+        }
         Ok(layer) => layer,
     };
 
