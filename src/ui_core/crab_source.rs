@@ -850,6 +850,25 @@ impl CrabSource {
         }
     }
 
+    /// The crab's usage ledger for `period`, built as the view the screen
+    /// paints (#3394).
+    ///
+    /// The local arm runs `usage::loader::usage_view` on this machine's
+    /// ledger; the remote arm asks the host's `usage/view`, which runs that
+    /// same loader on its own pool. Behind `a2a:manage` on the host, like
+    /// [`Self::mission_control`]: it is the owner's spend.
+    pub async fn usage(
+        &self,
+        period: crate::ui_core::usage::data::Period,
+    ) -> Result<crate::ui_core::usage::view_model::UsageViewModel> {
+        match self {
+            Self::Local(local) => {
+                crate::ui_core::usage::loader::usage_view(&local.db_path, period).await
+            }
+            Self::Remote(remote) => instance_client::usage_view(&remote.target(), period).await,
+        }
+    }
+
     /// What the crab on screen is running right now (#3323).
     ///
     /// The local arm refuses with a sentence instead of answering: the local

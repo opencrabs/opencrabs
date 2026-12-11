@@ -102,6 +102,7 @@ pub async fn dispatch(
         "mission/snapshot" => {
             screens::handle_mission_snapshot(req.id, req.params, service_context).await
         }
+        "usage/view" => screens::handle_usage_view(req.id, req.params, service_context).await,
         "cwd/list" => cwd::handle_cwd_list(req.id, req.params, agent_service.clone()),
         "cwd/set" => cwd::handle_cwd_set(req.id, req.params, agent_service.clone()).await,
         "models/list" => models::handle_models_list(req.id, req.params, agent_service),

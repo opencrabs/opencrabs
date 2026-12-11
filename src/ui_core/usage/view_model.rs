@@ -12,6 +12,7 @@ use super::data::{
     normalize_model_for_grouping,
 };
 use crate::VERSION;
+use serde::{Deserialize, Serialize};
 
 /// Focusable cards in the dashboard, in focus order: 0 daily, 1 project,
 /// 2 model, 3 tools, 4 activity, 5 cache. The layout consumes this as the
@@ -22,7 +23,7 @@ pub const USAGE_CARD_COUNT: usize = 6;
 /// Traffic-light band for a cache hit rate. Thresholds match the terminal
 /// card: high >= 60%, mid >= 30%, low below that. Renderers map the band to
 /// their own palette, so both stay in agreement on WHICH rates are bad.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HitBand {
     High,
     Mid,
@@ -53,9 +54,9 @@ fn money(cost: f64, estimated: bool) -> String {
 }
 
 /// The whole dashboard's prepared content for one period.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageViewModel {
-    pub period_label: &'static str,
+    pub period_label: String,
     pub version: String,
     pub summary: SummaryView,
     pub daily: Vec<DailyRow>,
@@ -67,7 +68,7 @@ pub struct UsageViewModel {
 }
 
 /// Pinned summary bar cells.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SummaryView {
     pub tokens_str: String,
     /// Total cost, `~`-prefixed when any By Model row is an estimate (#2249).
@@ -81,7 +82,7 @@ pub struct SummaryView {
 /// One Daily Activity row, most recent day first. `bar_ratio` is this
 /// day's tokens over the busiest day (0.0-1.0); renderers scale it to
 /// their own bar width.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DailyRow {
     pub short_date: String,
     pub tokens_str: String,
@@ -89,7 +90,7 @@ pub struct DailyRow {
 }
 
 /// One By Project row with its display cells.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectRow {
     pub name: String,
     pub cost_str: String,
@@ -100,7 +101,7 @@ pub struct ProjectRow {
 /// One By Model parent row. Variants are already filtered: cosmetic
 /// aliases of the parent (separator/case differences only) are dropped,
 /// because they duplicate the parent line without adding information.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelRow {
     pub name: String,
     pub cost_str: String,
@@ -114,7 +115,7 @@ pub struct ModelRow {
 }
 
 /// One quantization variant row under a parent model.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelVariantRow {
     pub name: String,
     pub cost_str: String,
@@ -124,7 +125,7 @@ pub struct ModelVariantRow {
 
 /// One Core Tools row. `bar_ratio` is this tool's calls over the top
 /// tool's calls.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolRow {
     pub name: String,
     pub call_count: i64,
@@ -134,7 +135,7 @@ pub struct ToolRow {
 /// One By Activity row with its display cells. The raw cost and pct ride
 /// along because column-width fitting measures the widest raw value, which
 /// can exceed the rounded display string.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActivityRow {
     pub category: String,
     pub cost: f64,
@@ -148,7 +149,7 @@ pub struct ActivityRow {
 
 /// Cache Efficiency card content, both the compact header view and the
 /// price breakdown the Enter key opens (#2027).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CacheView {
     pub overall_pct: f64,
     pub overall_band: HitBand,
@@ -161,12 +162,12 @@ pub struct CacheView {
     /// `NN% of input tokens were cache reads; writes cost $X on top`.
     pub footnote1: String,
     /// Static column legend under the breakdown.
-    pub footnote2: &'static str,
+    pub footnote2: String,
 }
 
 /// One per-model row: the card's `model … NN%` line and the breakdown's
 /// money cells, `~`-marked when the rate is the default-table estimate.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CacheModelRow {
     pub model: String,
     pub hit_pct: f64,
@@ -181,7 +182,7 @@ pub struct CacheModelRow {
 }
 
 /// Summed money cells for the breakdown's TOTAL row.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BreakdownTotal {
     pub cached_str: String,
     pub read_str: String,
@@ -194,7 +195,7 @@ impl UsageViewModel {
     /// only, no I/O, so renderers may call it per draw.
     pub fn build(data: &DashboardData, period: Period) -> Self {
         Self {
-            period_label: period.label(),
+            period_label: period.label().to_string(),
             version: VERSION.to_string(),
             summary: Self::build_summary(data),
             daily: Self::build_daily(&data.daily),
@@ -349,7 +350,7 @@ impl UsageViewModel {
                 cache.cache_hit_pct,
                 fmt_cost(totals.write_cost)
             ),
-            footnote2: " saved = full rate - read rate; ~ = default table price",
+            footnote2: " saved = full rate - read rate; ~ = default table price".to_string(),
         }
     }
 }

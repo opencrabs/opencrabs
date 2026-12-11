@@ -1102,6 +1102,23 @@ pub async fn mission_snapshot(
     screen_field(result, "snapshot", "mission/snapshot")
 }
 
+/// `usage/view`: the host's usage ledger for `period`, built by the host's
+/// own loader and answered as the view the window paints (#3394).
+/// `a2a:manage`: it is the host's spend.
+pub async fn usage_view(
+    target: &Target<'_>,
+    period: crate::ui_core::usage::data::Period,
+) -> Result<crate::ui_core::usage::view_model::UsageViewModel> {
+    let result = call_with_timeout(
+        target,
+        "usage/view",
+        serde_json::json!({ "period": period }),
+        SCREEN_TIMEOUT,
+    )
+    .await?;
+    screen_field(result, "view", "usage/view")
+}
+
 /// One screen's payload out of a result object, as the type the screen reads.
 fn screen_field<T: serde::de::DeserializeOwned>(
     mut result: serde_json::Value,

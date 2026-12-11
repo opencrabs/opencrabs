@@ -83,7 +83,7 @@ pub fn panel(cache: Option<&CacheView>) -> Div {
 
     body = body
         .child(text(c.footnote1.clone(), 11.0, 0x606060))
-        .child(text(c.footnote2.to_string(), 11.0, 0x606060));
+        .child(text(c.footnote2.clone(), 11.0, 0x606060));
     body
 }
 

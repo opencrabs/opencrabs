@@ -741,7 +741,7 @@ pub fn render_cache_breakdown(f: &mut Frame, cache: Option<&CacheView>, area: Re
         Span::styled(format!("{:>9}", cache.total.saved_str), BOLD),
     ]));
     lines.push(Line::from(Span::styled(cache.footnote1.clone(), DIM)));
-    lines.push(Line::from(Span::styled(cache.footnote2, DIM)));
+    lines.push(Line::from(Span::styled(cache.footnote2.clone(), DIM)));
 
     f.render_widget(Paragraph::new(lines), inner);
 }

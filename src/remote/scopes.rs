@@ -116,7 +116,8 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         // spend and RSI journal, the standing `slash::owner_from_scopes`
         // asks of an owner-only command. A look, but not a look for any
         // reader.
-        | "mission/snapshot" => Some(SCOPE_MANAGE),
+        | "mission/snapshot"
+        | "usage/view" => Some(SCOPE_MANAGE),
         _ => None,
     }
 }

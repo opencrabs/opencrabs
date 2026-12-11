@@ -10,8 +10,9 @@ use rusqlite::params;
 
 // ── Period filter ────────────────────────────────────────────────────────────
 
-/// Time period filter for dashboard cards
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Time period filter for dashboard cards. Serde because a paired window
+/// names the period it asks the host's `usage/view` for (#3394).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Period {
     Today,
     Week,

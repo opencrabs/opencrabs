@@ -14,6 +14,7 @@
 use crate::a2a::types::*;
 use crate::brain::mission_control::TimeWindow;
 use crate::services::ServiceContext;
+use crate::ui_core::usage::data::Period;
 use serde::Deserialize;
 
 /// `mission/snapshot` params: the analytics window; all time when absent.
@@ -52,6 +53,50 @@ pub async fn handle_mission_snapshot(
             id,
             error_codes::INTERNAL_ERROR,
             format!("Could not encode the snapshot: {e}"),
+        ),
+    }
+}
+
+/// `usage/view` params: the period the window's tabs are on.
+#[derive(Deserialize)]
+struct UsageParams {
+    period: Period,
+}
+
+/// `usage/view`: the usage ledger for one period, built here by the window's
+/// own `usage_view` over this host's pool.
+pub async fn handle_usage_view(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: UsageParams = match serde_json::from_value(params) {
+        Ok(p) => p,
+        Err(e) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INVALID_PARAMS,
+                format!("Invalid params: {e}"),
+            );
+        }
+    };
+    let view = match crate::ui_core::usage::loader::usage_view_from_pool(
+        &service_context.pool(),
+        p.period,
+    )
+    .await
+    {
+        Ok(view) => view,
+        Err(e) => {
+            return JsonRpcResponse::error(id, error_codes::INTERNAL_ERROR, format!("{e:#}"));
+        }
+    };
+    match serde_json::to_value(&view) {
+        Ok(view) => JsonRpcResponse::success(id, serde_json::json!({ "view": view })),
+        Err(e) => JsonRpcResponse::error(
+            id,
+            error_codes::INTERNAL_ERROR,
+            format!("Could not encode the usage view: {e}"),
         ),
     }
 }
