@@ -337,17 +337,14 @@ impl Dashboard {
     /// counter drops a read that a later one overtook.
     pub(crate) fn reload_usage(&mut self, cx: &mut Context<Self>) {
         self.pending += 1;
-        if self.crab.as_remote().is_some() {
-            self.state = LoadState::Failed(SharedString::from(
-                "using a paired crab does not travel over A2A yet",
-            ));
-            return;
-        }
+        // The ledger of the crab on screen (#3394): the host's own view for a
+        // paired crab, where this used to refuse rather than read this
+        // machine's spend.
         let pending = self.pending;
-        let db_path = self.db_path.clone();
+        let crab = self.crab.clone();
         let period = self.dash.period;
         cx.spawn(async move |this, cx| {
-            let state = load_view(db_path, period).await;
+            let state = load_view(crab, period).await;
             this.update(cx, |this, cx| {
                 if pending == this.pending {
                     this.state = state;

@@ -101,7 +101,10 @@ pub(crate) fn run() {
             let _ = agent_sink.send(agent_bridge::TurnEvent::BootstrapFailed(e));
         }
     }
-    let state = futures::executor::block_on(load_view(db_path.clone(), Period::AllTime));
+    let state = futures::executor::block_on(load_view(
+        opencrabs::ui_core::crab_source::CrabSource::local(db_path.clone()),
+        Period::AllTime,
+    ));
     let session_list = futures::executor::block_on(sessions::load_sessions(
         opencrabs::ui_core::crab_source::CrabSource::local(db_path.clone()),
     ));

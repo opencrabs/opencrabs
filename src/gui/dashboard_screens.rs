@@ -78,27 +78,19 @@ impl Dashboard {
         if !self.dash.set_period(period) {
             return;
         }
-        // #3339: the tabs are the other way into the same ledger `reload_usage`
-        // refuses. Without this arm, clicking a period under a paired crab
-        // replaced that honest line with this machine's spend, so the screen
-        // went from "not available" to wrong numbers without leaving the crab.
-        if self.crab.as_remote().is_some() {
-            self.pending += 1;
-            self.state = LoadState::Failed(SharedString::from(
-                "using a paired crab does not travel over A2A yet",
-            ));
-            cx.notify();
-            return;
-        }
+        // #3339, #3394: the tabs are the other way into the ledger
+        // `reload_usage` reads, so they read the same crab. They used to open
+        // `self.db_path` whatever the panel showed, which under a paired crab
+        // replaced its ledger with this machine's spend.
         logging::info(&format!("period -> {period:?}: fetching"));
         self.pending += 1;
         let pending = self.pending;
-        let db_path = self.db_path.clone();
+        let crab = self.crab.clone();
         cx.spawn(async move |this, cx| {
             // The fetch runs on its own big-stack thread (see `load_view`):
             // gpui's background workers are dispatch-queue threads with tiny
             // stacks. The previous view stays visible until the result lands.
-            let state = load_view(db_path, period).await;
+            let state = load_view(crab, period).await;
             this.update(cx, |this, cx| {
                 if pending == this.pending {
                     this.state = state;

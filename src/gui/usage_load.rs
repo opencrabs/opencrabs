@@ -17,43 +17,31 @@ pub(crate) fn period_word(p: Period) -> &'static str {
     }
 }
 
-/// Fetch the real view on a thread with a real stack. The GUI is a separate
-/// process with no pool of its own, so it uses the loader's by-path door,
-/// which opens the ledger read-only and runs no migrations: the daemon and
-/// the TUI stay the owners of the schema.
+/// Fetch the usage view from the crab on screen (#3394).
 ///
-/// The db path arrives pre-resolved, read from the config once on the main
-/// thread before the window opens. Nothing in here may touch `Config::load`:
-/// gpui's background executor polls its async tasks on Apple dispatch-queue
-/// worker threads whose stacks are tiny, and `Config::load`'s frame chain
-/// (thread-locals, dyld TLV instantiation) blows that stack with a silent
-/// SIGILL. Crash receipt 2026-10-30 08:33:39, exception "Thread stack size
-/// exceeded", frames `ledger_path -> Config::load -> resolve_profile_home
-/// -> _tlv_get_addr`. The tokio runtime and the sqlx work therefore run on
-/// this dedicated 4 MB thread; the future only awaits the result channel.
-pub(crate) async fn load_view(db_path: std::path::PathBuf, period: Period) -> LoadState {
-    let (tx, rx) = oneshot::channel::<LoadState>();
-    let spawned = std::thread::Builder::new()
-        .name("usage-fetch".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => match rt.block_on(usage_view(&db_path, period)) {
-                    Ok(vm) => LoadState::Loaded(Box::new(vm)),
-                    Err(e) => LoadState::Failed(format!("{e:#}").into()),
-                },
-                Err(e) => LoadState::Failed(format!("tokio runtime failed: {e}").into()),
-            };
-            let _ = tx.send(result);
-        });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(state) => state,
-            Err(_) => LoadState::Failed("fetch thread dropped its result".into()),
-        },
-        Err(e) => LoadState::Failed(format!("fetch thread failed to spawn: {e}").into()),
+/// `CrabSource::run` gives the read a 4 MB thread with its own runtime, the
+/// rule every ledger read in the window follows: gpui's background executor
+/// polls on dispatch-queue threads whose stacks are tiny, and `Config::load`'s
+/// frame chain blows them with a silent SIGILL (crash receipt 2026-10-30
+/// 08:33:39, "Thread stack size exceeded", `ledger_path -> Config::load ->
+/// resolve_profile_home -> _tlv_get_addr`). The local arm opens this
+/// machine's ledger read-only by path, with no migrations, so the daemon and
+/// the TUI stay the owners of the schema; the remote arm asks the host, which
+/// builds the same view with the same loader. A host's refusal comes back as
+/// the sentence the screen prints.
+pub(crate) async fn load_view(
+    crab: opencrabs::ui_core::crab_source::CrabSource,
+    period: Period,
+) -> LoadState {
+    match crab
+        .run("usage-fetch", move |crab| async move {
+            crab.usage(period).await
+        })
+        .await
+    {
+        Ok(vm) => LoadState::Loaded(Box::new(vm)),
+        Err(e) => {
+            LoadState::Failed(opencrabs::ui_core::crab_source::refusal_line("usage", &e).into())
+        }
     }
 }
