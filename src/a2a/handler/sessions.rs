@@ -300,6 +300,14 @@ pub async fn handle_transcript(
                 // Keep the newest page, preserving oldest-first order.
                 rows.drain(0..rows.len() - limit);
             }
+            // The chips under the rows (#3367), one query for the page. A
+            // failed read is no chips, never a failed transcript (#2825): a
+            // reaction is a decoration on a row.
+            let ids: Vec<uuid::Uuid> = rows.iter().map(|m| m.id).collect();
+            let mut reactions = messages.reactions_for(&ids).await.unwrap_or_else(|e| {
+                tracing::warn!("session/transcript: reactions load: {e:#}");
+                std::collections::HashMap::new()
+            });
             let items: Vec<serde_json::Value> = rows
                 .iter()
                 .map(|m| {
@@ -332,6 +340,16 @@ pub async fn handle_transcript(
                         "toolCalls": m.tool_calls,
                         "inputTokens": m.input_tokens,
                         "continuation": m.continuation,
+                        // `[{emoji, count}]`, first used first; empty when
+                        // nobody reacted (#3367).
+                        "reactions": reactions
+                            .remove(&m.id)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|(emoji, count)| {
+                                serde_json::json!({ "emoji": emoji, "count": count })
+                            })
+                            .collect::<Vec<_>>(),
                     })
                 })
                 .collect();

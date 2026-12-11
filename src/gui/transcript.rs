@@ -1236,38 +1236,6 @@ async fn reactions_for(
     }
 }
 
-/// Toggle one reaction on one stored row (#2825).
-///
-/// Its own worker thread with a real stack and its own runtime, the same shape
-/// as [`load_recent`]: the window never blocks a frame on a write, and the reply
-/// is whether the reaction is there afterwards so the caller can say which way
-/// the click went without a second read.
-pub async fn toggle_reaction(
-    db_path: std::path::PathBuf,
-    message_id: uuid::Uuid,
-    emoji: String,
-) -> Result<bool, String> {
-    let (tx, rx) = futures::channel::oneshot::channel::<Result<bool, String>>();
-    let spawned = super::agent_bridge::spawn_worker("message-reaction", move |runtime| {
-        let result = runtime
-            .block_on(async {
-                let db = Database::connect(&db_path).await?;
-                MessageReactionRepository::new(db.pool().clone())
-                    .toggle(message_id, &emoji)
-                    .await
-            })
-            .map_err(|e| format!("{e:#}"));
-        let _ = tx.send(result);
-    });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("reaction write thread dropped its result".into()),
-        },
-        Err(e) => Err(format!("reaction write thread failed to spawn: {e}")),
-    }
-}
-
 /// Drop every row after a point in one session (#2826), off the UI thread the
 /// same way [`load_recent`] reads: a worker thread carrying its own runtime, so
 /// the window's executor never blocks on the pool.

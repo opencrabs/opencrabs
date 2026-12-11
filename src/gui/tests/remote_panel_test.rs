@@ -24,7 +24,7 @@ fn built(rows: &[RemoteMessage]) -> transcript::TranscriptState {
         .enumerate()
         .map(|(i, m)| message_from_remote(session, i, m))
         .collect();
-    state_for(session, rows)
+    state_for(session, rows, std::collections::HashMap::new())
 }
 
 fn message(role: &str, content: &str) -> RemoteMessage {

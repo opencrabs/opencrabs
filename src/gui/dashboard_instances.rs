@@ -924,7 +924,7 @@ impl Dashboard {
                 .spawn(async move {
                     let read = fetch.await?;
                     let title = read.title.unwrap_or_default();
-                    let state = remote_panel::state_for(session_id, read.messages);
+                    let state = remote_panel::state_for(session_id, read.messages, read.reactions);
                     let has_rows = state.turns.iter().any(|t| !t.blocks.is_empty());
                     // The context rides with the rows: a send that does not
                     // carry it opens a new session on the far side, and the
@@ -1059,7 +1059,7 @@ impl Dashboard {
                 .spawn(async move {
                     let read = fetch.await?;
                     let title = read.title.unwrap_or_default();
-                    let state = remote_panel::state_for(session_id, read.messages);
+                    let state = remote_panel::state_for(session_id, read.messages, read.reactions);
                     let has_rows = state.turns.iter().any(|t| !t.blocks.is_empty());
                     Ok::<_, anyhow::Error>((title, read.context_id, state, has_rows))
                 })
@@ -2490,6 +2490,42 @@ impl Dashboard {
                 );
             }
         }
+        // The chat's row menu and chips on every stored row (#3367). The menu
+        // is the one the chat opens, with this pane's session as the row's
+        // surface, so its React writes on the host and its Reply quotes into
+        // this pane's field. The row is read at the press, like the copy's
+        // text, so a paint clones nothing.
+        let rows = match transcript {
+            Some(t) => {
+                let sid = t.session_id;
+                let mut press: std::collections::HashMap<uuid::Uuid, transcript::PressHandler> =
+                    std::collections::HashMap::new();
+                for id in t.state.rows.iter().map(|r| r.id) {
+                    let open = cx.listener(move |this, ev: &gpui::MouseDownEvent, _window, cx| {
+                        cx.stop_propagation();
+                        let row = this
+                            .remote_leaf(sid)
+                            .and_then(|t| t.state.rows.iter().find(|r| r.id == id).cloned());
+                        if let Some(row) = row {
+                            this.msg_menu_open(row, Some(sid), ev.position, cx);
+                        }
+                    });
+                    press.insert(id, std::rc::Rc::new(open));
+                }
+                let dismiss = cx.listener(|this, _ev: &gpui::MouseDownEvent, _window, cx| {
+                    if this.msg_menu.is_some() || this.react_menu.is_some() {
+                        this.msg_menu_close(cx);
+                    }
+                });
+                remote_panel::RowActions {
+                    press,
+                    menu_dismiss: Some(std::rc::Rc::new(dismiss)),
+                    reactions: t.state.reactions.clone(),
+                    reaction_click: Self::reaction_clicks(&t.state.reactions, Some(sid), cx),
+                }
+            }
+            None => remote_panel::RowActions::default(),
+        };
         // A parked pane's buttons act on it, so it takes the caret first: the
         // send, the stop and the follow all run from the live slot.
         let send = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
@@ -2525,6 +2561,7 @@ impl Dashboard {
             handlers,
             Some(live_click),
             copy,
+            rows,
             editor,
             move |ev, window, app| send(ev, window, app),
             move |ev, window, app| close(ev, window, app),

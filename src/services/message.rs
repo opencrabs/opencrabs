@@ -2,7 +2,10 @@
 //!
 //! Provides business logic for message management operations.
 
-use crate::db::{models::Message, repository::MessageRepository};
+use crate::db::{
+    models::Message,
+    repository::{MessageReactionRepository, MessageRepository},
+};
 use crate::services::ServiceContext;
 use crate::tui::plan::PlanDocument;
 use crate::utils::completion_sound::announcement_pending;
@@ -20,6 +23,20 @@ pub const PLAN_COMPLETED_ROLE: &str = "plan_completed";
 /// so the row never reaches the model.
 pub const TURN_STOPPED_ROLE: &str = "turn_stopped";
 const PLAN_COMPLETED_PAYLOAD_VERSION: u8 = 1;
+
+/// The longest picture name a reaction may carry, in bytes (#3367). The
+/// window's pack names are short words; the bound is what keeps a paired
+/// peer from storing an essay in the sidecar table.
+pub const REACTION_NAME_MAX: usize = 64;
+
+/// A reaction's picture name as it is stored, or `None` when it is not one:
+/// blank, longer than [`REACTION_NAME_MAX`], or carrying a control character.
+/// Trimmed, so a stray space never makes a second chip of the same picture.
+pub fn reaction_name(raw: &str) -> Option<&str> {
+    let name = raw.trim();
+    (!name.is_empty() && name.len() <= REACTION_NAME_MAX && !name.chars().any(char::is_control))
+        .then_some(name)
+}
 
 /// Versioned, structured history for a plan that reached its completion seam.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -255,6 +272,40 @@ impl MessageService {
         self.get_message(id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("Message not found: {}", id))
+    }
+
+    /// Toggle one picture on one stored row (#2825), for whichever surface
+    /// asks: the window over its own ledger, or a paired window over A2A
+    /// (`message/react`, #3367). One function, so both leave the ledger the
+    /// same way.
+    ///
+    /// `Ok(None)` when no such row exists: a chip has to belong to a message
+    /// somebody can read, and a toggle on a missing id would otherwise write
+    /// a reaction the foreign key refuses with a far less useful sentence.
+    /// `Ok(Some(reacted))` says whether the reaction is there afterwards. A
+    /// name [`reaction_name`] refuses is an error, and nothing is written.
+    pub async fn toggle_reaction(&self, message_id: Uuid, emoji: &str) -> Result<Option<bool>> {
+        let Some(name) = reaction_name(emoji) else {
+            bail!("a reaction needs a picture name of at most {REACTION_NAME_MAX} bytes");
+        };
+        if self.get_message(message_id).await?.is_none() {
+            return Ok(None);
+        }
+        MessageReactionRepository::new(self.context.pool())
+            .toggle(message_id, name)
+            .await
+            .map(Some)
+    }
+
+    /// Every reaction on `message_ids`, keyed by row (#2825, #3367): what a
+    /// transcript read hands back beside its rows.
+    pub async fn reactions_for(
+        &self,
+        message_ids: &[Uuid],
+    ) -> Result<std::collections::HashMap<Uuid, Vec<(String, usize)>>> {
+        MessageReactionRepository::new(self.context.pool())
+            .for_messages(message_ids)
+            .await
     }
 
     /// List all messages for a session

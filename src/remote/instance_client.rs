@@ -168,6 +168,11 @@ pub struct RemoteMessage {
     /// the same conversation locally.
     #[serde(default)]
     pub continuation: bool,
+    /// The reactions the row carries on the host (#3367), as `(picture,
+    /// count)` in the order they were first used. Empty on a row nobody
+    /// reacted to and on every row from a host that predates the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<(String, usize)>,
 }
 
 /// One A2A task the remote is holding.
@@ -636,6 +641,23 @@ pub async fn move_session(
     )
     .await?;
     Ok(())
+}
+
+/// `message/react`: toggle one picture on one of the host's rows (#3367).
+/// Answers whether the reaction is there afterwards. `a2a:send` on the far
+/// side: a reaction is the reader's own mark on a row, and it destroys
+/// nothing.
+pub async fn react(target: &Target<'_>, message_id: &str, emoji: &str) -> Result<bool> {
+    let result = call(
+        target,
+        "message/react",
+        serde_json::json!({ "messageId": message_id, "emoji": emoji }),
+    )
+    .await?;
+    result
+        .get("reacted")
+        .and_then(|v| v.as_bool())
+        .ok_or_else(|| call_error(Failure::Other, "message/react carried no answer"))
 }
 
 /// `session/icon`: set a remote session's icon, or clear it with `None`
@@ -1845,6 +1867,7 @@ pub fn parse_transcript(value: &serde_json::Value) -> Result<RemoteTranscript> {
                 .get("continuation")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
+            reactions: parse_reactions(m.get("reactions")),
         })
         .collect();
     Ok(RemoteTranscript {
@@ -1859,6 +1882,27 @@ pub fn parse_transcript(value: &serde_json::Value) -> Result<RemoteTranscript> {
             .map(str::to_string),
         messages,
     })
+}
+
+/// A row's `reactions` list, `[{"emoji": .., "count": ..}]` (#3367). An
+/// entry without a picture is skipped; a missing count is one reaction.
+fn parse_reactions(value: Option<&serde_json::Value>) -> Vec<(String, usize)> {
+    value
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|r| {
+                    let emoji = r.get("emoji")?.as_str()?.to_string();
+                    let count = r
+                        .get("count")
+                        .and_then(|c| c.as_u64())
+                        .and_then(|c| usize::try_from(c).ok())
+                        .unwrap_or(1);
+                    Some((emoji, count))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub fn parse_tasks(value: &serde_json::Value) -> Result<Vec<RemoteTask>> {

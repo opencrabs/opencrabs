@@ -1,13 +1,17 @@
 //! Write-side JSON-RPC methods on a crab's sessions: `session/create`,
 //! `session/rename`, `session/delete`, `session/topic-create`,
 //! `session/topic-attach`, `session/topics-set`, `session/topics-merge`,
-//! `session/move` and `session/icon`.
+//! `session/move` and `session/icon`, and the row menu's writes on a
+//! session's messages: `message/react` (#3367).
 //!
 //! All of them but `session/create` are `a2a:manage`, an elevated scope: a
 //! paired client holds it only when the operator typed `--scopes ...,manage`,
 //! and the scope gate in `a2a::server` refuses them before dispatch otherwise.
 //! `session/create` is `a2a:send` (#3396): a send without a context already
-//! opens a session, so naming it first grants a sender nothing new. Reading
+//! opens a session, so naming it first grants a sender nothing new.
+//! `message/react` is `a2a:send` too (#3367): a reaction is the reader's own
+//! mark on a row, the same class of write as the message itself, and it
+//! destroys nothing (a second toggle takes it back). Reading
 //! stays behind `a2a:read` ([`super::sessions`]).
 //!
 //! Every method here is a thin door onto [`SessionService`], the same calls
@@ -22,7 +26,7 @@
 use crate::a2a::types::*;
 use crate::brain::agent::service::AgentService;
 use crate::db::repository::AttachTopicError;
-use crate::services::{ServiceContext, SessionService};
+use crate::services::{MessageService, ServiceContext, SessionService};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
@@ -69,6 +73,13 @@ struct TopicAttachParams {
 struct TopicsSetParams {
     session_id: String,
     enabled: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReactParams {
+    message_id: String,
+    emoji: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -547,5 +558,50 @@ pub async fn handle_icon(
             serde_json::json!({ "sessionId": session_id.to_string(), "icon": icon }),
         ),
         Err(e) => failed(id, "set icon", e),
+    }
+}
+
+/// `message/react`: toggle one picture on one of this host's rows, the row
+/// menu's React on a paired window (#3367). Answers whether the reaction is
+/// there afterwards, through the same `MessageService::toggle_reaction` the
+/// window's own menu runs. A row that does not exist is `TASK_NOT_FOUND`, a
+/// picture name that is no name is `INVALID_PARAMS`, and neither writes.
+pub async fn handle_react(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: ReactParams = match parse(&id, params) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let message_id = match uuid_field(&id, "messageId", &p.message_id) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    if crate::services::message::reaction_name(&p.emoji).is_none() {
+        return JsonRpcResponse::error(
+            id,
+            error_codes::INVALID_PARAMS,
+            format!(
+                "emoji must be a picture name of 1 to {} bytes",
+                crate::services::message::REACTION_NAME_MAX
+            ),
+        );
+    }
+    match MessageService::new(service_context)
+        .toggle_reaction(message_id, &p.emoji)
+        .await
+    {
+        Ok(Some(reacted)) => JsonRpcResponse::success(
+            id,
+            serde_json::json!({ "messageId": message_id.to_string(), "reacted": reacted }),
+        ),
+        Ok(None) => JsonRpcResponse::error(
+            id,
+            error_codes::TASK_NOT_FOUND,
+            format!("Message not found: {message_id}"),
+        ),
+        Err(e) => failed(id, "toggle the reaction", e),
     }
 }

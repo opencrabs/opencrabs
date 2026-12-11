@@ -432,6 +432,10 @@ impl Dashboard {
     /// Put one picture on one row, or take it back (#2825). The write runs off
     /// the frame; the chip follows the answer, so a write that failed leaves
     /// the row as it was instead of showing a reaction nobody stored.
+    ///
+    /// The write goes through the crab switch (#3367): a paired crab's row is
+    /// toggled on the host, behind `message/react`, and a row of this
+    /// machine's on its own ledger, by the same `toggle_reaction` either way.
     pub(crate) fn msg_react_pick(&mut self, id: Uuid, name: String, cx: &mut Context<Self>) {
         self.react_menu = None;
         self.react_menu_at = None;
@@ -440,9 +444,22 @@ impl Dashboard {
         // picked there would paint on a row that is not on screen.
         let leaf = self.msg_menu_leaf.take();
         self.msg_menu_row = None;
-        let db_path = self.db_path.clone();
+        // Or in a paired crab's pane (#3367), whose rows live on the host.
+        let remote = leaf.filter(|session| self.remote_leaf(*session).is_some());
+        let crab = match remote {
+            Some(_) => match self.remote_crab() {
+                Some(crab) => crab,
+                None => return,
+            },
+            None => opencrabs::ui_core::crab_source::CrabSource::local(self.db_path.clone()),
+        };
         cx.spawn(async move |this, cx| {
-            let result = transcript::toggle_reaction(db_path, id, name.clone()).await;
+            let picked = name.clone();
+            let result = crab
+                .run("message-reaction", move |crab| async move {
+                    crab.toggle_reaction(id, &picked).await
+                })
+                .await;
             this.update(cx, |this, cx| {
                 match result {
                     Ok(reacted) => {
@@ -459,17 +476,33 @@ impl Dashboard {
                                 state.reactions.remove(&id);
                             }
                         };
-                        match leaf.and_then(|session| this.pane_states.get(&session).cloned()) {
-                            Some(pane) => {
-                                pane.update(cx, |pane, cx| {
-                                    apply(&mut pane.transcript);
-                                    cx.notify();
-                                });
+                        if let Some(session) = remote {
+                            if let Some(t) = this.remote_leaf_mut(session) {
+                                apply(&mut t.state);
                             }
-                            None => apply(&mut this.chat_state.transcript),
+                        } else {
+                            match leaf.and_then(|session| this.pane_states.get(&session).cloned()) {
+                                Some(pane) => {
+                                    pane.update(cx, |pane, cx| {
+                                        apply(&mut pane.transcript);
+                                        cx.notify();
+                                    });
+                                }
+                                None => apply(&mut this.chat_state.transcript),
+                            }
                         }
                     }
-                    Err(e) => logging::info(&format!("reaction toggle failed: {e}")),
+                    Err(e) => {
+                        logging::info(&format!("reaction toggle failed: {e:#}"));
+                        // A paired crab's refusal is said on its pane: the
+                        // host may run a build without `message/react`, or
+                        // the pairing may lack `send`.
+                        if let Some(t) = remote.and_then(|session| this.remote_leaf_mut(session)) {
+                            t.notice = Some(SharedString::from(format!(
+                                "the reaction did not land on the crab: {e:#}"
+                            )));
+                        }
+                    }
                 }
                 cx.notify();
             })
@@ -900,7 +933,12 @@ impl Dashboard {
         items.push((MessageAction::Reply.label().to_string(), Rc::new(reply)));
         // Forward needs somewhere to go: with no other session on the rail
         // the item would open an empty picker, so it is left out instead.
-        if !self.forward_destinations_from(row.session_id).is_empty() {
+        // A paired crab's row is left out too (#3367): the picker writes into
+        // this machine's sessions, and the row lives on another one.
+        let remote_row = self
+            .msg_menu_leaf
+            .is_some_and(|session| self.remote_leaf(session).is_some());
+        if !remote_row && !self.forward_destinations_from(row.session_id).is_empty() {
             let forward = cx.listener(move |this, _ev, _window, cx| {
                 cx.stop_propagation();
                 this.msg_forward_row(cx);
@@ -978,10 +1016,15 @@ impl Dashboard {
         self.msg_menu_live = false;
         // The caret goes to the field the reply will be sent from: the user
         // asked to reply, so the next keystroke is the reply. In a split leaf
-        // that is the leaf's own composer, never the window's.
+        // that is the leaf's own composer, never the window's; on a paired
+        // crab it is the pane the row is in (#3367).
         if let Some(session) = leaf {
-            self.pane_focus = Some(session);
-            self.sync_composer_session(cx);
+            if self.remote_leaf(session).is_some() {
+                self.focus_remote_leaf(session, cx);
+            } else {
+                self.pane_focus = Some(session);
+                self.sync_composer_session(cx);
+            }
         }
         self.refocus_screen();
         logging::info(&format!("reply quoting {} row(s)", rows.len()));
@@ -992,6 +1035,13 @@ impl Dashboard {
     /// (#2827). A row in a split leaf is answered from that leaf's field, and
     /// a row in the window's chat from the window's.
     fn composer_for(&self, leaf: Option<Uuid>, cx: &Context<Self>) -> Entity<editor::Editor> {
+        // A paired crab's row is answered from the field that sends to that
+        // crab (#3367): the quote rides the remote composer's own send.
+        if let Some(session) = leaf
+            && self.remote_leaf(session).is_some()
+        {
+            return self.remote_field_of(Some(session));
+        }
         leaf.and_then(|session| {
             self.pane_states
                 .get(&session)

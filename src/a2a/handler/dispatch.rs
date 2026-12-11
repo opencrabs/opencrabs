@@ -152,6 +152,9 @@ pub async fn dispatch(
         // the host had no write for (#3376).
         "session/move" => session_writes::handle_move(req.id, req.params, service_context).await,
         "session/icon" => session_writes::handle_icon(req.id, req.params, service_context).await,
+        // The row menu's React on a paired window (#3367), `a2a:send`: the
+        // reader's own mark on a row, and a second toggle takes it back.
+        "message/react" => session_writes::handle_react(req.id, req.params, service_context).await,
         // `a2a:manage` too: a yes runs a tool on this crab.
         "session/approval-answer" => approvals::handle_approval_answer(req.id, req.params),
         "tasks/list" => sessions::handle_list_tasks(req.id, req.params, store).await,

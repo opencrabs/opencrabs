@@ -6,7 +6,7 @@
 //! | Scope        | Grants                                                  |
 //! |--------------|---------------------------------------------------------|
 //! | `a2a:read`   | `tasks/get`, `tasks/list`, `tasks/running`, `tasks/output`, `session/list`, `session/transcript`, `session/facts`, `session/plan`, `session/topics`, `session/previews`, `session/files`, `channel/status`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list` |
-//! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify`, `session/create` |
+//! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify`, `session/create`, `message/react` |
 //! | `a2a:manage` | `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/move`, `session/icon`, `session/approval-answer`, `blob/upload`, `blob/fetch`, `voice/transcribe`, `voice/speak`, `config/set`, `config/remove`, `models/switch`, `cwd/set` |
 //!
 //! Rules:
@@ -99,7 +99,12 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         // lets it name the session first, which is what a window's New needs
         // to show the conversation the first message lands in. Every other
         // session write stays `a2a:manage`.
-        | "session/create" => Some(SCOPE_SEND),
+        | "session/create"
+        // #3367: a reaction is the reader's own mark on a row of a
+        // conversation it may already write into. It destroys nothing (a
+        // second toggle takes it back) and touches no other row, so it rides
+        // the scope the message itself rides.
+        | "message/react" => Some(SCOPE_SEND),
         "session/rename"
         | "session/delete"
         | "session/topic-create"

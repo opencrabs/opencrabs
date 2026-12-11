@@ -124,6 +124,9 @@ fn assert_message_matches(remote: &RemoteMessage, local: &Message) {
         tokens_per_sec,
         input_tokens,
         continuation,
+        // Not a column of the row: the chips are compared beside the rows by
+        // `crab_source_parity_test` (#3367).
+        reactions: _,
     } = remote;
     assert_eq!(id, &local.id.to_string());
     assert_eq!(role, &local.role);

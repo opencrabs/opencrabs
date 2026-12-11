@@ -1,4 +1,4 @@
-//! The panel for a remote crab: its session's transcript, read-only, plus the
+//! The panel for a remote crab: its session's transcript, plus the
 //! chrome a remote needs and a local chat does not (a banner naming the crab,
 //! and a composer that sends to it).
 //!
@@ -42,7 +42,14 @@ use opencrabs::db::models::Message;
 ///
 /// Called once per fetch, not per paint: the turn split and the row walk cost
 /// real work on a 216 KB session, and a paint must not redo it.
-pub(crate) fn state_for(session: uuid::Uuid, rows: Vec<Message>) -> transcript::TranscriptState {
+///
+/// `reactions` are the chips the host's rows carry (#3367), keyed by the ids
+/// `ui_core::crab_source` gave the rows, so they draw under the right ones.
+pub(crate) fn state_for(
+    session: uuid::Uuid,
+    rows: Vec<Message>,
+    reactions: HashMap<uuid::Uuid, Vec<(String, usize)>>,
+) -> transcript::TranscriptState {
     let session = Some(session);
     let total = rows.len() as i64;
     // The card's footer comes from the rows themselves: `TurnMetrics::from_row`
@@ -64,6 +71,7 @@ pub(crate) fn state_for(session: uuid::Uuid, rows: Vec<Message>) -> transcript::
         hidden,
         turns,
         rows,
+        reactions,
         ..Default::default()
     }
 }
@@ -170,17 +178,41 @@ impl RemotePanelFrame {
     }
 }
 
-/// The hooks a read-only transcript needs.
+/// The row actions a paired crab's rows carry (#3367): the chat's message
+/// menu, the reaction chips and their toggles. Minted by the window, which
+/// owns the menu and the switch the writes go through; every one of them is
+/// the chat's own handler, aimed at the crab the row lives on.
+#[derive(Default)]
+pub(crate) struct RowActions {
+    /// A right press per stored row opens the chat's message menu.
+    pub(crate) press: HashMap<uuid::Uuid, transcript::PressHandler>,
+    /// A left press on the transcript closes that menu.
+    pub(crate) menu_dismiss: Option<transcript::PressHandler>,
+    /// The chips the host's rows carry, and the toggle behind each.
+    pub(crate) reactions: HashMap<uuid::Uuid, Vec<(String, usize)>>,
+    pub(crate) reaction_click: HashMap<(uuid::Uuid, String), transcript::ClickHandler>,
+}
+
+impl RowActions {
+    /// Put the actions on the hooks the transcript draws with.
+    fn install(self, hooks: &mut transcript::ViewHooks) {
+        hooks.message_press = self.press;
+        hooks.menu_dismiss = self.menu_dismiss;
+        hooks.reactions = self.reactions;
+        hooks.reaction_click = self.reaction_click;
+    }
+}
+
+/// The hooks every remote transcript starts from.
 ///
-/// Every handler is empty on purpose except copy and the live card's fold
-/// (#3381), which only opens a card on this screen. A remote row has no local id
-/// to react to, no pencil this window can open, no composer to quote it into,
-/// and nothing on another machine's disk that this one may edit. Copy is the
-/// exception because it needs nothing from the row but its text, which the
+/// What is decided here is what is true of any remote row: it names paths on
+/// another machine (`remote: true`), its copy and the live card's fold (#3381)
+/// act on this screen only, and the follow, the gauge and the trailing rows
+/// are the pane's. Copy needs nothing from the row but its text, which the
 /// window already holds: `msg_copy_markdown` copies the string it is handed and
 /// never reads SQLite, so it is safe on a message this database has never seen.
-/// Without it a remote answer loses the affordance a reader uses most, and that
-/// alone makes the panel feel like a different product.
+/// The row actions that write (the menu, the chips) are the chat's own,
+/// installed on top by [`RowActions`] (#3367).
 #[allow(clippy::too_many_arguments)]
 fn read_only_hooks(
     copy: HashMap<uuid::Uuid, transcript::ClickHandler>,
@@ -268,6 +300,8 @@ pub(crate) fn view(
     // can read a remote answer but not take it, which is half the interaction
     // a local answer offers (#2750).
     copy: HashMap<uuid::Uuid, transcript::ClickHandler>,
+    // The chat's row menu and reaction chips, aimed at the crab (#3367).
+    rows: RowActions,
     // The chat's own editor, the same entity the local composer draws (#3133).
     // Not a copy of its text, not a second field with a painted caret: one
     // editor, so typing, editing chords, history, the emoji list and Enter
@@ -380,22 +414,15 @@ pub(crate) fn view(
                 })),
         );
 
-    // The body is the window's own transcript painter. Read-only falls out of
-    // the empty hooks, not out of a second renderer.
+    // The body is the window's own transcript painter, with the chat's own
+    // row actions installed on it (#3367), not a second renderer.
     // The live card is the window's own too: the far side's turn reaches it
     // through the event stream and is folded by the same `fold_live` a local
     // turn goes through, so a remote turn reasons on screen the way a local
     // one does instead of arriving in one burst at the end.
     let body: AnyElement = match body.filter(|_| frame.has_rows || frame.live) {
-        Some((state, scroll, live)) => transcript::view(
-            state,
-            scroll,
-            live,
-            frame.running,
-            measure,
-            rem_size,
-            handlers,
-            read_only_hooks(
+        Some((state, scroll, live)) => {
+            let mut hooks = read_only_hooks(
                 copy,
                 frame.copied,
                 frame.following,
@@ -404,9 +431,20 @@ pub(crate) fn view(
                 frame.speaking,
                 trailing,
                 live_click,
-            ),
-        )
-        .into_any_element(),
+            );
+            rows.install(&mut hooks);
+            transcript::view(
+                state,
+                scroll,
+                live,
+                frame.running,
+                measure,
+                rem_size,
+                handlers,
+                hooks,
+            )
+            .into_any_element()
+        }
         None => {
             let mut col = div().flex().flex_col().gap_2().px_4().py_3();
             if let Some(notice) = &frame.notice {

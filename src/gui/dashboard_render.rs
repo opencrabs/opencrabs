@@ -513,32 +513,9 @@ impl Render for Dashboard {
                 live_press.insert(target, std::rc::Rc::new(handler));
             }
         }
-        // One toggle per chip on screen (#2825). Minted only for the pictures
-        // the loaded rows actually carry, so a row with no reactions costs
-        // nothing here. The pairs are collected first for the same reason the
-        // row ids are: a listener is built from `cx`, not from the state.
-        let reaction_pairs: Vec<(Uuid, String)> = self
-            .chat_state
-            .transcript
-            .reactions
-            .iter()
-            .flat_map(|(id, list)| list.iter().map(move |(name, _)| (*id, name.clone())))
-            .collect();
-        let mut reaction_click: std::collections::HashMap<
-            (Uuid, String),
-            transcript::ClickHandler,
-        > = std::collections::HashMap::new();
-        for (id, name) in reaction_pairs {
-            let picked = name.clone();
-            let handler = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
-                // A chip on the window's own row reacts on that row, whatever
-                // surface the last row menu happened to be opened in (#2827).
-                this.msg_menu_leaf = None;
-                this.msg_menu_row = None;
-                this.msg_react_pick(id, picked.clone(), cx);
-            });
-            reaction_click.insert((id, name), std::rc::Rc::new(handler));
-        }
+        // One toggle per chip on screen (#2825), from the builder a paired
+        // crab's pane shares (#3367).
+        let reaction_click = Self::reaction_clicks(&self.chat_state.transcript.reactions, None, cx);
         // One edit per stored user row (#2826): the pencil opens a field in
         // that row's own card, with a check that sends the rewrite and a cross
         // that closes it. Answers are left out, so the map holds only the rows
@@ -4324,6 +4301,35 @@ impl Dashboard {
             }
         }
         rows
+    }
+
+    /// One toggle per chip on screen (#2825), for the transcript whose rows
+    /// carry `reactions`. Minted only for the pictures the rows actually
+    /// carry, so a row with no reactions costs nothing here.
+    ///
+    /// `leaf` is the surface the rows are drawn on: `None` for the window's
+    /// chat, a paired crab's session for its pane (#3367). A chip reacts on
+    /// its own row, whatever surface the last row menu happened to be opened
+    /// in (#2827), so the click names the surface before it picks.
+    pub(crate) fn reaction_clicks(
+        reactions: &HashMap<Uuid, Vec<(String, usize)>>,
+        leaf: Option<Uuid>,
+        cx: &mut Context<Self>,
+    ) -> HashMap<(Uuid, String), transcript::ClickHandler> {
+        let mut clicks: HashMap<(Uuid, String), transcript::ClickHandler> = HashMap::new();
+        for (id, list) in reactions {
+            for (name, _) in list {
+                let id = *id;
+                let picked = name.clone();
+                let handler = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+                    this.msg_menu_leaf = leaf;
+                    this.msg_menu_row = None;
+                    this.msg_react_pick(id, picked.clone(), cx);
+                });
+                clicks.insert((id, name.clone()), Rc::new(handler));
+            }
+        }
+        clicks
     }
 
     /// The follow-up offer waiting on `session`, as the strip under its last

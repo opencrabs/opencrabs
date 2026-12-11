@@ -98,6 +98,9 @@ pub struct Transcript {
     pub context_id: Option<String>,
     /// The newest rows, oldest first.
     pub messages: Vec<Message>,
+    /// The reactions those rows carry, keyed by row id (#3367): the chips the
+    /// transcript draws under them. Rows nobody reacted to are absent.
+    pub reactions: HashMap<Uuid, Vec<(String, usize)>>,
 }
 
 impl CrabSource {
@@ -264,33 +267,44 @@ impl CrabSource {
                     .get_session(session_id)
                     .await?
                     .ok_or_else(|| anyhow!("Session not found: {session_id}"))?;
-                let mut messages = MessageService::new(context)
-                    .list_messages_for_session(session_id)
-                    .await?;
+                let rows = MessageService::new(context);
+                let mut messages = rows.list_messages_for_session(session_id).await?;
                 if messages.len() > limit {
                     messages.drain(0..messages.len() - limit);
                 }
                 let context_id =
                     crate::a2a::persistence::lookup_context_for_session(&pool, session_id).await;
+                let ids: Vec<Uuid> = messages.iter().map(|m| m.id).collect();
                 Ok(Transcript {
                     title: session.title.filter(|t| !t.is_empty()),
                     context_id,
                     messages,
+                    reactions: reactions_or_none(rows.reactions_for(&ids).await),
                 })
             }
             Self::Remote(remote) => {
                 let read =
                     instance_client::transcript(&remote.target(), &session_id.to_string(), limit)
                         .await?;
+                let messages: Vec<Message> = read
+                    .messages
+                    .iter()
+                    .enumerate()
+                    .map(|(i, m)| message_from_remote(session_id, i, m))
+                    .collect();
+                // Keyed by the id the row was given here, so a chip finds the
+                // row it is drawn under.
+                let reactions = messages
+                    .iter()
+                    .zip(&read.messages)
+                    .filter(|(_, wire)| !wire.reactions.is_empty())
+                    .map(|(row, wire)| (row.id, wire.reactions.clone()))
+                    .collect();
                 Ok(Transcript {
                     title: Some(read.title).filter(|t| !t.is_empty()),
                     context_id: read.context_id,
-                    messages: read
-                        .messages
-                        .iter()
-                        .enumerate()
-                        .map(|(i, m)| message_from_remote(session_id, i, m))
-                        .collect(),
+                    messages,
+                    reactions,
                 })
             }
         }
@@ -995,6 +1009,25 @@ impl CrabSource {
         }
     }
 
+    /// Toggle one picture on one stored row, the row menu's React (#3367).
+    /// Answers whether the reaction is there afterwards.
+    ///
+    /// Both arms run `MessageService::toggle_reaction`: this machine's over
+    /// its ledger, a paired crab's on the host behind `message/react`, which
+    /// a `read,send` pairing may call. A row that does not exist is an error
+    /// on both arms.
+    pub async fn toggle_reaction(&self, message_id: Uuid, emoji: &str) -> Result<bool> {
+        match self {
+            Self::Local(local) => MessageService::new(local.context().await?)
+                .toggle_reaction(message_id, emoji)
+                .await?
+                .ok_or_else(|| anyhow!("Message not found: {message_id}")),
+            Self::Remote(remote) => {
+                instance_client::react(&remote.target(), &message_id.to_string(), emoji).await
+            }
+        }
+    }
+
     /// Open an empty conversation and answer its id: the window's New
     /// (#3396). Titled `title`, or "New Chat" when it names none, the title
     /// both crabs give a fresh session.
@@ -1183,6 +1216,18 @@ impl RemoteCrab {
     pub fn watch(&self, session_id: Uuid) -> EventWatch {
         instance_client::watch_events(&self.base_url, self.token.as_deref(), session_id)
     }
+}
+
+/// A reaction read that failed is no chips, said in the log (#2825): the
+/// sidecar table can be one migration behind a reader, and a decoration on a
+/// row must never cost the rows.
+fn reactions_or_none(
+    read: Result<HashMap<Uuid, Vec<(String, usize)>>>,
+) -> HashMap<Uuid, Vec<(String, usize)>> {
+    read.unwrap_or_else(|e| {
+        tracing::warn!("reactions load: {e:#}");
+        HashMap::new()
+    })
 }
 
 /// The line a screen prints when the crab on screen would not serve it
