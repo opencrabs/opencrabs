@@ -263,11 +263,57 @@ mod tests {
         // A stop ends the crab's turn, never this window's.
         assert_eq!(route("/stop"), RemoteRoute::Stop);
         // Everything that reads or changes the crab itself is answered there.
-        assert_eq!(route("/usage"), RemoteRoute::Host);
         assert_eq!(route("/compact"), RemoteRoute::Host);
         assert_eq!(route("/evolve"), RemoteRoute::Host);
-        assert_eq!(route("/settings"), RemoteRoute::Host);
         assert_eq!(route("/not-a-command-here"), RemoteRoute::Host);
+    }
+
+    /// The screens whose data already comes through `CrabSource` open here,
+    /// on the crab on screen (#3394). `/mission-control` went to the host as
+    /// text and came back as channel prose, beside a window that can paint
+    /// the host's own snapshot (`mission/snapshot`); `/usage` likewise
+    /// (`usage/view`). `/settings` reads `config/get` and `/tasks` reads
+    /// `tasks/running`, both already the crab's. A screen that would still
+    /// read this machine (`/skills`, `/projects`, the onboarding wizard) stays
+    /// the host's until its data travels, never a window showing local data.
+    #[test]
+    fn a_remote_screen_opens_here_when_its_data_follows_the_crab() {
+        let route = |line: &str| remote_route(&parse_command(line).expect("a command"));
+        for line in [
+            "/mission-control",
+            "/usage",
+            "/usage today",
+            "/settings",
+            "/tasks",
+        ] {
+            assert_eq!(route(line), RemoteRoute::Window, "{line}");
+        }
+        for line in [
+            "/skills",
+            "/projects",
+            "/onboard",
+            "/channels",
+            "/doctor",
+            "/evolve",
+        ] {
+            assert_eq!(route(line), RemoteRoute::Host, "{line}");
+        }
+    }
+
+    /// `/settings` routed here must open the crab's table, not refuse: the
+    /// modal reads `config/get` for a paired crab (#3310), so the #3314
+    /// local-only guard in front of it would turn a working screen into a
+    /// "this machine only" line (#3394).
+    #[test]
+    fn the_settings_door_does_not_refuse_a_paired_crab() {
+        let dispatch = include_str!("dashboard_commands.rs");
+        let arm = dispatch
+            .split("commands::GuiAction::OpenSettings => {")
+            .nth(1)
+            .and_then(|rest| rest.split("commands::GuiAction::").next())
+            .expect("the settings arm");
+        assert!(arm.contains("self.toggle_settings(cx);"), "{arm}");
+        assert!(!arm.contains("remote_blocks_local"), "{arm}");
     }
 
     /// Bare `/cd` typed into a paired crab's composer opens the picker the
