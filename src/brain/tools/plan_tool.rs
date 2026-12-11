@@ -2204,7 +2204,7 @@ impl Tool for PlanTool {
                 },
                 "isolated": {
                     "type": "boolean",
-                    "description": "start only: true = a DEDICATED SUBAGENT SESSION is spawned to complete this task; this call blocks until the subagent returns and its result is verified against the plan on disk. false = no subagent is spawned; you execute the task yourself inline. Omit = config decides (agent.plan_isolated_execution, default false = you execute inline; set that key true or pass isolated:true for a dedicated subagent session)."
+                    "description": "start only: true = a DEDICATED SUBAGENT SESSION is spawned to complete this task. This call returns as soon as the worker is spawned, so nothing is verified yet: the worker's result is delivered to this session as a message when it ends, and you record the verdict with complete from that message. A start on a task that already has a live worker is refused. false = no subagent is spawned; you execute the task yourself inline. Omit = config decides (agent.plan_isolated_execution, default false = you execute inline; set that key true or pass isolated:true for a dedicated subagent session)."
                 },
                 "action": {
                     "type": "string",

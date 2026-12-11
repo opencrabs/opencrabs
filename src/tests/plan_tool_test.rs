@@ -1562,6 +1562,11 @@ fn start_schema_teaches_subagent_spawn_not_isolation_jargon() {
     let schema = PlanTool.input_schema().to_string();
     assert!(schema.contains("DEDICATED SUBAGENT SESSION"));
     assert!(!schema.contains("freshly spawned isolated worker session"));
+    // #3391: start returns at spawn, so the schema must not promise a
+    // blocking call or a verified result.
+    assert!(!schema.contains("blocks until"));
+    assert!(schema.contains("nothing is verified yet"));
+    assert!(schema.contains("already has a live worker is refused"));
 }
 /// When a task carries a `TaskScope`, the worker brief must render it as
 /// an explicit "MAY write / MUST NOT write" contract — not free text. This
