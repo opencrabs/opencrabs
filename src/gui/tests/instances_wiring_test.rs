@@ -1026,7 +1026,8 @@ fn a_new_conversation_follows_the_crab_on_screen() {
     let wire = send.find(".send_turn(").expect("the wire call");
     assert!(guard < wire, "caught before the wire: {send}");
     assert!(
-        send[guard..wire].contains("self.remote_new_then_send(vec![text], cx)"),
+        send.get(guard..wire)
+            .is_some_and(|s| s.contains("self.remote_new_then_send(vec![text], cx)")),
         "the words wait for the session New opens: {send}"
     );
 

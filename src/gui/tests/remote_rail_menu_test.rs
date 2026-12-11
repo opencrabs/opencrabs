@@ -123,14 +123,10 @@ fn what_only_this_machine_holds_is_disabled_with_a_reason_whatever_the_scope() {
 #[test]
 fn the_remote_menu_is_built_from_the_shared_entries_and_draws_refusals_disabled() {
     let rail = include_str!("../dashboard_rail.rs");
-    let start = rail
-        .find("pub(crate) fn remote_rail_menu(")
+    let (_, menu) = rail
+        .split_once("pub(crate) fn remote_rail_menu(")
         .expect("the remote's own menu sits beside the local one");
-    let menu = &rail[start..];
-    let end = menu[1..]
-        .find("\n    pub(crate) fn ")
-        .map_or(menu.len(), |i| i + 1);
-    let menu = &menu[..end];
+    let menu = menu.split("\n    pub(crate) fn ").next().unwrap_or(menu);
     assert!(
         menu.contains("remote_rail_menu_entries("),
         "the remote menu is the local action set: {menu}"
