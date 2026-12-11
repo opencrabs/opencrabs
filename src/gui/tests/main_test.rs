@@ -1688,10 +1688,11 @@ fn a_row_menu_split_grows_from_the_focused_pane() {
     // Rows and topic chips share one popover builder (#2701), so the
     // split arms live there instead of inside the window render.
     let popover = fn_body(src, "rail_menu_popover_for");
+    // A paired crab's row has its own split arms ahead of these (#3402), so
+    // the window runs from the FIRST split arm to Delete and holds both.
     let menu = popover
-        .split("sessions::MenuKind::SplitSide")
-        .nth(1)
-        .and_then(|rest| rest.split("MenuKind::Delete").next())
+        .split_once("sessions::MenuKind::SplitSide")
+        .and_then(|(_, rest)| rest.split("MenuKind::Delete").next())
         .expect("the split arms");
     assert!(
         menu.contains("this.split_row(id, Layout::Side, cx)"),
