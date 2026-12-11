@@ -305,8 +305,6 @@ pub fn is_local_only(name: &str) -> bool {
         "/restart"
             | "/evolve"
             | "/onboard"
-            | "/settings"
-            | "/models"
             | "/whisper"
             | "/profiles"
             | "/daemon"

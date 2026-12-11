@@ -112,11 +112,10 @@ impl Dashboard {
             commands::GuiAction::NewSession => self.new_conversation(cx),
             commands::GuiAction::StopTurn => self.stop_turn(cx),
             commands::GuiAction::OpenSessions => self.toggle_rail(cx),
-            commands::GuiAction::OpenModels => {
-                if !self.remote_blocks_local("/models", cx) {
-                    self.open_models(arg, session, cx);
-                }
-            }
+            // `/models` follows the crab on screen: the picker reads the
+            // host's catalogue over `models/list` (#3311), the same door the
+            // footer chevron opens, so a paired crab gets its picker (#3366).
+            commands::GuiAction::OpenModels => self.open_models(arg, session, cx),
             commands::GuiAction::OpenSkills => self.open_skills(cx),
             commands::GuiAction::OpenProjects => self.open_projects(cx),
             commands::GuiAction::OpenTasks => {
