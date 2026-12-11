@@ -1,20 +1,29 @@
 //! The skills screen's rows.
 //!
-//! The list is the terminal's own loader ([`load_all_skills`]): the window
-//! shows exactly the skills `/skills` lists in the TUI, from the same three
-//! places (built-ins, project overlays, the profile's own). Nothing is
-//! re-parsed here and nothing is invented, so a skill that works on the
+//! The list is the terminal's own loader (`brain::skills::load_all_skills`):
+//! the window shows exactly the skills `/skills` lists in the TUI, from the
+//! same three places (built-ins, project overlays, the profile's own). It is
+//! read through the crab on screen (#3399): this machine's loader for this
+//! crab, the host's same loader over `skills/list` for a paired one. Nothing
+//! is re-parsed here and nothing is invented, so a skill that works on the
 //! terminal works on the window.
 //!
 //! A row is pure data, which is what makes the screen testable without a
 //! window: the list, the filter and the prompt a skill stands for are all
 //! plain functions over [`Skill`].
 
-use opencrabs::brain::skills::{Skill, SkillSource, load_all_skills};
+use opencrabs::brain::skills::{Skill, SkillSource};
+use opencrabs::ui_core::crab_source::CrabSource;
 
-/// Every skill the terminal can invoke, in loader order.
-pub fn rows() -> Vec<Skill> {
-    load_all_skills()
+/// Every skill the crab on screen can invoke, in its loader's order (#3399).
+///
+/// [`CrabSource::run`] gives the read its own thread and reactor, because the
+/// caller waits on it from a gpui task. A refusal or a host on an older build
+/// comes back as the sentence the screen prints.
+pub async fn load(crab: CrabSource) -> Result<Vec<Skill>, String> {
+    crab.run("gui-skills", move |crab| async move { crab.skills().await })
+        .await
+        .map_err(|e| opencrabs::ui_core::crab_source::refusal_line("skills", &e))
 }
 
 /// Where a skill came from, for the row's tag.
@@ -72,7 +81,10 @@ mod tests {
         // A temp home still ships the built-ins, which is the floor the screen
         // must never fall below: an empty list is the failure this exists for.
         let home = tempfile::tempdir().expect("a temp home");
-        let rows = with_home_override(home.path().to_path_buf(), rows);
+        let rows = with_home_override(
+            home.path().to_path_buf(),
+            opencrabs::brain::skills::load_all_skills,
+        );
         assert!(!rows.is_empty(), "the skills loader produced no rows");
         assert!(
             rows.iter().any(|s| s.source == SkillSource::Builtin),

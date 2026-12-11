@@ -2505,6 +2505,11 @@ impl Render for Dashboard {
                 let last = self.skills_rows.len().saturating_sub(1);
                 let current = self.skills_index.min(last);
                 let mut list = div().flex().flex_col().gap_1();
+                // The crab on screen would not hand its list over (#3399):
+                // its sentence, not an empty screen that reads as no skills.
+                if let Some(err) = &self.skills_err {
+                    list = list.child(text(err.clone(), Size::Sm, shown.text_muted));
+                }
                 for (index, skill) in self.skills_rows.iter().enumerate() {
                     let selected = index == current;
                     let name = skill.slash_name.clone();

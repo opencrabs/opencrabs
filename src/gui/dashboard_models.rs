@@ -449,14 +449,47 @@ impl Dashboard {
     /// the loader returns, built-ins first, from the same three places. Enter
     /// runs the one under the highlight by submitting its prompt body, which
     /// is exactly what the slash does in the TUI (#2466).
+    ///
+    /// The list is the crab on screen's (#3399): this machine's skills for
+    /// this crab, the host's own loader over `skills/list` for a paired one.
+    /// It used to read this machine's directories whatever the panel showed.
     pub(crate) fn open_skills(&mut self, cx: &mut Context<Self>) {
-        self.skills_all = skills_view::rows();
+        self.skills_all = Vec::new();
+        self.skills_err = None;
         self.skills_query.clear();
         self.refresh_skills();
         self.skills_index = 0;
         self.screen = Screen::Skills;
         self.sessions.rail_menu = None;
         self.refocus_screen();
+        let crab = self.crab.clone();
+        let epoch = self.crab_epoch;
+        cx.spawn(async move |this, cx| {
+            let result = skills_view::load(crab).await;
+            this.update(cx, |this, cx| {
+                // Read for a crab the window has since left: its skills must
+                // not fill the list of the crab on screen now.
+                if this.crab_epoch != epoch {
+                    return;
+                }
+                match result {
+                    Ok(rows) => {
+                        this.skills_all = rows;
+                        this.skills_err = None;
+                    }
+                    // Printed as-is: the line is already a sentence
+                    // (`crab_source::refusal_line`).
+                    Err(e) => {
+                        this.skills_all = Vec::new();
+                        this.skills_err = Some(e);
+                    }
+                }
+                this.refresh_skills();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -484,6 +517,13 @@ impl Dashboard {
         self.screen = Screen::Chat;
         self.sessions.rail_menu = None;
         self.refocus_screen();
+        // The list on screen is a paired crab's (#3399): its prompt is the
+        // host's and the turn is the crab's, so it leaves through the crab's
+        // send, never this machine's agent.
+        if self.crab.as_remote().is_some() {
+            self.send_remote_text(prompt, cx);
+            return;
+        }
         self.turn.live.notices.push(format!("Running {slash}"));
         self.send_message(prompt, cx);
     }

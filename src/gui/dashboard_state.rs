@@ -749,6 +749,9 @@ pub(crate) struct Dashboard {
     pub(crate) skills_rows: Vec<opencrabs::brain::skills::Skill>,
     pub(crate) skills_query: String,
     pub(crate) skills_index: usize,
+    /// Why the crab on screen's list could not be read (#3399), printed in
+    /// place of the rows so a refusal never reads as a crab with no skills.
+    pub(crate) skills_err: Option<String>,
     /// Project rows and navigation, loaded by the shared service on demand.
     pub(crate) projects: projects::ProjectsState,
     /// The onboarding wizard while its screen is open. Built on first open:

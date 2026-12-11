@@ -752,6 +752,7 @@ pub(crate) fn run() {
                         skills_rows: Vec::new(),
                         skills_query: String::new(),
                         skills_index: 0,
+                        skills_err: None,
                         projects: projects::ProjectsState::default(),
                         onboard: None,
                         plan: plan_strip::PlanStripState::default(),
