@@ -454,9 +454,9 @@ can do three things.
 
 | Row | What it does |
 |---|---|
-| gerar código de acesso remoto | mints a single-use code and opens the sharing card |
-| emparelhar um crab | the existing pairing form, for a code *this* crab was given |
-| definições desta máquina | this crab's own settings |
+| generate remote access code | mints a single-use code and opens the sharing card |
+| pair a crab | the existing pairing form, for a code *this* crab was given |
+| settings for this machine | this crab's own settings |
 
 ### The code is minted here, not by the CLI
 
@@ -472,16 +472,16 @@ call, so the card says the code lives until it expires and stops there.
 ### The card
 
 Top to bottom: the QR, this crab's address, the code, any warning, three
-buttons (copiar link, copiar código, novo código), and the instructions.
+buttons (copy all, copy code, new code), and the instructions.
 
 The instructions are the point of the card. A code with no "what do I do with
 this" is a number the owner has to reverse-engineer, and the far side's flow is
 three steps that are not guessable from here. `share_steps()` returns them,
 fixed and pure so a test can pin them:
 
-1. no outro crab: botão direito no C, no topo da barra, e escolhe «emparelhar um crab»
-2. cola o link copiado: preenche o endereço, o código e o nome de uma vez
-3. carrega em «emparelhar»: o crab novo aparece na barra e as sessões dele abrem
+1. on the other crab: right-click the C, at the top of the strip, and choose "pair a crab"
+2. paste the copied link: it fills in the address, the code and the name in one go
+3. press "pair": the new crab shows up in the strip and its sessions open
 
 Each step names the control the owner must press on the other machine, and the
 test asserts those names, because a menu row renamed on one side and not on the
@@ -490,10 +490,10 @@ other turns the card into a wrong instruction: the owner follows it and fails.
 `SHARE_FOOTNOTE` closes the card with the two things it cannot do, both of which
 surprise people on first use:
 
-- **Entre dois PCs o caminho é o link colado.** The QR is there for a client
+- **Between two PCs the path is the pasted link.** The QR is there for a client
   that can read codes (a phone); a desktop has no reader, so the QR is decoration
   until one exists. Saying this costs a line; leaving it out costs an hour.
-- **Descoberta automática na rede ainda não existe.** A crab on the same LAN
+- **Automatic discovery on the network does not exist yet.** A crab on the same LAN
   does not appear on its own: without a code, nothing shows up in the strip.
 
 The QR is painted **white on black whatever the theme is**, at 4 px per module.
@@ -558,19 +558,19 @@ same path behind its own button:
 
 | State | What the card shows |
 |---|---|
-| `Idle` | the bind address, and **abrir túnel público** |
-| `Starting` | "a abrir o túnel público…", because the first run downloads cloudflared |
+| `Idle` | the bind address, and **open public tunnel** |
+| `Starting` | "opening the public tunnel…", because the first run downloads cloudflared |
 | `Up(url)` | the public `https://….trycloudflare.com` address, in green, and where to stop it |
-| `Failed(why)` | the reason, plus **tentar outra vez**; the bind address stays on screen |
+| `Failed(why)` | the reason, plus **try again**; the bind address stays on screen |
 
 `apply_tunnel` is the whole transition, and it is a plain function so a test can
 drive it: the new address rewrites the link and the QR, and **clears the warning
 and the snippet**, because both described an address that is no longer the one
-being handed out. A card showing "túnel activo" and "esta máquina só aceita
-ligações locais" at the same time would be two lies in one place.
+being handed out. A card showing "public tunnel active" and "this machine only accepts
+local connections" at the same time would be two lies in one place.
 
 It is a separate click on purpose. A quick tunnel publishes a URL on the
-internet, and doing that under a button labelled "gerar código" would be a
+internet, and doing that under a button labelled "generate code" would be a
 surprise of the same class as minting a code nobody asked for. The code is not
 touched by this: only the address changes, so a code already read out loud stays
 valid.
@@ -594,7 +594,7 @@ the topic tabs use (`topic_icons`). The badge is a rounded square for the same
 reason the rail's session marks and the topic tabs are: it is the same chrome in
 the same column, and a circle among squares read as a different widget.
 
-**Mudar ícone** opens the badge's editor, and it is the topic prompt with a
+**Change icon** opens the badge's editor, and it is the topic prompt with a
 different subject: a field for the two characters, the pack below it as a grid
 of pictures, and a pick that applies at once instead of arming a second click.
 The two shapes share the storage (`topic:` and `img:` prefixes pass through
@@ -630,7 +630,7 @@ a remote was the one control the mouse never finds.
   and nothing advertises this one, so a crab only ever appears in the strip
   after a code has been pasted. It is the obvious next step and the one with the
   most ways to go wrong (who answers, what a hostile answer can do, what happens
-  on a shared café network), so it stays out until it can be built with a
+  on a shared coffee-shop network), so it stays out until it can be built with a
   trusted-network gate rather than as a convenience.
 - **No QR reader.** The QR is drawn but nothing in this binary reads one: the
   other side of a pairing is a desktop, and the desktop path is the pasted link.
