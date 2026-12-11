@@ -125,7 +125,6 @@ fn every_local_door_asks_the_gate_first() {
         "/restart, /whisper, /profiles and /cd are refused by the shared map"
     );
     for anchor in [
-        "commands::GuiAction::OpenSettings => {",
         "commands::GuiAction::OpenModels => {",
         "commands::GuiAction::OpenOnboard(name) => {",
         "commands::GuiAction::Evolve => {",
@@ -135,6 +134,15 @@ fn every_local_door_asks_the_gate_first() {
             "{anchor} must ask the gate before opening this machine's screen"
         );
     }
+
+    // Settings left the gate (#3394): the modal reads and writes the crab on
+    // screen over `config/get` and `config/set` (#3310), so a paired crab's
+    // `/settings` opens its own table instead of a refusal.
+    assert!(
+        !window(dispatch, "commands::GuiAction::OpenSettings => {", 400)
+            .contains("remote_blocks_local"),
+        "/settings follows the crab on screen and is not refused"
+    );
 
     let nav = include_str!("../dashboard_nav.rs");
     let chip = window(nav, "pub(crate) fn start_daemon", 400);
