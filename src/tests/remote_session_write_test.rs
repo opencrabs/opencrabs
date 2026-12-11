@@ -443,9 +443,12 @@ async fn call_as(
 /// (the base scopes) may too.
 #[tokio::test]
 async fn session_create_is_allowed_to_a_send_scoped_peer() {
-    let cases: [(Option<&str>, Option<&[&str]>); 3] = [
+    // A manage-only pairing held `session/create` before #3396 moved it to
+    // `send`; it keeps it, so the move only ever widens.
+    let cases: [(Option<&str>, Option<&[&str]>); 4] = [
         (Some("cfg-key"), Some(&[SCOPE_READ, SCOPE_SEND][..])),
         (Some("cfg-key"), Some(&[SCOPE_SEND][..])),
+        (Some("cfg-key"), Some(&[SCOPE_MANAGE][..])),
         (None, None),
     ];
     for (i, (key, scopes)) in cases.into_iter().enumerate() {
@@ -457,11 +460,11 @@ async fn session_create_is_allowed_to_a_send_scoped_peer() {
     }
 }
 
-/// Without `send`, a peer may not open a session: a read-only pairing is
-/// refused naming the scope it lacks, and `manage` alone does not imply it.
+/// Without `send` or `manage`, a peer may not open a session: a read-only
+/// pairing is refused naming the scope it lacks.
 #[tokio::test]
 async fn session_create_is_refused_without_send() {
-    let cases: [&[&str]; 2] = [&[SCOPE_READ][..], &[SCOPE_MANAGE][..]];
+    let cases: [&[&str]; 1] = [&[SCOPE_READ][..]];
     for (i, scopes) in cases.into_iter().enumerate() {
         let (answer, changed) = call_as(
             Some("cfg-key"),

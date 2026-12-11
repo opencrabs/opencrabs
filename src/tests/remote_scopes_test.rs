@@ -184,6 +184,20 @@ fn a_send_scope_may_open_a_session_and_nothing_more() {
     }
 }
 
+/// #3396 moved `session/create` from `manage` to `send`. A manage-only
+/// pairing held it before the move and keeps it: the gate takes either.
+/// Every other method still needs exactly its own scope.
+#[test]
+fn session_create_takes_send_or_manage() {
+    let of = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    assert!(method_allowed(&of(&[SCOPE_SEND]), "session/create"));
+    assert!(method_allowed(&of(&[SCOPE_MANAGE]), "session/create"));
+    assert!(!method_allowed(&of(&[SCOPE_READ]), "session/create"));
+    assert!(!method_allowed(&of(&[SCOPE_MANAGE]), "message/send"));
+    assert!(!method_allowed(&of(&[SCOPE_SEND]), "session/delete"));
+    assert!(method_allowed(&of(&[SCOPE_READ]), "no/such-method"));
+}
+
 #[test]
 fn known_scopes_validate() {
     assert!(is_known_scope(SCOPE_READ));
