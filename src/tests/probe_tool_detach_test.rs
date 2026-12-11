@@ -13,8 +13,8 @@ use crate::brain::agent::service::background_tasks::{
     tool_completion_message,
 };
 use crate::brain::agent::service::tool_loop::MAX_TOOL_RESULT_CHARS;
-use crate::brain::agent::service::types::{ProgressEvent, PushOrigin};
 use crate::brain::agent::service::work_status::{self, WorkKind, WorkState};
+use crate::brain::agent::{ProgressEvent, PushOrigin};
 use crate::brain::tools::{ToolError, ToolResult};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
