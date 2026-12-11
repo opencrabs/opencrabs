@@ -155,10 +155,27 @@ fn every_local_door_asks_the_gate_first() {
     // /models left the gate (#3366): the picker reads the crab on screen over
     // `models/list` (#3311), so a typed `/models` on a paired crab opens the
     // same picker the footer chevron does instead of a refusal.
-    let models_arm = window(dispatch, "commands::GuiAction::OpenModels =>", 80);
+    // The arm is one call now, to the opener the chevron uses, so the gate
+    // would have to live in that opener, and it does not: a host on screen is
+    // handed its own catalogue there.
+    let arm = "commands::GuiAction::OpenModels => self.open_models(arg, session, cx),";
     assert!(
-        models_arm.contains("self.open_models(") && !models_arm.contains("remote_blocks_local"),
-        "/models follows the crab on screen and is not refused: {models_arm}"
+        dispatch.contains(arm),
+        "/models goes straight to the picker's own opener"
+    );
+    let models = include_str!("../dashboard_models.rs");
+    let open = models
+        .split("pub(crate) fn open_models(")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    }\n").next())
+        .expect("the picker's opener");
+    assert!(
+        !open.contains("remote_blocks_local"),
+        "/models follows the crab on screen and is not refused"
+    );
+    assert!(
+        open.contains("self.open_remote_models(arg, target, cx);"),
+        "a paired crab's /models opens that crab's picker"
     );
 
     let nav = include_str!("../dashboard_nav.rs");
