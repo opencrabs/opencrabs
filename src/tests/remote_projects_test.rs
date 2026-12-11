@@ -81,3 +81,23 @@ fn a_crab_swap_drops_the_old_crabs_projects() {
         "an open organizer reads the new crab's ledger"
     );
 }
+
+/// A session picked in a paired crab's project detail is the host's: it opens
+/// through the crab's own door (`open_remote_session_by_id`), never as a
+/// local open of an id this machine's ledger has never seen. Both the key and
+/// the click walk the one door.
+#[test]
+fn a_session_picked_in_a_paired_crabs_project_opens_on_the_crab() {
+    let door = after(SCREEN, "pub(crate) fn open_project_session(", 900);
+    let remote = door
+        .find("if self.instance_remote_open() {")
+        .expect("the paired-crab branch exists");
+    let open = door
+        .find("self.open_remote_session_by_id(id, cx);")
+        .expect("the crab's door opens it");
+    assert!(remote < open);
+    assert!(SCREEN.contains("self.open_project_session(id, cx);"));
+    let view = include_str!("../gui/projects_screen.rs");
+    assert!(view.contains("this.open_project_session(id, cx);"));
+    assert!(!view.contains("this.open_session(id, cx);"));
+}
