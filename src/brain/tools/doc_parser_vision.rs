@@ -182,7 +182,14 @@ async fn read_vision_pages(
 ) -> Vec<VisionRead> {
     run_ordered(jobs.len(), VISION_CONCURRENCY, |index| {
         let job = &jobs[index];
-        read_page(path, job.page, render_dir, vision_tool, context, &job.prompt)
+        read_page(
+            path,
+            job.page,
+            render_dir,
+            vision_tool,
+            context,
+            &job.prompt,
+        )
     })
     .await
 }
@@ -345,7 +352,9 @@ fn render_dir(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::super::doc_parser_pdf::{MAX_VISION_PAGES, PageOutcome, PagePlan, PdfMode, ReadPlan};
+    use super::super::doc_parser_pdf::{
+        MAX_VISION_PAGES, PageOutcome, PagePlan, PdfMode, ReadPlan,
+    };
     use super::{VISION_CONCURRENCY, plan_outcomes, run_ordered};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -409,8 +418,14 @@ mod tests {
 
         assert_eq!(reads, (0..9).collect::<Vec<_>>());
         let peak = busiest.load(Ordering::SeqCst);
-        assert!(peak <= VISION_CONCURRENCY, "{peak} pages were in flight at once");
-        assert!(peak > 1, "the pages were read one after another (peak {peak})");
+        assert!(
+            peak <= VISION_CONCURRENCY,
+            "{peak} pages were in flight at once"
+        );
+        assert!(
+            peak > 1,
+            "the pages were read one after another (peak {peak})"
+        );
     }
 
     /// The page cap counts in page order: the pages past it are left for the
@@ -434,8 +449,14 @@ mod tests {
 
         let slots: Vec<usize> = jobs.iter().map(|job| job.slot).collect();
         assert_eq!(slots, vec![1, 3]);
-        assert!(matches!(&placed[0], Some(PageOutcome::Text { page: 1, .. })));
-        assert!(matches!(&placed[2], Some(PageOutcome::Text { page: 3, .. })));
+        assert!(matches!(
+            &placed[0],
+            Some(PageOutcome::Text { page: 1, .. })
+        ));
+        assert!(matches!(
+            &placed[2],
+            Some(PageOutcome::Text { page: 3, .. })
+        ));
         assert!(placed[1].is_none() && placed[3].is_none());
     }
 }

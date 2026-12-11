@@ -3201,8 +3201,7 @@ impl Tool for PlanTool {
                                                 "plan start #{order}: worker {worker_id} spawned; \
                                                  its result arrives by push"
                                             );
-                                            let note =
-                                                worker_executor_suffix(order, &worker_id);
+                                            let note = worker_executor_suffix(order, &worker_id);
                                             worker_note = Some(note);
                                         }
                                         Err(e) => {

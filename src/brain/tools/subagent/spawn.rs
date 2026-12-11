@@ -366,14 +366,11 @@ impl Tool for SpawnAgentTool {
         let plan_task_order = match input.get("plan_task_order") {
             None => None,
             Some(value) => {
-                let order = value
-                    .as_u64()
-                    .filter(|order| *order > 0)
-                    .ok_or_else(|| {
-                        ToolError::InvalidInput(
-                            "'plan_task_order' must be a whole number of 1 or more".into(),
-                        )
-                    })?;
+                let order = value.as_u64().filter(|order| *order > 0).ok_or_else(|| {
+                    ToolError::InvalidInput(
+                        "'plan_task_order' must be a whole number of 1 or more".into(),
+                    )
+                })?;
                 Some(order as usize)
             }
         };

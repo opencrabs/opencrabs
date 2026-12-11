@@ -530,7 +530,6 @@ pub mod pressure_warning_test;
 pub mod pricing_fallback_test;
 pub mod probe_detach_test;
 pub mod probe_tool_detach_test;
-pub mod tool_detach_gate_test;
 pub mod profile_addressing_test;
 pub mod profile_lock_stamp_test;
 pub mod profile_pid_lock_test;
@@ -560,6 +559,7 @@ pub mod remote_approval_test;
 pub mod remote_connect_scopes_test;
 pub mod remote_events_wire_test;
 pub mod remote_pairing_test;
+pub mod tool_detach_gate_test;
 // A paired crab moves only to an address where it answers as itself (#3250).
 pub mod remote_instance_repoint_test;
 pub mod remote_route_client_test;

@@ -336,12 +336,7 @@ impl Tool for ResumeAgentTool {
             match (parent_of_child, child_label) {
                 (Some(parent), Some(label)) => {
                     manager
-                        .complete_and_deliver(
-                            &agent_id_clone,
-                            final_output,
-                            parent,
-                            &label,
-                        )
+                        .complete_and_deliver(&agent_id_clone, final_output, parent, &label)
                         .await;
                 }
                 _ => {

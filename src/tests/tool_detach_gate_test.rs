@@ -1,15 +1,16 @@
 //! The gate that decides which tool calls run under the probe window, and
 //! what a detached one is called (#3390).
 
-use crate::brain::agent::service::tool_loop::{
-    may_detach, tool_call_labels, tool_detach_receipt,
-};
+use crate::brain::agent::service::tool_loop::{may_detach, tool_call_labels, tool_detach_receipt};
 use serde_json::json;
 
 #[test]
 fn only_the_two_enrolled_tools_can_detach() {
     assert!(may_detach("analyze_image", &json!({})));
-    assert!(may_detach("parse_document", &json!({ "path": "/docs/spec.pdf" })));
+    assert!(may_detach(
+        "parse_document",
+        &json!({ "path": "/docs/spec.pdf" })
+    ));
     for name in [
         "grep",
         "bash",
@@ -26,7 +27,10 @@ fn only_the_two_enrolled_tools_can_detach() {
 #[test]
 fn parse_document_detaches_for_the_pdf_branch_that_reads_pages() {
     // No mode is the tool's default, and that may read pages.
-    assert!(may_detach("parse_document", &json!({ "path": "/docs/spec.pdf" })));
+    assert!(may_detach(
+        "parse_document",
+        &json!({ "path": "/docs/spec.pdf" })
+    ));
     assert!(may_detach(
         "parse_document",
         &json!({ "path": "/docs/spec.pdf", "mode": "vision" })
@@ -41,7 +45,10 @@ fn parse_document_detaches_for_the_pdf_branch_that_reads_pages() {
         &json!({ "path": "/docs/spec.pdf", "mode": "quick" })
     ));
     // The extension is matched without regard to case, like the tool's own.
-    assert!(may_detach("parse_document", &json!({ "path": "/docs/spec.PDF" })));
+    assert!(may_detach(
+        "parse_document",
+        &json!({ "path": "/docs/spec.PDF" })
+    ));
 }
 
 #[test]
@@ -55,7 +62,12 @@ fn parse_document_stays_inline_for_the_text_layer_and_other_formats() {
         "parse_document",
         &json!({ "path": "/docs/spec.pdf", "mode": " TEXT " })
     ));
-    for path in ["/docs/spec.docx", "/docs/spec.txt", "/docs/spec.pdf.txt", "spec"] {
+    for path in [
+        "/docs/spec.docx",
+        "/docs/spec.txt",
+        "/docs/spec.pdf.txt",
+        "spec",
+    ] {
         let input = json!({ "path": path, "mode": "vision" });
         assert!(!may_detach("parse_document", &input), "{path}");
     }
@@ -109,22 +121,31 @@ fn receipt_tells_the_turn_the_result_is_still_coming() {
 /// the active tool, by configuration.
 #[test]
 fn every_tool_that_can_detach_says_so_in_its_description() {
+    use crate::brain::tools::Tool;
     use crate::brain::tools::analyze_image::AnalyzeImageTool;
     use crate::brain::tools::doc_parser::DocParserTool;
     use crate::brain::tools::provider_vision::ProviderVisionTool;
-    use crate::brain::tools::Tool;
 
     let descriptions = [
         (
             "analyze_image (Gemini)",
             AnalyzeImageTool::new(String::new(), "gemini-test".to_string()).description(),
         ),
-        ("analyze_image (provider)", ProviderVisionTool::new().description()),
+        (
+            "analyze_image (provider)",
+            ProviderVisionTool::new().description(),
+        ),
         ("parse_document", DocParserTool.description()),
     ];
     for (tool, description) in descriptions {
-        assert!(description.contains("detach"), "{tool}: must say the call can detach");
-        assert!(description.contains("receipt"), "{tool}: must name the receipt");
+        assert!(
+            description.contains("detach"),
+            "{tool}: must say the call can detach"
+        );
+        assert!(
+            description.contains("receipt"),
+            "{tool}: must name the receipt"
+        );
         assert!(
             description.contains("delivered to this session"),
             "{tool}: must say where the result goes"

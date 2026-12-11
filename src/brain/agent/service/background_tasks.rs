@@ -1589,8 +1589,16 @@ impl BackgroundTaskManager {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let this = std::sync::Arc::clone(&self);
         let waiter = spawn_waiter_handle(async move {
-            this.probe_future(probe_window, session_id, label, detail, progress, future, tx)
-                .await;
+            this.probe_future(
+                probe_window,
+                session_id,
+                label,
+                detail,
+                progress,
+                future,
+                tx,
+            )
+            .await;
         });
         // The waiter is the only sender and it always reports before it
         // returns, so a closed channel means it died on the way. Calling
@@ -1736,9 +1744,7 @@ impl BackgroundTaskManager {
         // report as interrupted, otherwise the session waits forever on a
         // result that can no longer come (#763).
         if let Some(repo) = task_repo()
-            && let Err(e) = repo
-                .record(task_id, session_id, &label, &detail, "")
-                .await
+            && let Err(e) = repo.record(task_id, session_id, &label, &detail, "").await
         {
             // Not fatal: the call still runs and still delivers in this
             // process. Only restart accounting is lost.
@@ -1866,13 +1872,8 @@ impl BackgroundTaskManager {
                 },
             );
         }
-        let msg = tool_completion_message(
-            &task_id.to_string(),
-            label,
-            detail,
-            outcome,
-            elapsed_secs,
-        );
+        let msg =
+            tool_completion_message(&task_id.to_string(), label, detail, outcome, elapsed_secs);
         let delivered = super::session_routes::deliver_to_session(session_id, msg, true);
         log_delivery(delivered, label, session_id);
     }
@@ -2377,8 +2378,7 @@ pub(crate) const CANCELLED_NOTE: &str =
 
 /// How a cancelled tool call's receipt reads (#3390). A future holds no
 /// partial output, so unlike a command there is no log to return with it.
-pub(crate) const TOOL_CANCELLED_NOTE: &str =
-    "[cancelled by the user from the task list; the tool call was stopped \
+pub(crate) const TOOL_CANCELLED_NOTE: &str = "[cancelled by the user from the task list; the tool call was stopped \
      and has no result]";
 
 /// A fresh temp log path for one detached command of `session_id`.

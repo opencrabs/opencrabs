@@ -9,7 +9,7 @@
 
 use crate::brain::agent::service::ProgressCallback;
 use crate::brain::agent::service::background_tasks::{
-    BackgroundTaskManager, CancelOutcome, TaskSource, TOOL_CANCELLED_NOTE, ToolProbe,
+    BackgroundTaskManager, CancelOutcome, TOOL_CANCELLED_NOTE, TaskSource, ToolProbe,
     tool_completion_message,
 };
 use crate::brain::agent::service::tool_loop::MAX_TOOL_RESULT_CHARS;
@@ -31,7 +31,10 @@ fn event_log() -> (ProgressCallback, Arc<Mutex<Vec<String>>>) {
         }
         ProgressEvent::DetachedTaskFinished {
             task_id, success, ..
-        } => seen.lock().unwrap().push(format!("finished {task_id} success={success}")),
+        } => seen
+            .lock()
+            .unwrap()
+            .push(format!("finished {task_id} success={success}")),
         _ => {}
     });
     (callback, log)
@@ -308,7 +311,9 @@ fn a_tool_receipt_carries_the_result_and_never_an_exit_code() {
 
 #[test]
 fn a_failed_tool_receipt_reads_the_error_the_turn_would_have_read() {
-    let failed = Ok(ToolResult::error("the provider is not configured".to_string()));
+    let failed = Ok(ToolResult::error(
+        "the provider is not configured".to_string(),
+    ));
     let msg = tool_completion_message(
         "task-2",
         "analyze_image a.png",

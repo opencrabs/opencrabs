@@ -353,7 +353,8 @@ impl SubAgentManager {
     ) -> bool {
         let should_push = self.mark_completed(id, output.clone());
         if should_push {
-            self.deliver_outcome(id, parent_session_id, label, Ok(&output)).await;
+            self.deliver_outcome(id, parent_session_id, label, Ok(&output))
+                .await;
         }
         should_push
     }
@@ -510,7 +511,10 @@ impl SubAgentManager {
             .values()
             .find(|a| {
                 a.plan_task == Some(worker)
-                    && matches!(a.state, SubAgentState::Running | SubAgentState::AwaitingInput)
+                    && matches!(
+                        a.state,
+                        SubAgentState::Running | SubAgentState::AwaitingInput
+                    )
             })
             .map(|a| (a.id.clone(), a.label.clone()))
     }

@@ -1769,7 +1769,9 @@ fn live_plan_worker_matches_only_a_running_owner() {
         plan_task: Some(key),
         ..SubAgent::new("w1", "plan-task-1", uuid::Uuid::new_v4(), sid)
     });
-    let live = manager.live_plan_worker(key).expect("a running worker holds its task");
+    let live = manager
+        .live_plan_worker(key)
+        .expect("a running worker holds its task");
     assert_eq!(live, ("w1".to_string(), "plan-task-1".to_string()));
 
     // Parked at a round boundary: its work is not collected yet.
@@ -1806,9 +1808,7 @@ async fn worker_result_message_carries_the_real_output_and_the_verdict_line() {
 
         let tool = PlanTool;
         let ctx = setup_plan_with_tasks(&tool, 2).await;
-        let plan = load_plan(ctx.session_id)
-            .await
-            .expect("plan must exist");
+        let plan = load_plan(ctx.session_id).await.expect("plan must exist");
         let worker = PlanWorker {
             plan_session_id: ctx.session_id,
             task_order: 1,
@@ -1837,17 +1837,15 @@ async fn worker_result_message_carries_the_real_output_and_the_verdict_line() {
         let msg = worker_result_message(worker, "plan-task-1", "ab12cd34", Some(&plan), Ok(&long));
         assert!(msg.context_text.contains("…(truncated)"));
         assert!(msg.context_text.contains("(field output_full)"));
-        assert!(!msg.context_text.contains("HEAD"), "the cut head leaked back in");
+        assert!(
+            !msg.context_text.contains("HEAD"),
+            "the cut head leaked back in"
+        );
 
         // Failure: says the worker failed, tells the parent to record a
         // fail, and never reads as a finish.
-        let msg = worker_result_message(
-            worker,
-            "plan-task-1",
-            "ab12cd34",
-            Some(&plan),
-            Err("boom"),
-        );
+        let msg =
+            worker_result_message(worker, "plan-task-1", "ab12cd34", Some(&plan), Err("boom"));
         assert!(msg.context_text.contains("has failed"));
         assert!(msg.context_text.contains("action=fail"));
         assert!(msg.context_text.contains("boom"));
