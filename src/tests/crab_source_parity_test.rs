@@ -313,15 +313,6 @@ async fn a_pin_needs_manage() {
     );
 }
 
-/// A read-only pairing for `crab`, the default `opencrabs connect` mints.
-fn read_send_pairing(crab: &Crab) -> CrabSource {
-    let store = PairingStore::new(crab._dir.path().join("pairing.json"));
-    let scopes = vec!["a2a:read".to_string(), "a2a:send".to_string()];
-    let code = store.mint_code(&scopes).expect("mint");
-    let (token, _) = store.verify_code(&code, "read-send").expect("redeem");
-    CrabSource::remote("read-send".to_string(), crab.url.clone(), Some(token))
-}
-
 /// The topic info panel reads the same through either arm (#3410), and a
 /// pairing that may only read still opens it: the panel is a look, like the
 /// topic grouping the strip already reads.
@@ -340,7 +331,7 @@ async fn crab_source_reads_the_same_topic_info_local_and_remote() {
     let info = local.expect("the topic exists");
     assert_eq!(info.parent_title.as_deref(), Some("pai"));
 
-    let read_only = read_send_pairing(&crab);
+    let read_only = read_send_pairing(&crab, "read-send");
     assert_eq!(
         read_only
             .topic_info(topic)
@@ -394,7 +385,7 @@ async fn a_close_needs_manage() {
         .await
         .expect("topic");
 
-    let refused = read_send_pairing(&crab)
+    let refused = read_send_pairing(&crab, "read-send")
         .set_closed(topic, true)
         .await
         .expect_err("a read-only pairing may not close");
