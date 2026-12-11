@@ -88,14 +88,23 @@ fn the_refusal_list_and_the_card_list_are_one_list() {
         "the card does not grey a command the dispatch runs on the crab"
     );
     // And the screens that are not text commands.
-    for name in ["/settings", "/models", "/onboard", "/evolve", "/daemon"] {
+    for name in ["/onboard", "/evolve", "/daemon"] {
         assert!(
             commands::is_local_only(name),
             "{name} opens this machine's screen, so it is local-only"
         );
     }
     // A command that composes a turn is never gated.
-    for name in ["/compact", "/goal", "/usage", "/new"] {
+    // /models and /settings read the crab on screen (#3311, #3310), so the
+    // card must not grey them on a remote (#3366).
+    for name in [
+        "/compact",
+        "/goal",
+        "/usage",
+        "/new",
+        "/models",
+        "/settings",
+    ] {
         assert!(!commands::is_local_only(name), "{name} follows the crab");
     }
 }
@@ -125,7 +134,6 @@ fn every_local_door_asks_the_gate_first() {
         "/restart, /whisper, /profiles and /cd are refused by the shared map"
     );
     for anchor in [
-        "commands::GuiAction::OpenModels => {",
         "commands::GuiAction::OpenOnboard(name) => {",
         "commands::GuiAction::Evolve => {",
     ] {
@@ -142,6 +150,15 @@ fn every_local_door_asks_the_gate_first() {
         !window(dispatch, "commands::GuiAction::OpenSettings => {", 400)
             .contains("remote_blocks_local"),
         "/settings follows the crab on screen and is not refused"
+    );
+
+    // /models left the gate (#3366): the picker reads the crab on screen over
+    // `models/list` (#3311), so a typed `/models` on a paired crab opens the
+    // same picker the footer chevron does instead of a refusal.
+    assert!(
+        !window(dispatch, "commands::GuiAction::OpenModels => {", 400)
+            .contains("remote_blocks_local"),
+        "/models follows the crab on screen and is not refused"
     );
 
     let nav = include_str!("../dashboard_nav.rs");
