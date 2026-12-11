@@ -159,6 +159,9 @@ pub fn load(path: &Path) -> Option<SavedLayout> {
 /// restart that reopened it would undo a choice the user made. A file with no
 /// tree, no frame, an open rail and an unfolded column holds nothing worth
 /// keeping, so it is removed instead.
+// One parameter per thing the layout remembers, the window's own fields in
+// the window's own order; the crab cards' folds (#3411) are the eighth.
+#[allow(clippy::too_many_arguments)]
 pub fn save(
     path: &Path,
     panes: Option<&PaneTree>,
