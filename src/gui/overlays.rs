@@ -246,6 +246,7 @@ pub(crate) const DEFAULT_TOPIC_ICON: &str = "topic:crab_general";
 ///
 /// `error` is the last submit's refusal, painted under the field so a refused
 /// Enter answers where it was pressed (#3380).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn topic_prompt_overlay(
     label: &str,
     draft: &TextField,
