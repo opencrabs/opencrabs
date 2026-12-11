@@ -13,6 +13,14 @@ use crate::db::models::Project;
 use crate::services::project_match::{DirectoryIdentity, match_by_directory};
 use crate::services::{ProjectService, ServiceContext, SessionService};
 
+/// Run `f` with `opencrabs_home()` in a throwaway directory: creating a
+/// project ensures the projects directory, and a test must never create it in
+/// the live default home (#1399, #3400).
+async fn in_temp_home<F: std::future::Future>(f: F) -> F::Output {
+    let home = tempfile::tempdir().expect("a temp home");
+    crate::config::profile::with_home_override_async(home.path().to_path_buf(), f).await
+}
+
 async fn services() -> (ProjectService, SessionService) {
     let db = Database::connect_in_memory().await.unwrap();
     db.run_migrations().await.unwrap();
@@ -86,152 +94,167 @@ fn an_unrelated_directory_matches_nothing() {
 
 #[tokio::test]
 async fn a_session_is_linked_when_its_directory_names_a_project() {
-    let (project_svc, session_svc) = services().await;
-    let project = project_svc
-        .create_project("Alpha".to_string(), None)
-        .await
-        .unwrap();
-    let session = session_svc.create_session(None).await.unwrap();
-    session_svc
-        .update_session_working_directory(session.id, Some("/home/u/src/alpha".to_string()))
-        .await
-        .unwrap();
-    let session = session_svc.get_session(session.id).await.unwrap().unwrap();
+    in_temp_home(async {
+        let (project_svc, session_svc) = services().await;
+        let project = project_svc
+            .create_project("Alpha".to_string(), None)
+            .await
+            .unwrap();
+        let session = session_svc.create_session(None).await.unwrap();
+        session_svc
+            .update_session_working_directory(session.id, Some("/home/u/src/alpha".to_string()))
+            .await
+            .unwrap();
+        let session = session_svc.get_session(session.id).await.unwrap().unwrap();
 
-    let linked = project_svc
-        .link_session_by_directory(&session)
-        .await
-        .unwrap();
+        let linked = project_svc
+            .link_session_by_directory(&session)
+            .await
+            .unwrap();
 
-    assert_eq!(linked.map(|p| p.id), Some(project.id));
-    let after = session_svc.get_session(session.id).await.unwrap().unwrap();
-    assert_eq!(after.project_id, Some(project.id));
+        assert_eq!(linked.map(|p| p.id), Some(project.id));
+        let after = session_svc.get_session(session.id).await.unwrap().unwrap();
+        assert_eq!(after.project_id, Some(project.id));
+    })
+    .await
 }
 
 #[tokio::test]
 async fn a_session_whose_directory_matches_nothing_is_left_alone() {
-    let (project_svc, session_svc) = services().await;
-    project_svc
-        .create_project("Alpha".to_string(), None)
-        .await
-        .unwrap();
-    let session = session_svc.create_session(None).await.unwrap();
-    session_svc
-        .update_session_working_directory(session.id, Some("/home/u/src/unrelated".to_string()))
-        .await
-        .unwrap();
-    let session = session_svc.get_session(session.id).await.unwrap().unwrap();
-
-    assert!(
+    in_temp_home(async {
+        let (project_svc, session_svc) = services().await;
         project_svc
-            .link_session_by_directory(&session)
+            .create_project("Alpha".to_string(), None)
             .await
-            .unwrap()
-            .is_none()
-    );
-    let after = session_svc.get_session(session.id).await.unwrap().unwrap();
-    assert_eq!(after.project_id, None);
+            .unwrap();
+        let session = session_svc.create_session(None).await.unwrap();
+        session_svc
+            .update_session_working_directory(session.id, Some("/home/u/src/unrelated".to_string()))
+            .await
+            .unwrap();
+        let session = session_svc.get_session(session.id).await.unwrap().unwrap();
+
+        assert!(
+            project_svc
+                .link_session_by_directory(&session)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let after = session_svc.get_session(session.id).await.unwrap().unwrap();
+        assert_eq!(after.project_id, None);
+    })
+    .await
 }
 
 #[tokio::test]
 async fn an_already_assigned_session_is_never_reassigned() {
-    let (project_svc, session_svc) = services().await;
-    let alpha = project_svc
-        .create_project("Alpha".to_string(), None)
-        .await
-        .unwrap();
-    let beta = project_svc
-        .create_project("Beta".to_string(), None)
-        .await
-        .unwrap();
-
-    let session = session_svc.create_session(None).await.unwrap();
-    session_svc
-        .update_session_working_directory(session.id, Some("/home/u/src/alpha".to_string()))
-        .await
-        .unwrap();
-    // Deliberately filed somewhere its directory does not name.
-    project_svc
-        .assign_session(session.id, beta.id)
-        .await
-        .unwrap();
-    let session = session_svc.get_session(session.id).await.unwrap().unwrap();
-
-    assert!(
-        project_svc
-            .link_session_by_directory(&session)
+    in_temp_home(async {
+        let (project_svc, session_svc) = services().await;
+        let alpha = project_svc
+            .create_project("Alpha".to_string(), None)
             .await
-            .unwrap()
-            .is_none(),
-        "an explicit assignment is a decision; the directory rule must not overrule it"
-    );
-    let after = session_svc.get_session(session.id).await.unwrap().unwrap();
-    assert_eq!(after.project_id, Some(beta.id));
-    assert_ne!(after.project_id, Some(alpha.id));
+            .unwrap();
+        let beta = project_svc
+            .create_project("Beta".to_string(), None)
+            .await
+            .unwrap();
+
+        let session = session_svc.create_session(None).await.unwrap();
+        session_svc
+            .update_session_working_directory(session.id, Some("/home/u/src/alpha".to_string()))
+            .await
+            .unwrap();
+        // Deliberately filed somewhere its directory does not name.
+        project_svc
+            .assign_session(session.id, beta.id)
+            .await
+            .unwrap();
+        let session = session_svc.get_session(session.id).await.unwrap().unwrap();
+
+        assert!(
+            project_svc
+                .link_session_by_directory(&session)
+                .await
+                .unwrap()
+                .is_none(),
+            "an explicit assignment is a decision; the directory rule must not overrule it"
+        );
+        let after = session_svc.get_session(session.id).await.unwrap().unwrap();
+        assert_eq!(after.project_id, Some(beta.id));
+        assert_ne!(after.project_id, Some(alpha.id));
+    })
+    .await
 }
 
 #[tokio::test]
 async fn a_channel_session_with_no_directory_is_skipped() {
-    let (project_svc, session_svc) = services().await;
-    project_svc
-        .create_project("Alpha".to_string(), None)
-        .await
-        .unwrap();
-    // Channel sessions carry no path at all, so no directory rule can classify
-    // them and none should try.
-    let session = session_svc.create_session(None).await.unwrap();
-
-    assert!(
+    in_temp_home(async {
+        let (project_svc, session_svc) = services().await;
         project_svc
-            .link_session_by_directory(&session)
+            .create_project("Alpha".to_string(), None)
             .await
-            .unwrap()
-            .is_none()
-    );
+            .unwrap();
+        // Channel sessions carry no path at all, so no directory rule can classify
+        // them and none should try.
+        let session = session_svc.create_session(None).await.unwrap();
+
+        assert!(
+            project_svc
+                .link_session_by_directory(&session)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    })
+    .await
 }
 
 // ── backfill ────────────────────────────────────────────────────────────────
 
 #[tokio::test]
 async fn the_backfill_links_existing_sessions_and_is_idempotent() {
-    let (project_svc, session_svc) = services().await;
-    let alpha = project_svc
-        .create_project("Alpha".to_string(), None)
-        .await
-        .unwrap();
-
-    // Two that should link, one that should not, mirroring an install where
-    // the project was created after the sessions.
-    for dir in ["/home/u/src/alpha", "/home/u/other/alpha"] {
-        let s = session_svc.create_session(None).await.unwrap();
-        session_svc
-            .update_session_working_directory(s.id, Some(dir.to_string()))
+    in_temp_home(async {
+        let (project_svc, session_svc) = services().await;
+        let alpha = project_svc
+            .create_project("Alpha".to_string(), None)
             .await
             .unwrap();
-    }
-    let stray = session_svc.create_session(None).await.unwrap();
-    session_svc
-        .update_session_working_directory(stray.id, Some("/home/u/src/unrelated".to_string()))
-        .await
-        .unwrap();
 
-    assert_eq!(project_svc.backfill_unassigned_sessions().await.unwrap(), 2);
-    assert_eq!(
-        project_svc.backfill_unassigned_sessions().await.unwrap(),
-        0,
-        "a second sweep must find nothing left to do"
-    );
-
-    let after = session_svc.get_session(stray.id).await.unwrap().unwrap();
-    assert_eq!(after.project_id, None);
-    assert_eq!(
-        project_svc
-            .get_sessions_for_project(alpha.id)
+        // Two that should link, one that should not, mirroring an install where
+        // the project was created after the sessions.
+        for dir in ["/home/u/src/alpha", "/home/u/other/alpha"] {
+            let s = session_svc.create_session(None).await.unwrap();
+            session_svc
+                .update_session_working_directory(s.id, Some(dir.to_string()))
+                .await
+                .unwrap();
+        }
+        let stray = session_svc.create_session(None).await.unwrap();
+        session_svc
+            .update_session_working_directory(stray.id, Some("/home/u/src/unrelated".to_string()))
             .await
-            .unwrap()
-            .len(),
-        2
-    );
+            .unwrap();
+
+        assert_eq!(project_svc.backfill_unassigned_sessions().await.unwrap(), 2);
+        assert_eq!(
+            project_svc.backfill_unassigned_sessions().await.unwrap(),
+            0,
+            "a second sweep must find nothing left to do"
+        );
+
+        let after = session_svc.get_session(stray.id).await.unwrap().unwrap();
+        assert_eq!(after.project_id, None);
+        assert_eq!(
+            project_svc
+                .get_sessions_for_project(alpha.id)
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+    })
+    .await
 }
 
 // ── the ordering the fix depends on ─────────────────────────────────────────
@@ -294,67 +317,73 @@ async fn backdate_updated_at(svc: &SessionService, stamps: &[(uuid::Uuid, i64)])
 
 #[tokio::test]
 async fn assign_and_unassign_never_stamp_updated_at() {
-    let (project_svc, session_svc) = services().await;
-    let project = project_svc
-        .create_project("Alpha".to_string(), None)
-        .await
-        .unwrap();
-    let session = session_svc.create_session(None).await.unwrap();
-    let stamp = 1_700_000_000i64;
-    backdate_updated_at(&session_svc, &[(session.id, stamp)]).await;
+    in_temp_home(async {
+        let (project_svc, session_svc) = services().await;
+        let project = project_svc
+            .create_project("Alpha".to_string(), None)
+            .await
+            .unwrap();
+        let session = session_svc.create_session(None).await.unwrap();
+        let stamp = 1_700_000_000i64;
+        backdate_updated_at(&session_svc, &[(session.id, stamp)]).await;
 
-    project_svc
-        .assign_session(session.id, project.id)
-        .await
-        .unwrap();
-    let row = session_svc.get_session(session.id).await.unwrap().unwrap();
-    assert_eq!(row.project_id, Some(project.id), "assignment must land");
-    assert_eq!(
-        row.updated_at.timestamp(),
-        stamp,
-        "assign_session is a metadata write: updated_at must survive byte-identical (#1460)"
-    );
+        project_svc
+            .assign_session(session.id, project.id)
+            .await
+            .unwrap();
+        let row = session_svc.get_session(session.id).await.unwrap().unwrap();
+        assert_eq!(row.project_id, Some(project.id), "assignment must land");
+        assert_eq!(
+            row.updated_at.timestamp(),
+            stamp,
+            "assign_session is a metadata write: updated_at must survive byte-identical (#1460)"
+        );
 
-    project_svc.unassign_session(session.id).await.unwrap();
-    let row = session_svc.get_session(session.id).await.unwrap().unwrap();
-    assert_eq!(row.project_id, None, "unassignment must land");
-    assert_eq!(
-        row.updated_at.timestamp(),
-        stamp,
-        "unassign_session must not restamp updated_at either (#1460)"
-    );
+        project_svc.unassign_session(session.id).await.unwrap();
+        let row = session_svc.get_session(session.id).await.unwrap().unwrap();
+        assert_eq!(row.project_id, None, "unassignment must land");
+        assert_eq!(
+            row.updated_at.timestamp(),
+            stamp,
+            "unassign_session must not restamp updated_at either (#1460)"
+        );
+    })
+    .await
 }
 
 #[tokio::test]
 async fn the_backfill_links_without_restamping_recency() {
-    let (project_svc, session_svc) = services().await;
-    let project = project_svc
-        .create_project("Alpha".to_string(), None)
-        .await
-        .unwrap();
-    let a = session_svc.create_session(None).await.unwrap();
-    let b = session_svc.create_session(None).await.unwrap();
-    for id in [a.id, b.id] {
-        session_svc
-            .update_session_working_directory(id, Some("/home/u/src/alpha".to_string()))
+    in_temp_home(async {
+        let (project_svc, session_svc) = services().await;
+        let project = project_svc
+            .create_project("Alpha".to_string(), None)
             .await
             .unwrap();
-    }
-    // Staggered so any per-row "now" stamp fails the assertion, not just a
-    // single shared timestamp.
-    let stamps = [(a.id, 1_700_000_001i64), (b.id, 1_700_000_002i64)];
-    backdate_updated_at(&session_svc, &stamps).await;
+        let a = session_svc.create_session(None).await.unwrap();
+        let b = session_svc.create_session(None).await.unwrap();
+        for id in [a.id, b.id] {
+            session_svc
+                .update_session_working_directory(id, Some("/home/u/src/alpha".to_string()))
+                .await
+                .unwrap();
+        }
+        // Staggered so any per-row "now" stamp fails the assertion, not just a
+        // single shared timestamp.
+        let stamps = [(a.id, 1_700_000_001i64), (b.id, 1_700_000_002i64)];
+        backdate_updated_at(&session_svc, &stamps).await;
 
-    let linked = project_svc.backfill_unassigned_sessions().await.unwrap();
-    assert_eq!(linked, 2, "both sessions match the project by directory");
+        let linked = project_svc.backfill_unassigned_sessions().await.unwrap();
+        assert_eq!(linked, 2, "both sessions match the project by directory");
 
-    for (id, expected) in &stamps {
-        let row = session_svc.get_session(*id).await.unwrap().unwrap();
-        assert_eq!(row.project_id, Some(project.id), "session must be linked");
-        assert_eq!(
-            row.updated_at.timestamp(),
-            *expected,
-            "the sweep set project_id but must not restamp updated_at (#1460)"
-        );
-    }
+        for (id, expected) in &stamps {
+            let row = session_svc.get_session(*id).await.unwrap().unwrap();
+            assert_eq!(row.project_id, Some(project.id), "session must be linked");
+            assert_eq!(
+                row.updated_at.timestamp(),
+                *expected,
+                "the sweep set project_id but must not restamp updated_at (#1460)"
+            );
+        }
+    })
+    .await
 }

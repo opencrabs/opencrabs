@@ -6,6 +6,14 @@ use crate::db::repository::{FileRepository, ProjectRepository, SessionRepository
 use crate::services::{ProjectService, ServiceContext, SessionService};
 use anyhow::Result;
 
+/// Run `f` with `opencrabs_home()` in a throwaway directory: creating a
+/// project ensures the projects directory, and a test must never create it in
+/// the live default home (#1399, #3400).
+async fn in_temp_home<F: std::future::Future>(f: F) -> F::Output {
+    let home = tempfile::tempdir().expect("a temp home");
+    crate::config::profile::with_home_override_async(home.path().to_path_buf(), f).await
+}
+
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 async fn test_pool() -> crate::db::Pool {
@@ -212,92 +220,110 @@ async fn repo_reassign_session_to_different_project() -> Result<()> {
 
 #[tokio::test]
 async fn svc_create_and_list_projects() -> Result<()> {
-    let (psvc, _) = services().await;
+    in_temp_home(async {
+        let (psvc, _) = services().await;
 
-    psvc.create_project("alpha".into(), Some("first".into()))
-        .await?;
-    psvc.create_project("beta".into(), None).await?;
+        psvc.create_project("alpha".into(), Some("first".into()))
+            .await?;
+        psvc.create_project("beta".into(), None).await?;
 
-    let projects = psvc.list_projects().await?;
-    assert_eq!(projects.len(), 2);
-    let names: Vec<&str> = projects.iter().map(|p| p.name.as_str()).collect();
-    assert!(names.contains(&"alpha"));
-    assert!(names.contains(&"beta"));
-    Ok(())
+        let projects = psvc.list_projects().await?;
+        assert_eq!(projects.len(), 2);
+        let names: Vec<&str> = projects.iter().map(|p| p.name.as_str()).collect();
+        assert!(names.contains(&"alpha"));
+        assert!(names.contains(&"beta"));
+        Ok::<(), anyhow::Error>(())
+    })
+    .await
 }
 
 #[tokio::test]
 async fn svc_duplicate_name_rejected() {
-    let (psvc, _) = services().await;
+    in_temp_home(async {
+        let (psvc, _) = services().await;
 
-    psvc.create_project("unique".into(), None).await.unwrap();
-    let result = psvc.create_project("unique".into(), None).await;
-    assert!(result.is_err());
-    assert!(result.unwrap_err().to_string().contains("already exists"));
+        psvc.create_project("unique".into(), None).await.unwrap();
+        let result = psvc.create_project("unique".into(), None).await;
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("already exists"));
+    })
+    .await
 }
 
 #[tokio::test]
 async fn svc_assign_unassign_session() -> Result<()> {
-    let (psvc, ssvc) = services().await;
+    in_temp_home(async {
+        let (psvc, ssvc) = services().await;
 
-    let project = psvc.create_project("proj".into(), None).await?;
-    let session = ssvc.create_session(Some("chat".into())).await?;
+        let project = psvc.create_project("proj".into(), None).await?;
+        let session = ssvc.create_session(Some("chat".into())).await?;
 
-    psvc.assign_session(session.id, project.id).await?;
+        psvc.assign_session(session.id, project.id).await?;
 
-    let sessions = psvc.get_sessions_for_project(project.id).await?;
-    assert_eq!(sessions.len(), 1);
-    assert!(psvc.get_unassigned_sessions().await?.is_empty());
+        let sessions = psvc.get_sessions_for_project(project.id).await?;
+        assert_eq!(sessions.len(), 1);
+        assert!(psvc.get_unassigned_sessions().await?.is_empty());
 
-    psvc.unassign_session(session.id).await?;
-    assert!(psvc.get_sessions_for_project(project.id).await?.is_empty());
-    assert_eq!(psvc.get_unassigned_sessions().await?.len(), 1);
-    Ok(())
+        psvc.unassign_session(session.id).await?;
+        assert!(psvc.get_sessions_for_project(project.id).await?.is_empty());
+        assert_eq!(psvc.get_unassigned_sessions().await?.len(), 1);
+        Ok::<(), anyhow::Error>(())
+    })
+    .await
 }
 
 #[tokio::test]
 async fn svc_rename_project() -> Result<()> {
-    let (psvc, _) = services().await;
+    in_temp_home(async {
+        let (psvc, _) = services().await;
 
-    let p = psvc.create_project("old".into(), None).await?;
-    let renamed = psvc.rename_project(p.id, "new".into()).await?;
-    assert_eq!(renamed.name, "new");
+        let p = psvc.create_project("old".into(), None).await?;
+        let renamed = psvc.rename_project(p.id, "new".into()).await?;
+        assert_eq!(renamed.name, "new");
 
-    let found = psvc.get_project(p.id).await?.expect("should exist");
-    assert_eq!(found.name, "new");
-    Ok(())
+        let found = psvc.get_project(p.id).await?.expect("should exist");
+        assert_eq!(found.name, "new");
+        Ok::<(), anyhow::Error>(())
+    })
+    .await
 }
 
 #[tokio::test]
 async fn svc_delete_project_unassigns_sessions() -> Result<()> {
-    let (psvc, ssvc) = services().await;
+    in_temp_home(async {
+        let (psvc, ssvc) = services().await;
 
-    let p = psvc.create_project("doomed".into(), None).await?;
-    let s = ssvc.create_session(Some("chat".into())).await?;
-    psvc.assign_session(s.id, p.id).await?;
+        let p = psvc.create_project("doomed".into(), None).await?;
+        let s = ssvc.create_session(Some("chat".into())).await?;
+        psvc.assign_session(s.id, p.id).await?;
 
-    psvc.delete_project(p.id).await?;
+        psvc.delete_project(p.id).await?;
 
-    assert!(psvc.get_project(p.id).await?.is_none());
-    assert_eq!(psvc.get_unassigned_sessions().await?.len(), 1);
-    Ok(())
+        assert!(psvc.get_project(p.id).await?.is_none());
+        assert_eq!(psvc.get_unassigned_sessions().await?.len(), 1);
+        Ok::<(), anyhow::Error>(())
+    })
+    .await
 }
 
 #[tokio::test]
 async fn svc_project_stats() -> Result<()> {
-    let (psvc, ssvc) = services().await;
+    in_temp_home(async {
+        let (psvc, ssvc) = services().await;
 
-    let p = psvc.create_project("stats".into(), None).await?;
-    let s1 = ssvc.create_session(Some("s1".into())).await?;
-    let s2 = ssvc.create_session(Some("s2".into())).await?;
+        let p = psvc.create_project("stats".into(), None).await?;
+        let s1 = ssvc.create_session(Some("s1".into())).await?;
+        let s2 = ssvc.create_session(Some("s2".into())).await?;
 
-    psvc.assign_session(s1.id, p.id).await?;
-    psvc.assign_session(s2.id, p.id).await?;
+        psvc.assign_session(s1.id, p.id).await?;
+        psvc.assign_session(s2.id, p.id).await?;
 
-    let stats = psvc.get_project_stats(p.id).await?;
-    assert_eq!(stats.session_count, 2);
-    assert_eq!(stats.file_count, 0);
-    Ok(())
+        let stats = psvc.get_project_stats(p.id).await?;
+        assert_eq!(stats.session_count, 2);
+        assert_eq!(stats.file_count, 0);
+        Ok::<(), anyhow::Error>(())
+    })
+    .await
 }
 
 #[tokio::test]
@@ -320,17 +346,20 @@ async fn svc_get_project_required_not_found() {
 
 #[tokio::test]
 async fn svc_update_project() -> Result<()> {
-    let (psvc, _) = services().await;
+    in_temp_home(async {
+        let (psvc, _) = services().await;
 
-    let mut p = psvc.create_project("original".into(), None).await?;
-    p.name = "updated".into();
-    p.description = Some("new desc".into());
-    psvc.update_project(&p).await?;
+        let mut p = psvc.create_project("original".into(), None).await?;
+        p.name = "updated".into();
+        p.description = Some("new desc".into());
+        psvc.update_project(&p).await?;
 
-    let found = psvc.get_project(p.id).await?.expect("should exist");
-    assert_eq!(found.name, "updated");
-    assert_eq!(found.description, Some("new desc".into()));
-    Ok(())
+        let found = psvc.get_project(p.id).await?.expect("should exist");
+        assert_eq!(found.name, "updated");
+        assert_eq!(found.description, Some("new desc".into()));
+        Ok::<(), anyhow::Error>(())
+    })
+    .await
 }
 
 #[tokio::test]
@@ -342,10 +371,13 @@ async fn svc_projects_dir_is_correct() {
 
 #[tokio::test]
 async fn svc_ensure_projects_dir_creates_directory() -> Result<()> {
-    let dir = ProjectService::ensure_projects_dir()?;
-    assert!(dir.exists());
-    assert!(dir.is_dir());
-    Ok(())
+    in_temp_home(async {
+        let dir = ProjectService::ensure_projects_dir()?;
+        assert!(dir.exists());
+        assert!(dir.is_dir());
+        Ok::<(), anyhow::Error>(())
+    })
+    .await
 }
 
 // ── Model tests ──────────────────────────────────────────────────────────────
@@ -378,11 +410,14 @@ async fn empty_project_list_returns_empty() -> Result<()> {
 
 #[tokio::test]
 async fn project_with_no_sessions_returns_empty_list() -> Result<()> {
-    let (psvc, _) = services().await;
-    let p = psvc.create_project("empty".into(), None).await?;
-    let sessions = psvc.get_sessions_for_project(p.id).await?;
-    assert!(sessions.is_empty());
-    Ok(())
+    in_temp_home(async {
+        let (psvc, _) = services().await;
+        let p = psvc.create_project("empty".into(), None).await?;
+        let sessions = psvc.get_sessions_for_project(p.id).await?;
+        assert!(sessions.is_empty());
+        Ok::<(), anyhow::Error>(())
+    })
+    .await
 }
 
 #[tokio::test]

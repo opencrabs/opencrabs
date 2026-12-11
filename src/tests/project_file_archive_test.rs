@@ -12,6 +12,14 @@ use crate::db::Database;
 use crate::services::{FileService, ProjectService, ServiceContext, SessionService};
 use uuid::Uuid;
 
+/// Run `f` with `opencrabs_home()` in a throwaway directory: creating a
+/// project ensures the projects directory, and a test must never create it in
+/// the live default home (#1399, #3400).
+async fn in_temp_home<F: std::future::Future>(f: F) -> F::Output {
+    let home = tempfile::tempdir().expect("a temp home");
+    crate::config::profile::with_home_override_async(home.path().to_path_buf(), f).await
+}
+
 fn setup_profile_home(home: &std::path::Path) {
     std::fs::create_dir_all(home).expect("create profile home");
 }
@@ -36,44 +44,47 @@ async fn project_session(ctx: &ServiceContext) -> Uuid {
 
 #[tokio::test]
 async fn repo_code_is_tracked_in_place_not_archived() {
-    let db = Database::connect_in_memory().await.unwrap();
-    db.run_migrations().await.unwrap();
-    let ctx = ServiceContext::new(db.pool().clone());
-    let sessions = SessionService::new(ctx.clone());
-    let projects = ProjectService::new(ctx.clone());
-    let files = FileService::new(ctx.clone());
+    in_temp_home(async {
+        let db = Database::connect_in_memory().await.unwrap();
+        db.run_migrations().await.unwrap();
+        let ctx = ServiceContext::new(db.pool().clone());
+        let sessions = SessionService::new(ctx.clone());
+        let projects = ProjectService::new(ctx.clone());
+        let files = FileService::new(ctx.clone());
 
-    let project = projects
-        .create_project("DevProj".to_string(), None)
-        .await
-        .unwrap();
-    let session = sessions
-        .create_session(Some("s".to_string()))
-        .await
-        .unwrap();
-    projects
-        .assign_session(session.id, project.id)
-        .await
-        .unwrap();
+        let project = projects
+            .create_project("DevProj".to_string(), None)
+            .await
+            .unwrap();
+        let session = sessions
+            .create_session(Some("s".to_string()))
+            .await
+            .unwrap();
+        projects
+            .assign_session(session.id, project.id)
+            .await
+            .unwrap();
 
-    // Agent-edited code inside a git repo must be tracked at its original path,
-    // never copied into the project files dir — it lives in (and changes on)
-    // the repo. A `.git` dir marks the repo.
-    let repo = tempfile::tempdir().unwrap();
-    std::fs::create_dir(repo.path().join(".git")).unwrap();
-    let src = repo.path().join("lib").join("auth_service.dart");
-    std::fs::create_dir_all(src.parent().unwrap()).unwrap();
-    std::fs::write(&src, b"class AuthService {}").unwrap();
+        // Agent-edited code inside a git repo must be tracked at its original path,
+        // never copied into the project files dir — it lives in (and changes on)
+        // the repo. A `.git` dir marks the repo.
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir(repo.path().join(".git")).unwrap();
+        let src = repo.path().join("lib").join("auth_service.dart");
+        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+        std::fs::write(&src, b"class AuthService {}").unwrap();
 
-    let tracked = files
-        .get_or_create_file(session.id, src.clone(), None)
-        .await
-        .unwrap();
+        let tracked = files
+            .get_or_create_file(session.id, src.clone(), None)
+            .await
+            .unwrap();
 
-    assert_eq!(
-        tracked.path, src,
-        "repository code must be tracked in place, not archived into the project dir"
-    );
+        assert_eq!(
+            tracked.path, src,
+            "repository code must be tracked in place, not archived into the project dir"
+        );
+    })
+    .await
 }
 
 #[tokio::test]

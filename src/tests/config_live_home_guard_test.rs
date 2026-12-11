@@ -45,3 +45,36 @@ fn atomic_write_into_the_live_home_is_refused_without_touching_it() {
     let after = std::fs::metadata(&live).ok().map(|m| m.modified().ok());
     assert_eq!(before, after, "the live file must be untouched");
 }
+
+/// The projects directory sits directly in the live home, and every project
+/// create ensures it (#3400): a test that created a project without a home
+/// override made `~/.opencrabs/projects` on the machine running it. The
+/// ensure consults the guard before it creates anything, so such a test now
+/// fails instead of writing. Pinned by source and by the pure rule, so this
+/// test itself never reaches the write.
+#[test]
+fn ensuring_the_projects_directory_is_a_guarded_write() {
+    let live = crate::config::profile::base_opencrabs_dir();
+    assert!(
+        refusal_for(&live.join("projects"), &live).is_some(),
+        "the live projects directory is a live home write"
+    );
+    let service = include_str!("../services/project.rs");
+    let body = service
+        .split("pub fn ensure_projects_dir()")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    }\n").next())
+        .expect("ensure_projects_dir exists");
+    let guard = body
+        .find("refuse_live_home_write(&dir)")
+        .expect("the ensure consults the live home guard");
+    let create = body
+        .find("create_dir_all(&dir)")
+        .expect("the ensure creates the directory");
+    assert!(guard < create, "the guard runs before the create");
+    assert!(
+        guard < body.find("if !dir.exists()").expect("the existence check"),
+        "the guard bites even where the directory already exists, so a \
+         misscoped test fails on every machine, not only on a fresh one"
+    );
+}

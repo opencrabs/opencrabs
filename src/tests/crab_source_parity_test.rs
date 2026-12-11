@@ -746,10 +746,15 @@ async fn crab_source_reads_the_same_projects_local_and_remote() {
     let crab = crab().await;
     let assigned = seeded(&crab.ctx, "no projeto").await;
     seeded(&crab.ctx, "solta").await;
-    let project = ProjectService::new(crab.ctx.clone())
-        .create_project(format!("paridade-{}", Uuid::new_v4()), None)
-        .await
-        .expect("project");
+    // A create ensures the projects directory: in a throwaway home, never the
+    // live one (#1399).
+    let home = tempfile::tempdir().expect("a temp home");
+    let project = crate::config::profile::with_home_override_async(
+        home.path().to_path_buf(),
+        ProjectService::new(crab.ctx.clone()).create_project("paridade".to_string(), None),
+    )
+    .await
+    .expect("project");
     ProjectService::new(crab.ctx.clone())
         .assign_session(assigned, project.id)
         .await
@@ -884,13 +889,21 @@ async fn project_writes(source: &CrabSource, ctx: &ServiceContext, tag: &str) {
 /// host runs the same executor over `projects/update` on its own pool.
 #[tokio::test]
 async fn crab_source_project_writes_leave_the_same_ledger_local_and_remote() {
+    // Each arm creates projects, and a create ensures the projects
+    // directory: the local arm runs under its own throwaway home, the served
+    // host under another, never the live one (#1399).
+    let local_home = tempfile::tempdir().expect("local home");
+    let remote_home = tempfile::tempdir().expect("remote home");
     let by_local = crab().await;
-    let by_remote = crab().await;
-    // One name for both arms, so the ledgers compare; unique per run, so the
-    // projects directory a create ensures never meets a leftover.
+    let by_remote = crab_in_home(Some(remote_home.path().to_path_buf())).await;
+    // One name for both arms, so the ledgers compare.
     let tag = Uuid::new_v4().to_string();
 
-    project_writes(&by_local.local, &by_local.ctx, &tag).await;
+    crate::config::profile::with_home_override_async(
+        local_home.path().to_path_buf(),
+        project_writes(&by_local.local, &by_local.ctx, &tag),
+    )
+    .await;
     project_writes(&by_remote.remote, &by_remote.ctx, &tag).await;
 
     let local = project_ledger(&by_local.ctx).await;
@@ -913,7 +926,10 @@ async fn crab_source_project_writes_leave_the_same_ledger_local_and_remote() {
 #[tokio::test]
 async fn crab_source_names_a_projects_read_without_manage_as_a_refusal() {
     use crate::services::project_screen::ProjectAction;
-    let crab = crab().await;
+    // The create below must be refused before it runs; if it ever ran, it
+    // would ensure the projects directory in this throwaway home (#1399).
+    let home = tempfile::tempdir().expect("a temp home");
+    let crab = crab_in_home(Some(home.path().to_path_buf())).await;
     let window = read_send_pairing(&crab, "sem-manage-projetos");
 
     let refused = window

@@ -14,6 +14,14 @@ use crate::services::project_match::{
 };
 use crate::services::{ProjectService, ServiceContext, SessionService};
 
+/// Run `f` with `opencrabs_home()` in a throwaway directory: creating a
+/// project ensures the projects directory, and a test must never create it in
+/// the live default home (#1399, #3400).
+async fn in_temp_home<F: std::future::Future>(f: F) -> F::Output {
+    let home = tempfile::tempdir().expect("a temp home");
+    crate::config::profile::with_home_override_async(home.path().to_path_buf(), f).await
+}
+
 fn project(name: &str, remote: Option<&str>) -> Project {
     let mut p = Project::new(name.to_string(), None);
     p.repo_remote = remote.map(|r| r.to_string());
@@ -232,110 +240,116 @@ fn a_path_with_no_repository_at_all_falls_back_to_its_basename() {
 
 #[tokio::test]
 async fn the_first_session_to_link_adopts_its_remote_for_the_project() {
-    let (project_svc, session_svc) = services().await;
-    let created = project_svc
-        .create_project("adopted".to_string(), None)
-        .await
-        .unwrap();
-    assert!(created.repo_remote.is_none());
+    in_temp_home(async {
+        let (project_svc, session_svc) = services().await;
+        let created = project_svc
+            .create_project("adopted".to_string(), None)
+            .await
+            .unwrap();
+        assert!(created.repo_remote.is_none());
 
-    let dir = tempfile::TempDir::new().unwrap();
-    let checkout = dir.path().join("adopted");
-    std::fs::create_dir(&checkout).unwrap();
-    let wd = checkout.to_str().unwrap().to_string();
-    if !git(&["-C", &wd, "init", "-q"]) {
-        return; // no git on this box
-    }
-    git(&[
-        "-C",
-        &wd,
-        "remote",
-        "add",
-        "origin",
-        "git@github.com:acme/adopted.git",
-    ]);
+        let dir = tempfile::TempDir::new().unwrap();
+        let checkout = dir.path().join("adopted");
+        std::fs::create_dir(&checkout).unwrap();
+        let wd = checkout.to_str().unwrap().to_string();
+        if !git(&["-C", &wd, "init", "-q"]) {
+            return; // no git on this box
+        }
+        git(&[
+            "-C",
+            &wd,
+            "remote",
+            "add",
+            "origin",
+            "git@github.com:acme/adopted.git",
+        ]);
 
-    let session = session_svc.create_session(None).await.unwrap();
-    session_svc
-        .update_session_working_directory(session.id, Some(wd))
-        .await
-        .unwrap();
-    let session = session_svc.get_session(session.id).await.unwrap().unwrap();
+        let session = session_svc.create_session(None).await.unwrap();
+        session_svc
+            .update_session_working_directory(session.id, Some(wd))
+            .await
+            .unwrap();
+        let session = session_svc.get_session(session.id).await.unwrap().unwrap();
 
-    let linked = project_svc
-        .link_session_by_directory(&session)
-        .await
-        .unwrap()
-        .expect("the basename match must link");
-    assert_eq!(linked.id, created.id);
+        let linked = project_svc
+            .link_session_by_directory(&session)
+            .await
+            .unwrap()
+            .expect("the basename match must link");
+        assert_eq!(linked.id, created.id);
 
-    let after = project_svc
-        .list_projects()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|p| p.id == created.id)
-        .unwrap();
-    assert_eq!(
-        after.repo_remote.as_deref(),
-        Some("github.com/acme/adopted"),
-        "linking a proven checkout records the repository for every session after it"
-    );
+        let after = project_svc
+            .list_projects()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == created.id)
+            .unwrap();
+        assert_eq!(
+            after.repo_remote.as_deref(),
+            Some("github.com/acme/adopted"),
+            "linking a proven checkout records the repository for every session after it"
+        );
+    })
+    .await
 }
 
 #[tokio::test]
 async fn a_recorded_remote_is_never_overwritten_by_the_next_session() {
-    let (project_svc, session_svc) = services().await;
-    let created = project_svc
-        .create_project("adopted".to_string(), None)
-        .await
-        .unwrap();
-    project_svc
-        .set_project_repo_remote(created.id, "github.com/acme/adopted")
-        .await
-        .unwrap();
-
-    // A session whose checkout proves a DIFFERENT repository cannot rewrite
-    // the identity: the basename guard sends it nowhere instead.
-    let dir = tempfile::TempDir::new().unwrap();
-    let checkout = dir.path().join("adopted");
-    std::fs::create_dir(&checkout).unwrap();
-    let wd = checkout.to_str().unwrap().to_string();
-    if !git(&["-C", &wd, "init", "-q"]) {
-        return;
-    }
-    git(&[
-        "-C",
-        &wd,
-        "remote",
-        "add",
-        "origin",
-        "https://github.com/anyone/else.git",
-    ]);
-    let session = session_svc.create_session(None).await.unwrap();
-    session_svc
-        .update_session_working_directory(session.id, Some(wd))
-        .await
-        .unwrap();
-    let session = session_svc.get_session(session.id).await.unwrap().unwrap();
-    assert!(
+    in_temp_home(async {
+        let (project_svc, session_svc) = services().await;
+        let created = project_svc
+            .create_project("adopted".to_string(), None)
+            .await
+            .unwrap();
         project_svc
-            .link_session_by_directory(&session)
+            .set_project_repo_remote(created.id, "github.com/acme/adopted")
+            .await
+            .unwrap();
+
+        // A session whose checkout proves a DIFFERENT repository cannot rewrite
+        // the identity: the basename guard sends it nowhere instead.
+        let dir = tempfile::TempDir::new().unwrap();
+        let checkout = dir.path().join("adopted");
+        std::fs::create_dir(&checkout).unwrap();
+        let wd = checkout.to_str().unwrap().to_string();
+        if !git(&["-C", &wd, "init", "-q"]) {
+            return;
+        }
+        git(&[
+            "-C",
+            &wd,
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/anyone/else.git",
+        ]);
+        let session = session_svc.create_session(None).await.unwrap();
+        session_svc
+            .update_session_working_directory(session.id, Some(wd))
+            .await
+            .unwrap();
+        let session = session_svc.get_session(session.id).await.unwrap().unwrap();
+        assert!(
+            project_svc
+                .link_session_by_directory(&session)
+                .await
+                .unwrap()
+                .is_none(),
+            "an unrelated same-named checkout must not link to the claimed project"
+        );
+
+        let after = project_svc
+            .list_projects()
             .await
             .unwrap()
-            .is_none(),
-        "an unrelated same-named checkout must not link to the claimed project"
-    );
-
-    let after = project_svc
-        .list_projects()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|p| p.id == created.id)
-        .unwrap();
-    assert_eq!(
-        after.repo_remote.as_deref(),
-        Some("github.com/acme/adopted")
-    );
+            .into_iter()
+            .find(|p| p.id == created.id)
+            .unwrap();
+        assert_eq!(
+            after.repo_remote.as_deref(),
+            Some("github.com/acme/adopted")
+        );
+    })
+    .await
 }
