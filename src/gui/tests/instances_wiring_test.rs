@@ -97,7 +97,7 @@ fn the_card_prints_the_steps_the_other_crab_actually_has() {
     );
     // Step two is the paste, which is what makes the code usable without typing.
     assert!(
-        steps[1].contains("cola o link"),
+        steps[1].contains("paste the copied link"),
         "step 2 must be the paste: {}",
         steps[1]
     );
@@ -118,11 +118,11 @@ fn the_card_says_what_it_cannot_do() {
     // confusion in the owner's head.
     use crate::dashboard_instances::SHARE_FOOTNOTE;
     assert!(
-        SHARE_FOOTNOTE.contains("link colado"),
+        SHARE_FOOTNOTE.contains("pasted link"),
         "the footnote must point at the link as the desktop path"
     );
     assert!(
-        SHARE_FOOTNOTE.contains("descoberta"),
+        SHARE_FOOTNOTE.contains("discovery does not exist yet"),
         "the footnote must say discovery does not exist yet"
     );
 }
