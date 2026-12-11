@@ -26,6 +26,7 @@ pub mod long_command;
 pub mod model_match;
 pub mod model_order;
 pub mod pdf_graphics;
+pub mod pdf_text_layer;
 pub mod pdf_vision;
 pub mod plan_files;
 pub mod plan_mode;

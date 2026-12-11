@@ -1299,6 +1299,7 @@ pub mod notify_receipts_test;
 pub mod pdf_page_graphics_test;
 pub mod pdf_page_range_parser_test;
 pub mod pdf_smart_routing_test;
+pub mod pdf_text_layer_test;
 pub mod pdf_to_images_test;
 pub mod pdf_vision_test;
 pub mod phantom_colon_announcement_midtext_test;
