@@ -207,7 +207,7 @@ pub fn descends_from(pid: u32, ancestor: u32, parent_of: impl Fn(u32) -> Option<
 #[cfg(target_os = "linux")]
 pub fn parent_pid(pid: u32) -> Option<u32> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let rest = &stat[stat.rfind(')')? + 1..];
+    let rest = stat.get(stat.rfind(')')? + 1..)?;
     rest.split_whitespace().nth(1)?.parse().ok()
 }
 
