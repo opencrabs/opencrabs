@@ -122,7 +122,7 @@ fn the_card_says_what_it_cannot_do() {
         "the footnote must point at the link as the desktop path"
     );
     assert!(
-        SHARE_FOOTNOTE.contains("discovery does not exist yet"),
+        SHARE_FOOTNOTE.contains("automatic discovery on the network does not exist yet"),
         "the footnote must say discovery does not exist yet"
     );
 }
