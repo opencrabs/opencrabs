@@ -17,8 +17,8 @@
 //! conversions from the wire types live here, once, because both arms have
 //! to agree on them and a second copy is how they drift.
 //!
-//! What a remote does not serve (favorites, the closed set, topic parents
-//! and icons, previews) is not on this switch: there is no A2A method for it
+//! What a remote does not serve (favorites, the closed set, topic icons,
+//! previews) is not on this switch: there is no A2A method for it
 //! yet, and an arm that answered "nothing" would draw a remote crab's topics
 //! as flat sessions without saying why. Those reads stay on the local path
 //! until a slice puts them on the wire.
@@ -199,6 +199,55 @@ impl CrabSource {
                 .iter()
                 .filter_map(session_from_remote)
                 .collect()),
+        }
+    }
+
+    /// The rail's page: [`Self::list_sessions`] plus the parent of every
+    /// listed topic (#3393), keyed by the topic's id.
+    ///
+    /// The rail hangs a topic off its parent (#2701), so the parent has to come
+    /// with the page from either crab. The local arm reads `topic_parents()`,
+    /// the source the local rail loads, and keeps the pairs whose topic is on
+    /// the page; the remote arm reads the `parentId` each `session/list` row
+    /// carries, which the host reads from that same source. A host on an older
+    /// build sends no parent, and the map is empty: a flat rail, as before.
+    pub async fn list_rail(&self, limit: usize) -> Result<(Vec<Session>, HashMap<Uuid, Uuid>)> {
+        match self {
+            Self::Local(local) => {
+                let sessions = self.list_sessions(limit).await?;
+                let context = local.context().await?;
+                let pairs = crate::db::repository::SessionRepository::new(context.pool())
+                    .topic_parents()
+                    .await?;
+                let listed: std::collections::HashSet<Uuid> =
+                    sessions.iter().map(|s| s.id).collect();
+                let parents: HashMap<Uuid, Uuid> = pairs
+                    .into_iter()
+                    .filter(|(child, _)| listed.contains(child))
+                    .collect();
+                Ok((sessions, parents))
+            }
+            Self::Remote(remote) => {
+                let rows =
+                    instance_client::list_sessions(&remote.target(), limit.clamp(1, MAX_PAGE))
+                        .await?;
+                let mut sessions = Vec::with_capacity(rows.len());
+                let mut parents = HashMap::new();
+                for row in &rows {
+                    let Some(session) = session_from_remote(row) else {
+                        continue;
+                    };
+                    if let Some(parent) = row
+                        .parent_id
+                        .as_deref()
+                        .and_then(|p| Uuid::parse_str(p).ok())
+                    {
+                        parents.insert(session.id, parent);
+                    }
+                    sessions.push(session);
+                }
+                Ok((sessions, parents))
+            }
         }
     }
 

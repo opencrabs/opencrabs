@@ -112,6 +112,11 @@ pub struct RemoteSession {
     pub updated_at: i64,
     pub created_at: i64,
     pub model: Option<String>,
+    /// The session this one hangs off as a topic, `None` for a top-level chat
+    /// (#3393). A host on an older build sends no `parentId`, which reads as
+    /// `None` and paints the rail flat, as it always did.
+    #[serde(default)]
+    pub parent_id: Option<String>,
 }
 
 /// One row of a remote conversation.
@@ -1648,6 +1653,10 @@ pub fn parse_sessions(value: &serde_json::Value) -> Result<Vec<RemoteSession>> {
             updated_at: unix_seconds(s.get("updatedAt")),
             created_at: unix_seconds(s.get("createdAt")),
             model: s.get("model").and_then(|v| v.as_str()).map(str::to_string),
+            parent_id: s
+                .get("parentId")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
         })
         .collect())
 }
