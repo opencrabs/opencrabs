@@ -40,6 +40,11 @@ impl ProjectService {
     /// Ensure the projects directory exists on disk
     pub fn ensure_projects_dir() -> Result<std::path::PathBuf> {
         let dir = Self::projects_dir();
+        // A test build must never create this in the live default home
+        // (#1399, #3400): every project create lands here. A no-op in a
+        // shipped binary. Before the existence check, so a misscoped test
+        // fails on every machine, not only where the directory is missing.
+        crate::config::live_home_guard::refuse_live_home_write(&dir)?;
         if !dir.exists() {
             std::fs::create_dir_all(&dir).with_context(|| {
                 format!("Failed to create projects directory: {}", dir.display())
