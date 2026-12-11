@@ -4302,19 +4302,11 @@ impl Dashboard {
         // reach (#2755). Building them here as well put two of each on the
         // chat leaf of every split. The hint has no pane copy, so it stays.
         let split = self.window_is_split();
-        if !split && let Some(sid) = self.chat_session {
-            let offers = agent_bridge::options_snapshot(sid);
-            if !offers.is_empty() {
-                let buttons = self.option_rows(sid, offers, cx);
-                // The keyboard's ring, if this is the session it stands on
-                // (#3101). A ring left over from another session must not
-                // appear on this one's card.
-                let focus = self
-                    .options_focus
-                    .filter(|(session, _)| *session == sid)
-                    .map(|(_, at)| at);
-                rows.push(options_strip(&buttons, focus).into_any_element());
-            }
+        if !split
+            && let Some(sid) = self.chat_session
+            && let Some(offer) = self.offers_row(sid, cx)
+        {
+            rows.push(offer);
         }
         // In a split every pane carries its own plan, queue and composer
         // (#2530), so the window-level copies stand down: drawing both would
@@ -4332,6 +4324,33 @@ impl Dashboard {
             }
         }
         rows
+    }
+
+    /// The follow-up offer waiting on `session`, as the strip under its last
+    /// turn, or `None` when nothing is offered (#2708).
+    ///
+    /// One builder for the chat and for a paired crab's pane (#3367): the
+    /// offer is read from the same per-session store whichever crab made it,
+    /// and a pick goes back through `send_offer`, which knows where the
+    /// session lives.
+    pub(crate) fn offers_row(
+        &mut self,
+        session: Uuid,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let offers = agent_bridge::options_snapshot(session);
+        if offers.is_empty() {
+            return None;
+        }
+        let buttons = self.option_rows(session, offers, cx);
+        // The keyboard's ring, if this is the session it stands on (#3101). A
+        // ring left over from another session must not appear on this one's
+        // card.
+        let focus = self
+            .options_focus
+            .filter(|(focused, _)| *focused == session)
+            .map(|(_, at)| at);
+        Some(options_strip(&buttons, focus).into_any_element())
     }
 }
 

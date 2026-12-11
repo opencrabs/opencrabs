@@ -258,12 +258,27 @@ impl Dashboard {
                         // A click is the pointer's version of Enter, so the
                         // keyboard's ring steps aside with the offer (#3101).
                         this.options_focus = None;
-                        this.send_turn_to(session, label.clone(), None, cx);
+                        this.send_offer(session, label.clone(), cx);
                     },
                 ));
                 (item, pick)
             })
             .collect()
+    }
+
+    /// Send a picked offer into the conversation that made it (#3367).
+    ///
+    /// The offer store is keyed by session whichever crab offered it, so the
+    /// pick asks where that session lives: a paired crab's goes to the host
+    /// through the remote composer's own send, with its pane taking the caret
+    /// first, and this machine's goes to the local agent.
+    pub(crate) fn send_offer(&mut self, session: Uuid, label: String, cx: &mut Context<Self>) {
+        if self.remote_leaf(session).is_some() {
+            self.focus_remote_leaf(session, cx);
+            self.send_remote_text(label, cx);
+        } else {
+            self.send_turn_to(session, label, None, cx);
+        }
     }
 
     /// Up from a composer with an offer waiting hands the keyboard to the card
@@ -322,7 +337,7 @@ impl Dashboard {
                 agent_bridge::options_take(session);
                 self.options_focus = None;
                 self.request_composer_caret(cx);
-                self.send_turn_to(session, label, None, cx);
+                self.send_offer(session, label, cx);
                 return;
             }
             "escape" => {

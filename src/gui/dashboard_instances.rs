@@ -1339,6 +1339,17 @@ impl Dashboard {
                     transcript.live_ctx = Some(u32::try_from(count).unwrap_or(u32::MAX));
                     folded = true;
                 }
+                // The host's follow-up offer (#3367) goes where the local
+                // turn's goes (#2708): the per-session store the strip under
+                // the last turn reads. The live card has no row for it, so
+                // folding it there dropped it.
+                RemoteEvent::Turn {
+                    progress: opencrabs::brain::agent::ProgressEvent::SuggestedOptions(items),
+                    ..
+                } => {
+                    agent_bridge::set_options(session, items);
+                    urgent = true;
+                }
                 RemoteEvent::Turn { progress, .. } => {
                     crate::live_fold::fold_live(&mut transcript.live, progress, at);
                     folded = true;
@@ -1411,6 +1422,11 @@ impl Dashboard {
     /// Stop the turn the remote panel follows: `tasks/cancel` on its task.
     /// The stream (or the follow loop) brings the end of the turn back.
     pub(crate) fn stop_remote_turn(&mut self, cx: &mut Context<Self>) {
+        // A stop ends the offer too, the local stop's rule (#2708, #3367).
+        if let Some(session) = self.remote_transcript.as_ref().map(|t| t.session_id) {
+            agent_bridge::options_take(session);
+            self.options_focus = None;
+        }
         let Some(task_id) = self
             .remote_transcript
             .as_ref()
@@ -2333,19 +2349,26 @@ impl Dashboard {
         } else {
             self.remote_parked_identity(session)
         };
-        // Read-only on purpose: the approve and discard taps send `/execute`
-        // through the local turn path, which would answer on this machine.
-        let trailing: Vec<AnyElement> = if live {
-            self.plan
-                .view(window)
-                .map(|card| card.into_any_element())
-                .into_iter()
-                .collect()
-        } else {
-            Vec::new()
-        };
+        // The offer waiting on a click comes first, then the plan, the order
+        // the chat draws them in (#3139). The offer is the chat's own strip,
+        // built by the same `offers_row`, and its pick goes back to the host
+        // (#3367). The plan card is read-only on purpose: the approve and
+        // discard taps send `/execute` through the local turn path, which
+        // would answer on this machine.
+        let mut trailing: Vec<AnyElement> = Vec::new();
+        if live {
+            if let Some(sid) = session
+                && let Some(offer) = self.offers_row(sid, cx)
+            {
+                trailing.push(offer);
+            }
+            trailing.extend(self.plan.view(window).map(|card| card.into_any_element()));
+        }
         // The field this pane draws: the live slot's, or the one it parked.
+        // It names the conversation it types into, the way a split leaf's
+        // field does: Up off its top asks for that session's offer (#3367).
         let editor = self.remote_field_of(session);
+        editor.update(cx, |field, _| field.set_session(session));
         let Some(remote) = self.instance_remote.as_ref() else {
             return div().into_any_element();
         };
@@ -2612,6 +2635,15 @@ impl Dashboard {
             Some(t) => composer_chrome::queued_then(agent_bridge::queue_take(t.session_id), text),
             None => text,
         };
+        // A send ends the offer, the local composer's rule (#2708, #3367):
+        // the buttons belonged to the turn that made them, and the keyboard's
+        // ring goes with them (#3101).
+        if let Some(session) = self.remote_transcript.as_ref().map(|t| t.session_id) {
+            agent_bridge::options_take(session);
+            if self.options_focus.map(|(focused, _)| focused) == Some(session) {
+                self.options_focus = None;
+            }
+        }
         // The conversation this send belongs to. A transcript read carries the
         // host's context; a send without it makes the host open a new session,
         // which is what made the composer look like it sent nothing at all

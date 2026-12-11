@@ -147,7 +147,9 @@ fn the_rows_are_no_longer_in_the_above_box() {
 fn the_rows_are_built_in_the_order_that_was_asked_for() {
     let body = trailing_body();
     let hint = body.find("hint_line(").expect("the hint is a row");
-    let offers = body.find("options_strip(").expect("the offers are a row");
+    // The strip is built by `offers_row`, the one builder the chat and a
+    // paired crab's pane share (#3367).
+    let offers = body.find("offers_row(").expect("the offers are a row");
     let plan = body.find("editing_view(").expect("the plan card is a row");
     assert!(
         hint < offers && offers < plan,

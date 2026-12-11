@@ -125,4 +125,11 @@ fn up_from_the_remote_field_reaches_the_offer() {
         app.contains("editor::EditorEvent::Above=>{ifletSome(session)=this.remote_transcript.as_ref().map(|t|t.session_id){this.focus_options(session,cx);}}"),
         "the remote field hands Up to the offer like the chat's does"
     );
+    // The field only asks when it knows its conversation has an offer
+    // waiting, so it has to be told which conversation it types into.
+    let leaf = flat(fn_body(INSTANCES, "pub(crate) fn remote_leaf_element("));
+    assert!(
+        leaf.contains("editor.update(cx,|field,_|field.set_session(session));"),
+        "the remote field names the session on screen: {leaf}"
+    );
 }

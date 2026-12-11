@@ -387,10 +387,21 @@ pub(crate) fn run() {
                     // A split remote pane parks its own field (#3402), and
                     // this one can be the parked one, so the send names the
                     // field it came from and that pane takes the caret first.
-                    cx.subscribe(&remote_editor, |this, editor, event, cx| {
-                        if let editor::EditorEvent::Sent(text) = event {
+                    cx.subscribe(&remote_editor, |this, editor, event, cx| match event {
+                        editor::EditorEvent::Sent(text) => {
                             this.remote_field_sent(&editor, text.clone(), cx);
                         }
+                        // Up off the top of the field reaches the host's
+                        // follow-up offer above it, the chat's own key
+                        // (#3101, #3367).
+                        editor::EditorEvent::Above => {
+                            if let Some(session) =
+                                this.remote_transcript.as_ref().map(|t| t.session_id)
+                            {
+                                this.focus_options(session, cx);
+                            }
+                        }
+                        _ => {}
                     })
                     .detach();
                     // The poll tick: drains bridge events onto the UI thread
