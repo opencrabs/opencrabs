@@ -137,6 +137,11 @@ fn up_from_the_remote_field_reaches_the_offer() {
 // ── the row menu, reactions and quotes ─────────────────────────────────────
 
 const PANEL: &str = include_str!("../remote_panel.rs");
+
+/// `RowActions::install`, named by its receiver: the panel also has a free
+/// `install` (#3381) that keeps the reader's folds across a re-read, and a bare
+/// `fn install(` found that one first and read no hooks at all.
+const ROW_INSTALL: &str = "fn install(self, hooks: &mut transcript::ViewHooks)";
 const MESSAGES: &str = include_str!("../dashboard_messages.rs");
 const TRANSCRIPT: &str = include_str!("../transcript.rs");
 
@@ -154,7 +159,7 @@ fn a_remote_row_opens_the_chats_message_menu() {
         leaf.contains("remote_panel::RowActions{"),
         "and the pane hands the panel its row actions"
     );
-    let install = flat(fn_body(PANEL, "fn install("));
+    let install = flat(fn_body(PANEL, ROW_INSTALL));
     for hook in [
         "hooks.message_press=self.press;",
         "hooks.menu_dismiss=self.menu_dismiss;",
@@ -244,7 +249,7 @@ fn a_remote_quote_lands_in_the_remote_field() {
 /// drawn in its row by the transcript's own field, the way the chat draws it.
 #[test]
 fn a_remote_user_row_carries_the_pencil() {
-    let install = flat(fn_body(PANEL, "fn install("));
+    let install = flat(fn_body(PANEL, ROW_INSTALL));
     for hook in ["hooks.edit=self.edit;", "hooks.edit_row=self.edit_row;"] {
         assert!(install.contains(hook), "{hook} is installed: {install}");
     }
