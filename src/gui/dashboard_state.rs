@@ -900,6 +900,32 @@ pub(crate) struct Dashboard {
     pub(crate) instance_probe_spawned: bool,
     /// Whether the crabs are unfolded under the rail's logo (#3250).
     pub(crate) crab_list_open: bool,
+    /// Each crab card's fold in the grouped rail (#3411). The key is the
+    /// crab's host id, and the empty key is this machine's own card. A crab
+    /// with no entry takes the default: this machine unfolded, a paired crab
+    /// folded. Written to the layout file so a folded card survives a restart.
+    pub(crate) crab_folds: std::collections::HashMap<String, bool>,
+    /// The session lists the grouped rail holds for paired crabs (#3411),
+    /// keyed by host id. Only crabs whose card was unfolded are ever asked,
+    /// so a folded crab costs no network. The selected remote's own view
+    /// (`instance_remote`) overlays its entry: that list is the fresher one.
+    pub(crate) remote_group_sessions:
+        std::collections::HashMap<String, dashboard_instances::RemoteState>,
+    /// The pins each of those lists brought (#3409), keyed by host id, so a
+    /// crab's card keeps showing them once the window holds another crab. The
+    /// held crab's pins are the store the switch filled, not this map.
+    pub(crate) remote_group_pins:
+        std::collections::HashMap<String, std::collections::HashSet<uuid::Uuid>>,
+    /// The still of this machine's rail, taken when a paired crab takes the
+    /// window (#3411). The local stores park with the switch, so this is what
+    /// this crab's card paints while a remote is open. Sanitized: no live
+    /// marks, no selection, nothing the window cannot still see.
+    pub(crate) local_rail_snapshot: Option<Vec<rail_view::RailRow>>,
+    /// Which crab the open rail row menu belongs to (#3411): `None` is this
+    /// machine's rows (and every topic chip), `Some(host_id)` a paired crab's
+    /// row. Recorded with the press, because the grouped rail can show both
+    /// kinds of row whichever crab the window holds.
+    pub(crate) rail_menu_host: Option<String>,
     /// The pairing form, and with it whether the form is open at all.
     pub(crate) instance_pairing: Option<dashboard_instances::PairingForm>,
     /// What the selected remote answered, or why it did not.

@@ -409,7 +409,7 @@ it, so hashing it would only make the file unreadable to its owner. The file is
 | `src/gui/instance_strip.rs` | the 56 px view, cached: a `StripFrame` that compares equal replays its prepaint |
 | `src/gui/dashboard_instances.rs` | the wiring: load the store, the probe loop, the pick, the pairing form, the mark's menu, the sharing card, the remote panel frame |
 | `src/gui/remote_panel.rs` | the panel column: banner, read-only transcript, composer |
-| `src/gui/dashboard_rail.rs` | `remote_rail_rows()` swaps the rail's rows while a remote is open |
+| `src/gui/dashboard_rail.rs` | the rail's frame: this machine's rows, the grouped per-crab cards (#3411), and the pick/menu routing by the row's own crab |
 | `src/gui/remote_tasks.rs` | what a PAIRED crab is running: the roster cache, the per-task tail and the rail's badge |
 | `src/a2a/handler/{sessions,config,models,cwd}.rs` | the session, config, model and directory server methods (topics live in `sessions.rs`) |
 
@@ -420,6 +420,46 @@ Two rules the paint follows:
    dot, not a glow.
 2. **Health never moves a crab.** Order is the store's, so a badge cannot slide
    away between the press and the release.
+
+### The grouped rail: one card per crab (#3411)
+
+With the gate on, every crab is a collapsible session card in the rail itself:
+this machine's card first, then one card per paired crab in the store's order.
+The logo's dropdown holds only "pair a crab", so no crab is drawn twice.
+
+A card's header carries the chevron, the crab's square, its name and how many
+sessions it holds. A left click folds or unfolds the card; it never switches
+the window. A right click is the crab's own menu, the same one the flat rows
+offered. The accent belongs to the card of the crab the window holds.
+
+- **Defaults.** This machine's card starts unfolded; a paired crab starts
+  folded. Only a fold that differs from the default is written to
+  `gui_layout.json` (`crab_folds`, keyed by host id, the empty key for this
+  machine), so a folded card survives a restart.
+- **Lazy fetch.** Unfolding a paired crab asks it for its sessions
+  (`session/list`, `REMOTE_RAIL_ROWS`), off the UI thread. A folded card costs
+  no calls, a fetch in flight is never doubled, and a crab that refused is
+  asked again only when its card is reopened. Expanded cards of crabs the
+  window is not holding refresh on the existing five-second probe cadence; a
+  failed background refresh keeps the last good list.
+- **The switch seeds the cards.** A departing remote's freshly fetched list
+  becomes its card's cache, and the crab the window holds always has its card
+  unfolded.
+- **The home card is a still while away.** The local stores park with the
+  switch, so while a remote is open this machine's card paints a sanitized
+  snapshot taken on the way out: titles, topics, pins, stamps and costs stay;
+  selection, spinners, plan progress and running badges are stripped. Only the
+  held crab paints live signals, on either kind of card. Picking a local row
+  switches home first and then opens the conversation, which makes the card
+  live again.
+- **Remote rows carry what the wire carries.** Title, model, timestamp, and
+  the running badge for the held crab alone. No pins, no topic chips, no plan
+  bars are invented for another machine.
+- **Routing follows the row.** `RailRow::host` records which crab a row
+  belongs to, so a pick or a right-click acts on that crab even when both
+  kinds of rows are on screen. A remote row's menu offers only what the host
+  answers (open, copy id), its "open" takes the row's crab first, and a
+  pending split never swallows a remote session id.
 
 ## Health
 
@@ -608,15 +648,20 @@ because a mark that only lives in this window is a mark the next launch loses.
 
 ### The C, and the way home
 
-The first square is not a crab: it is **C**, this window's own crab. While a
-remote is on screen it is the only thing in the column that is not that remote,
-so it wears the accent border and a left click goes back to the local ledger
-(`instance_clear`: the selection, the remote view and its transcript). Before
-that it was right-click only, which meant the one control a user needs to leave
-a remote was the one control the mouse never finds.
+The first card is this window's own crab, labelled "this crab". With the
+grouped rail (#3411) its header folds like every other card, and the way back
+from a remote is one of its session rows: the pick switches home first
+(`crab_switch(None)`, which keeps the pairing) and then opens the
+conversation. Esc answers the same way while a remote is on screen. The accent
+border belongs to whichever card names the crab the window holds, so the C
+wears it only while this machine's ledger is the one on screen.
 
 ## Known limits
 
+- The home card is a still while a remote is open (#3411): a local turn that
+  finishes does not move its rows until the window comes home. Live local
+  updates from inside another crab's view need the per-crab store split, which
+  is not done.
 - The panel follows nothing: a `message/send` returns a task id and the panel
   says so. Streaming a remote task's progress needs `message/stream` wired into
   the same frame, which is not done.

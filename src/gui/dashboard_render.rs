@@ -3119,6 +3119,9 @@ impl Render for Dashboard {
                     && this.sessions.rail_menu != Some(id)
                 {
                     this.sessions.rail_menu = Some(id);
+                    // The swipe never said which crab the row belongs to, so
+                    // the open menu resolves it from the groups (#3411).
+                    this.rail_menu_host = this.remote_group_host_for(id);
                     this.rail_menu_at = Some(ev.position);
                     this.rail_slide_opened = Some(id);
                     cx.notify();

@@ -64,7 +64,7 @@ fn the_crabs_and_their_start_up_work_are_behind_the_gate() {
         "with the gate off the rail gets no crabs at all"
     );
     assert!(
-        CRABS.contains("crabs: self.crab_list_frame(),"),
+        CRABS.contains("let crabs = self.crab_list_frame();"),
         "the rail's frame takes its crabs through the gated builder"
     );
     let startup = GUI_MOUNT
@@ -278,5 +278,184 @@ fn nothing_reaches_a_remote_crab_with_the_gate_off() {
     assert!(
         pump.contains("self.crab.as_remote()"),
         "the event stream opens only on a paired crab the window holds"
+    );
+}
+
+/// The grouped rail (#3411): every crab is one collapsible card, this
+/// machine's first, and the logo's list offers pairing alone, so no crab is
+/// drawn twice.
+#[test]
+fn every_crab_is_a_card_and_the_logo_pairs_only() {
+    let rail = include_str!("../gui/rail_view.rs");
+    let list = rail
+        .split("fn crab_list(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    fn ").next())
+        .expect("the logo's list");
+    assert!(
+        list.contains("crab_pair_row"),
+        "pairing stays under the logo: {list}"
+    );
+    assert!(
+        !list.contains("badge_square") && !list.contains("home_square"),
+        "no crab is drawn twice; the cards live in the rail: {list}"
+    );
+    let header = rail
+        .split("fn crab_group_header(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    fn ").next())
+        .expect("the card header");
+    for piece in ["chevron", "badge_square", "home_square", "count"] {
+        assert!(
+            header.contains(piece),
+            "the header paints its {piece}: {header}"
+        );
+    }
+    assert!(
+        !include_str!("../gui/dashboard_rail.rs").contains("remote_rail_rows()"),
+        "the full-rail swap is gone: cards sit side by side, not one instead \
+         of the other"
+    );
+    let assembly = include_str!("../gui/dashboard_rail.rs");
+    assert!(
+        assembly.contains("groups = Some(cards);"),
+        "the frame carries the grouped cards"
+    );
+    assert!(
+        assembly.contains("&host, &sessions, &parents, &pinned, selected, running,"),
+        "a paired crab's sessions nest inside its own card"
+    );
+}
+
+/// A folded card costs no calls; an unfold asks once, off the UI thread, and
+/// never doubles a fetch in flight (#3411).
+#[test]
+fn a_folded_card_costs_no_calls_and_an_unfold_fetches_once() {
+    let toggle = CRABS
+        .split("pub(crate) fn crab_group_toggle(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
+        .expect("the header's toggle");
+    assert!(
+        toggle.contains("if !folded && let Some(host_id) = host"),
+        "only an unfold, and only a paired crab, asks: {toggle}"
+    );
+    assert!(
+        toggle.contains("self.remote_group_ensure_fetch(&host_id, cx);"),
+        "the unfold goes through the lazy fetch"
+    );
+    assert!(
+        toggle.contains("self.persist_layout();"),
+        "the fold is written down, so a restart keeps it"
+    );
+    let ensure = CRABS
+        .split("pub(crate) fn remote_group_ensure_fetch(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
+        .expect("the lazy fetch");
+    assert!(
+        ensure.contains("Some(RemoteState::Loading | RemoteState::Ready(..))"),
+        "a cached list or a fetch in flight is not asked again: {ensure}"
+    );
+    assert!(
+        ensure.contains("self.instance_remote.as_ref()"),
+        "the held crab is skipped: its own view is fresher"
+    );
+    let fetch = CRABS
+        .split("fn remote_group_fetch(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
+        .expect("the fetch itself");
+    assert!(
+        fetch.contains("cx.spawn("),
+        "the call runs off the UI thread, like every remote call"
+    );
+    assert!(
+        fetch.contains("this.instances.get(&host_id).is_none()"),
+        "a crab forgotten mid-flight leaves no ghost entry"
+    );
+}
+
+/// Expanded cards of crabs the window is not holding refresh on the existing
+/// five-second probe cadence; folded cards and refused crabs cost nothing
+/// (#3411).
+#[test]
+fn expanded_cards_refresh_on_the_probe_cadence() {
+    let probe = CRABS
+        .split("pub(crate) fn spawn_instance_probe(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
+        .expect("the probe loop");
+    assert!(
+        probe.contains("this.remote_group_fetch(host_id, false, cx);"),
+        "expanded cards ride the probe: {probe}"
+    );
+    assert!(
+        probe.contains("!this.crab_group_folded(Some(host_id))"),
+        "a folded card is never refreshed"
+    );
+    assert!(
+        probe.contains("Some(RemoteState::Ready(..))"),
+        "only a card that answered before is re-asked"
+    );
+}
+
+/// While a paired crab holds the window, this machine's card paints a still:
+/// the local stores park with the switch, and the still keeps the card's
+/// sessions without claiming live activity (#3411). A departing remote seeds
+/// the cache, so its card keeps the list the switch just read.
+#[test]
+fn the_local_card_survives_a_remote_switch_as_a_still() {
+    let switch = CRABS
+        .split("pub(crate) fn crab_switch(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
+        .expect("the switch");
+    assert!(
+        switch.contains("still_rows(slice)"),
+        "the local rail is stilled on the way out: {switch}"
+    );
+    assert!(
+        switch.contains("self.local_rail_snapshot = Some("),
+        "and the still is kept for this machine's card"
+    );
+    assert!(
+        switch.contains("insert(old.host_id, RemoteState::Ready(sessions, parents))"),
+        "a departing remote's list seeds its own card's cache"
+    );
+    let assembly = include_str!("../gui/dashboard_rail.rs");
+    assert!(
+        assembly.contains("self.local_rail_snapshot.clone()")
+            && assembly.contains("still.unwrap_or_default()"),
+        "the home card paints the still while a remote is open"
+    );
+}
+
+/// A row's pick and its menu route on the crab the row belongs to, not on the
+/// crab the window happens to hold (#3411).
+#[test]
+fn a_row_pick_routes_on_the_crab_it_belongs_to() {
+    let pick = CRABS
+        .split("pub(crate) fn rail_row_pick(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
+        .expect("the pick");
+    assert!(
+        pick.contains("self.crab_switch(Some(&host), cx);"),
+        "a remote row on another crab takes that crab first: {pick}"
+    );
+    assert!(
+        pick.contains("self.split_pick.is_some() && host.is_none()"),
+        "a pending split never swallows a remote session id"
+    );
+    let assembly = include_str!("../gui/dashboard_rail.rs");
+    let menu = assembly
+        .split("fn take_rail_menu_host(")
+        .nth(1)
+        .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
+        .expect("the remote row's menu");
+    assert!(
+        menu.contains("self.crab_switch(Some(&host), cx);"),
+        "the menu's open takes the row's crab too: {menu}"
     );
 }

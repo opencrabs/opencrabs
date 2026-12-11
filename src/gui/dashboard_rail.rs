@@ -97,7 +97,11 @@ impl Dashboard {
         if self.sessions.rail_menu != Some(id) {
             return None;
         }
-        let remote = self.instance_remote_open();
+        // The branch is the row's own crab (#3411), not which crab the window
+        // holds: the grouped rail can show local and remote rows at once, so
+        // the press recorded `rail_menu_host`. A remote row's session lives on
+        // that crab, and every verb below is aimed at that machine.
+        let remote = self.rail_menu_host.is_some();
         // The topic state is the crab's own: this machine's stores, or the
         // host's read over `session/topics` (#3315).
         let topics_on = self.sessions.is_topic_enabled(id);
@@ -108,11 +112,17 @@ impl Dashboard {
             // lands on the same conversation the row names.
             let session_id = id.to_string();
             let title = self
-                .remote_row_title(id)
+                .rail_menu_host
+                .as_deref()
+                .and_then(|host| self.remote_group_title(host, id))
                 .unwrap_or_else(|| session_id.clone());
             let open = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
                 cx.stop_propagation();
                 this.sessions.rail_menu = None;
+                // The menu can belong to a crab the window is not holding
+                // (#3411): take that crab first, exactly as the row's own pick
+                // does, so the open lands on the machine the row named.
+                this.take_rail_menu_host(cx);
                 this.open_remote_session(id, title.clone(), cx);
             });
             let copy = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
@@ -151,6 +161,12 @@ impl Dashboard {
             let pick = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
                 cx.stop_propagation();
                 this.sessions.rail_menu = None;
+                // A remote row's verb runs on the row's crab (#3411): take that
+                // crab first when the window holds another, so pin and topics
+                // reach the machine the row names.
+                if remote {
+                    this.take_rail_menu_host(cx);
+                }
                 match kind {
                     sessions::MenuKind::Pin => this.toggle_favorite(id, cx),
                     sessions::MenuKind::Rename => this.start_rename(id, cx),
@@ -200,6 +216,19 @@ impl Dashboard {
             .rail_menu_at
             .unwrap_or(gpui::point(gpui::px(0.0), gpui::px(0.0)));
         Some(sessions::menu_popover("rail-context-menu", items, at))
+    }
+
+    /// Take the crab the open rail menu's row belongs to, when the window is
+    /// holding another (#3411). Every verb the menu offers runs on the row's
+    /// crab, so this is the step that keeps a remote row's verbs off a machine
+    /// the row never named.
+    fn take_rail_menu_host(&mut self, cx: &mut Context<Self>) {
+        let Some(host) = self.rail_menu_host.clone() else {
+            return;
+        };
+        if self.instance_remote.as_ref().map(|r| r.host_id.as_str()) != Some(host.as_str()) {
+            self.crab_switch(Some(&host), cx);
+        }
     }
 
     /// Drop every composer's context menu: a press outside the card is the
@@ -841,6 +870,7 @@ impl Dashboard {
                 });
             rows.push(rail_view::RailRow {
                 card: sessions::RailCard::of(s),
+                host: None,
                 favorite,
                 flags: rail_view::RailRowFlags {
                     selected,
@@ -893,12 +923,130 @@ impl Dashboard {
                 chips,
             });
         }
-        // A selected remote replaces the local list: the strip picked which
-        // crab, so the rail's job is that crab's sessions. The local rows are
-        // still resolved above and then dropped, one wasted pass while a
-        // remote is open, which keeps the two sources out of one loop.
-        if let Some(remote_rows) = self.remote_rail_rows() {
-            rows = remote_rows;
+        // The grouped rail (#3411): every crab is a collapsible card, and the
+        // flat `rows` list is the visible cards across the unfolded groups.
+        // This machine's card comes first. A paired crab's rows are the
+        // sessions its card was unfolded for, never a swap that drops the
+        // local list while a remote is open: both kinds of row can be on
+        // screen at once, and each carries its crab in `RailRow::host`.
+        let crabs = self.crab_list_frame();
+        let mut groups = None;
+        if self.instance_rail {
+            let mut assembled: Vec<rail_view::RailRow> = Vec::new();
+            let mut cards: Vec<rail_view::CrabGroupFrame> = Vec::new();
+            let local_folded = self.crab_group_folded(None);
+            // While a paired crab holds the window the local stores are
+            // parked, so this crab's card paints the still taken on the way
+            // out (#3411). Its rows keep their titles, topics and pins; the
+            // live signals were stripped, because only the held crab paints
+            // those. No still (the rail was closed at the switch) is said,
+            // not papered over with an empty list.
+            let home = self.crab.host_id().is_none();
+            let still = if home {
+                None
+            } else {
+                self.local_rail_snapshot.clone()
+            };
+            let local_count = if home {
+                Some(rows.len())
+            } else {
+                still.as_ref().map(Vec::len)
+            };
+            let local_notice = if !home && !local_folded && still.is_none() {
+                Some(SharedString::from("switch back to load its sessions"))
+            } else {
+                None
+            };
+            let local_start = assembled.len();
+            if !local_folded {
+                if home {
+                    assembled.append(&mut rows);
+                } else {
+                    assembled.extend(still.unwrap_or_default());
+                }
+            }
+            cards.push(rail_view::CrabGroupFrame {
+                host_id: None,
+                badge: None,
+                label: SharedString::from("this crab"),
+                held: home,
+                folded: local_folded,
+                count: local_count,
+                notice: local_notice,
+                row_start: local_start,
+                row_len: assembled.len() - local_start,
+            });
+            for badge in crabs.iter().flat_map(|frame| frame.badges.iter()) {
+                let host = badge.host_id.clone();
+                let folded = self.crab_group_folded(Some(&host));
+                let held = self.crab.host_id() == Some(host.as_str());
+                let state = self.remote_group_state(&host);
+                let mut notice = None;
+                let mut count = None;
+                let start = assembled.len();
+                match state {
+                    Some(dashboard_instances::RemoteState::Ready(sessions, parents)) => {
+                        count = Some(sessions.len());
+                        if !folded {
+                            // The running roster is the selected remote's own
+                            // read (#3323); a crab the window is not holding
+                            // has none on the wire, so its rows say nothing
+                            // rather than invent activity.
+                            let running = if held {
+                                self.remote_rail_running()
+                            } else {
+                                HashMap::new()
+                            };
+                            let selected = if held {
+                                self.remote_transcript.as_ref().map(|t| t.session_id)
+                            } else {
+                                None
+                            };
+                            // The host's pins, read with its rows (#3409): the
+                            // held crab's from the store the switch filled,
+                            // any other's from what its card's fetch brought.
+                            let pinned = if held {
+                                self.sessions.favorites.clone()
+                            } else {
+                                self.remote_group_pins
+                                    .get(&host)
+                                    .cloned()
+                                    .unwrap_or_default()
+                            };
+                            if sessions.is_empty() {
+                                notice = Some(SharedString::from("no sessions on this crab"));
+                            }
+                            assembled.extend(self.remote_group_rows(
+                                &host, &sessions, &parents, &pinned, selected, running,
+                            ));
+                        }
+                    }
+                    other if !folded => {
+                        notice = Some(match other {
+                            Some(dashboard_instances::RemoteState::Failed(e)) => {
+                                SharedString::from(e)
+                            }
+                            // Loading, and a crab whose fetch is still being
+                            // kicked off, both read as the list on its way.
+                            _ => SharedString::from("talking to the crab…"),
+                        });
+                    }
+                    _ => {}
+                }
+                cards.push(rail_view::CrabGroupFrame {
+                    host_id: Some(host),
+                    badge: Some(badge.clone()),
+                    label: badge.label.clone(),
+                    held,
+                    folded,
+                    count,
+                    notice,
+                    row_start: start,
+                    row_len: assembled.len() - start,
+                });
+            }
+            rows = assembled;
+            groups = Some(cards);
         }
         // The channel chip (#2452): quiet notice plus the one action, drawn at
         // the end of the rail only while a configured channel has no live owner.
@@ -930,8 +1078,10 @@ impl Dashboard {
             // closes.
             filter: self.sessions.rail_filter,
             filter_open: self.sessions.rail_filter_open,
-            // The crabs under the logo, behind the gate (#3178, #3250).
-            crabs: self.crab_list_frame(),
+            // The crabs under the logo, behind the gate (#3178, #3250), and
+            // their collapsible session cards in the rail itself (#3411).
+            crabs,
+            groups,
             // The fold and the Files door's state (#3338). Both are in the
             // frame because the rail is cached: a field it does not carry is a
             // repaint that never comes.
@@ -950,9 +1100,19 @@ impl Dashboard {
 /// is in scope. The rail now asks the window by name, so the row it draws can be
 /// built once and replayed until the frame it paints actually changes.
 impl Dashboard {
-    /// Right-click on a card: open that row's menu (#2354).
-    pub(crate) fn rail_row_menu(&mut self, id: Uuid, at: Point<Pixels>, cx: &mut Context<Self>) {
+    /// Right-click on a card: open that row's menu (#2354). The crab the row
+    /// belongs to is recorded with it (#3411): the grouped rail can show
+    /// local and remote rows at once, and the menu must match the row's crab,
+    /// not the one the window happens to hold.
+    pub(crate) fn rail_row_menu(
+        &mut self,
+        id: Uuid,
+        host: Option<String>,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         self.sessions.rail_menu = Some(id);
+        self.rail_menu_host = host;
         // Where the card opens from: the row's own height, so it lands beside
         // the row instead of over it (#2742).
         self.rail_menu_at = Some(at);
@@ -969,6 +1129,8 @@ impl Dashboard {
     /// here rather than from the window root (#2798).
     pub(crate) fn rail_chip_menu(&mut self, id: Uuid, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.sessions.rail_menu = Some(id);
+        // Topic chips only exist on this machine's cards (#3411).
+        self.rail_menu_host = None;
         self.rail_menu_at = Some(at);
         self.rail_hands_back();
         cx.notify();
@@ -1023,16 +1185,22 @@ impl Dashboard {
         cx.notify();
     }
 
-    /// A click on a card: pick it.
-    pub(crate) fn rail_row_pick(&mut self, id: Uuid, cx: &mut Context<Self>) {
+    /// A click on a card: pick it. `host` is the crab the row belongs to
+    /// (#3411): the grouped rail can show local and remote rows at once, so
+    /// the pick routes on the row's crab, not on which one the window holds.
+    pub(crate) fn rail_row_pick(&mut self, id: Uuid, host: Option<String>, cx: &mut Context<Self>) {
         // The release that ended a slide is the tail of that gesture, not a
         // pick: it leaves the strip it just opened alone.
         if self.rail_slide_opened.take() == Some(id) {
             cx.notify();
             return;
         }
-        // A split waiting for its second session takes this row (#2438).
-        if self.split_pick.is_some() {
+        // A split waiting for its second session takes this row (#2438), but
+        // only one of this machine's rows: a paired crab's session is not in
+        // this window's panes, and filling a split with its id would point a
+        // local pane at a conversation that lives on the other crab (#3411).
+        // A remote row under a pending split is an ordinary pick instead.
+        if self.split_pick.is_some() && host.is_none() {
             self.choose_split(id, cx);
             return;
         }
@@ -1042,15 +1210,30 @@ impl Dashboard {
         // The find field is a jump aid: picking a row is its exit, and the
         // keyboard goes back to the conversation.
         self.close_rail_filter(cx);
-        // While a remote is open the row names a session on THAT crab, so the
-        // pick is a fetch, not a local open: the same id would be a session
-        // this window has never seen.
-        if self.instance_remote_open() {
-            self.open_remote_session_by_id(id, cx);
-            return;
+        match host {
+            Some(host) => {
+                // A row on a paired crab is a fetch, not a local open: the
+                // same id would be a session this window has never seen. If
+                // that crab is not the one the window holds, take it first,
+                // so the panel and the rail agree on whose conversation the
+                // pick opened.
+                if self.instance_remote.as_ref().map(|r| r.host_id.as_str()) != Some(host.as_str())
+                {
+                    self.crab_switch(Some(&host), cx);
+                }
+                let title = self.remote_group_title(&host, id).unwrap_or_default();
+                self.open_remote_session(id, title, cx);
+            }
+            None => {
+                // A local row picked while a remote is open brings the window
+                // home first: the row names a session on THIS crab.
+                if self.instance_remote_open() {
+                    self.crab_switch(None, cx);
+                }
+                // The pane holding the caret takes the pick (#2819).
+                self.open_picked_in_focused_pane(id, true, cx);
+            }
         }
-        // The pane holding the caret takes the pick (#2819).
-        self.open_picked_in_focused_pane(id, true, cx);
     }
 
     /// The "+N" pill: the rest of a card's topics paint as chips.

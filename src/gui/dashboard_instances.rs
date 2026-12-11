@@ -218,7 +218,40 @@ impl Dashboard {
             to.is_none(),
         );
         self.leave_conversation_for_swap(cx);
+        // #3411: the grouped rail keeps every crab's card, so the switch carries
+        // two small handovers between the crab being left and the one picked.
+        // Leaving THIS machine for a paired crab: keep a still of the local
+        // rail. The stores below are parked with the switch, and without the
+        // still this crab's card would blank while a remote is open. The still
+        // is sanitized, so no live mark claims activity the window cannot see.
+        if self.crab.host_id().is_none() && target.host_id().is_some() && self.instance_rail {
+            let frame = self.rail_frame(cx);
+            if let Some(home) = frame.groups.as_ref().and_then(|g| g.first()) {
+                let slice = &frame.rows[home.row_start..home.row_start + home.row_len];
+                // A folded home card paints no rows: keep the last still then,
+                // rather than replace a good list with an empty one.
+                if !slice.is_empty() || self.local_rail_snapshot.is_none() {
+                    self.local_rail_snapshot = Some(still_rows(slice));
+                }
+            }
+        }
+        // Leaving a paired crab: its freshly fetched list seeds the group
+        // cache, so its card keeps the sessions the switch just read. The
+        // host's pins ride with it (#3409), read from the store the switch
+        // filled, so a pin does not leave the card with the window.
+        if let Some(old) = self.instance_remote.take()
+            && let RemoteState::Ready(sessions, parents) = old.state
+        {
+            let pins = self.sessions.favorites.clone();
+            self.remote_group_pins.insert(old.host_id.clone(), pins);
+            self.remote_group_sessions
+                .insert(old.host_id, RemoteState::Ready(sessions, parents));
+        }
         self.crab = target;
+        // The crab the window holds always has its card unfolded: its sessions
+        // are the ones on screen, and a folded card for the held crab would
+        // hide the conversation the user just opened.
+        self.crab_fold_set(host_id.clone(), false);
         // The remote field's microphone follows the crab on screen (#3322):
         // the STT chain that hears a take is assembled from the HOST's
         // `providers.stt`, so the field is told which machine it is sending
@@ -715,7 +748,7 @@ impl Dashboard {
         // formatter with the strip and the terminal's footer so a build cannot
         // read three ways depending on which surface names it.
         let running = self.remote_rail_running();
-        Some(remote_rail_rows_of(
+        let mut rows = remote_rail_rows_of(
             sessions,
             parents,
             // The host's pins, read with its rows (#3409).
@@ -723,7 +756,198 @@ impl Dashboard {
             selected,
             &running,
             &self.rail_chips_expanded,
-        ))
+        );
+        // Each row names the crab it came from (#3411).
+        for row in &mut rows {
+            row.host = Some(remote.host_id.clone());
+        }
+        Some(rows)
+    }
+
+    /// A crab card's fold in the grouped rail (#3411). This machine's card
+    /// defaults to unfolded; a paired crab starts folded, so a freshly paired
+    /// rail stays quiet until its card is asked for.
+    pub(crate) fn crab_group_folded(&self, host: Option<&str>) -> bool {
+        group_fold(&self.crab_folds, host)
+    }
+
+    /// Record one card's fold (#3411). Only a fold that differs from the
+    /// card's default is kept: this machine unfolded, a paired crab folded.
+    /// The layout file then holds the reader's choices, not an entry per crab.
+    fn crab_fold_set(&mut self, host: Option<String>, folded: bool) {
+        group_fold_store(&mut self.crab_folds, host, folded);
+    }
+
+    /// A card header was clicked: fold or unfold that crab's card (#3411).
+    ///
+    /// Unfolding a paired crab is what asks for its sessions. Nothing is
+    /// fetched for a folded card, so a rail full of paired crabs costs no
+    /// calls until the reader opens one.
+    pub(crate) fn crab_group_toggle(&mut self, host: Option<String>, cx: &mut Context<Self>) {
+        let folded = !self.crab_group_folded(host.as_deref());
+        self.crab_fold_set(host.clone(), folded);
+        if !folded && let Some(host_id) = host {
+            self.remote_group_ensure_fetch(&host_id, cx);
+        }
+        self.persist_layout();
+        cx.notify();
+    }
+
+    /// What the grouped rail knows of one paired crab's sessions (#3411).
+    ///
+    /// The selected remote's own view overlays the cache: it is the list the
+    /// switch just fetched, fresher than anything the group cache holds.
+    pub(crate) fn remote_group_state(&self, host_id: &str) -> Option<RemoteState> {
+        if let Some(remote) = self.instance_remote.as_ref()
+            && remote.host_id == host_id
+        {
+            return Some(remote.state.clone());
+        }
+        self.remote_group_sessions.get(host_id).cloned()
+    }
+
+    /// One paired crab's sessions as rail rows, for its unfolded card (#3411).
+    ///
+    /// `selected` is the open remote conversation when this crab is the one
+    /// the window holds, and `running` its roster's read (#3323). Both stay
+    /// empty for any other crab: only the held crab paints live signals, and
+    /// a card with no activity glyphs never claims work it cannot see.
+    pub(crate) fn remote_group_rows(
+        &self,
+        host_id: &str,
+        sessions: &[Session],
+        parents: &std::collections::HashMap<uuid::Uuid, uuid::Uuid>,
+        pinned: &std::collections::HashSet<uuid::Uuid>,
+        selected: Option<uuid::Uuid>,
+        running: std::collections::HashMap<uuid::Uuid, SharedString>,
+    ) -> Vec<rail_view::RailRow> {
+        // A chip strip opens by a click (#3020), and only the held crab's rows
+        // take one: any other card paints its chips folded.
+        let folded = std::collections::HashMap::new();
+        let expanded = if self.crab.host_id() == Some(host_id) {
+            &self.rail_chips_expanded
+        } else {
+            &folded
+        };
+        remote_rail_rows_of(sessions, parents, pinned, selected, &running, expanded)
+            .into_iter()
+            .map(|mut row| {
+                row.host = Some(host_id.to_string());
+                row
+            })
+            .collect()
+    }
+
+    /// The title a paired crab's rail row carries, for the pick and the menu
+    /// (#3411). Reads the same overlay the card paints, so opening from the
+    /// menu lands on the conversation the row named.
+    pub(crate) fn remote_group_title(&self, host_id: &str, id: uuid::Uuid) -> Option<String> {
+        match self.remote_group_state(host_id)? {
+            RemoteState::Ready(sessions, _) => sessions
+                .iter()
+                .find(|s| s.id == id)
+                .and_then(|s| s.title.clone())
+                .filter(|t| !t.is_empty()),
+            _ => None,
+        }
+    }
+
+    /// Which paired crab's list holds this session id, if any (#3411). The
+    /// swipe gesture opens a row's menu without the row's host, so the menu
+    /// resolves it here; a right-click already knows and never asks.
+    pub(crate) fn remote_group_host_for(&self, id: uuid::Uuid) -> Option<String> {
+        let holds = |state: &RemoteState| match state {
+            RemoteState::Ready(sessions, _) => sessions.iter().any(|s| s.id == id),
+            _ => false,
+        };
+        if let Some(remote) = self.instance_remote.as_ref()
+            && holds(&remote.state)
+        {
+            return Some(remote.host_id.clone());
+        }
+        self.remote_group_sessions
+            .iter()
+            .find(|(_, state)| holds(state))
+            .map(|(host_id, _)| host_id.clone())
+    }
+
+    /// Ask one paired crab for its sessions, for its unfolded card (#3411).
+    ///
+    /// Off the UI thread, like every remote call. The crab the window holds
+    /// is skipped: its selected view is already fresher. A cached list, or a
+    /// fetch already in flight, is not asked again, so an unfold never
+    /// doubles a call. A crab that refused IS asked again when its card is
+    /// reopened: the retry belongs to a deliberate click, not to the probe
+    /// cadence. A first failure is kept and shown, never swallowed.
+    pub(crate) fn remote_group_ensure_fetch(&mut self, host_id: &str, cx: &mut Context<Self>) {
+        if matches!(
+            self.remote_group_sessions.get(host_id),
+            Some(RemoteState::Loading | RemoteState::Ready(..))
+        ) {
+            return;
+        }
+        if self.instance_remote.as_ref().map(|r| r.host_id.as_str()) == Some(host_id) {
+            return;
+        }
+        self.remote_group_fetch(host_id.to_string(), true, cx);
+    }
+
+    /// One paired crab's session fetch (#3411). `mark_loading` is the first
+    /// ask: the card says the list is in flight. A background refresh leaves
+    /// the rows it already has on screen, and a failed refresh keeps that last
+    /// answer rather than swap a good list for an error on every interval;
+    /// only the first ask has nothing to fall back on, so its failure shows.
+    fn remote_group_fetch(&mut self, host_id: String, mark_loading: bool, cx: &mut Context<Self>) {
+        let Some(entry) = self.instances.get(&host_id) else {
+            return;
+        };
+        let crab = entry.crab();
+        if mark_loading {
+            self.remote_group_sessions
+                .insert(host_id.clone(), RemoteState::Loading);
+        }
+        cx.spawn(async move |this, cx| {
+            let result = crab
+                .run("remote-sessions", |crab| async move {
+                    crab.list_rail(REMOTE_RAIL_ROWS).await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // A crab forgotten while the call was in flight has no card to
+                // answer to: its entry goes away rather than paint a ghost.
+                if this.instances.get(&host_id).is_none() {
+                    this.remote_group_sessions.remove(&host_id);
+                    this.remote_group_pins.remove(&host_id);
+                    return;
+                }
+                match result {
+                    Ok(page) => {
+                        // The rail's page, the read the held crab's own list
+                        // takes: a topic hangs off its parent as a chip (#3393)
+                        // and the host's pins lead its card (#3409).
+                        this.remote_group_pins.insert(host_id.clone(), page.pinned);
+                        this.remote_group_sessions.insert(
+                            host_id.clone(),
+                            RemoteState::Ready(page.sessions, page.parents),
+                        );
+                        cx.notify();
+                    }
+                    Err(e) => {
+                        let keep = !mark_loading
+                            && matches!(
+                                this.remote_group_sessions.get(&host_id),
+                                Some(RemoteState::Ready(..))
+                            );
+                        if !keep {
+                            this.remote_group_sessions
+                                .insert(host_id.clone(), RemoteState::Failed(format!("{e:#}")));
+                            cx.notify();
+                        }
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     /// "New conversation", wherever the window asks for it (#3133).
@@ -3075,6 +3299,19 @@ impl Dashboard {
     pub(crate) fn enable_instance_rail(&mut self, cx: &mut Context<Self>) {
         self.instance_rail = true;
         self.load_instances(cx);
+        // Cards the reader left unfolded (#3411) are asked for their sessions
+        // right away, so a relaunch paints the lists it had instead of a rail
+        // of placeholders waiting for a click.
+        let expanded: Vec<String> = self
+            .instances
+            .entries()
+            .iter()
+            .map(|entry| entry.host_id().to_string())
+            .filter(|host_id| !self.crab_group_folded(Some(host_id)))
+            .collect();
+        for host_id in expanded {
+            self.remote_group_ensure_fetch(&host_id, cx);
+        }
         if self.instance_probe_spawned {
             return;
         }
@@ -3100,6 +3337,11 @@ impl Dashboard {
             self.crab_switch(None, cx);
         }
         self.instances = Instances::default();
+        // With no cards to paint, no cached card data is kept (#3411). The
+        // folds survive in the layout, so re-enabling restores the reader's
+        // own arrangement.
+        self.remote_group_sessions.clear();
+        self.local_rail_snapshot = None;
         cx.notify();
     }
 
@@ -3174,6 +3416,30 @@ impl Dashboard {
                         }
                         if changed {
                             cx.notify();
+                        }
+                        // Expanded cards of crabs the window is not holding
+                        // ride the same cadence (#3411): a list the reader
+                        // opened stays fresh without a click. Only a card
+                        // that answered before is re-asked: a folded card
+                        // costs nothing, and a crab that refused is not
+                        // hammered every interval.
+                        let refresh: Vec<String> = this
+                            .instances
+                            .entries()
+                            .iter()
+                            .map(|entry| entry.host_id().to_string())
+                            .filter(|host_id| {
+                                !this.crab_group_folded(Some(host_id))
+                                    && this.instance_remote.as_ref().map(|r| &r.host_id)
+                                        != Some(host_id)
+                                    && matches!(
+                                        this.remote_group_sessions.get(host_id),
+                                        Some(RemoteState::Ready(..))
+                                    )
+                            })
+                            .collect();
+                        for host_id in refresh {
+                            this.remote_group_fetch(host_id, false, cx);
                         }
                     })
                     .is_err()
@@ -3404,6 +3670,11 @@ impl Dashboard {
                 {
                     self.instance_remote = None;
                 }
+                // A forgotten crab leaves no card behind (#3411): its cached
+                // sessions and its fold go with it, so a re-pair starts clean
+                // instead of showing the old crab's list under the new one.
+                self.remote_group_sessions.remove(host_id);
+                self.crab_folds.remove(host_id);
                 self.instance_error = None;
             }
             Ok(false) => {}
@@ -4844,6 +5115,8 @@ pub(crate) fn remote_rail_rows_of(
                 id: s.id,
                 title: s.title.clone().filter(|t| !t.is_empty()),
             },
+            // The caller names the crab (#3411): a page on its own has no card.
+            host: None,
             favorite: pinned.contains(&s.id),
             flags: rail_view::RailRowFlags {
                 selected: selected == Some(s.id),
@@ -4878,6 +5151,61 @@ pub(crate) fn remote_rail_rows_of(
                         })
                         .collect(),
                 }),
+        })
+        .collect()
+}
+
+/// A card's fold, read from the stored choices (#3411): this machine's card
+/// (the empty key) defaults to unfolded, a paired crab to folded. Free and
+/// pure so the defaults are testable without a window.
+pub(crate) fn group_fold(
+    folds: &std::collections::HashMap<String, bool>,
+    host: Option<&str>,
+) -> bool {
+    folds
+        .get(host.unwrap_or(""))
+        .copied()
+        .unwrap_or(host.is_some())
+}
+
+/// Store one card's fold, keeping only what differs from its default (#3411).
+/// The layout file then holds the reader's choices, not an entry per crab.
+pub(crate) fn group_fold_store(
+    folds: &mut std::collections::HashMap<String, bool>,
+    host: Option<String>,
+    folded: bool,
+) {
+    let key = host.clone().unwrap_or_default();
+    if folded == host.is_some() {
+        folds.remove(&key);
+    } else {
+        folds.insert(key, folded);
+    }
+}
+
+/// The still of this machine's rail kept while a paired crab holds the window
+/// (#3411). Titles, topics, pins, stamps and costs are facts and stay; every
+/// live or per-window signal is stripped, because a still must not claim
+/// activity, selection or progress the window cannot see from another crab.
+pub(crate) fn still_rows(rows: &[rail_view::RailRow]) -> Vec<rail_view::RailRow> {
+    rows.iter()
+        .cloned()
+        .map(|mut row| {
+            row.flags.selected = false;
+            row.flags.cursored = false;
+            row.flags.mark = rail_activity::RowState::default();
+            row.flags.activity = None;
+            row.flags.plan = None;
+            row.flags.flash = false;
+            row.flags.running = None;
+            if let Some(chips) = row.chips.as_mut() {
+                for kid in &mut chips.kids {
+                    kid.mark = rail_activity::RowState::default();
+                    kid.selected = false;
+                    kid.plan = None;
+                }
+            }
+            row
         })
         .collect()
 }
@@ -4932,5 +5260,120 @@ impl RemoteView {
             url,
             state: RemoteState::Failed(error),
         }
+    }
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::*;
+
+    #[test]
+    fn the_home_card_defaults_to_unfolded_and_a_paired_crab_to_folded() {
+        let folds = std::collections::HashMap::new();
+        assert!(!group_fold(&folds, None), "this machine's card is open");
+        assert!(
+            group_fold(&folds, Some("travel-mac")),
+            "a paired crab starts folded, so a fresh rail stays quiet"
+        );
+    }
+
+    #[test]
+    fn only_a_fold_that_differs_from_the_default_is_stored() {
+        let mut folds = std::collections::HashMap::new();
+        group_fold_store(&mut folds, None, true);
+        assert_eq!(folds.get(""), Some(&true), "a folded home card is a choice");
+        group_fold_store(&mut folds, None, false);
+        assert!(
+            !folds.contains_key(""),
+            "back to the default, so nothing is written down"
+        );
+        group_fold_store(&mut folds, Some("travel-mac".to_string()), false);
+        assert_eq!(
+            folds.get("travel-mac"),
+            Some(&false),
+            "an unfolded paired crab is the non-default choice"
+        );
+        group_fold_store(&mut folds, Some("travel-mac".to_string()), true);
+        assert!(
+            !folds.contains_key("travel-mac"),
+            "folded again, and the stored choice goes with it"
+        );
+        assert!(folds.is_empty(), "no entries just for being paired");
+    }
+
+    /// One row with every live signal on, so the still has something to strip.
+    fn live_row(id: uuid::Uuid) -> rail_view::RailRow {
+        let mut row = rail_view::RailRow {
+            card: sessions::RailCard {
+                id,
+                title: Some("a chat".into()),
+            },
+            host: None,
+            favorite: true,
+            flags: rail_view::RailRowFlags {
+                selected: true,
+                cursored: true,
+                indented: false,
+                closed: false,
+                mark: rail_activity::RowState::default(),
+                preview: Some("a model".into()),
+                activity: Some("reading".into()),
+                plan: Some((1, 3)),
+                flash: true,
+                running: Some("cargo test".into()),
+                cost: 0.42,
+                stamp_at: chrono::Utc::now(),
+                icon: None,
+            },
+            chips: Some(rail_view::RailChips {
+                expanded: false,
+                kids: vec![rail_view::RailTopic {
+                    id: uuid::Uuid::new_v4(),
+                    title: "a topic".into(),
+                    mark: rail_activity::RowState::default(),
+                    selected: true,
+                    plan: Some((2, 2)),
+                }],
+            }),
+        };
+        row.flags.mark.ring = true;
+        row.chips.as_mut().expect("chips").kids[0].mark.ring = true;
+        row
+    }
+
+    #[test]
+    fn the_still_keeps_the_facts_and_drops_every_live_signal() {
+        let id = uuid::Uuid::new_v4();
+        let row = live_row(id);
+        let stamp = row.flags.stamp_at;
+        let still = still_rows(&[row]);
+        let row = &still[0];
+        assert_eq!(row.card.id, id, "the session is still named");
+        assert!(row.favorite, "the pin is a fact");
+        assert_eq!(row.flags.cost, 0.42, "the spend is a fact");
+        assert_eq!(row.flags.stamp_at, stamp, "the stamp is a fact");
+        assert_eq!(
+            row.flags.preview.as_deref(),
+            Some("a model"),
+            "the model is a fact"
+        );
+        assert!(!row.flags.selected, "the still selects nothing");
+        assert!(!row.flags.cursored, "the still holds no caret");
+        assert!(!row.flags.flash, "the still flashes nothing");
+        assert!(
+            !row.flags.mark.ring && row.flags.mark.badge.is_none(),
+            "no work is claimed for a crab the window cannot see"
+        );
+        assert!(row.flags.activity.is_none(), "no live activity line");
+        assert!(row.flags.plan.is_none(), "no live plan progress");
+        assert!(row.flags.running.is_none(), "no running roster badge");
+        let kids = &row.chips.as_ref().expect("the topics survive").kids;
+        assert_eq!(kids[0].title, "a topic", "the topic's name is a fact");
+        assert!(!kids[0].selected, "no topic is selected in a still");
+        assert!(kids[0].plan.is_none(), "no topic plan progress in a still");
+        assert!(
+            !kids[0].mark.ring && kids[0].mark.badge.is_none(),
+            "no topic claims work in a still"
+        );
     }
 }

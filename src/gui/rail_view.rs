@@ -82,6 +82,13 @@ pub(crate) struct RailFrame {
     /// The crabs under the logo (#3250). `None` is `[gui] instance_rail` off,
     /// and then the brand row is main's: the bare logo, no arrow, no list.
     pub(crate) crabs: Option<crate::instance_strip::StripFrame>,
+    /// The crabs as collapsible session cards (#3411). `Some` whenever
+    /// `[gui] instance_rail` is on: this machine's card first, then one card
+    /// per paired crab in the store's order. `rows` holds the visible cards
+    /// flattened across the unfolded groups, so a folded group's sessions
+    /// are not built, walked or painted. `None` keeps the flat, pre-groups
+    /// rail for a window with the feature off.
+    pub(crate) groups: Option<Vec<CrabGroupFrame>>,
     /// Whether the five nav cards are folded down to just "+ New" (#3338).
     /// In the frame, not read from the window, because the rail is cached: a
     /// fold the frame does not carry would never repaint.
@@ -95,11 +102,48 @@ pub(crate) struct RailFrame {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RailRow {
     pub(crate) card: sessions::RailCard,
+    /// Which crab's session this row names (#3411): `None` is this machine's
+    /// own, `Some(host_id)` is a paired crab's. The pick and the menu route
+    /// on it, because a grouped rail can show both kinds at once and a remote
+    /// id handed to a local writer would be a session this window never saw.
+    pub(crate) host: Option<String>,
     /// Whether the pin draws filled (#2803).
     pub(crate) favorite: bool,
     pub(crate) flags: RailRowFlags,
     /// The topic chips this card carries, when it is a parent.
     pub(crate) chips: Option<RailChips>,
+}
+
+/// One crab's collapsible card in the grouped rail (#3411).
+///
+/// The header paints the chevron, the crab's square, its name and how many
+/// sessions it holds; the rows it folds out are `rows[row_start..row_start +
+/// row_len]` in the frame's flat list. Plain data like everything the rail
+/// paints: an identical group compares equal and the cached rail sleeps.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CrabGroupFrame {
+    /// `None` is this machine's crab, `Some(host_id)` a paired one.
+    pub(crate) host_id: Option<String>,
+    /// The paired crab's square data. `None` for this machine, whose square
+    /// is the logo.
+    pub(crate) badge: Option<crate::instance_strip::StripBadge>,
+    /// What the header names: "this crab" or the owner's name for the crab.
+    pub(crate) label: SharedString,
+    /// Whether this is the crab the window is talking to. The accent belongs
+    /// to that card alone, the strip's one rule (#3250).
+    pub(crate) held: bool,
+    /// Folded cards paint the header alone. Remotes start folded (#3411).
+    pub(crate) folded: bool,
+    /// How many sessions the card holds, when the crab has answered. `None`
+    /// is "not asked yet", which paints no number rather than an invented one.
+    pub(crate) count: Option<usize>,
+    /// What an unfolded card with no rows says: the list is in flight, the
+    /// crab refused, or it answered with no sessions.
+    pub(crate) notice: Option<SharedString>,
+    /// Where this group's rows start in the frame's flat `rows`, and how many
+    /// follow. Zero-length while folded or while the crab has nothing to show.
+    pub(crate) row_start: usize,
+    pub(crate) row_len: usize,
 }
 
 /// The data half of [`sessions::RowFlags`]: what the card prints, with the two
@@ -379,8 +423,36 @@ impl Render for RailView {
         // blinks on the same frame instead of one behind its neighbour.
         let phase = self.clock.elapsed();
         let mut rows: Vec<AnyElement> = Vec::with_capacity(self.frame.rows.len());
-        for row in &self.frame.rows {
-            rows.push(self.row_element(row, phase, window, cx));
+        if let Some(groups) = &self.frame.groups {
+            // The grouped rail (#3411): each crab's header, then the rows its
+            // fold leaves visible, then the one line an empty unfolded card
+            // owes the reader. The rows themselves are the same cards the
+            // flat rail paints, so a grouped card loses none of its chrome.
+            for group in groups {
+                rows.push(self.crab_group_header(group, cx));
+                for row in &self.frame.rows[group.row_start..group.row_start + group.row_len] {
+                    rows.push(self.row_element(row, phase, window, cx));
+                }
+                if !group.folded
+                    && group.row_len == 0
+                    && let Some(notice) = &group.notice
+                {
+                    rows.push(
+                        div()
+                            .w_full()
+                            .px_3()
+                            .py_1()
+                            .text_size(rems(0.6875))
+                            .text_color(rgb(palette::current().text_muted))
+                            .child(notice.clone())
+                            .into_any_element(),
+                    );
+                }
+            }
+        } else {
+            for row in &self.frame.rows {
+                rows.push(self.row_element(row, phase, window, cx));
+            }
         }
         // The channel chip (#2452): quiet notice plus the one action, drawn at
         // the end of the rail only while a configured channel has no live owner.
@@ -434,9 +506,13 @@ impl RailView {
         // keyboard, so the composer keeps its caret while it is open (#2798).
         let ask_menu = {
             let link = link.clone();
+            let menu_host = row.host.clone();
             cx.listener(move |_rail, ev: &MouseDownEvent, _window, cx| {
                 let at = ev.position;
-                link.act(cx, move |dash, cx| dash.rail_row_menu(id, at, cx));
+                let menu_host = menu_host.clone();
+                link.act(cx, move |dash, cx| {
+                    dash.rail_row_menu(id, menu_host, at, cx)
+                });
             })
         };
         // The visible pin and the context menu share one favorite writer
@@ -503,8 +579,10 @@ impl RailView {
         };
         let pick = {
             let link = link.clone();
+            let row_host = row.host.clone();
             cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
-                link.act(cx, move |dash, cx| dash.rail_row_pick(id, cx));
+                let row_host = row_host.clone();
+                link.act(cx, move |dash, cx| dash.rail_row_pick(id, row_host, cx));
             })
         };
         let r = r.on_mouse_down(MouseButton::Right, ask_menu);
@@ -967,14 +1045,15 @@ impl RailView {
         }
     }
 
-    /// The unfolded list: this machine's crab, every paired one in the store's
-    /// order, and the row that pairs a new one.
+    /// The unfolded list: just the row that pairs a new crab (#3411). The
+    /// crabs themselves live in the rail as collapsible session cards, so
+    /// listing them here too would draw every paired crab twice.
     fn crab_list(
         &self,
         crabs: &crate::instance_strip::StripFrame,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut list = div()
+        div()
             .id("rail-crab-list")
             .flex()
             .flex_col()
@@ -982,12 +1061,7 @@ impl RailView {
             .py_1()
             .border_b_1()
             .border_color(rgb(palette::current().panel_hi))
-            .child(self.crab_home_row(crabs.selected.is_none(), cx));
-        for badge in &crabs.badges {
-            let held = crabs.selected.as_deref() == Some(badge.host_id.as_str());
-            list = list.child(self.crab_row(badge, held, cx));
-        }
-        list.child(self.crab_pair_row(crabs.pairing, cx))
+            .child(self.crab_pair_row(crabs.pairing, cx))
             .into_any_element()
     }
 
@@ -1013,66 +1087,69 @@ impl RailView {
             })
     }
 
-    /// "this crab": the way home. A left click takes this machine's crab
-    /// again; the right click is this machine's own menu (a code for another
-    /// crab, the pairing form, this machine's settings).
-    fn crab_home_row(&self, held: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// One crab's collapsible card header (#3411).
+    ///
+    /// A left click folds or unfolds the card; it does not take the crab,
+    /// because the card's sessions are the way into its conversations. The
+    /// right click is the crab's own menu, exactly the one the flat rows
+    /// offered: this machine's mark menu on the home card, the paired crab's
+    /// card (open, change icon, new address, forget) on its own.
+    fn crab_group_header(&self, group: &CrabGroupFrame, cx: &mut Context<Self>) -> AnyElement {
+        let host = group.host_id.clone();
         let link = self.dashboard.clone();
-        let home = cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
-            link.act(cx, move |dash, cx| dash.crab_list_pick(None, cx));
+        let toggle = cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
+            let host = host.clone();
+            link.act(cx, move |dash, cx| dash.crab_group_toggle(host, cx));
         });
-        let link = self.dashboard.clone();
-        let ask = cx.listener(move |_rail, ev: &MouseDownEvent, _window, cx| {
-            let at = ev.position;
-            link.act(cx, move |dash, cx| dash.instance_mark_menu(at, cx));
-        });
-        Self::crab_row_shell(SharedString::from("rail-crab-home"), held)
-            .on_click(home)
-            .on_mouse_down(MouseButton::Right, ask)
-            .child(crate::instance_strip::home_square(held))
-            .child(div().flex_1().min_w_0().truncate().child("this crab"))
-            .into_any_element()
-    }
-
-    /// A paired crab. A left click takes it; the right click is its own card
-    /// (open, change icon, new address, forget), opened on purpose so the
-    /// row that forgets it is never one slip away from a pick.
-    fn crab_row(
-        &self,
-        badge: &crate::instance_strip::StripBadge,
-        held: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let host_id = badge.host_id.clone();
-        let link = self.dashboard.clone();
-        let pick = cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
-            let host_id = host_id.clone();
-            link.act(cx, move |dash, cx| dash.crab_list_pick(Some(host_id), cx));
-        });
-        let menu_host = badge.host_id.clone();
+        let menu_host = group.host_id.clone();
         let link = self.dashboard.clone();
         let ask = cx.listener(move |_rail, ev: &MouseDownEvent, _window, cx| {
             let at = ev.position;
             let menu_host = menu_host.clone();
-            link.act(cx, move |dash, cx| {
-                dash.instance_badge_menu(&menu_host, at, cx)
+            link.act(cx, move |dash, cx| match menu_host {
+                Some(host_id) => dash.instance_badge_menu(&host_id, at, cx),
+                None => dash.instance_mark_menu(at, cx),
             });
         });
-        Self::crab_row_shell(
-            SharedString::from(format!("rail-crab-{}", badge.host_id)),
-            held,
-        )
-        .on_click(pick)
-        .on_mouse_down(MouseButton::Right, ask)
-        .child(crate::instance_strip::badge_square(badge, held))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(badge.label.clone()),
-        )
-        .into_any_element()
+        let id = SharedString::from(format!(
+            "rail-crab-group-{}",
+            group.host_id.as_deref().unwrap_or("home")
+        ));
+        let chevron = SharedString::from(if group.folded { "▸" } else { "▾" });
+        let square = match &group.badge {
+            Some(badge) => crate::instance_strip::badge_square(badge, group.held),
+            None => crate::instance_strip::home_square(group.held),
+        };
+        let mut shell = Self::crab_row_shell(id, group.held)
+            .on_click(toggle)
+            .on_mouse_down(MouseButton::Right, ask)
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(rems(0.625))
+                    .text_color(rgb(palette::current().text_muted))
+                    .child(chevron),
+            )
+            .child(square)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(group.label.clone()),
+            );
+        if let Some(count) = group.count {
+            // The session count the reference mockup carries: a quiet number
+            // at the card's right edge, never a pill that fights the accent.
+            shell = shell.child(
+                div()
+                    .flex_none()
+                    .text_size(rems(0.6875))
+                    .text_color(rgb(palette::current().text_muted))
+                    .child(SharedString::from(count.to_string())),
+            );
+        }
+        shell.into_any_element()
     }
 
     /// "pair a crab": the pairing form.

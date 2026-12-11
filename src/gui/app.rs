@@ -227,6 +227,14 @@ pub(crate) fn run() {
     // and a column the user folded must not flash open and then fold shut.
     let saved_nav_collapsed = saved_layout.as_ref().and_then(|saved| saved.nav_collapsed);
     sessions_state.rail_nav_collapsed = saved_nav_collapsed.unwrap_or(false);
+    // Each crab card's fold (#3411), restored beside the column's own fold:
+    // a card the reader folded must not flash open and then fold shut on
+    // launch. A file from before the cards reads as empty, which is every
+    // card's default.
+    let saved_crab_folds = saved_layout
+        .as_ref()
+        .map(|saved| saved.crab_folds.clone())
+        .unwrap_or_default();
 
     // Chat is the default screen: the conversation the user was in opens on
     // launch, and a first run opens the newest. The usage ledger is something
@@ -816,6 +824,11 @@ pub(crate) fn run() {
                         instance_rail,
                         instance_probe_spawned: false,
                         crab_list_open: false,
+                        crab_folds: saved_crab_folds,
+                        remote_group_sessions: Default::default(),
+                        remote_group_pins: Default::default(),
+                        local_rail_snapshot: None,
+                        rail_menu_host: None,
                         instance_pairing: None,
                         instance_menu_at: None,
                         instance_menu_for: None,

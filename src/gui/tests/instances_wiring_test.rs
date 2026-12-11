@@ -390,19 +390,24 @@ fn disconnecting_closes_the_view_and_keeps_the_pairing() {
     );
 }
 
-/// Forgetting a crab is a right-click on its row under the logo, and the menu
-/// says its name.
+/// Forgetting a crab is a right-click on its card in the grouped rail (#3411),
+/// and the menu says its name.
 #[test]
 fn a_badge_right_click_opens_a_menu_that_names_the_crab() {
     let rail = include_str!("../rail_view.rs");
-    let row = fn_body(rail, "fn crab_row(").expect("a paired crab's row is built somewhere");
+    let row = fn_body(rail, "fn crab_group_header(")
+        .expect("a paired crab's card header is built somewhere");
     assert!(
         row.contains("instance_badge_menu("),
-        "the crab's row must open its own menu"
+        "the crab's card header must open its own menu"
     );
     assert!(
         row.contains(".on_mouse_down(MouseButton::Right, ask)"),
         "a right press is what opens it"
+    );
+    assert!(
+        row.contains("crab_group_toggle("),
+        "a left click folds the card; it is not a switch (#3411)"
     );
 
     let dash = include_str!("../dashboard_instances.rs");
@@ -478,22 +483,29 @@ fn fn_body<'a>(source: &'a str, signature: &str) -> Option<&'a str> {
     rest.get(..end)
 }
 #[test]
-fn the_workspace_mark_is_the_way_home() {
-    // The owner's report: clicking the mark did nothing, and the only way back
-    // to his own crab was toggling a badge off. The mark carried a right-click
-    // menu and no left click at all, so the one control that names "my crab"
-    // was the one that could not select it (#3133). The mark is now the
-    // "this crab" row under the logo (#3250), and the same rule holds there.
-    let source = include_str!("../rail_view.rs");
-    let body = fn_body(source, "fn crab_home_row").expect("the row the owner clicks to go home");
+fn a_local_session_row_is_the_way_home() {
+    // With the grouped rail (#3411) every crab's card stays on screen, so the
+    // way back to this machine's crab is one of its own session rows: the pick
+    // switches home first, then opens the conversation. The old "this crab"
+    // home row under the logo is gone; this machine's card header folds, it
+    // does not switch.
+    let source = include_str!("../dashboard_rail.rs");
+    let body = fn_body(source, "pub(crate) fn rail_row_pick(")
+        .expect("a rail row's pick is routed by the crab it belongs to");
+    let home = body
+        .find("self.crab_switch(None, cx)")
+        .expect("a local row picked while a remote is open goes home first");
+    let open = body
+        .find("self.open_picked_in_focused_pane(id, true, cx)")
+        .expect("and then the conversation opens");
     assert!(
-        body.contains(".on_click(home)"),
-        "the row must answer a left click: it is the only way home from a \
-         remote crab, and a right-click menu cannot be discovered"
+        home < open,
+        "the switch home comes before the open, or the pick would land on the \
+         crab the window was holding: {body}"
     );
     assert!(
-        body.contains("dash.crab_list_pick(None, cx)"),
-        "the click handler must take this machine's own crab again"
+        body.contains("if self.instance_remote_open()"),
+        "only a window holding a remote needs the switch home"
     );
 }
 
@@ -502,11 +514,12 @@ fn clearing_the_remote_keeps_the_pairing() {
     // Two different acts share a neighbourhood here and must never share a
     // control: going home closes the remote and keeps it paired,
     // `instance_remove` forgets the crab (and costs a fresh code to get
-    // back). The home row is the first one only.
-    let source = include_str!("../rail_view.rs");
-    let body = fn_body(source, "fn crab_home_row").expect("the home row's handlers");
+    // back). Forgetting lives in the crab card's right-click menu alone.
+    let source = include_str!("../dashboard_rail.rs");
+    let body = fn_body(source, "pub(crate) fn rail_row_pick(")
+        .expect("the way home is a local row's pick");
     assert!(
-        body.contains("crab_list_pick(None"),
+        body.contains("crab_switch(None"),
         "going home goes through the switch, which keeps the pairing: \
          forgetting lives in the crab's right-click menu"
     );
@@ -875,13 +888,16 @@ fn a_remote_rail_row_offers_only_what_the_host_answers() {
     // there. Since #3376 the remote row offers the local action set again,
     // in the same card, each verb aimed at the host through the crab switch;
     // what still writes only this machine (pins, projects, split panes) is
-    // drawn disabled with its reason and never wired.
+    // drawn disabled with its reason and never wired. The branch is the row's
+    // own crab (#3411), not which crab the window holds: the grouped rail
+    // shows local and remote rows at once, so the press records
+    // `rail_menu_host` and the menu follows it.
     let rail = include_str!("../dashboard_rail.rs");
     let popover = fn_body(rail, "pub(crate) fn rail_menu_popover_for(")
         .expect("the rail's menu is built in rail_menu_popover_for");
     let branch = popover
-        .find("instance_remote_open()")
-        .expect("the remote has to be asked before the rows are chosen");
+        .find("self.rail_menu_host.is_some()")
+        .expect("the row's crab has to be asked before the rows are chosen");
     let remote_rows = popover
         .find("remote_rail_menu_entries(")
         .expect("a remote row takes the rows the host can answer");

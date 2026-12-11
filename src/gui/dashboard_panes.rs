@@ -213,7 +213,8 @@ impl Dashboard {
     /// does not re-centre a window the user placed (#3082), the rail goes
     /// with it, so a sidebar closed before a restart opens closed (#3105), and
     /// the fold goes with it, so a column folded before a restart stays folded
-    /// (#3338).
+    /// (#3338), and each crab card's fold goes with it, so a card the reader
+    /// folded stays folded (#3411).
     pub(crate) fn persist_layout(&self) {
         layout_store::save(
             &layout_store::path(),
@@ -223,6 +224,7 @@ impl Dashboard {
             self.window_frame,
             self.rail_open,
             self.sessions.rail_nav_collapsed,
+            &self.crab_folds,
         );
     }
 

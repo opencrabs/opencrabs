@@ -18,7 +18,7 @@
 use crate::logging;
 use opencrabs::ui_core::pane_tree::PaneTree;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -71,6 +71,14 @@ pub struct SavedLayout {
     /// this change.
     #[serde(default)]
     pub nav_collapsed: Option<bool>,
+    /// Each crab card's fold in the grouped rail (#3411), keyed the way the
+    /// window keys it: a paired crab's host id, and the empty key for this
+    /// machine's own card. Files written before that have no such key and
+    /// read as empty, which leaves every card on its default: this machine
+    /// unfolded, a paired crab folded. Only non-default folds are stored, so
+    /// the map stays small no matter how many crabs are paired.
+    #[serde(default)]
+    pub crab_folds: HashMap<String, bool>,
 }
 
 /// The frame the window was showing (#3082): where it sat, how big it was, and
@@ -107,6 +115,9 @@ fn holds_something(saved: &SavedLayout) -> bool {
         // The chat alone is worth restoring: a window with one pane writes no
         // tree, and that chat is what the next launch has to open (#3197).
         || saved.chat.is_some()
+        // So is a folded crab card (#3411): a restart that unfolded it would
+        // undo a choice, the same way reopening a closed rail would.
+        || !saved.crab_folds.is_empty()
 }
 
 /// Read a snapshot. `None` when the file is absent, corrupt, from another
@@ -156,11 +167,19 @@ pub fn save(
     window: Option<WindowState>,
     rail_open: bool,
     nav_collapsed: bool,
+    crab_folds: &HashMap<String, bool>,
 ) {
     let split = panes.is_some_and(|tree| tree.leaves().len() > 1);
     // A file that names the chat is worth keeping even with no tree, no frame
-    // and an open rail: the chat is what the next launch opens (#3197).
-    if !split && window.is_none() && rail_open && !nav_collapsed && chat.is_none() {
+    // and an open rail: the chat is what the next launch opens (#3197). A
+    // non-default crab fold is too (#3411).
+    if !split
+        && window.is_none()
+        && rail_open
+        && !nav_collapsed
+        && chat.is_none()
+        && crab_folds.is_empty()
+    {
         discard(path);
         return;
     }
@@ -172,6 +191,7 @@ pub fn save(
         window,
         rail_open: Some(rail_open),
         nav_collapsed: Some(nav_collapsed),
+        crab_folds: crab_folds.clone(),
     };
     let Ok(json) = serde_json::to_string_pretty(&saved) else {
         logging::error("gui layout: could not serialise the pane tree");
@@ -264,6 +284,7 @@ mod tests {
             None,
             true,
             false,
+            &Default::default(),
         );
 
         let saved = load(&file).expect("a saved layout reads back");
@@ -302,7 +323,16 @@ mod tests {
             .iter()
             .map(|session| tree.leaf_width_share(*session))
             .collect();
-        save(&file, Some(&tree), Some(a), Some(a), None, true, false);
+        save(
+            &file,
+            Some(&tree),
+            Some(a),
+            Some(a),
+            None,
+            true,
+            false,
+            &Default::default(),
+        );
 
         let saved = load(&file).expect("a saved layout reads back");
         let restored = saved.panes.expect("the tree");
@@ -331,7 +361,16 @@ mod tests {
         assert!(tree.drag_divider(&[1], 0, 120.0, 2400.0), "drag the pair");
         let nested_before = tree.leaf_width_share(b);
         assert_ne!(nested_before, Some(0.25), "the drag moved the share");
-        save(&file, Some(&tree), Some(b), Some(a), None, true, false);
+        save(
+            &file,
+            Some(&tree),
+            Some(b),
+            Some(a),
+            None,
+            true,
+            false,
+            &Default::default(),
+        );
 
         let saved = load(&file).expect("a saved layout reads back");
         let restored = saved.panes.expect("the tree");
@@ -356,6 +395,7 @@ mod tests {
             None,
             true,
             false,
+            &Default::default(),
         );
         assert!(file.exists(), "a split writes the file");
         save(
@@ -366,6 +406,7 @@ mod tests {
             None,
             true,
             false,
+            &Default::default(),
         );
         assert!(
             file.exists(),
@@ -374,7 +415,16 @@ mod tests {
         let saved = load(&file).expect("the file reads back");
         assert!(saved.panes.is_none(), "no tree for a single pane");
         assert_eq!(saved.chat, Some(left), "the conversation survives");
-        save(&file, None, None, None, None, true, false);
+        save(
+            &file,
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            &Default::default(),
+        );
         assert!(
             !file.exists(),
             "nothing to restore at all: no tree, no chat, no frame, rail open"
@@ -406,6 +456,7 @@ mod tests {
             window: None,
             rail_open: None,
             nav_collapsed: None,
+            crab_folds: Default::default(),
         };
         std::fs::write(&file, serde_json::to_string(&saved).expect("json")).expect("write");
         assert!(load(&file).is_none());
@@ -445,6 +496,7 @@ mod tests {
             window: None,
             rail_open: None,
             nav_collapsed: None,
+            crab_folds: Default::default(),
         };
         let known: HashSet<Uuid> = [left, right].into_iter().collect();
         assert_eq!(boot_session(&saved, &known), Some(left));
@@ -461,6 +513,7 @@ mod tests {
             window: None,
             rail_open: None,
             nav_collapsed: None,
+            crab_folds: Default::default(),
         };
         let known: HashSet<Uuid> = [right].into_iter().collect();
         assert_eq!(boot_session(&saved, &known), Some(right));
@@ -477,6 +530,7 @@ mod tests {
             window: None,
             rail_open: None,
             nav_collapsed: None,
+            crab_folds: Default::default(),
         };
         let known: HashSet<Uuid> = [right].into_iter().collect();
         assert_eq!(boot_session(&saved, &known), Some(right));
@@ -493,6 +547,7 @@ mod tests {
             window: None,
             rail_open: None,
             nav_collapsed: None,
+            crab_folds: Default::default(),
         };
         assert_eq!(boot_session(&saved, &HashSet::new()), None);
     }
@@ -529,6 +584,7 @@ mod tests {
             None,
             true,
             false,
+            &Default::default(),
         );
         let saved = load(&file).expect("the layout reads back");
         assert_eq!(saved.chat, Some(left), "the chat leaf comes back");
@@ -547,7 +603,16 @@ mod tests {
             height: 800.0,
             maximized: false,
         };
-        save(&file, None, None, None, Some(frame), true, false);
+        save(
+            &file,
+            None,
+            None,
+            None,
+            Some(frame),
+            true,
+            false,
+            &Default::default(),
+        );
         let saved = load(&file).expect("a frame on its own is worth reading");
         assert_eq!(saved.window, Some(frame));
         assert_eq!(saved.panes, None, "no tree means the plain chat");
@@ -613,9 +678,19 @@ mod tests {
             None,
             true,
             false,
+            &Default::default(),
         );
         assert!(file.exists(), "a split writes the file");
-        save(&file, None, None, None, None, true, false);
+        save(
+            &file,
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            &Default::default(),
+        );
         assert!(!file.exists(), "nothing to remember removes it");
     }
 
@@ -626,7 +701,16 @@ mod tests {
     fn a_closed_rail_survives_a_save_and_load_round_trip() {
         let dir = tempfile::tempdir().expect("temp home");
         let file = dir.path().join("gui_layout.json");
-        save(&file, None, None, None, None, false, false);
+        save(
+            &file,
+            None,
+            None,
+            None,
+            None,
+            false,
+            false,
+            &Default::default(),
+        );
         let saved = load(&file).expect("a closed rail on its own is worth reading");
         assert_eq!(saved.rail_open, Some(false), "the rail comes back closed");
         assert_eq!(saved.panes, None, "no tree still means the plain chat");
@@ -638,7 +722,16 @@ mod tests {
     fn an_open_rail_on_its_own_leaves_no_file() {
         let dir = tempfile::tempdir().expect("temp home");
         let file = dir.path().join("gui_layout.json");
-        save(&file, None, None, None, None, true, false);
+        save(
+            &file,
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            &Default::default(),
+        );
         assert!(!file.exists(), "the default rail is not worth a file");
     }
 
@@ -668,7 +761,16 @@ mod tests {
     fn a_folded_rail_column_survives_a_save_and_load_round_trip() {
         let dir = tempfile::tempdir().expect("temp home");
         let file = dir.path().join("gui_layout.json");
-        save(&file, None, None, None, None, true, true);
+        save(
+            &file,
+            None,
+            None,
+            None,
+            None,
+            true,
+            true,
+            &Default::default(),
+        );
         let saved = load(&file).expect("a folded column on its own is worth reading");
         assert_eq!(
             saved.nav_collapsed,
@@ -692,7 +794,16 @@ mod tests {
             height: 700.0,
             maximized: false,
         };
-        save(&file, None, None, None, Some(frame), true, false);
+        save(
+            &file,
+            None,
+            None,
+            None,
+            Some(frame),
+            true,
+            false,
+            &Default::default(),
+        );
         let saved = load(&file).expect("the frame keeps the file alive");
         assert_eq!(
             saved.nav_collapsed,
@@ -719,5 +830,52 @@ mod tests {
         let saved = load(&file).expect("a tree from before the fold key still loads");
         assert_eq!(saved.nav_collapsed, None, "no key means no recorded fold");
         assert!(saved.panes.is_some(), "the tree comes back");
+    }
+
+    /// A folded crab card comes back folded (#3411). The folds are a choice,
+    /// like a closed rail: a restart that unfolded every card would undo what
+    /// the reader asked for. They are worth a file on their own, with no tree
+    /// and no frame beside them.
+    #[test]
+    fn a_folded_crab_card_survives_a_save_and_load_round_trip() {
+        let dir = tempfile::tempdir().expect("temp home");
+        let file = dir.path().join("gui_layout.json");
+        let folds = HashMap::from([(String::new(), true), ("travel-mac".to_string(), false)]);
+        save(&file, None, None, None, None, true, false, &folds);
+        let saved = load(&file).expect("the folds alone are worth reading");
+        assert_eq!(saved.crab_folds, folds, "each card's fold comes back");
+        assert_eq!(saved.rail_open, Some(true), "and the rail is still drawn");
+    }
+
+    /// Every card on its default is not worth a file: a first run stays
+    /// read-free, and a reader who never folded a card leaves no trace.
+    #[test]
+    fn default_crab_folds_leave_no_file() {
+        let dir = tempfile::tempdir().expect("temp home");
+        let file = dir.path().join("gui_layout.json");
+        save(&file, None, None, None, None, true, false, &HashMap::new());
+        assert!(!file.exists(), "nothing to remember removes it");
+    }
+
+    /// A file written before #3411 has no crab_folds key and must still load:
+    /// the missing key reads as every card's default, which is what those
+    /// launches showed.
+    #[test]
+    fn an_old_file_without_crab_folds_still_loads() {
+        let dir = tempfile::tempdir().expect("temp home");
+        let file = dir.path().join("gui_layout.json");
+        let json = serde_json::json!({
+            "version": VERSION,
+            "panes": serde_json::Value::Null,
+            "focus": serde_json::Value::Null,
+            "window": { "x": 10.0, "y": 20.0, "width": 900.0, "height": 700.0 },
+        });
+        std::fs::write(&file, json.to_string()).expect("write the old file");
+        let saved = load(&file).expect("a frame from before the cards still loads");
+        assert!(
+            saved.crab_folds.is_empty(),
+            "no key means every card takes its default"
+        );
+        assert!(saved.window.is_some(), "the frame still comes back");
     }
 }

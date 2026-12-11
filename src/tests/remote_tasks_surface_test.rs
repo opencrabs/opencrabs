@@ -258,10 +258,22 @@ fn a_swap_drops_the_roster() {
             "a swap must drop the roster it can no longer vouch for: {needle}"
         );
     }
-    let rail = body(INSTANCES, "fn remote_rail_rows(");
+    // The roster is pinned at both hops: the group hands the caller's roster
+    // to the one row builder, and that builder paints the badge from it.
+    let rows = body(INSTANCES, "fn remote_group_rows(");
     assert!(
-        rail.contains("self.remote_rail_running()"),
-        "the rail badge has to come from the crab's own roster"
+        rows.contains("remote_rail_rows_of(sessions, parents, pinned, selected, &running,"),
+        "the group's rows are built from the running roster the caller passes (#3411)"
+    );
+    let built = body(INSTANCES, "fn remote_rail_rows_of(");
+    assert!(
+        built.contains("running.get(&s.id)"),
+        "the rail badge is painted from that roster (#3411)"
+    );
+    let assembly = include_str!("../gui/dashboard_rail.rs");
+    assert!(
+        assembly.contains("self.remote_rail_running()"),
+        "and that roster is the held crab's own read, passed in at assembly"
     );
 }
 
