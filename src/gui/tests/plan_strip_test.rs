@@ -708,10 +708,22 @@ fn a_split_draws_the_plan_once_and_the_hint_still_rides_the_chat() {
         2,
         "both the offers card and the plan card are gated on not being split"
     );
+    // The offers card is built by `offers_row`, the one builder the chat and
+    // a paired crab's pane share (#3367), so the gate holds the call and the
+    // builder is what draws the strip.
     let offers = body.split("if !split").nth(1).expect("the first gate");
     assert!(
-        offers.contains("options_strip("),
+        offers.contains("self.offers_row(sid, cx)"),
         "the offers card stands down in a split"
+    );
+    let offers_row = src
+        .split("pub(crate) fn offers_row(")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    }\n").next())
+        .expect("the offers builder");
+    assert!(
+        offers_row.contains("options_strip("),
+        "and that call is the offers card"
     );
     let plan = body.split("if !split").nth(2).expect("the second gate");
     assert!(
