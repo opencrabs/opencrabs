@@ -129,6 +129,24 @@ pub struct RailChip {
     pub busy: bool,
 }
 
+/// The grouping rule both rails paint by (#2303, #3393): a child whose parent
+/// is one of the `visible` rows hangs off that parent as a chip. A topic whose
+/// parent is not on screen keeps its own row, so it is never hidden inside a
+/// card nobody can see. The local rail reads it through
+/// [`SessionsState::chip_children`], which adds the search-flat rule; a paired
+/// crab's rail reads it over the parents its host sent.
+pub fn chip_children_of(
+    parents: &HashMap<uuid::Uuid, uuid::Uuid>,
+    visible: impl IntoIterator<Item = uuid::Uuid>,
+) -> HashSet<uuid::Uuid> {
+    let visible: HashSet<uuid::Uuid> = visible.into_iter().collect();
+    parents
+        .iter()
+        .filter(|(_, parent)| visible.contains(*parent))
+        .map(|(id, _)| *id)
+        .collect()
+}
+
 /// The instant one chip sorts by (#2853). A topic with work in flight is
 /// pinned to `now`, the paint's one clock, so the chips the reader can see
 /// working lead the strip and two of them tie instead of reshuffling on every
@@ -320,12 +338,7 @@ impl SessionsState {
         if !self.filter.trim().is_empty() {
             return HashSet::new();
         }
-        let visible: HashSet<uuid::Uuid> = self.visible().map(|s| s.id).collect();
-        self.parents
-            .iter()
-            .filter(|(_, parent)| visible.contains(*parent))
-            .map(|(id, _)| *id)
-            .collect()
+        chip_children_of(&self.parents, self.visible().map(|s| s.id))
     }
 
     /// The rows the rail paints, in painted order (#3166): `ordered()`

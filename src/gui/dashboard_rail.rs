@@ -1012,9 +1012,17 @@ impl Dashboard {
     ///
     /// The strip that offered the chip folds here (#3020): it is a picker, and
     /// the pick is what it was opened for.
+    ///
+    /// Under a paired crab the chip is one of that crab's topics (#3393), so
+    /// the pick is a fetch there, like a picked row, never a local open of an
+    /// id this window has never seen.
     pub(crate) fn rail_chip_pick(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.close_rail_filter(cx);
         self.rail_fold_chip_strips();
+        if self.instance_remote_open() {
+            self.open_remote_session_by_id(id, cx);
+            return;
+        }
         self.pick_or_open(id, cx);
     }
 

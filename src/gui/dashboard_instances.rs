@@ -594,7 +594,7 @@ impl Dashboard {
     /// open (#3376). A crab still loading or that refused answers no rows.
     pub(crate) fn remote_rows(&self) -> Option<Vec<Session>> {
         match &self.instance_remote.as_ref()?.state {
-            RemoteState::Ready(sessions) => Some(sessions.clone()),
+            RemoteState::Ready(sessions, _) => Some(sessions.clone()),
             _ => Some(Vec::new()),
         }
     }
@@ -602,7 +602,7 @@ impl Dashboard {
     /// The title a remote row is showing, when it has one (#3376).
     pub(crate) fn remote_row_title(&self, id: uuid::Uuid) -> Option<String> {
         match &self.instance_remote.as_ref()?.state {
-            RemoteState::Ready(sessions) => sessions
+            RemoteState::Ready(sessions, _) => sessions
                 .iter()
                 .find(|s| s.id == id)
                 .and_then(|s| s.title.clone())
@@ -618,8 +618,8 @@ impl Dashboard {
     /// answered is the honest picture of a crab with no sessions.
     pub(crate) fn remote_rail_rows(&self) -> Option<Vec<rail_view::RailRow>> {
         let remote = self.instance_remote.as_ref()?;
-        let sessions = match &remote.state {
-            RemoteState::Ready(sessions) => sessions,
+        let (sessions, parents) = match &remote.state {
+            RemoteState::Ready(sessions, parents) => (sessions, parents),
             // Loading and failed both leave the rail empty: a stale list beside
             // a crab that just refused the call would be a lie the paint cannot
             // take back.
@@ -630,39 +630,13 @@ impl Dashboard {
         // formatter with the strip and the terminal's footer so a build cannot
         // read three ways depending on which surface names it.
         let running = self.remote_rail_running();
-        Some(
-            sessions
-                .iter()
-                .map(|s| {
-                    rail_view::RailRow {
-                        card: sessions::RailCard {
-                            id: s.id,
-                            title: s.title.clone().filter(|t| !t.is_empty()),
-                        },
-                        favorite: false,
-                        flags: rail_view::RailRowFlags {
-                            selected: selected == Some(s.id),
-                            cursored: false,
-                            indented: false,
-                            closed: false,
-                            mark: rail_activity::RowState::default(),
-                            preview: s.model.clone().map(SharedString::from),
-                            activity: None,
-                            plan: None,
-                            flash: false,
-                            running: running.get(&s.id).cloned(),
-                            cost: 0.0,
-                            // The switch already turned the remote's unix
-                            // seconds into the stamp the rail paints; a session
-                            // the remote never dated reads as the epoch.
-                            stamp_at: s.updated_at,
-                            icon: None,
-                        },
-                        chips: None,
-                    }
-                })
-                .collect(),
-        )
+        Some(remote_rail_rows_of(
+            sessions,
+            parents,
+            selected,
+            &running,
+            &self.rail_chips_expanded,
+        ))
     }
 
     /// "New conversation", wherever the window asks for it (#3133).
@@ -953,7 +927,7 @@ impl Dashboard {
             .instance_remote
             .as_ref()
             .and_then(|r| match &r.state {
-                RemoteState::Ready(list) => list
+                RemoteState::Ready(list, _) => list
                     .iter()
                     .find(|s| s.id == id)
                     .and_then(|s| s.title.clone()),
@@ -2830,7 +2804,7 @@ impl Dashboard {
         cx.spawn(async move |this, cx| {
             let result = crab
                 .run("remote-sessions", |crab| async move {
-                    crab.list_sessions(REMOTE_RAIL_ROWS).await
+                    crab.list_rail(REMOTE_RAIL_ROWS).await
                 })
                 .await;
 
@@ -2841,7 +2815,9 @@ impl Dashboard {
                     return;
                 }
                 this.instance_remote = Some(match result {
-                    Ok(sessions) => RemoteView::ready(host_id.clone(), url.clone(), sessions),
+                    Ok((sessions, parents)) => {
+                        RemoteView::ready(host_id.clone(), url.clone(), sessions, parents)
+                    }
                     Err(e) => RemoteView::failed(host_id.clone(), url.clone(), format!("{e:#}")),
                 });
                 cx.notify();
@@ -2877,7 +2853,7 @@ impl Dashboard {
         cx.spawn(async move |this, cx| {
             let result = crab
                 .run("remote-sessions", |crab| async move {
-                    crab.list_sessions(REMOTE_RAIL_ROWS).await
+                    crab.list_rail(REMOTE_RAIL_ROWS).await
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -2892,7 +2868,7 @@ impl Dashboard {
                     return;
                 }
                 match result {
-                    Ok(sessions) => view.state = RemoteState::Ready(sessions),
+                    Ok((sessions, parents)) => view.state = RemoteState::Ready(sessions, parents),
                     Err(e) => logging::error(&format!("remote rail refresh: {e:#}")),
                 }
                 cx.notify();
@@ -4359,6 +4335,90 @@ pub(crate) fn pair_link(url: &str, code: &str, label: &str) -> String {
     )
 }
 
+/// A paired crab's sessions as rail rows (#3393).
+///
+/// A topic whose parent is on the page hangs off that parent as a chip, by
+/// `sessions::chip_children_of`, the rule the local rail paints by, so a
+/// topic cannot be a chip on this crab and a loose row on another. A topic
+/// whose parent is not on the page stays a row. The chips are ordered by the
+/// local strip's key, `sessions::chip_order_key`; nothing here is in flight,
+/// because the crab's activity travels on its own roster, which badges the
+/// row as `running`.
+pub(crate) fn remote_rail_rows_of(
+    sessions: &[Session],
+    parents: &HashMap<Uuid, Uuid>,
+    selected: Option<Uuid>,
+    running: &HashMap<Uuid, SharedString>,
+    expanded: &HashMap<Uuid, std::time::Instant>,
+) -> Vec<rail_view::RailRow> {
+    let chip_children = sessions::chip_children_of(parents, sessions.iter().map(|s| s.id));
+    let mut children_by_parent: HashMap<Uuid, Vec<sessions::RailChip>> = HashMap::new();
+    for s in sessions {
+        if chip_children.contains(&s.id)
+            && let Some(parent) = parents.get(&s.id)
+        {
+            children_by_parent
+                .entry(*parent)
+                .or_default()
+                .push(sessions::RailChip {
+                    id: s.id,
+                    title: rail::chip_name(s.title.as_deref(), None),
+                    at: s.updated_at,
+                    busy: false,
+                });
+        }
+    }
+    let now = chrono::Utc::now();
+    for kids in children_by_parent.values_mut() {
+        kids.sort_by_key(|chip| sessions::chip_order_key(chip, now));
+    }
+    sessions
+        .iter()
+        // This child paints as a chip on its parent's card, not a row.
+        .filter(|s| !chip_children.contains(&s.id))
+        .map(|s| rail_view::RailRow {
+            card: sessions::RailCard {
+                id: s.id,
+                title: s.title.clone().filter(|t| !t.is_empty()),
+            },
+            favorite: false,
+            flags: rail_view::RailRowFlags {
+                selected: selected == Some(s.id),
+                cursored: false,
+                indented: false,
+                closed: false,
+                mark: rail_activity::RowState::default(),
+                preview: s.model.clone().map(SharedString::from),
+                activity: None,
+                plan: None,
+                flash: false,
+                running: running.get(&s.id).cloned(),
+                cost: 0.0,
+                // The switch already turned the remote's unix seconds into the
+                // stamp the rail paints; a session the remote never dated reads
+                // as the epoch.
+                stamp_at: s.updated_at,
+                icon: None,
+            },
+            chips: children_by_parent
+                .get(&s.id)
+                .map(|kids| rail_view::RailChips {
+                    expanded: expanded.contains_key(&s.id),
+                    kids: kids
+                        .iter()
+                        .map(|kid| rail_view::RailTopic {
+                            id: kid.id,
+                            title: SharedString::from(kid.title.clone()),
+                            mark: rail_activity::RowState::default(),
+                            selected: selected == Some(kid.id),
+                            plan: None,
+                        })
+                        .collect(),
+                }),
+        })
+        .collect()
+}
+
 /// What the panel shows for the selected remote.
 #[derive(Clone, Debug)]
 pub(crate) struct RemoteView {
@@ -4372,8 +4432,10 @@ pub(crate) enum RemoteState {
     /// The list is in flight.
     Loading,
     /// The crab answered with these sessions, as the same `Session` rows the
-    /// local rail holds (#3245).
-    Ready(Vec<Session>),
+    /// local rail holds (#3245), and the parent of every listed topic, keyed
+    /// by the topic (#3393). An older host names no parent: the map is empty
+    /// and the rail is flat.
+    Ready(Vec<Session>, HashMap<Uuid, Uuid>),
     /// It did not answer, or it answered with an error. The string is what the
     /// human reads, so it is the real error, not a code.
     Failed(String),
@@ -4388,11 +4450,16 @@ impl RemoteView {
         }
     }
 
-    pub(crate) fn ready(host_id: String, url: String, sessions: Vec<Session>) -> Self {
+    pub(crate) fn ready(
+        host_id: String,
+        url: String,
+        sessions: Vec<Session>,
+        parents: HashMap<Uuid, Uuid>,
+    ) -> Self {
         Self {
             host_id,
             url,
-            state: RemoteState::Ready(sessions),
+            state: RemoteState::Ready(sessions, parents),
         }
     }
 

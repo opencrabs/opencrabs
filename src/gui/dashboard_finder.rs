@@ -212,7 +212,22 @@ impl Dashboard {
         // so it has nothing to say about them. And a row with no path to the
         // crab is not listed at all.
         if let Some(rows) = self.remote_rail_rows() {
+            // A topic the rail hangs off its parent as a chip (#3393) is still
+            // one of the crab's conversations, so the card lists it too, under
+            // its own stamp.
+            let stamps: HashMap<Uuid, chrono::DateTime<chrono::Utc>> = self
+                .remote_rows()
+                .unwrap_or_default()
+                .iter()
+                .map(|s| (s.id, s.updated_at))
+                .collect();
             for row in rows {
+                let kids: Vec<(Uuid, String)> = row
+                    .chips
+                    .iter()
+                    .flat_map(|chips| chips.kids.iter())
+                    .map(|kid| (kid.id, kid.title.to_string()))
+                    .collect();
                 let title = row
                     .card
                     .title
@@ -223,6 +238,18 @@ impl Dashboard {
                     PaletteKind::Session,
                     PaletteAction::OpenSession(row.card.id.as_u128()),
                 ));
+                for (id, title) in kids {
+                    let stamp = stamps
+                        .get(&id)
+                        .map(|at| at.format("%Y-%m-%d %H:%M").to_string())
+                        .unwrap_or_default();
+                    items.push(PaletteItem::new(
+                        title,
+                        stamp,
+                        PaletteKind::Session,
+                        PaletteAction::OpenSession(id.as_u128()),
+                    ));
+                }
             }
             items.retain(|item| remote_row(&item.action) != RemoteRow::Hidden);
             return items;
