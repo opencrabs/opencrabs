@@ -1,7 +1,7 @@
 //! Write-side JSON-RPC methods on a crab's sessions: `session/create`,
 //! `session/rename`, `session/delete`, `session/topic-create`,
 //! `session/topic-attach`, `session/topics-set`, `session/topics-merge`,
-//! `session/move` and `session/icon`, and the writes a paired window's rows
+//! `session/move`, `session/icon` and `session/pin`, and the writes a paired window's rows
 //! make on a session's messages: `session/truncate-after` and
 //! `message/react` (#3367).
 //!
@@ -99,6 +99,13 @@ struct MoveParams {
     /// `null` or absent moves the session back to the top level.
     #[serde(default)]
     parent_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PinParams {
+    session_id: String,
+    pinned: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -568,6 +575,37 @@ pub async fn handle_icon(
             serde_json::json!({ "sessionId": session_id.to_string(), "icon": icon }),
         ),
         Err(e) => failed(id, "set icon", e),
+    }
+}
+
+/// `session/pin`: pin or unpin one session, the rail's Pin on a paired
+/// window (#3409). The same `SessionService::set_favorite` the window's own
+/// Pin runs, so the pin lands in the sidecar this host's rail and sessions
+/// dialog read. A pin never touches the row itself: the session keeps its
+/// place by recency.
+pub async fn handle_pin(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: PinParams = match parse(&id, params) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let session_id = match uuid_field(&id, "sessionId", &p.session_id) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let sessions = SessionService::new(service_context);
+    if let Err(resp) = require_session(&id, &sessions, session_id).await {
+        return resp;
+    }
+    match sessions.set_favorite(session_id, p.pinned).await {
+        Ok(()) => JsonRpcResponse::success(
+            id,
+            serde_json::json!({ "sessionId": session_id.to_string(), "pinned": p.pinned }),
+        ),
+        Err(e) => failed(id, "pin session", e),
     }
 }
 

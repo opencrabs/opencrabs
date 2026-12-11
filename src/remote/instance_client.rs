@@ -121,6 +121,14 @@ pub struct RemoteSession {
     /// `None` and paints the rail flat, as it always did.
     #[serde(default)]
     pub parent_id: Option<String>,
+    /// Whether the host's favorites sidecar holds this row (#3409). A host
+    /// on an older build sends no `pinned`, which reads as unpinned, the
+    /// state its rows were always drawn in.
+    #[serde(default)]
+    pub pinned: bool,
+    /// The project the host files this row under, `None` for none (#3409).
+    #[serde(default)]
+    pub project_id: Option<String>,
 }
 
 /// One row of a remote conversation.
@@ -689,6 +697,18 @@ pub async fn set_icon(target: &Target<'_>, session_id: &str, icon: Option<&str>)
         target,
         "session/icon",
         serde_json::json!({ "sessionId": session_id, "icon": icon }),
+    )
+    .await?;
+    Ok(())
+}
+
+/// `session/pin`: pin or unpin one of the host's sessions in its favorites
+/// sidecar, the rail's Pin (#3409). `a2a:manage` on the far side.
+pub async fn set_pin(target: &Target<'_>, session_id: &str, pinned: bool) -> Result<()> {
+    call(
+        target,
+        "session/pin",
+        serde_json::json!({ "sessionId": session_id, "pinned": pinned }),
     )
     .await?;
     Ok(())
@@ -1838,6 +1858,11 @@ pub fn parse_sessions(value: &serde_json::Value) -> Result<Vec<RemoteSession>> {
             model: s.get("model").and_then(|v| v.as_str()).map(str::to_string),
             parent_id: s
                 .get("parentId")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            pinned: s.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false),
+            project_id: s
+                .get("projectId")
                 .and_then(|v| v.as_str())
                 .map(str::to_string),
         })

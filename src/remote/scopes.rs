@@ -7,7 +7,7 @@
 //! |--------------|---------------------------------------------------------|
 //! | `a2a:read`   | `tasks/get`, `tasks/list`, `tasks/running`, `tasks/output`, `session/list`, `session/transcript`, `session/facts`, `session/plan`, `session/topics`, `session/previews`, `session/files`, `channel/status`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list` |
 //! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify`, `session/create`, `message/react` |
-//! | `a2a:manage` | `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/move`, `session/icon`, `session/truncate-after`, `session/approval-answer`, `blob/upload`, `blob/fetch`, `voice/transcribe`, `voice/speak`, `config/set`, `config/remove`, `models/switch`, `cwd/set` |
+//! | `a2a:manage` | `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/move`, `session/icon`, `session/pin`, `session/truncate-after`, `session/approval-answer`, `blob/upload`, `blob/fetch`, `voice/transcribe`, `voice/speak`, `config/set`, `config/remove`, `models/switch`, `cwd/set` |
 //!
 //! Rules:
 //! - Scopes only ever narrow: a pairing exchange picks a subset of
@@ -115,6 +115,10 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         // like the rest of the rail's verbs.
         | "session/move"
         | "session/icon"
+        // #3409: a pin writes the host's favorites sidecar, the table its
+        // own rail and sessions dialog order by: a write on the owner's view
+        // like the icon beside it.
+        | "session/pin"
         // #3367: an edit's cut deletes every row after the edited one, the
         // host's answers included. The words are the reader's own, but the
         // rows that go are not, and none of them comes back: destructive on

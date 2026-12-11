@@ -16,6 +16,8 @@
 //! - `session/rename`, `session/delete`, `session/topic-create`,
 //!   `session/topic-attach`, `session/topics-set`, `session/topics-merge`,
 //!   `session/move`, `session/icon` → session writes behind `a2a:manage`
+//! - `session/pin` → pin or unpin one of this host's sessions in its
+//!   favorites sidecar, behind `a2a:manage` (#3409)
 //! - `message/react` → toggle a reaction on one of this host's rows, behind
 //!   `a2a:send` like the message itself (#3367)
 //! - `session/truncate-after` → drop every row after an edited one, behind

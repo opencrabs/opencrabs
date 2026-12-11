@@ -184,6 +184,19 @@ impl SessionService {
             .context("Failed to unfavorite session")
     }
 
+    /// Pin or unpin one session, the rail's Pin (#3409). One writer for both
+    /// crabs: the window runs it on this machine's ledger, and a host runs it
+    /// for a paired window behind `session/pin`, so a pin made from either
+    /// lands in the same sidecar the sessions dialog reads.
+    pub async fn set_favorite(&self, id: Uuid, pinned: bool) -> Result<()> {
+        let sid = id.to_string();
+        if pinned {
+            self.favorite_session(&sid).await
+        } else {
+            self.unfavorite_session(&sid).await
+        }
+    }
+
     /// The full pin set, as session ids.
     pub async fn session_favorites(&self) -> Result<Vec<String>> {
         SessionFavoritesRepository::new(self.context.pool())

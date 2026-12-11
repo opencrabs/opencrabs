@@ -64,7 +64,10 @@ struct ListTasksParams {
 /// similar titles apart: model, provider and the working directory's last
 /// segment. Ordering is the repository's (most recently updated first), which
 /// is what "what is this crab working on" means. `parentId` names the session a
-/// topic hangs off, null for a top-level chat (#3393).
+/// topic hangs off, null for a top-level chat (#3393). `pinned` says whether
+/// the favorites sidecar holds the row and `projectId` which project it sits
+/// in, null for none (#3409): a paired window draws the host's pin and offers
+/// Pin / Unpin by what the host stored.
 pub async fn handle_list_sessions(
     id: serde_json::Value,
     params: serde_json::Value,
@@ -95,9 +98,19 @@ pub async fn handle_list_sessions(
     let parents = crate::db::repository::SessionRepository::new(service_context.pool())
         .topic_parents()
         .await;
-    let sessions = SessionService::new(service_context)
-        .list_sessions(options)
-        .await;
+    let service = SessionService::new(service_context);
+    // The pinned set (#3409), the sidecar this host's own rail reads. A pin is
+    // a decoration on a row, not the row: a failed read serves every row
+    // unpinned and says so in the log, the way the local rail keeps its rows
+    // when its favorites read fails.
+    let pinned: std::collections::HashSet<String> = match service.session_favorites().await {
+        Ok(ids) => ids.into_iter().collect(),
+        Err(e) => {
+            tracing::warn!("session/list: favorites read: {e:#}");
+            std::collections::HashSet::new()
+        }
+    };
+    let sessions = service.list_sessions(options).await;
 
     // A failed parent read fails the list rather than serving every row as
     // top-level: a rail painted flat and called the host's truth is the bug
@@ -118,8 +131,10 @@ pub async fn handle_list_sessions(
             let items: Vec<serde_json::Value> = rows
                 .iter()
                 .map(|s| {
+                    let sid = s.id.to_string();
+                    let is_pinned = pinned.contains(&sid);
                     serde_json::json!({
-                        "id": s.id.to_string(),
+                        "id": sid,
                         "title": s.title.clone().unwrap_or_default(),
                         "model": s.model,
                         "provider": s.provider_name,
@@ -130,6 +145,9 @@ pub async fn handle_list_sessions(
                         "tokenCount": s.token_count,
                         // Null for a top-level chat (#3393).
                         "parentId": parents.get(&s.id).map(|p| p.to_string()),
+                        // #3409: the host's pin and project for this row.
+                        "pinned": is_pinned,
+                        "projectId": s.project_id.map(|p| p.to_string()),
                     })
                 })
                 .collect();

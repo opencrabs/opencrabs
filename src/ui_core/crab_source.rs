@@ -17,13 +17,12 @@
 //! conversions from the wire types live here, once, because both arms have
 //! to agree on them and a second copy is how they drift.
 //!
-//! What a remote does not serve (favorites, the closed set, topic icons,
-//! previews) is not on this switch: there is no A2A method for it
-//! yet, and an arm that answered "nothing" would draw a remote crab's topics
-//! as flat sessions without saying why. Those reads stay on the local path
+//! What a remote does not serve is not on this switch: there is no A2A
+//! method for it yet, and an arm that answered "nothing" would draw a remote
+//! crab's rows wrong without saying why. Those reads stay on the local path
 //! until a slice puts them on the wire.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow};
@@ -85,6 +84,16 @@ impl std::fmt::Debug for RemoteCrab {
             .field("token", &self.token.as_ref().map(|_| "<redacted>"))
             .finish()
     }
+}
+
+/// The rail's page as either crab answers it (#3393, #3409): the rows, the
+/// parent of every listed topic keyed by the topic, and which listed rows the
+/// crab has pinned.
+#[derive(Debug, Clone, Default)]
+pub struct RailPage {
+    pub sessions: Vec<Session>,
+    pub parents: HashMap<Uuid, Uuid>,
+    pub pinned: HashSet<Uuid>,
 }
 
 /// One conversation as either crab answers it.
@@ -206,7 +215,8 @@ impl CrabSource {
     }
 
     /// The rail's page: [`Self::list_sessions`] plus the parent of every
-    /// listed topic (#3393), keyed by the topic's id.
+    /// listed topic (#3393), keyed by the topic's id, and the listed rows the
+    /// crab has pinned (#3409).
     ///
     /// The rail hangs a topic off its parent (#2701), so the parent has to come
     /// with the page from either crab. The local arm reads `topic_parents()`,
@@ -214,7 +224,12 @@ impl CrabSource {
     /// the page; the remote arm reads the `parentId` each `session/list` row
     /// carries, which the host reads from that same source. A host on an older
     /// build sends no parent, and the map is empty: a flat rail, as before.
-    pub async fn list_rail(&self, limit: usize) -> Result<(Vec<Session>, HashMap<Uuid, Uuid>)> {
+    ///
+    /// The pins come the same way: the local arm reads the favorites sidecar
+    /// the local rail loads, the remote arm the `pinned` each row carries,
+    /// which the host reads from its own sidecar. An older host sends no pin,
+    /// and its rows are drawn unpinned, as they always were.
+    pub async fn list_rail(&self, limit: usize) -> Result<RailPage> {
         match self {
             Self::Local(local) => {
                 let sessions = self.list_sessions(limit).await?;
@@ -222,20 +237,31 @@ impl CrabSource {
                 let pairs = crate::db::repository::SessionRepository::new(context.pool())
                     .topic_parents()
                     .await?;
-                let listed: std::collections::HashSet<Uuid> =
-                    sessions.iter().map(|s| s.id).collect();
+                let favorites = SessionService::new(context).session_favorites().await?;
+                let listed: HashSet<Uuid> = sessions.iter().map(|s| s.id).collect();
                 let parents: HashMap<Uuid, Uuid> = pairs
                     .into_iter()
                     .filter(|(child, _)| listed.contains(child))
                     .collect();
-                Ok((sessions, parents))
+                let pinned: HashSet<Uuid> = favorites
+                    .iter()
+                    .filter_map(|id| Uuid::parse_str(id).ok())
+                    .filter(|id| listed.contains(id))
+                    .collect();
+                Ok(RailPage {
+                    sessions,
+                    parents,
+                    pinned,
+                })
             }
             Self::Remote(remote) => {
                 let rows =
                     instance_client::list_sessions(&remote.target(), limit.clamp(1, MAX_PAGE))
                         .await?;
-                let mut sessions = Vec::with_capacity(rows.len());
-                let mut parents = HashMap::new();
+                let mut page = RailPage {
+                    sessions: Vec::with_capacity(rows.len()),
+                    ..RailPage::default()
+                };
                 for row in &rows {
                     let Some(session) = session_from_remote(row) else {
                         continue;
@@ -245,11 +271,14 @@ impl CrabSource {
                         .as_deref()
                         .and_then(|p| Uuid::parse_str(p).ok())
                     {
-                        parents.insert(session.id, parent);
+                        page.parents.insert(session.id, parent);
                     }
-                    sessions.push(session);
+                    if row.pinned {
+                        page.pinned.insert(session.id);
+                    }
+                    page.sessions.push(session);
                 }
-                Ok((sessions, parents))
+                Ok(page)
             }
         }
     }
@@ -1175,6 +1204,21 @@ impl CrabSource {
         }
     }
 
+    /// Pin or unpin one session, the rail's Pin (#3409).
+    ///
+    /// Both arms run `SessionService::set_favorite`: this machine's over its
+    /// own sidecar, a paired crab's on the host behind `session/pin`, which
+    /// needs `a2a:manage`. A pin made here on a paired crab's row is the
+    /// host's, so it shows on the host's own rail too.
+    pub async fn set_favorite(&self, id: Uuid, pinned: bool) -> Result<()> {
+        match self {
+            Self::Local(local) => local.sessions().await?.set_favorite(id, pinned).await,
+            Self::Remote(remote) => {
+                instance_client::set_pin(&remote.target(), &id.to_string(), pinned).await
+            }
+        }
+    }
+
     /// Fold every topic of `parent` back into it. Answers how many came home.
     pub async fn merge_topics(&self, parent: Uuid) -> Result<usize> {
         match self {
@@ -1280,7 +1324,8 @@ pub fn refusal_line(what: &str, err: &anyhow::Error) -> String {
 
 /// A `session/list` row as the `Session` the rail paints.
 ///
-/// The wire carries what the rail draws (id, title, stamps, model); every
+/// The wire carries what the rail draws (id, title, stamps, model) and the
+/// project the host files the row under (#3409); every
 /// other column is the fresh-row default, which a painter reads as "not
 /// measured". A row whose id is not a UUID is dropped: the rail keys its
 /// handlers by id, and there is no id to key it by.
@@ -1296,6 +1341,11 @@ pub fn session_from_remote(remote: &RemoteSession) -> Option<Session> {
         .unwrap_or(chrono::DateTime::<chrono::Utc>::UNIX_EPOCH);
     session.updated_at = chrono::DateTime::from_timestamp(remote.updated_at, 0)
         .unwrap_or(chrono::DateTime::<chrono::Utc>::UNIX_EPOCH);
+    // The host's project (#3409); an id that is no UUID is no project.
+    session.project_id = remote
+        .project_id
+        .as_deref()
+        .and_then(|p| Uuid::parse_str(p).ok());
     Some(session)
 }
 

@@ -3227,8 +3227,8 @@ impl Dashboard {
                     return;
                 }
                 this.instance_remote = Some(match result {
-                    Ok((sessions, parents)) => {
-                        RemoteView::ready(host_id.clone(), url.clone(), sessions, parents)
+                    Ok(page) => {
+                        RemoteView::ready(host_id.clone(), url.clone(), page.sessions, page.parents)
                     }
                     Err(e) => RemoteView::failed(host_id.clone(), url.clone(), format!("{e:#}")),
                 });
@@ -3280,7 +3280,7 @@ impl Dashboard {
                     return;
                 }
                 match result {
-                    Ok((sessions, parents)) => view.state = RemoteState::Ready(sessions, parents),
+                    Ok(page) => view.state = RemoteState::Ready(page.sessions, page.parents),
                     Err(e) => logging::error(&format!("remote rail refresh: {e:#}")),
                 }
                 cx.notify();
