@@ -643,6 +643,67 @@ pub async fn handle_session_plan(
     }
 }
 
+/// `session/files` params: the session whose tracked files the card lists.
+#[derive(Deserialize)]
+struct FilesParams {
+    session: String,
+}
+
+/// `session/files`: the files one session tracked, for a paired window's
+/// Files card (#3367).
+///
+/// Listed by [`crate::services::session_files::list_on_pool`], the reader the
+/// window's own Files screen runs, so the host's rows are the rows its own
+/// window would draw. The only input is a session id, parsed as a UUID: the
+/// answer is that session's ledger rows, a path and a size each, and nothing
+/// here opens a path the caller names, so there is no path to escape with.
+/// A session the host does not know has no rows, which is what the local
+/// card shows too.
+///
+/// Read-only and `a2a:read`.
+pub async fn handle_session_files(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: FilesParams = match serde_json::from_value(params) {
+        Ok(p) => p,
+        Err(e) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INVALID_PARAMS,
+                format!("Invalid params: {e}"),
+            );
+        }
+    };
+    let Ok(session) = uuid::Uuid::parse_str(&p.session) else {
+        return JsonRpcResponse::error(
+            id,
+            error_codes::INVALID_PARAMS,
+            "session must be a UUID".to_string(),
+        );
+    };
+    let files =
+        match crate::services::session_files::list_on_pool(service_context.pool(), session).await {
+            Ok(files) => files,
+            Err(e) => {
+                return JsonRpcResponse::error(
+                    id,
+                    error_codes::INTERNAL_ERROR,
+                    format!("Could not list the session's files: {e:#}"),
+                );
+            }
+        };
+    match serde_json::to_value(&files) {
+        Ok(files) => JsonRpcResponse::success(id, serde_json::json!({ "files": files })),
+        Err(e) => JsonRpcResponse::error(
+            id,
+            error_codes::INTERNAL_ERROR,
+            format!("Could not encode the files: {e}"),
+        ),
+    }
+}
+
 /// `session/previews` params: the rows the peer's rail is actually drawing.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

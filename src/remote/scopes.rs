@@ -5,7 +5,7 @@
 //!
 //! | Scope        | Grants                                                  |
 //! |--------------|---------------------------------------------------------|
-//! | `a2a:read`   | `tasks/get`, `tasks/list`, `tasks/running`, `tasks/output`, `session/list`, `session/transcript`, `session/facts`, `session/plan`, `session/topics`, `session/previews`, `channel/status`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list` |
+//! | `a2a:read`   | `tasks/get`, `tasks/list`, `tasks/running`, `tasks/output`, `session/list`, `session/transcript`, `session/facts`, `session/plan`, `session/topics`, `session/previews`, `session/files`, `channel/status`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list` |
 //! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify`, `session/create` |
 //! | `a2a:manage` | `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/move`, `session/icon`, `session/approval-answer`, `blob/upload`, `blob/fetch`, `voice/transcribe`, `voice/speak`, `config/set`, `config/remove`, `models/switch`, `cwd/set` |
 //!
@@ -75,6 +75,12 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         // #3335: the rail's one-line previews, read from the host's own
         // message ledger. A look, not a write: nothing on this host changes.
         | "session/previews"
+        // #3367: the files one session tracked, for a paired window's Files
+        // card. A path and a size per row from the host's own ledger, never
+        // a file's content and never a read of the host's disk: less than
+        // the transcript `read` already opens, whose tool calls carry the
+        // same paths and what was written to them.
+        | "session/files"
         | "channel/status"
         | "session/notify-status"
         | "config/get"

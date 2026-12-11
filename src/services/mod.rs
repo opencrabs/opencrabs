@@ -14,6 +14,8 @@ pub mod project_screen;
 pub mod remote_approval;
 pub mod remote_turn;
 pub mod session;
+/// The Files card's listing, shared by the window and `session/files` (#3367).
+pub mod session_files;
 pub mod surface;
 
 pub use context::{ServiceContext, ServiceManager};

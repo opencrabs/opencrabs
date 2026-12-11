@@ -66,6 +66,11 @@ pub async fn dispatch(
         "session/previews" => {
             sessions::handle_session_previews(req.id, req.params, service_context).await
         }
+        // The rail's Files card for a paired peer (#3367): the files one
+        // session tracked, listed by the window's own reader on this pool.
+        "session/files" => {
+            sessions::handle_session_files(req.id, req.params, service_context).await
+        }
         // Config read/write for a paired peer's settings table (#3310).
         // Read is `a2a:read`; both writes are `a2a:manage` (gated in
         // `a2a::server`), and every key is checked against the table's own

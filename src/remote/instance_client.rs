@@ -1192,6 +1192,17 @@ pub async fn projects(
     screen_field(result, "projects", method)
 }
 
+/// `session/files`: the files one of the host's sessions tracked, listed by
+/// the host's own reader, for the window's Files card (#3367). `a2a:read`.
+pub async fn session_files(
+    target: &Target<'_>,
+    session: uuid::Uuid,
+) -> Result<Vec<crate::services::session_files::TrackedFile>> {
+    let params = serde_json::json!({ "session": session.to_string() });
+    let result = call_with_timeout(target, "session/files", params, SCREEN_TIMEOUT).await?;
+    screen_field(result, "files", "session/files")
+}
+
 /// One screen's payload out of a result object, as the type the screen reads.
 fn screen_field<T: serde::de::DeserializeOwned>(
     mut result: serde_json::Value,

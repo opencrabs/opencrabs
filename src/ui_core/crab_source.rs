@@ -900,6 +900,27 @@ impl CrabSource {
         }
     }
 
+    /// The files one of the crab's sessions tracked, for the rail's Files
+    /// card (#3367).
+    ///
+    /// One reader, two places it runs: the local arm opens this machine's
+    /// ledger with `services::session_files::list_at`, the remote arm asks
+    /// the host's `session/files`, which runs that same reader on the host's
+    /// own pool. A path and a size per row; `a2a:read` on the host.
+    pub async fn session_files(
+        &self,
+        session_id: Uuid,
+    ) -> Result<Vec<crate::services::session_files::TrackedFile>> {
+        match self {
+            Self::Local(local) => {
+                crate::services::session_files::list_at(&local.db_path, session_id).await
+            }
+            Self::Remote(remote) => {
+                instance_client::session_files(&remote.target(), session_id).await
+            }
+        }
+    }
+
     /// The crab's skills, in its loader's order (#3399).
     ///
     /// One loader, two places it runs: the local arm reads this machine's

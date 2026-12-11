@@ -20,6 +20,8 @@
 //!   window (#3316)
 //! - `session/previews` → the preview line a paired peer's rail draws, built
 //!   from this host's own rows behind `a2a:read` (#3335)
+//! - `session/files` → the files one session tracked, for a paired window's
+//!   Files card, listed by the window's own reader behind `a2a:read` (#3367)
 //! - `session/approval-answer` → answer a remote turn's tool approval
 //!   request, behind `a2a:manage`
 //! - `blob/upload`    → keep a peer's attachment on this host and answer its
