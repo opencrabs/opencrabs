@@ -6,18 +6,16 @@
 //! the strip through the chat's own `topic_tabs` and `topic_strip`, fed by
 //! the host family the rail already reads, on the edge the chat's strip is
 //! saved on. A tab opens the host session through the remote open path, and
-//! the menu a tab opens refuses, with its reason, what only this machine's
-//! ledger can answer.
+//! the menu a tab opens runs every verb on the host: View info reads the
+//! host's `session/topic-info` and Close topic writes its `session/close`
+//! (#3410), so the only refusal left is a host write without `a2a:manage`.
 //!
 //! The family and the refusals are plain data and are tested as such; the
 //! paint is pinned as text, because the window has no headless harness.
 
 use std::collections::HashMap;
 
-use crate::sessions::{
-    ChatMenuKind, REMOTE_NEEDS_MANAGE, REMOTE_TOPIC_CLOSE_LOCAL, REMOTE_TOPIC_INFO_LOCAL,
-    chat_menu_refusal,
-};
+use crate::sessions::{ChatMenuKind, REMOTE_NEEDS_MANAGE, chat_menu_refusal};
 use opencrabs::ui_core::topic_bar::{Family, family};
 use uuid::Uuid;
 
@@ -173,8 +171,14 @@ fn a_remote_tab_opens_the_host_session() {
     );
 }
 
+/// View info and Close topic run on the host (#3410). They were greyed with
+/// "topic info reads this machine's ledger" and "closing a topic writes this
+/// machine's ledger"; the host now answers the panel over
+/// `session/topic-info`, a look like `session/topics` that any pairing may
+/// take, and writes the closed flag over `session/close` behind
+/// `a2a:manage`, like every other host write.
 #[test]
-fn the_chat_menu_refuses_what_only_this_machine_can_answer() {
+fn the_chat_menu_runs_info_and_close_on_the_host() {
     let kinds = [
         ChatMenuKind::NewTopic,
         ChatMenuKind::ViewInfo,
@@ -192,18 +196,14 @@ fn the_chat_menu_refuses_what_only_this_machine_can_answer() {
     for manage in [true, false] {
         assert_eq!(
             chat_menu_refusal(ChatMenuKind::ViewInfo, true, manage),
-            Some(REMOTE_TOPIC_INFO_LOCAL),
-            "the info panel reads this machine's ledger"
-        );
-        assert_eq!(
-            chat_menu_refusal(ChatMenuKind::CloseTopic, true, manage),
-            Some(REMOTE_TOPIC_CLOSE_LOCAL),
-            "closing writes this machine's ledger"
+            None,
+            "the info panel is a read on the host, manage {manage}"
         );
     }
     for kind in [
         ChatMenuKind::NewTopic,
         ChatMenuKind::Edit,
+        ChatMenuKind::CloseTopic,
         ChatMenuKind::Delete,
     ] {
         assert_eq!(
@@ -224,6 +224,44 @@ fn the_chat_menu_refuses_what_only_this_machine_can_answer() {
         menu.contains("menu_item_refused("),
         "a refused verb stays on the card with its reason"
     );
+}
+
+/// The two verbs the menu wires run on the crab on screen (#3410): the info
+/// panel is read and the closed flag written through the crab switch, so a
+/// paired crab's topic is the host's, never this machine's ledger under the
+/// host's id. The closed set is read back the way it already was, from the
+/// host's `session/topics` (#3315).
+#[test]
+fn info_and_close_go_through_the_crab_on_screen() {
+    let sessions = include_str!("../dashboard_sessions.rs");
+    let info = dense(fn_body(sessions, "pub(crate) fn open_topic_info("));
+    assert!(
+        info.contains("letcrab=self.crab();")
+            && info.contains("sessions::load_topic_info(crab,id)"),
+        "the panel reads the crab on screen: {info}"
+    );
+    let close = dense(fn_body(sessions, "pub(crate) fn toggle_closed_topic("));
+    assert!(
+        close.contains("letcrab=self.crab();")
+            && close.contains("sessions::set_closed(crab,id,!closed)")
+            && close.contains("this.refresh_topic_state(cx)"),
+        "the flag is written on the crab on screen and read back from it: {close}"
+    );
+    let helpers = include_str!("../sessions.rs");
+    for signature in ["pub async fn load_topic_info(", "pub async fn set_closed("] {
+        // Up to the function's own closing brace: `fn_body` stops at the next
+        // `pub fn`, and an `async fn` is not one.
+        let body = helpers
+            .split(signature)
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .map(dense)
+            .unwrap_or_else(|| panic!("{signature} is in the source"));
+        assert!(
+            body.contains("crab:CrabSource") && body.contains("crab.run("),
+            "`{signature}` goes through the crab switch: {body}"
+        );
+    }
 }
 
 #[test]
