@@ -63,7 +63,8 @@ struct ListTasksParams {
 /// Returns the fields the strip draws plus the ones a human needs to tell two
 /// similar titles apart: model, provider and the working directory's last
 /// segment. Ordering is the repository's (most recently updated first), which
-/// is what "what is this crab working on" means.
+/// is what "what is this crab working on" means. `parentId` names the session a
+/// topic hangs off, null for a top-level chat (#3393).
 pub async fn handle_list_sessions(
     id: serde_json::Value,
     params: serde_json::Value,
@@ -88,9 +89,29 @@ pub async fn handle_list_sessions(
         include_subagents: false,
     };
 
+    // The parent of every row (#3393), from the same `topic_parents()` the
+    // local rail and `session/topics` read, so a paired window can hang a topic
+    // off its parent instead of painting it as one more loose row.
+    let parents = crate::db::repository::SessionRepository::new(service_context.pool())
+        .topic_parents()
+        .await;
     let sessions = SessionService::new(service_context)
         .list_sessions(options)
         .await;
+
+    // A failed parent read fails the list rather than serving every row as
+    // top-level: a rail painted flat and called the host's truth is the bug
+    // this key exists to end.
+    let parents: std::collections::HashMap<uuid::Uuid, uuid::Uuid> = match parents {
+        Ok(pairs) => pairs.into_iter().collect(),
+        Err(e) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INTERNAL_ERROR,
+                format!("Could not list sessions: {e}"),
+            );
+        }
+    };
 
     match sessions {
         Ok(rows) => {
@@ -107,6 +128,8 @@ pub async fn handle_list_sessions(
                         "archived": s.archived_at.is_some(),
                         "workingDirectory": s.working_directory,
                         "tokenCount": s.token_count,
+                        // Null for a top-level chat (#3393).
+                        "parentId": parents.get(&s.id).map(|p| p.to_string()),
                     })
                 })
                 .collect();
