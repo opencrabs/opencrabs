@@ -251,7 +251,8 @@ impl Dashboard {
         // The crab the window holds always has its card unfolded: its sessions
         // are the ones on screen, and a folded card for the held crab would
         // hide the conversation the user just opened.
-        self.crab_fold_set(host_id.clone(), false);
+        let held_card = self.crab.host_id().map(str::to_string);
+        self.crab_fold_set(held_card, false);
         // The remote field's microphone follows the crab on screen (#3322):
         // the STT chain that hears a take is assembled from the HOST's
         // `providers.stt`, so the field is told which machine it is sending
