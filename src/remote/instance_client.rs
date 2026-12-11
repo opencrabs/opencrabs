@@ -1148,6 +1148,14 @@ pub async fn usage_view(
     screen_field(result, "view", "usage/view")
 }
 
+/// `skills/list`: the host's skills, read by the host's own loader and
+/// answered as the rows the window's skills screen paints (#3399).
+/// `a2a:read`: prompt templates, a look.
+pub async fn skills_list(target: &Target<'_>) -> Result<Vec<crate::brain::skills::Skill>> {
+    let result = call(target, "skills/list", serde_json::json!({})).await?;
+    screen_field(result, "skills", "skills/list")
+}
+
 /// One screen's payload out of a result object, as the type the screen reads.
 fn screen_field<T: serde::de::DeserializeOwned>(
     mut result: serde_json::Value,

@@ -869,6 +869,19 @@ impl CrabSource {
         }
     }
 
+    /// The crab's skills, in its loader's order (#3399).
+    ///
+    /// One loader, two places it runs: the local arm reads this machine's
+    /// skill directories with `brain::skills::load_all_skills`, the remote
+    /// arm asks the host's `skills/list`, which runs that same loader on the
+    /// host. `a2a:read` on the host: a pick is run through the crab's send.
+    pub async fn skills(&self) -> Result<Vec<crate::brain::skills::Skill>> {
+        match self {
+            Self::Local(_) => Ok(crate::brain::skills::load_all_skills()),
+            Self::Remote(remote) => instance_client::skills_list(&remote.target()).await,
+        }
+    }
+
     /// What the crab on screen is running right now (#3323).
     ///
     /// The local arm refuses with a sentence instead of answering: the local

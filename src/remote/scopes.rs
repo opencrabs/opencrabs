@@ -80,7 +80,12 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         | "config/get"
         | "models/list"
         | "models/discover"
-        | "cwd/list" => Some(SCOPE_READ),
+        | "cwd/list"
+        // #3399: the skills a paired window's `/skills` lists. Prompt
+        // templates, read by the host's own loader: a look that writes
+        // nothing, and less than the transcripts `read` already opens. A
+        // pick runs as a turn, which is `a2a:send`.
+        | "skills/list" => Some(SCOPE_READ),
         "message/send" | "message/stream" | "tasks/cancel" | "session/notify"
         // #3396: opening a session grants nothing `message/send` did not
         // already. A send without a context makes the host open a new

@@ -100,3 +100,20 @@ pub async fn handle_usage_view(
         ),
     }
 }
+
+/// `skills/list`: every skill this host can invoke, read by the loader the
+/// window's skills screen reads (`brain::skills::load_all_skills`), in its
+/// order (#3399). `a2a:read`: a skill is a prompt template, a look at it
+/// writes nothing, and a read pairing already reads whole transcripts. A pick
+/// runs as a turn, which rides `a2a:send` like any other.
+pub fn handle_skills_list(id: serde_json::Value) -> JsonRpcResponse {
+    let skills = crate::brain::skills::load_all_skills();
+    match serde_json::to_value(&skills) {
+        Ok(skills) => JsonRpcResponse::success(id, serde_json::json!({ "skills": skills })),
+        Err(e) => JsonRpcResponse::error(
+            id,
+            error_codes::INTERNAL_ERROR,
+            format!("Could not encode the skills: {e}"),
+        ),
+    }
+}

@@ -103,6 +103,8 @@ pub async fn dispatch(
             screens::handle_mission_snapshot(req.id, req.params, service_context).await
         }
         "usage/view" => screens::handle_usage_view(req.id, req.params, service_context).await,
+        // #3399: the skills list, `a2a:read` (a look at prompt templates).
+        "skills/list" => screens::handle_skills_list(req.id),
         "cwd/list" => cwd::handle_cwd_list(req.id, req.params, agent_service.clone()),
         "cwd/set" => cwd::handle_cwd_set(req.id, req.params, agent_service.clone()).await,
         "models/list" => models::handle_models_list(req.id, req.params, agent_service),

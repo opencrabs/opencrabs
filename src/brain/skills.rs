@@ -92,13 +92,15 @@ pub const BUILTIN_SKILLS_FOR_TEST: &[(&str, &str)] = BUILTIN_SKILLS;
 
 /// Where this skill came from. Used by the TUI to badge built-ins
 /// differently from user-installed ones in the autocomplete dropdown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SkillSource {
     Builtin,
     User,
 }
 
-#[derive(Debug, Clone)]
+/// A skill row. It travels as JSON (#3399): a paired window's `/skills`
+/// lists the host's rows over `skills/list`, read by this same loader.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Skill {
     /// Slug used to invoke the skill (`/security-audit` → `"security-audit"`).
     pub name: String,
