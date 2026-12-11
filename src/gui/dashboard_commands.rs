@@ -88,8 +88,10 @@ impl Dashboard {
                     self.toggle_themes(cx);
                 }
             }
+            // The modal is the crab's on a paired crab (`config/get`, #3310),
+            // so the slash opens it there too (#3394) instead of refusing.
             commands::GuiAction::OpenSettings => {
-                if !self.remote_blocks_local("/settings", cx) && !self.settings_open {
+                if !self.settings_open {
                     self.toggle_settings(cx);
                 }
             }

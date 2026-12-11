@@ -203,7 +203,8 @@ pub fn message(outcome: &Outcome) -> Option<String> {
 pub enum RemoteRoute {
     /// This window runs it: the screens it opens already aim at the crab on
     /// screen (`/models` lists and switches on the crab, #3311; `/new` opens
-    /// a conversation there, #3133) or touch nothing but the window itself.
+    /// a conversation there, #3133; `/mission-control` and `/usage` paint the
+    /// host's own reads, #3394) or touch nothing but the window itself.
     Window,
     /// The crab's own turn is stopped (`tasks/cancel`), never this window's.
     Stop,
@@ -238,6 +239,16 @@ pub fn remote_route(outcome: &Outcome) -> RemoteRoute {
         | GuiAction::OpenThemes
         | GuiAction::ToggleHelp
         | GuiAction::Quit => RemoteRoute::Window,
+        // Screens whose data comes through `CrabSource`, so they paint the
+        // crab on screen (#3394): the host's own snapshot and ledger
+        // (`mission/snapshot`, `usage/view`), its settings table
+        // (`config/get`, #3310) and its running tasks (`tasks/running`,
+        // #3323). `/skills`, `/projects` and the wizard still read this
+        // machine, so they stay the host's below.
+        GuiAction::OpenMissionControl
+        | GuiAction::OpenUsage
+        | GuiAction::OpenSettings
+        | GuiAction::OpenTasks => RemoteRoute::Window,
         _ => RemoteRoute::Host,
     }
 }
