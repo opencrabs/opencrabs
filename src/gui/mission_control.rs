@@ -10,7 +10,6 @@
 //! `Config` is never loaded from a gpui worker. gpui's threads are dispatch
 //! queue threads with small stacks and no reactor, and sqlx panics there.
 
-use opencrabs::brain::agent::AgentService;
 use opencrabs::brain::mission_control::McInboxKind;
 /// The analytics window is part of the snapshot's own interface (the panels
 /// label their numbers with it, and the keys move it), so the window
@@ -20,13 +19,9 @@ pub use opencrabs::brain::mission_control::TimeWindow;
 /// over `mission/snapshot`, so the window paints one type whichever crab
 /// answered.
 pub use opencrabs::brain::mission_control::snapshot::Snapshot;
-use opencrabs::brain::prompt_builder::BrainLoader;
 use opencrabs::brain::tools::ToolRegistry;
-use opencrabs::brain::tools::dynamic::DynamicToolLoader;
-use opencrabs::brain::tools::rsi_proposals::RsiProposalsTool;
 use opencrabs::tui::app::mission_control::log_viewer::{self, LogViewerState};
 use opencrabs::ui_core::crab_source::CrabSource;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 /// How many activity rows a card shows before its window follows the
@@ -335,14 +330,9 @@ fn single_char(key: &str) -> Option<char> {
     }
 }
 
-/// What a key on the inbox asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Decision {
-    /// Install the proposal: the loaders write it live.
-    Apply,
-    /// Archive it without installing.
-    Reject,
-}
+/// What a key on the inbox asks for. The library's (#3401): the host's
+/// `mission/decide` takes the same value.
+pub use opencrabs::brain::mission_control::decide::Decision;
 
 /// What the screen says after a decision: the tool's own message, and
 /// whether it worked, so the strip can be green or red.
@@ -352,65 +342,34 @@ pub struct Notice {
     pub ok: bool,
 }
 
-/// Apply or reject one proposal with the paths already resolved.
+/// Apply or reject one proposal in the inbox of the crab on screen (#3401).
 ///
-/// Sync and path-explicit so a test can point every write at a scratch home
-/// without the override having to reach a spawned thread (the profile
-/// override is a task-local and does not cross `std::thread::spawn`).
-pub fn decide_with(
-    registry: Arc<ToolRegistry>,
-    id: &str,
-    kind: &McInboxKind,
-    decision: Decision,
-    tools_path: PathBuf,
-    brain_path: PathBuf,
-) -> Result<String, String> {
-    let tool = RsiProposalsTool::new(registry, tools_path, brain_path);
-    match decision {
-        Decision::Apply => tool.apply(id, kind),
-        Decision::Reject => tool.reject(id, None),
-    }
-}
-
-/// Decide one proposal on a thread of its own.
-///
-/// Resolving the two paths happens here because they are cheap home lookups;
-/// the writes themselves (tools.toml, commands.toml, SKILL.md, the archive)
-/// run off the gpui worker, which has a small stack and no reactor.
+/// [`CrabSource::run`] gives the decision its own 4 MB thread, because the
+/// writes (tools.toml, commands.toml, SKILL.md, the archive) must not run on
+/// the gpui worker. The local arm decides in this machine's files with the
+/// running agent's `registry`; the remote arm asks the host, which decides
+/// in its own with the same code. A refusal (a pairing without `a2a:manage`,
+/// a host on an older build) comes back as the sentence the notice prints.
 pub async fn decide(
-    service: Arc<AgentService>,
+    crab: CrabSource,
+    registry: Option<Arc<ToolRegistry>>,
     id: String,
     kind: McInboxKind,
     decision: Decision,
 ) -> Result<String, String> {
-    // The same two paths the terminal resolves, so an applied proposal lands
-    // in this instance's own files and nowhere else.
-    let Some(tools_path) = DynamicToolLoader::default_path() else {
-        return Err("no tools.toml path for this instance".to_string());
-    };
-    let brain_path = BrainLoader::resolve_path();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let spawned = std::thread::Builder::new()
-        .stack_size(4 * 1024 * 1024)
-        .name("gui-mission-decide".into())
-        .spawn(move || {
-            let result = decide_with(
-                service.tool_registry().clone(),
-                &id,
-                &kind,
-                decision,
-                tools_path,
-                brain_path,
-            );
-            let _ = tx.send(result);
-        });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("proposal thread dropped its result".to_string()),
-        },
-        Err(e) => Err(format!("proposal thread failed to spawn: {e}")),
-    }
+    crab.run("gui-mission-decide", move |crab| async move {
+        crab.decide_proposal(registry, &id, kind, decision).await
+    })
+    .await
+    .map_err(|e| {
+        use opencrabs::remote::instance_client::{Failure, failure_of};
+        match failure_of(&e) {
+            Some(Failure::Unauthorized | Failure::MethodNotFound) => {
+                opencrabs::ui_core::crab_source::refusal_line("proposal decisions", &e)
+            }
+            _ => format!("{e:#}"),
+        }
+    })
 }
 
 /// Read the snapshot for `window` from the crab on screen (#3394).
@@ -432,6 +391,7 @@ pub async fn load(crab: CrabSource, window: TimeWindow) -> Result<Snapshot, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opencrabs::brain::mission_control::decide::decide_with;
     use opencrabs::brain::mission_control::snapshot::read_from_pool;
     use opencrabs::brain::mission_control::{McActivity, McInboxItem, McScheduleItem};
     use opencrabs::brain::rsi_proposals::ProposalsStore;

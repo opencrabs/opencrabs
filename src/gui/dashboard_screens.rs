@@ -326,33 +326,32 @@ impl Dashboard {
             mission_control::Decision::Apply => "Apply",
             mission_control::Decision::Reject => "Reject",
         };
-        // The inbox on screen is the paired crab's (#3394), and the decision
-        // runs this machine's `RsiProposalsTool` on this machine's files: an
-        // apply here would install nothing there and could install a stranger
-        // here. Say so until a decision travels.
-        if self.crab.as_remote().is_some() {
-            self.mc_notice = Some(mission_control::Notice {
-                text: format!(
-                    "{verb} acts on this machine's proposals, and the inbox on screen is the \
-                     paired crab's. Decide it on that crab."
-                ),
-                ok: false,
-            });
-            cx.notify();
-            return;
-        }
-        let Some(bridge) = agent_bridge::bridge() else {
+        // The decision runs on the crab whose inbox is on screen (#3401): this
+        // machine's files with the running agent's registry, or the host's
+        // own over `mission/decide`. #3394 refused it under a paired crab,
+        // because it used to run this machine's `RsiProposalsTool` on a
+        // proposal id from the host's inbox.
+        let crab = self.crab.clone();
+        let registry = agent_bridge::bridge().map(|bridge| bridge.service.tool_registry().clone());
+        if crab.as_remote().is_none() && registry.is_none() {
             self.mc_notice = Some(mission_control::Notice {
                 text: format!("{verb} failed: the agent is not running"),
                 ok: false,
             });
             cx.notify();
             return;
-        };
-        let service = bridge.service.clone();
+        }
+        let epoch = self.crab_epoch;
         cx.spawn(async move |this, cx| {
-            let result = mission_control::decide(service, item.id, item.kind, decision).await;
+            let result =
+                mission_control::decide(crab, registry, item.id, item.kind, decision).await;
             this.update(cx, |this, cx| {
+                // Decided on a crab the window has since left: its notice
+                // must not land on the new crab's panels, which the swap
+                // already reads afresh.
+                if this.crab_epoch != epoch {
+                    return;
+                }
                 this.mc_notice = Some(match result {
                     Ok(text) => mission_control::Notice { text, ok: true },
                     Err(e) => mission_control::Notice {
