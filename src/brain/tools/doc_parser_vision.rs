@@ -59,7 +59,7 @@ pub(crate) async fn read_hybrid(
     )
     .await
     {
-        Ok(Ok(layer)) => Ok(layer),
+        Ok(Ok(layer)) => layer,
         Ok(Err(error)) => {
             tracing::warn!("[PDF Read] the text reader task died: {error}");
             Err(NoTextLayer::Unreadable)
