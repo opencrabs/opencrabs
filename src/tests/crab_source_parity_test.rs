@@ -456,6 +456,96 @@ async fn crab_source_names_a_write_without_manage_as_a_refusal() {
     assert_eq!(failure_of(&refused), Some(Failure::Unauthorized));
 }
 
+/// What the menu's move and icon writes leave behind: each row's title, its
+/// parent's title and its icon.
+async fn families(ctx: &ServiceContext) -> Vec<(Option<String>, Option<String>, Option<String>)> {
+    let repo = SessionRepository::new(ctx.pool());
+    let all = SessionService::new(ctx.clone())
+        .list_sessions(crate::db::repository::SessionListOptions {
+            include_archived: true,
+            ..Default::default()
+        })
+        .await
+        .expect("list");
+    let parents = repo.topic_parents().await.expect("parents");
+    let icons = repo.topic_icons().await.expect("icons");
+    let title_of = |id: Uuid| {
+        all.iter()
+            .find(|s| s.id == id)
+            .and_then(|s| s.title.clone())
+    };
+    let mut rows: Vec<_> = all
+        .iter()
+        .map(|s| {
+            (
+                s.title.clone(),
+                parents
+                    .iter()
+                    .find(|(child, _)| *child == s.id)
+                    .and_then(|(_, parent)| title_of(*parent)),
+                icons
+                    .iter()
+                    .find(|(id, _)| *id == s.id)
+                    .map(|(_, icon)| icon.clone()),
+            )
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+/// The rail menu's move and icon through one arm (#3376): a topic leaves its
+/// group for the top level, another takes an icon, a third has its icon
+/// cleared.
+async fn move_and_icon(source: &CrabSource, ctx: &ServiceContext) {
+    let parent = seeded(ctx, "pai").await;
+    let leaving = source.create_topic(parent, "sai").await.expect("topic");
+    let staying = source.create_topic(parent, "fica").await.expect("topic");
+    source
+        .move_topic(leaving, None)
+        .await
+        .expect("move to the top level");
+    source
+        .set_session_icon(staying, Some("\u{1f980}"))
+        .await
+        .expect("icon");
+    source
+        .set_session_icon(parent, Some("\u{1f4a1}"))
+        .await
+        .expect("icon");
+    source
+        .set_session_icon(parent, None)
+        .await
+        .expect("clear the icon");
+}
+
+#[tokio::test]
+async fn crab_source_moves_and_sets_icons_the_same_local_and_remote() {
+    let by_local = crab().await;
+    let by_remote = crab().await;
+
+    move_and_icon(&by_local.local, &by_local.ctx).await;
+    move_and_icon(&by_remote.remote, &by_remote.ctx).await;
+
+    let local = families(&by_local.ctx).await;
+    assert_eq!(families(&by_remote.ctx).await, local);
+    let row = |title: &str| {
+        local
+            .iter()
+            .find(|r| r.0.as_deref() == Some(title))
+            .unwrap_or_else(|| panic!("{title} is on the ledger"))
+            .clone()
+    };
+    assert_eq!(row("sai").1, None, "the moved topic sits at the top level");
+    assert_eq!(row("fica").1.as_deref(), Some("pai"), "its sibling stays");
+    assert_eq!(
+        row("fica").2.as_deref(),
+        Some("\u{1f980}"),
+        "the icon landed"
+    );
+    assert_eq!(row("pai").2, None, "the cleared icon is gone");
+}
+
 // ── screens (#3394) ────────────────────────────────────────────────────────
 
 /// A cron job on the served ledger, so the schedule panel has a row whose

@@ -370,8 +370,8 @@ fn rename_seeds_and_persists_the_icon() {
         "the rename branch asks the helper before writing"
     );
     assert!(
-        submit.contains("sessions::set_topic_icon(db_path, target, draft_icon)"),
-        "the rename branch persists the changed icon"
+        submit.contains("sessions::set_session_icon(crab, target, draft_icon)"),
+        "the rename branch persists the changed icon on the crab on screen (#3376)"
     );
 }
 

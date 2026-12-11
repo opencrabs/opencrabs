@@ -175,37 +175,38 @@ fn the_image_answer_is_bounded_above_the_per_file_cap() {
 }
 
 #[test]
-fn a_remote_rename_never_writes_this_machines_icon() {
-    // #3333: the title travels, the icon does not. Writing the local ledger
-    // would hand a change to a row nothing reads again, and the next
-    // `session/topics` refresh would drop it, so the human would see the
-    // icon revert for no reason.
+fn the_rename_and_the_create_write_the_icon_through_the_crab() {
+    // #3376: the icon travels like the title. #3333 kept a paired crab's icon
+    // change out of this machine's ledger and reported it as not wired; the
+    // host now takes it over `session/icon`, so both arms write through the
+    // switch and neither branch keeps a ledger write of its own.
     let topics = include_str!("../gui/dashboard_topics.rs");
-    let start = topics
+    let rename_at = topics
         .find("if let Some(target) = self.topic_rename")
         .expect("the rename branch exists");
-    let end = topics
+    let create_at = topics
         .find("let Some(parent) = self.topic_draft_parent()")
         .expect("the create branch follows the rename branch");
-    let body = &topics[start..end];
-    assert!(
-        body.contains("crab.as_remote().is_some()"),
-        "the rename must know which crab it is renaming on"
-    );
-    assert!(
-        body.contains("ICON_READ_ONLY_REMOTE"),
-        "a remote rename must report the icon instead of writing it here"
-    );
-    let guard = body
-        .find("crab.as_remote().is_some()")
-        .expect("the rename learns which crab it is on");
-    let write = body
-        .find("sessions::set_topic_icon(db_path, target, draft_icon)")
-        .expect("the local write is still there for this machine's crab");
-    assert!(
-        guard < write,
-        "the local icon write must sit behind the remote guard, not before it"
-    );
+    let create_end = topics
+        .find("pub(crate) fn start_group_topics(")
+        .expect("the group picker follows the submit");
+    for (branch, body) in [
+        ("rename", &topics[rename_at..create_at]),
+        ("create", &topics[create_at..create_end]),
+    ] {
+        assert!(
+            body.contains("sessions::set_session_icon(crab"),
+            "the {branch} writes the icon on the crab on screen"
+        );
+        assert!(
+            !body.contains("sessions::set_topic_icon("),
+            "the {branch} keeps no ledger write of its own beside the crab's"
+        );
+        assert!(
+            !body.contains("ICON_READ_ONLY_REMOTE"),
+            "the {branch} no longer reports a remote icon as unwired"
+        );
+    }
 }
 
 #[test]

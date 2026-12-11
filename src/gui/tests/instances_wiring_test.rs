@@ -872,8 +872,8 @@ fn a_remote_rail_row_offers_only_what_the_host_answers() {
     // card closed, and nothing on either machine changed.
     //
     // A menu row that cannot do anything is worse than a row that is not
-    // there, so the remote menu is its own. Since #3376 it offers the local
-    // action set again, each verb aimed at the host through the crab switch;
+    // there. Since #3376 the remote row offers the local action set again,
+    // in the same card, each verb aimed at the host through the crab switch;
     // what still writes only this machine (pins, projects, split panes) is
     // drawn disabled with its reason and never wired.
     let rail = include_str!("../dashboard_rail.rs");
@@ -881,45 +881,45 @@ fn a_remote_rail_row_offers_only_what_the_host_answers() {
         .expect("the rail's menu is built in rail_menu_popover_for");
     let branch = popover
         .find("instance_remote_open()")
-        .expect("the remote has to be asked before the local verbs are offered");
-    let local = popover
-        .find("rail_menu_entries(")
-        .expect("the local menu is the fallback");
+        .expect("the remote has to be asked before the rows are chosen");
+    let remote_rows = popover
+        .find("remote_rail_menu_entries(")
+        .expect("a remote row takes the rows the host can answer");
+    let local_rows = popover
+        .find("rail_menu_entries(favorite")
+        .expect("a local row takes the local menu");
     assert!(
-        branch < local,
+        branch < remote_rows && remote_rows < local_rows,
         "the remote branch has to come first, or a remote row gets the local menu"
     );
+    // The local-only verbs share the card's one match, so what keeps them off
+    // a remote row is the refusal: drawn, then skipped before any wiring.
+    let refused = popover
+        .find("menu_item_refused(entry.label, reason)")
+        .expect("a refused row is drawn with its reason");
+    let skipped = popover[refused..]
+        .find("continue;")
+        .expect("and never reaches the wiring");
+    let wired = popover
+        .find("match kind {")
+        .expect("the verbs are wired after the refusal");
     assert!(
-        popover.contains("self.remote_rail_menu(id, cx)"),
-        "and it has to hand off to the remote's own menu: {popover}"
+        refused + skipped < wired,
+        "a refused row must be skipped before it gets a click: {popover}"
     );
-
-    let menu = fn_body(rail, "pub(crate) fn remote_rail_menu(")
-        .expect("the remote's own menu sits beside the local one it replaces");
-    for verb in [
-        "toggle_favorite",
-        "open_session_project_assignment",
-        "split_row",
-    ] {
-        assert!(
-            !menu.contains(verb),
-            "a remote row must not run {verb}: it writes to a database this \
-             window does not own"
-        );
-    }
     for verb in ["start_rename", "request_delete", "enable_topics"] {
         assert!(
-            menu.contains(verb),
-            "a remote row offers {verb}, run on the host: {menu}"
+            popover.contains(verb),
+            "a remote row offers {verb}, run on the host: {popover}"
         );
     }
     assert!(
-        menu.contains("open_remote_session"),
-        "opening the conversation is something the host answers: {menu}"
+        popover.contains("open_remote_session"),
+        "opening the conversation is something the host answers: {popover}"
     );
     assert!(
-        menu.contains("write_to_clipboard"),
-        "the id is the one thing worth taking from a remote row: {menu}"
+        popover.contains("write_to_clipboard"),
+        "the id is the one thing worth taking from a remote row: {popover}"
     );
 }
 

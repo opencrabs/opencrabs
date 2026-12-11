@@ -120,23 +120,80 @@ fn what_only_this_machine_holds_is_disabled_with_a_reason_whatever_the_scope() {
     }
 }
 
+/// A topic leaves its group from the rail on either crab (#3376): the local
+/// menu offers it, and a paired crab's menu offers the same row, run on the
+/// host through `session/move` behind `a2a:manage`.
 #[test]
-fn the_remote_menu_is_built_from_the_shared_entries_and_draws_refusals_disabled() {
+fn a_topic_row_offers_move_to_top_level_on_both_crabs() {
+    const MOVE: &str = "Move to top level";
+    for (favorited, topics, is_topic) in STATES {
+        let local = labels_local(favorited, topics, is_topic);
+        assert_eq!(
+            local.contains(&MOVE),
+            is_topic,
+            "only a topic has a group to leave: {local:?}"
+        );
+    }
+    for manage in [true, false] {
+        let remote = remote_rail_menu_entries(false, false, true, manage);
+        let row = remote
+            .iter()
+            .find(|e| e.entry.label == MOVE)
+            .expect("the paired crab's topic row offers the move");
+        let expected = (!manage).then_some(REMOTE_NEEDS_MANAGE);
+        assert_eq!(
+            row.refusal, expected,
+            "the move is a host write: run with a2a:manage, refused without"
+        );
+    }
+}
+
+/// The body of one `pub(crate) fn` in `dashboard_rail.rs`.
+fn rail_fn(rail: &'static str, signature: &str) -> &'static str {
+    let start = rail
+        .find(signature)
+        .unwrap_or_else(|| panic!("`{signature}` exists"));
+    let menu = rail.get(start..).unwrap_or_default();
+    let rest = menu.get(1..).unwrap_or_default();
+    let end = rest
+        .find("\n    pub(crate) fn ")
+        .map_or(menu.len(), |i| i + 1);
+    menu.get(..end).unwrap_or(menu)
+}
+
+/// One rail menu serves both crabs (#3376). The remote card used to be a
+/// second function with its own copy of the verb match, so a verb wired on
+/// one card could be missing on the other. There is one popover now, and the
+/// only fork in it is which crab the rows come from.
+#[test]
+fn one_rail_menu_serves_both_crabs() {
     let rail = include_str!("../dashboard_rail.rs");
-    let (_, menu) = rail
-        .split_once("pub(crate) fn remote_rail_menu(")
-        .expect("the remote's own menu sits beside the local one");
-    let menu = menu.split("\n    pub(crate) fn ").next().unwrap_or(menu);
     assert!(
-        menu.contains("remote_rail_menu_entries("),
-        "the remote menu is the local action set: {menu}"
+        !rail.contains("fn remote_rail_menu("),
+        "the remote card is not a second menu beside the local one"
     );
-    assert!(
-        menu.contains("menu_item_disabled") || menu.contains("menu_item_refused"),
-        "an action this pairing cannot run is drawn disabled, not dropped: {menu}"
+    let menu = rail_fn(rail, "pub(crate) fn rail_menu_popover_for(");
+    for needle in [
+        "remote_rail_menu_entries(",
+        "rail_menu_entries(",
+        "menu_item_refused",
+        "open_remote_session",
+        "write_to_clipboard",
+        "MenuKind::MoveToTop",
+    ] {
+        assert!(
+            menu.contains(needle),
+            "the one menu holds `{needle}`: {menu}"
+        );
+    }
+    assert_eq!(
+        rail.matches("MenuKind::Rename =>").count(),
+        1,
+        "the verbs are matched once, for both crabs"
     );
-    assert!(
-        menu.contains("open_remote_session") && menu.contains("write_to_clipboard"),
-        "opening the conversation and taking its id stay on the card: {menu}"
+    assert_eq!(
+        rail.matches("menu_popover(").count(),
+        1,
+        "one card is placed, for both crabs"
     );
 }
