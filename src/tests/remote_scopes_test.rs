@@ -62,6 +62,8 @@ const KNOWN_METHODS: &[&str] = &[
     "mission/decide",
     // #3367: a reaction on a row of a paired crab's conversation.
     "message/react",
+    // #3367: the pencil's cut on a paired crab's conversation.
+    "session/truncate-after",
 ];
 
 /// The session writes and the tool approval answer: every one of them is
@@ -98,6 +100,9 @@ const MANAGE_METHODS: &[&str] = &[
     "projects/update",
     // #3401: a decision installs a tool, a command or a skill on the host.
     "mission/decide",
+    // #3367: an edit's cut deletes every row after the edited one, the
+    // host's answers included: destructive, like `session/delete`.
+    "session/truncate-after",
 ];
 
 #[test]

@@ -237,3 +237,52 @@ fn a_remote_quote_lands_in_the_remote_field() {
         "Forward stays a local row's action: {items}"
     );
 }
+
+// ── the pencil ─────────────────────────────────────────────────────────────
+
+/// A paired crab's own rows carry the chat's pencil, and the open rewrite is
+/// drawn in its row by the transcript's own field, the way the chat draws it.
+#[test]
+fn a_remote_user_row_carries_the_pencil() {
+    let install = flat(fn_body(PANEL, "fn install("));
+    for hook in ["hooks.edit=self.edit;", "hooks.edit_row=self.edit_row;"] {
+        assert!(install.contains(hook), "{hook} is installed: {install}");
+    }
+    let leaf = flat(fn_body(INSTANCES, "pub(crate) fn remote_leaf_element("));
+    assert!(
+        leaf.contains("this.remote_edit_begin(sid,id,cx)"),
+        "the pencil opens the field in the row: {leaf}"
+    );
+    assert!(
+        leaf.contains("Self::remote_inline_edit(open,sid,cx)"),
+        "and the open field is drawn with its two clicks"
+    );
+    let begin = flat(fn_body(MESSAGES, "pub(crate) fn remote_edit_begin("));
+    assert!(
+        begin.contains("self.new_inline_editor(text,cx)"),
+        "the field is the one the chat's pencil opens: {begin}"
+    );
+}
+
+/// The rewrite runs the local edit's order on the crab (#2826): stop the turn
+/// that is running, cut every row after the edited one on the host, then send
+/// the new words as the next message. The cut is the switch's, the send is
+/// the remote composer's own.
+#[test]
+fn a_remote_rewrite_stops_cuts_and_sends_on_the_crab() {
+    let confirm = flat(fn_body(MESSAGES, "pub(crate) fn remote_edit_confirm("));
+    let stop = confirm
+        .find("stop_turn(&task)")
+        .unwrap_or_else(|| panic!("the running turn is stopped first: {confirm}"));
+    let cut = confirm
+        .find("crab.truncate_after(session,id)")
+        .unwrap_or_else(|| panic!("the host's rows are cut through the switch: {confirm}"));
+    let send = confirm
+        .find("this.send_remote_text(text")
+        .unwrap_or_else(|| panic!("the rewrite goes out as the next message: {confirm}"));
+    assert!(stop < cut && cut < send, "stop, cut, send: {confirm}");
+    assert!(
+        confirm.contains("this.reload_remote_tail(session,cx)"),
+        "the rows the cut dropped leave the screen"
+    );
+}

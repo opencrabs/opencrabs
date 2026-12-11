@@ -752,6 +752,95 @@ async fn crab_source_refuses_a_reaction_on_a_missing_row_on_both_arms() {
     assert!(read.reactions.is_empty(), "no refused toggle wrote a chip");
 }
 
+/// What a session holds after an edit: each row's role and text, in order.
+async fn conversation(ctx: &ServiceContext, session: Uuid) -> Vec<(String, String)> {
+    MessageService::new(ctx.clone())
+        .list_messages_for_session(session)
+        .await
+        .expect("rows")
+        .into_iter()
+        .map(|m| (m.role, m.content))
+        .collect()
+}
+
+/// The pencil's cut on a paired crab (#3367): the edited row stays and every
+/// row after it goes, on the host's ledger exactly as on this one (#2826).
+/// The rewrite itself then travels as the next message, like any send.
+#[tokio::test]
+async fn crab_source_truncates_after_the_same_row_local_and_remote() {
+    let by_local = crab().await;
+    let by_remote = crab().await;
+    let local_session = seeded(&by_local.ctx, "editar").await;
+    let remote_session = seeded(&by_remote.ctx, "editar").await;
+    let local_row = row_ids(&by_local.ctx, local_session).await[0];
+    let remote_row = row_ids(&by_remote.ctx, remote_session).await[0];
+
+    let local_cut = by_local
+        .local
+        .truncate_after(local_session, local_row)
+        .await
+        .expect("local cut");
+    let remote_cut = by_remote
+        .remote
+        .truncate_after(remote_session, remote_row)
+        .await
+        .expect("remote cut");
+
+    assert_eq!(local_cut, 2, "the answer and the row after it go");
+    assert_eq!(remote_cut, local_cut);
+    let local = conversation(&by_local.ctx, local_session).await;
+    assert_eq!(
+        local,
+        vec![("user".to_string(), "olá 🦀".to_string())],
+        "the edited row stays"
+    );
+    assert_eq!(conversation(&by_remote.ctx, remote_session).await, local);
+}
+
+/// A cut names a row of the session it cuts: a row of another session, or no
+/// row at all, is refused on both arms and nothing goes.
+#[tokio::test]
+async fn crab_source_refuses_a_cut_at_a_row_of_another_session() {
+    let crab = crab().await;
+    let session = seeded(&crab.ctx, "esta").await;
+    let other = seeded(&crab.ctx, "outra").await;
+    let foreign = row_ids(&crab.ctx, other).await[0];
+    let before = conversation(&crab.ctx, session).await;
+    for source in [&crab.local, &crab.remote] {
+        assert!(
+            source.truncate_after(session, foreign).await.is_err(),
+            "a row of another session"
+        );
+        assert!(
+            source
+                .truncate_after(session, Uuid::new_v4())
+                .await
+                .is_err(),
+            "no row at all"
+        );
+    }
+    assert_eq!(conversation(&crab.ctx, session).await, before);
+    assert_eq!(conversation(&crab.ctx, other).await.len(), 3);
+}
+
+/// The cut deletes the host's rows, the answers included: the class of write
+/// `session/delete` sits in, so a `read,send` pairing is refused it by the
+/// gate and the ledger keeps every row (#3367).
+#[tokio::test]
+async fn a_cut_needs_manage() {
+    let crab = crab().await;
+    let session = seeded(&crab.ctx, "intacta").await;
+    let row = row_ids(&crab.ctx, session).await[0];
+    let sender = read_send_pairing(&crab, "sender");
+
+    let refused = sender
+        .truncate_after(session, row)
+        .await
+        .expect_err("a send-scoped pairing may not cut the host's history");
+    assert_eq!(failure_of(&refused), Some(Failure::Unauthorized));
+    assert_eq!(conversation(&crab.ctx, session).await.len(), 3);
+}
+
 // ── screens (#3394) ────────────────────────────────────────────────────────
 
 /// A cron job on the served ledger, so the schedule panel has a row whose
