@@ -5,9 +5,13 @@
 //! `analyze_image` backend the agent's own image tool uses. Nothing fails the
 //! call: a page that will not render keeps its text, and one that is rendered
 //! but not read comes back with its image path.
+//!
+//! The visual pages are read several at a time (#3392) and put back in page
+//! order, so the answer is laid out exactly as it was when they were read one
+//! after another.
 
 use super::doc_parser_pdf::{
-    MAX_VISION_PAGES, NO_VISION, PageOutcome, PdfMode, VisionRead, assemble, route_pages,
+    MAX_VISION_PAGES, NO_VISION, PageOutcome, PdfMode, ReadPlan, VisionRead, assemble, route_pages,
     vision_prompt,
 };
 use super::error::{Result, ToolError};
@@ -17,6 +21,7 @@ use crate::config::Config;
 use crate::utils::file_extract::is_vision_available;
 use crate::utils::pdf_graphics::load_document;
 use crate::utils::pdf_text_layer::{NoTextLayer, read_text_layer};
+use futures::StreamExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -24,6 +29,15 @@ use std::time::Duration;
 /// it and sends every page to vision. A scanned book keeps the text reader
 /// busy for minutes on pages that are going to vision anyway.
 const LAYER_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How many visual pages are read at once (#3392).
+///
+/// One page is one network round trip. Read one after another, 20 pages cost
+/// 20 round trips end to end and the call is held for their sum. Four in
+/// flight cuts that wait to about a quarter. The number stays small on
+/// purpose: every provider has a rate limit, and twenty image requests at
+/// once turn a slow read into a refused one.
+const VISION_CONCURRENCY: usize = 4;
 
 /// Read a PDF with `mode` and lay the pages out. Returns the answer and the
 /// document's page count.
@@ -85,19 +99,61 @@ pub(crate) async fn read_hybrid(
     let vision_tool = vision_configured.then(|| vision_tool(&config));
 
     let render_dir = render_dir(path);
-    let mut outcomes: Vec<PageOutcome> = Vec::with_capacity(plan.pages.len());
-    let mut sent = 0usize;
 
-    for page in &plan.pages {
+    // Two passes. The first decides every page's place, in page order and
+    // before any read starts. The second reads the visual pages several at a
+    // time and drops each read into the slot the first pass reserved for it.
+    let (mut placed, jobs) = plan_outcomes(&plan, mode);
+    let reads = read_vision_pages(path, &render_dir, vision_tool.as_ref(), context, &jobs).await;
+    for (job, read) in jobs.iter().zip(reads) {
+        placed[job.slot] = Some(PageOutcome::Vision {
+            page: job.page,
+            text: job.text.clone(),
+            read,
+        });
+    }
+    let outcomes = placed
+        .into_iter()
+        .map(|slot| slot.expect("every page was given its place in page order"))
+        .collect::<Vec<PageOutcome>>();
+
+    let answer = assemble(path, mode, &plan, &outcomes, vision_configured);
+    Ok(Some((answer, plan.page_count)))
+}
+
+/// One visual page on its way to the vision model.
+struct VisionJob {
+    /// Index of the page in the plan, so its read lands back in page order.
+    slot: usize,
+    /// Page number, 1-indexed, as the caller names it.
+    page: usize,
+    /// The page's own text layer, kept for the outcome.
+    text: String,
+    /// What the vision model is asked about the page.
+    prompt: String,
+}
+
+/// Give every page its place, in page order, and list the visual pages that
+/// are read now.
+///
+/// Sequential and pure on purpose. The page cap counts pages in page order,
+/// so which pages are left for the next call must not depend on which read
+/// happened to finish first. A page that is read now gets an empty slot here
+/// and its outcome when the read returns.
+fn plan_outcomes(plan: &ReadPlan, mode: PdfMode) -> (Vec<Option<PageOutcome>>, Vec<VisionJob>) {
+    let mut placed = vec![None; plan.pages.len()];
+    let mut jobs = Vec::new();
+    let mut sent = 0usize;
+    for (slot, page) in plan.pages.iter().enumerate() {
         let Some(reason) = page.vision.as_deref() else {
-            outcomes.push(PageOutcome::Text {
+            placed[slot] = Some(PageOutcome::Text {
                 page: page.page,
                 text: page.text.clone(),
             });
             continue;
         };
         if sent == MAX_VISION_PAGES {
-            outcomes.push(PageOutcome::Deferred {
+            placed[slot] = Some(PageOutcome::Deferred {
                 page: page.page,
                 text: page.text.clone(),
             });
@@ -105,25 +161,47 @@ pub(crate) async fn read_hybrid(
         }
         sent += 1;
         tracing::info!("[PDF Read] page {} goes to vision, {reason}", page.page);
-        let prompt = vision_prompt(mode, &page.text);
-        let read = read_page(
-            path,
-            page.page,
-            &render_dir,
-            vision_tool.as_ref(),
-            context,
-            &prompt,
-        )
-        .await;
-        outcomes.push(PageOutcome::Vision {
+        jobs.push(VisionJob {
+            slot,
             page: page.page,
             text: page.text.clone(),
-            read,
+            prompt: vision_prompt(mode, &page.text),
         });
     }
+    (placed, jobs)
+}
 
-    let answer = assemble(path, mode, &plan, &outcomes, vision_configured);
-    Ok(Some((answer, plan.page_count)))
+/// Read every visual page of one call, at most [`VISION_CONCURRENCY`] at a
+/// time, and hand the reads back in job order (#3392).
+async fn read_vision_pages(
+    path: &Path,
+    render_dir: &Path,
+    vision_tool: Option<&ProviderVisionTool>,
+    context: &ToolExecutionContext,
+    jobs: &[VisionJob],
+) -> Vec<VisionRead> {
+    run_ordered(jobs.len(), VISION_CONCURRENCY, |index| {
+        let job = &jobs[index];
+        read_page(path, job.page, render_dir, vision_tool, context, &job.prompt)
+    })
+    .await
+}
+
+/// Run `job` for every index in `0..count` with at most `limit` in flight,
+/// and give the results back in index order however long each one took.
+///
+/// `buffered` is what keeps the order: it polls up to `limit` futures at once
+/// and still yields the first one first.
+async fn run_ordered<T, F, Fut>(count: usize, limit: usize, job: F) -> Vec<T>
+where
+    F: FnMut(usize) -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
+    futures::stream::iter(0..count)
+        .map(job)
+        .buffered(limit)
+        .collect()
+        .await
 }
 
 /// A document that opened: its bytes, its pages and how many there are.
@@ -263,4 +341,101 @@ fn render_dir(path: &Path) -> PathBuf {
         .join("tmp")
         .join("pdf_pages")
         .join(format!("{}_{}", stem, uuid::Uuid::new_v4().simple()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::doc_parser_pdf::{MAX_VISION_PAGES, PageOutcome, PagePlan, PdfMode, ReadPlan};
+    use super::{VISION_CONCURRENCY, plan_outcomes, run_ordered};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    /// A read plan in page order. `true` sends that page to vision.
+    fn plan_of(visual: &[bool]) -> ReadPlan {
+        ReadPlan {
+            pages: visual
+                .iter()
+                .enumerate()
+                .map(|(slot, to_vision)| PagePlan {
+                    page: slot + 1,
+                    text: format!("text of page {}", slot + 1),
+                    vision: to_vision.then(|| "the page is mostly graphics".to_string()),
+                })
+                .collect(),
+            layer: Ok(()),
+            missing: Vec::new(),
+            page_count: visual.len(),
+        }
+    }
+
+    fn is_deferred(slot: &Option<PageOutcome>) -> bool {
+        matches!(slot, Some(PageOutcome::Deferred { .. }))
+    }
+
+    /// The first pages are given the longest waits, so the order is only kept
+    /// when the results wait for their turn.
+    #[tokio::test]
+    async fn reads_come_back_in_page_order_however_long_each_took() {
+        let reads = run_ordered(5, VISION_CONCURRENCY, |index| async move {
+            let wait = 40 - (index as u64) * 8;
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            index
+        })
+        .await;
+
+        assert_eq!(reads, vec![0, 1, 2, 3, 4]);
+    }
+
+    /// The limit is used: more than one page is in flight, never more than
+    /// the limit.
+    #[tokio::test]
+    async fn no_more_than_the_limit_are_in_flight() {
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let busiest = Arc::new(AtomicUsize::new(0));
+
+        let reads = run_ordered(9, VISION_CONCURRENCY, |index| {
+            let in_flight = Arc::clone(&in_flight);
+            let busiest = Arc::clone(&busiest);
+            async move {
+                let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                busiest.fetch_max(now, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                in_flight.fetch_sub(1, Ordering::SeqCst);
+                index
+            }
+        })
+        .await;
+
+        assert_eq!(reads, (0..9).collect::<Vec<_>>());
+        let peak = busiest.load(Ordering::SeqCst);
+        assert!(peak <= VISION_CONCURRENCY, "{peak} pages were in flight at once");
+        assert!(peak > 1, "the pages were read one after another (peak {peak})");
+    }
+
+    /// The page cap counts in page order: the pages past it are left for the
+    /// next call, whichever of the reads came back first.
+    #[test]
+    fn the_page_cap_counts_in_page_order() {
+        let visual = [true; MAX_VISION_PAGES + 2];
+        let (placed, jobs) = plan_outcomes(&plan_of(&visual), PdfMode::Hybrid);
+
+        let last_read = jobs.last().map(|job| job.page);
+        assert_eq!(jobs.len(), MAX_VISION_PAGES);
+        assert_eq!(last_read, Some(MAX_VISION_PAGES));
+        assert!(placed[MAX_VISION_PAGES..].iter().all(is_deferred));
+    }
+
+    /// A text page takes its place at once and is never a job, so the jobs
+    /// keep the order of their pages.
+    #[test]
+    fn text_pages_take_their_place_at_once() {
+        let (placed, jobs) = plan_outcomes(&plan_of(&[false, true, false, true]), PdfMode::Hybrid);
+
+        let slots: Vec<usize> = jobs.iter().map(|job| job.slot).collect();
+        assert_eq!(slots, vec![1, 3]);
+        assert!(matches!(&placed[0], Some(PageOutcome::Text { page: 1, .. })));
+        assert!(matches!(&placed[2], Some(PageOutcome::Text { page: 3, .. })));
+        assert!(placed[1].is_none() && placed[3].is_none());
+    }
 }
