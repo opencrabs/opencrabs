@@ -9,6 +9,9 @@ use crate::brain::mission_control::ACTIVITY_LIMIT;
 // read where the rows are built rather than the crate root.
 const GUI_MISSION_VIEW: &str = include_str!("../gui/mission_control_view.rs");
 const GUI_MISSION: &str = include_str!("../gui/mission_control.rs");
+// The snapshot the window paints is the library's since #3394, so the host's
+// `mission/snapshot` and the window read through one loader.
+const SNAPSHOT: &str = include_str!("../brain/mission_control/snapshot.rs");
 const TERMINAL_ACTIONS: &str = include_str!("../tui/app/mission_control/actions.rs");
 
 fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
@@ -24,7 +27,8 @@ fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
 #[test]
 fn mission_control_activity_fetch_limit_is_shared() {
     assert_eq!(ACTIVITY_LIMIT, 100);
-    assert!(GUI_MISSION.contains("activity: activity_service::recent(ACTIVITY_LIMIT)"));
+    assert!(SNAPSHOT.contains("activity: activity_service::recent(ACTIVITY_LIMIT)"));
+    assert!(GUI_MISSION.contains("pub use opencrabs::brain::mission_control::snapshot::Snapshot;"));
     assert!(TERMINAL_ACTIONS.contains("activity_service::recent(ACTIVITY_LIMIT)"));
     assert!(GUI_MISSION_VIEW.contains("mission_control::ACTIVITY_ROWS"));
 }
