@@ -1,3 +1,4 @@
+use super::background_tasks::ToolProbe;
 use super::builder::AgentService;
 use super::compaction_notice::CompactionNotifier;
 use super::failure_window;
@@ -6,7 +7,8 @@ use crate::brain::agent::context::AgentContext;
 use crate::brain::agent::error::{AgentError, Result};
 use crate::brain::provider::fallback::PRIMARY_REPROBE_TTL;
 use crate::brain::provider::{ContentBlock, LLMRequest, LLMResponse, Message, Role};
-use crate::brain::tools::ToolExecutionContext;
+use crate::brain::tools::doc_parser_pdf::PdfMode;
+use crate::brain::tools::{ToolExecutionContext, ToolResult};
 use crate::db::models::TitleSource;
 use crate::services::{MessageService, SessionService};
 use crate::utils::is_internal_system_message;
@@ -443,6 +445,85 @@ pub(crate) fn stamp_response_pair(
     stamped
 }
 
+/// Tools whose call may outlive the probe window and detach (#3390).
+///
+/// Small on purpose. A detached call runs as a future on the detached
+/// runtime's one worker, so only a call that spends its time waiting on the
+/// network belongs here. `analyze_image` is one vision round trip, or
+/// several when candidates fail over. `parse_document` counts for its PDF
+/// branch only, see [`may_detach`]. grep stays inline: it is a local
+/// search and the turn needs its output to carry on.
+const DETACHABLE_TOOLS: [&str; 2] = ["analyze_image", "parse_document"];
+
+/// Whether this call runs under the probe window (#3390): a tool on
+/// [`DETACHABLE_TOOLS`], called the slow way.
+///
+/// A PDF read through the vision model is one network round trip per page.
+/// The text layer alone is a local parse that belongs to the turn, like
+/// every other format `parse_document` reads.
+pub(crate) fn may_detach(name: &str, input: &Value) -> bool {
+    if !DETACHABLE_TOOLS.contains(&name) {
+        return false;
+    }
+    if name != "parse_document" {
+        return true;
+    }
+    let is_pdf = input["path"]
+        .as_str()
+        .and_then(|path| std::path::Path::new(path).extension())
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
+    // The mode is read the way the tool reads it, so the gate and the tool
+    // cannot disagree about what a call does.
+    let text_layer_only = PdfMode::parse(input["mode"].as_str()) == Some(PdfMode::Text);
+    is_pdf && !text_layer_only
+}
+
+/// The label and the detail of a detached tool call's row (#3390).
+///
+/// Both enrolled tools are about one thing, an image or a document, so the
+/// text names the tool and what it was pointed at. That is the pair a
+/// command's row carries: the label is the scrubbed text cut to fit a row,
+/// the detail is the whole of it. The label is drawn on a row, posted to a
+/// channel and re-read by the model in the receipt, so it is scrubbed like
+/// a command's label and cut at the same width.
+pub(crate) fn tool_call_labels(name: &str, input: &Value) -> (String, String) {
+    let subject = ["image", "path"]
+        .into_iter()
+        .find_map(|key| input[key].as_str())
+        .unwrap_or_default();
+    let full = if subject.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name} {subject}")
+    };
+    let scrubbed = crate::logging::redact::scrub(&full).into_owned();
+    let cut: String = scrubbed.chars().take(60).collect();
+    let label = if scrubbed.chars().count() > 60 {
+        format!("{cut}…")
+    } else {
+        cut
+    };
+    (label, full)
+}
+
+/// The result a detached tool call hands back instead of its output (#3390).
+///
+/// It says what a detached command's receipt says, minus what is true of a
+/// command only: a tool call writes no log, so there is no status file for
+/// `tasks_list` to read. The tool use still gets its result, so the turn
+/// carries on instead of ending on a call that never answered.
+pub(crate) fn tool_detach_receipt(label: &str) -> String {
+    format!(
+        "Started in the background: {label}\n\nThe tool call was still running when the probe \
+         window closed, so it detached instead of holding this tool call open. It reports back \
+         on its own: the result is delivered to this session when the call ends, and the agent \
+         turn reports the outcome. The task row also settles in place on surfaces that draw \
+         rows, and it can be stopped from the task list. No need to poll or wait. Do other \
+         independent work meanwhile if there is any."
+    )
+}
+
 /// Strip ANSI escape codes from raw tool output before persisting to DB.
 /// Prevents garbled artifacts in session history.
 /// Build the content string sent to the LLM for a tool result.
@@ -724,6 +805,61 @@ fn notifications_for_human(session: &crate::db::models::Session) -> bool {
         classify_session_title(session.title.as_deref().unwrap_or_default()),
         SessionKind::Human
     )
+}
+
+impl AgentService {
+    /// Run one tool call for the tool loop (#3390).
+    ///
+    /// Every tool goes through the registry exactly as before. One that
+    /// [`may_detach`] lets through runs under the probe window instead, on a
+    /// surface that has a background manager. Inside the window this is the
+    /// registry's own result and nothing else happened. Past it the call is
+    /// a background task now, its result is delivered to the session when it
+    /// ends, and this returns the receipt, so the tool use still has an
+    /// answer this turn.
+    async fn execute_tool_call(
+        &self,
+        name: &str,
+        input: Value,
+        context: &ToolExecutionContext,
+    ) -> crate::brain::tools::Result<ToolResult> {
+        let probed = context
+            .background_manager
+            .as_ref()
+            .filter(|_| may_detach(name, &input));
+        let Some(manager) = probed else {
+            return self.tool_registry.execute(name, input, context).await;
+        };
+        let (label, detail) = tool_call_labels(name, &input);
+        let receipt_label = label.clone();
+        // The call outlives this turn when it detaches, so the future owns
+        // everything it reads: the registry, the name, the input and the
+        // context. Nothing in it borrows from the turn.
+        let registry = Arc::clone(&self.tool_registry);
+        let owned_name = name.to_string();
+        let owned_context = context.clone();
+        let probe = manager
+            .clone()
+            .run_probed_future(
+                context.session_id,
+                label,
+                detail,
+                context.progress_callback.clone(),
+                async move { registry.execute(&owned_name, input, &owned_context).await },
+            )
+            .await;
+        match probe {
+            ToolProbe::Finished(outcome) => outcome,
+            ToolProbe::Detached => {
+                tracing::info!(
+                    target: "background_task",
+                    "Tool call '{receipt_label}' for session {} detached past the probe window",
+                    context.session_id
+                );
+                Ok(ToolResult::success(tool_detach_receipt(&receipt_label)))
+            }
+        }
+    }
 }
 
 impl AgentService {
@@ -7759,7 +7895,7 @@ impl AgentService {
                                         break;
 
                                     }
-                                    r = self.tool_registry.execute(&tool_name, tool_input, &approved_tool_context) => r,
+                                    r = self.execute_tool_call(&tool_name, tool_input, &approved_tool_context) => r,
                                 };
                                 match exec_result {
                                     Ok(result) => {
@@ -8129,7 +8265,7 @@ impl AgentService {
                         tracing::warn!("🛑 Tool '{}' cancelled mid-execution", tool_name);
                         break;
                     }
-                    r = self.tool_registry.execute(&tool_name, tool_input, &approved_context) => r,
+                    r = self.execute_tool_call(&tool_name, tool_input, &approved_context) => r,
                 };
                 match exec_result {
                     Ok(result) => {

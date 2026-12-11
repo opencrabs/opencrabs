@@ -530,6 +530,7 @@ pub mod pressure_warning_test;
 pub mod pricing_fallback_test;
 pub mod probe_detach_test;
 pub mod probe_tool_detach_test;
+pub mod tool_detach_gate_test;
 pub mod profile_addressing_test;
 pub mod profile_lock_stamp_test;
 pub mod profile_pid_lock_test;
