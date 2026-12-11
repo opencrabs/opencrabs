@@ -6,8 +6,8 @@
 //! | Scope        | Grants                                                  |
 //! |--------------|---------------------------------------------------------|
 //! | `a2a:read`   | `tasks/get`, `tasks/list`, `tasks/running`, `tasks/output`, `session/list`, `session/transcript`, `session/facts`, `session/plan`, `session/topics`, `session/previews`, `channel/status`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list` |
-//! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify` |
-//! | `a2a:manage` | `session/create`, `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/move`, `session/icon`, `session/approval-answer`, `blob/upload`, `blob/fetch`, `voice/transcribe`, `voice/speak`, `config/set`, `config/remove`, `models/switch`, `cwd/set` |
+//! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify`, `session/create` |
+//! | `a2a:manage` | `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/move`, `session/icon`, `session/approval-answer`, `blob/upload`, `blob/fetch`, `voice/transcribe`, `voice/speak`, `config/set`, `config/remove`, `models/switch`, `cwd/set` |
 //!
 //! Rules:
 //! - Scopes only ever narrow: a pairing exchange picks a subset of
@@ -24,10 +24,18 @@
 
 /// Read-only scope: fetch task state, check notification delivery.
 pub const SCOPE_READ: &str = "a2a:read";
-/// Operate scope: send/stream messages, cancel tasks, push notifications.
+/// Operate scope: send/stream messages, cancel tasks, push notifications,
+/// and open a session (`session/create`, #3396).
+///
+/// Opening a session grants nothing new: a `message/send` without a context
+/// already makes the host open one, so a send-scoped peer could always create
+/// sessions. `session/create` only lets it name the session before the first
+/// message, which a window's New needs to show the conversation that message
+/// lands in. Renaming, deleting and every other session write stay
+/// [`SCOPE_MANAGE`].
 pub const SCOPE_SEND: &str = "a2a:send";
-/// Ledger-write scope: create, rename and delete sessions, shape topics, and
-/// answer a remote turn's tool approval request.
+/// Ledger-write scope: rename and delete sessions, shape topics, and answer a
+/// remote turn's tool approval request. Creating a session is `send` (#3396).
 /// Elevated: held only when the operator asked for it by name.
 pub const SCOPE_MANAGE: &str = "a2a:manage";
 
@@ -73,9 +81,15 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         | "models/list"
         | "models/discover"
         | "cwd/list" => Some(SCOPE_READ),
-        "message/send" | "message/stream" | "tasks/cancel" | "session/notify" => Some(SCOPE_SEND),
-        "session/create"
-        | "session/rename"
+        "message/send" | "message/stream" | "tasks/cancel" | "session/notify"
+        // #3396: opening a session grants nothing `message/send` did not
+        // already. A send without a context makes the host open a new
+        // session, so a send-scoped peer could always create one; this only
+        // lets it name the session first, which is what a window's New needs
+        // to show the conversation the first message lands in. Every other
+        // session write stays `a2a:manage`.
+        | "session/create" => Some(SCOPE_SEND),
+        "session/rename"
         | "session/delete"
         | "session/topic-create"
         | "session/topic-attach"

@@ -103,7 +103,8 @@ pub async fn dispatch(
         "models/discover" => {
             models::handle_models_discover(req.id, req.params, agent_service).await
         }
-        // Session writes, all `a2a:manage` (gated in `a2a::server`).
+        // Session writes, gated in `a2a::server`: `session/create` is
+        // `a2a:send` (#3396), the rest `a2a:manage`.
         "session/create" => {
             session_writes::handle_create(req.id, req.params, &agent_service, service_context).await
         }

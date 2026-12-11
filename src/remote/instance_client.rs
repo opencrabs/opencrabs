@@ -523,10 +523,11 @@ pub async fn cancel_task(target: &Target<'_>, task_id: &str) -> Result<()> {
     Ok(())
 }
 
-// ─── Session writes, all `a2a:manage` on the far side ────────────────────
+// ─── Session writes, `a2a:manage` on the far side but for create ─────────
 //
 // The host serves these in `a2a::handler::session_writes` with camelCase
-// params. A token without `manage` is refused with `INSUFFICIENT_SCOPE` (-32004), which `call` turns
+// params. `session/create` rides `a2a:send` (#3396); the rest need `manage`.
+// A token without the scope is refused with `INSUFFICIENT_SCOPE` (-32004), which `call` turns
 // into `Failure::Unauthorized`, so a caller can say "this pairing may only
 // read" instead of showing a transport error.
 

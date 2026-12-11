@@ -11,10 +11,11 @@
 //! - `session/topics` → which sessions have topics on and which parent each
 //!   topic belongs to, read-only (the rail's tree, #3317)
 //! - `tasks/list`     → list A2A tasks, newest first
-//! - `session/create`, `session/rename`, `session/delete`,
-//!   `session/topic-create`, `session/topic-attach`, `session/topics-set`,
-//!   `session/topics-merge`, `session/move`, `session/icon` → session
-//!   writes behind `a2a:manage`
+//! - `session/create` → open an empty session, behind `a2a:send` like a
+//!   send that opens one (#3396)
+//! - `session/rename`, `session/delete`, `session/topic-create`,
+//!   `session/topic-attach`, `session/topics-set`, `session/topics-merge`,
+//!   `session/move`, `session/icon` → session writes behind `a2a:manage`
 //! - `channel/status` → the host's channel chip answer for a paired
 //!   window (#3316)
 //! - `session/previews` → the preview line a paired peer's rail draws, built

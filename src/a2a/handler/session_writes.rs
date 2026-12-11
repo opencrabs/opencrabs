@@ -3,10 +3,12 @@
 //! `session/topic-attach`, `session/topics-set`, `session/topics-merge`,
 //! `session/move` and `session/icon`.
 //!
-//! All of them are `a2a:manage`, an elevated scope: a paired client holds it
-//! only when the operator typed `--scopes ...,manage`, and the scope gate in
-//! `a2a::server` refuses them before dispatch otherwise. Reading stays behind
-//! `a2a:read` ([`super::sessions`]) and sending behind `a2a:send`.
+//! All of them but `session/create` are `a2a:manage`, an elevated scope: a
+//! paired client holds it only when the operator typed `--scopes ...,manage`,
+//! and the scope gate in `a2a::server` refuses them before dispatch otherwise.
+//! `session/create` is `a2a:send` (#3396): a send without a context already
+//! opens a session, so naming it first grants a sender nothing new. Reading
+//! stays behind `a2a:read` ([`super::sessions`]).
 //!
 //! Every method here is a thin door onto [`SessionService`], the same calls
 //! the terminal and the window make for the same action, so a write over A2A

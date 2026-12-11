@@ -2278,8 +2278,8 @@ curl -s https://<tunnel>.trycloudflare.com/a2a/pair \
 ```
 
 - `a2a:read` — `tasks/get`, `tasks/list`, `tasks/running`, `tasks/output`, `session/list`, `session/transcript`, `session/facts`, `session/plan`, `session/topics`, `session/previews`, `channel/status`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list`
-- `a2a:send` — `message/send`, `message/stream`, `tasks/cancel`, `session/notify`
-- `a2a:manage`: `session/create`, `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/approval-answer`, `blob/upload`, `blob/fetch`, `voice/transcribe`, `voice/speak`. Elevated: `connect` mints it only when named (`--scopes read,send,manage`), the default stays `read,send`, and a keyless loopback gateway never grants it.
+- `a2a:send` — `message/send`, `message/stream`, `tasks/cancel`, `session/notify`, `session/create` (a send without a context already opens a session, so naming it first grants nothing new)
+- `a2a:manage`: `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/approval-answer`, `blob/upload`, `blob/fetch`, `voice/transcribe`, `voice/speak`. Elevated: `connect` mints it only when named (`--scopes read,send,manage`), the default stays `read,send`, and a keyless loopback gateway never grants it.
 - The config `api_key` keeps full access; pairing codes carry a subset and can only narrow, never widen.
 - Codes and tokens are stored as SHA-256 only (`state/remote/pairing.json`, mode 0600). Codes are single-use; 10 consecutive misses lock pairing for 15 minutes; `/a2a/pair` is additionally rate-limited to 10 attempts/min per client IP.
 - Insufficient scope → JSON-RPC `-32004`.

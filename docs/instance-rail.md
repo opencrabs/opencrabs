@@ -73,7 +73,10 @@ never sees it (#3317).
 
 Session writes sit behind `a2a:manage`, an elevated scope a pairing code
 carries only when the operator asked for it (`opencrabs connect --scopes
-read,send,manage`). Each one calls the `SessionService` method the terminal
+read,send,manage`). `session/create` is the exception: it rides `a2a:send`
+(#3396), because a `message/send` without a context already makes the host
+open a session, so naming it first grants a sender nothing new. The window's
+New opens the session this way, then opens it on screen. Each one calls the `SessionService` method the terminal
 calls for the same action, so the ledger ends up the same either way.
 
 | Method | Params | Answer |
@@ -90,7 +93,8 @@ calls for the same action, so the ledger ends up the same either way.
 | `voice/speak` | `session` | `{ path, name, bytes, contentBase64 }`: this host's last answer spoken, the clip appended to that row |
 
 A missing session answers `-32001`, a blank title or a refused attach
-`-32602`, and a credential without `a2a:manage` `-32004`.
+`-32602`, and a credential without the method's scope (`a2a:send` for
+`session/create`, `a2a:manage` for the rest) `-32004`.
 
 ### Tool approval on a remote turn
 
