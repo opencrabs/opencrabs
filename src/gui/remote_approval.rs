@@ -39,7 +39,7 @@ pub(crate) fn card(
 ) -> AnyElement {
     let p = palette::current();
     let title = format!(
-        "o crab pede para correr {} (recusada daqui a {}s)",
+        "the crab asks to run {} (declines in {}s)",
         approval.tool_name,
         approval.seconds_left(now)
     );
@@ -106,14 +106,14 @@ pub(crate) fn card(
         );
     }
     if more > 0 {
-        col = col.child(line(format!("mais {more} à espera"), p.text_faint));
+        col = col.child(line(format!("{more} more waiting"), p.text_faint));
     }
     if let Some(refusal) = &approval.refusal {
         col = col.child(line(refusal.clone(), p.red));
     }
     if approval.sending {
         return col
-            .child(line("a enviar a resposta…".to_string(), p.text_faint))
+            .child(line("sending the response…".to_string(), p.text_faint))
             .into_any_element();
     }
     let button =

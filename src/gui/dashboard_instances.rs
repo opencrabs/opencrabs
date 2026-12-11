@@ -1330,9 +1330,9 @@ impl Dashboard {
                             // a hole in the form, so it says what it wants.
                             .when(field.is_empty() && !here, |d| {
                                 d.child(SharedString::from(match index {
-                                    0 => "https://… ou o link opencrabs://pair",
-                                    1 => "8 caracteres",
-                                    _ => "o nome do outro crab",
+                                    0 => "https://… or the opencrabs://pair link",
+                                    1 => "8 characters",
+                                    _ => "the other crab's name",
                                 }))
                             })
                             .child(SharedString::from(before.to_string()))
@@ -1666,9 +1666,9 @@ impl Dashboard {
                             .text_size(rems(0.75))
                             .text_color(rgb(shown.bg))
                             .child(SharedString::from(if form.busy {
-                                "a confirmar…"
+                                "confirming…"
                             } else {
-                                "mudar"
+                                "change"
                             }))
                             .on_click(submit),
                     ),
@@ -1958,7 +1958,7 @@ impl Dashboard {
         }
         let transcript = self.remote_transcript.as_ref();
         let notice = match (&remote.state, transcript) {
-            (RemoteState::Loading, _) => Some(SharedString::from("a falar com o crab…")),
+            (RemoteState::Loading, _) => Some(SharedString::from("talking to the crab…")),
             (RemoteState::Failed(e), _) => Some(SharedString::from(e.clone())),
             (_, Some(t)) => t.notice.clone(),
             // A conversation that has not started yet says so, instead of
@@ -3181,7 +3181,7 @@ impl Dashboard {
                 .border_t_1()
                 .border_color(rgb(shown.track))
                 .child(line(
-                    "como ligar o outro crab".to_string(),
+                    "how to connect the other crab".to_string(),
                     0.6875,
                     shown.text_faint,
                 ))
@@ -3685,7 +3685,7 @@ pub(crate) fn share_config_snippet_on(
 ) -> Option<String> {
     let host = addrs
         .preferred()
-        .unwrap_or("o-ip-desta-maquina")
+        .unwrap_or("this-machines-ip")
         .to_string();
     let loopback = is_loopback_bind(&a2a.bind);
     let no_key = a2a
@@ -3717,7 +3717,7 @@ pub(crate) fn share_config_snippet_on(
         lines.push(format!("advertise_url = \"http://{host}:{}\"", a2a.port));
     }
     if no_key {
-        lines.push("api_key = \"<uma-chave-longa-que-so-tu-sabes>\"".to_string());
+        lines.push("api_key = \"<a-long-key-that-only-you-know>\"".to_string());
     }
     Some(lines.join("\n"))
 }
