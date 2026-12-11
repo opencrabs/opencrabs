@@ -30,6 +30,9 @@ impl Dashboard {
         {
             providers.push(pinned);
         }
+        let remote_open = self.instance_remote_open();
+        let remote_pair =
+            remote_open.then(|| crate::composer_chrome::remote_models_pair(self.remote_facts()));
         let live =
             agent_bridge::bridge().map(|bridge| match self.models_session.or(self.chat_session) {
                 Some(sid) => (
@@ -45,6 +48,9 @@ impl Dashboard {
             .as_ref()
             .map(|(provider, model)| format!("{provider} / {model}"))
             .unwrap_or_else(|| "Choose a model for this session".to_string());
+        // On a paired crab the header names the host's pair, never this
+        // machine's (#3366 follow-up): the list below is the host's catalogue.
+        let pair = remote_pair.unwrap_or(pair);
         // The scope is spelled out here as well as on the chip (#3035): the
         // header is the one line that is always on screen, and a bulk write
         // the reader cannot see is the defect this fixes.

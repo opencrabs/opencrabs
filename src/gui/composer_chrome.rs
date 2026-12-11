@@ -98,6 +98,22 @@ pub(crate) fn remote_chrome_model(
         .map_or_else(|| "-".to_string(), str::to_string)
 }
 
+/// The provider/model pair a paired crab's `/models` header names: the host's
+/// own, or `-` for each half it did not report (#3366 follow-up). Same rule as
+/// [`remote_chrome_model`]: facts in, nothing local reachable.
+pub(crate) fn remote_models_pair(
+    facts: Option<&opencrabs::remote::instance_client::RemoteFacts>,
+) -> String {
+    let half = |v: Option<&String>| {
+        v.map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| "-".to_string(), str::to_string)
+    };
+    let provider = half(facts.and_then(|f| f.provider.as_ref()));
+    let model = half(facts.and_then(|f| f.model.as_ref()));
+    format!("{provider} / {model}")
+}
+
 /// The place a paired crab's footer names: the host's directory and branch,
 /// or `-` for each it did not report (#3373).
 ///
