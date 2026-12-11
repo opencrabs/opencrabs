@@ -120,6 +120,19 @@ fn the_window_and_the_host_share_one_channel_model() {
     assert!(MODEL.contains("pub fn ownership_at("));
 }
 
+/// `crab_switch` from its signature to its closing brace. A fixed byte window
+/// broke the day the swap learned to reopen the conversation it left (#3404)
+/// and the reads it pins slid past the window's end.
+fn crab_switch_body() -> &'static str {
+    let at = INSTANCES
+        .find("pub(crate) fn crab_switch")
+        .expect("the swap is a method on the dashboard");
+    let end = INSTANCES[at..]
+        .find("\n    }\n")
+        .expect("crab_switch closes at the impl's indent");
+    &INSTANCES[at..at + end]
+}
+
 #[test]
 fn a_swap_drops_what_described_the_crab_left_behind() {
     let clear = INSTANCES
@@ -133,8 +146,7 @@ fn a_swap_drops_what_described_the_crab_left_behind() {
     assert!(body.contains("self.mc_err = None;"));
     assert!(body.contains("self.sessions.previews.clear();"));
     // And the clear happens before the new crab's reads are started.
-    let swap = INSTANCES.find("pub(crate) fn crab_switch").unwrap();
-    let body = &INSTANCES[swap..swap + 4000];
+    let body = crab_switch_body();
     let clear_at = body.find("self.clear_crab_stores();").unwrap();
     let usage_at = body.find("self.reload_usage(cx);").unwrap();
     assert!(clear_at < usage_at, "the old crab's chip must go first");
@@ -146,8 +158,7 @@ fn a_swap_drops_what_described_the_crab_left_behind() {
 
 #[test]
 fn a_swap_reads_mission_control_again_for_the_new_crab() {
-    let swap = INSTANCES.find("pub(crate) fn crab_switch").unwrap();
-    let body = &INSTANCES[swap..swap + 4000];
+    let body = crab_switch_body();
     assert!(
         body.contains("if self.screen == Screen::MissionControl {"),
         "the panel must be read again when it is the screen on show"
