@@ -132,6 +132,7 @@ fn a_remote_row_arrives_with_what_the_card_draws() {
             tokens_per_sec: Some(42.5),
             input_tokens: Some(74_000),
             continuation: false,
+            reactions: Vec::new(),
         },
     ];
     let state = built(&rows);
