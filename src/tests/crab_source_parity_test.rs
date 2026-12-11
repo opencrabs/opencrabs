@@ -548,6 +548,49 @@ async fn crab_source_names_a_mission_control_read_without_manage_as_a_refusal() 
     assert!(line.contains("mission control"), "{line}");
 }
 
+/// `/usage` on a paired crab paints the host's ledger (#3394): the host runs
+/// the window's own `usage_view` on its pool and answers the same view, so the
+/// two arms agree cell for cell, compared as JSON over the whole view.
+#[tokio::test]
+async fn crab_source_reads_the_same_usage_local_and_remote() {
+    use crate::ui_core::usage::data::Period;
+    let crab = crab().await;
+    let id = seeded(&crab.ctx, "gastou").await;
+    SessionService::new(crab.ctx.clone())
+        .update_session_usage(id, 1_234, 0.5678, "zai", "glm-5.3-flash", None, None)
+        .await
+        .expect("record usage");
+
+    for period in [Period::Today, Period::AllTime] {
+        let local = crab.local.usage(period).await.expect("local usage");
+        let remote = crab.remote.usage(period).await.expect("remote usage");
+        assert_eq!(local.models.len(), 1, "the recorded model is listed");
+        assert_eq!(remote.period_label, period.label());
+        assert_eq!(
+            serde_json::to_value(&remote).expect("encodes"),
+            serde_json::to_value(&local).expect("encodes"),
+            "the host's {period:?} ledger is the local one, cell for cell"
+        );
+    }
+}
+
+/// The usage ledger is the owner's spend: a read-and-send pairing is refused
+/// by the host's scope gate, and the screen's line names the scope.
+#[tokio::test]
+async fn crab_source_names_a_usage_read_without_manage_as_a_refusal() {
+    use crate::ui_core::usage::data::Period;
+    let crab = crab().await;
+    let window = read_send_pairing(&crab, "sem-manage-uso");
+
+    let refused = window
+        .usage(Period::AllTime)
+        .await
+        .expect_err("a pairing without manage may not read the owner's spend");
+    assert_eq!(failure_of(&refused), Some(Failure::Unauthorized));
+    let line = crate::ui_core::crab_source::refusal_line("usage", &refused);
+    assert!(line.contains("a2a:manage"), "{line}");
+}
+
 // ── the remote-only side: turns and live events ────────────────────────────
 
 /// A stop for a task the gateway never ran reaches `tasks/cancel` and is
