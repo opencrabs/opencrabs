@@ -35,6 +35,7 @@ use opencrabs::remote::tunnel;
 use opencrabs::ui_core::crab_source::{CrabSource, NEW_SESSION_TITLE};
 use opencrabs::ui_core::palette::CrabPick;
 use opencrabs::ui_core::scroll::{Follow, scrolled_from_top};
+use std::collections::HashSet;
 
 /// How often the probe loop wakes. Five seconds is the same cadence the
 /// channel chip already pays, and it is the only clock the strip has: the
@@ -717,6 +718,8 @@ impl Dashboard {
         Some(remote_rail_rows_of(
             sessions,
             parents,
+            // The host's pins, read with its rows (#3409).
+            &self.sessions.favorites,
             selected,
             &running,
             &self.rail_chips_expanded,
@@ -3228,6 +3231,9 @@ impl Dashboard {
                 }
                 this.instance_remote = Some(match result {
                     Ok(page) => {
+                        // The host's pins ride its rows (#3409): the rail's
+                        // pinned set is the crab's, cleared by the swap.
+                        this.sessions.favorites = page.pinned;
                         RemoteView::ready(host_id.clone(), url.clone(), page.sessions, page.parents)
                     }
                     Err(e) => RemoteView::failed(host_id.clone(), url.clone(), format!("{e:#}")),
@@ -3280,7 +3286,12 @@ impl Dashboard {
                     return;
                 }
                 match result {
-                    Ok(page) => view.state = RemoteState::Ready(page.sessions, page.parents),
+                    Ok(page) => {
+                        view.state = RemoteState::Ready(page.sessions, page.parents);
+                        // The host's pins, read back with its rows (#3409),
+                        // so a pin made from here shows once the host has it.
+                        this.sessions.favorites = page.pinned;
+                    }
                     Err(e) => logging::error(&format!("remote rail refresh: {e:#}")),
                 }
                 cx.notify();
@@ -4788,9 +4799,13 @@ pub(crate) fn pair_link(url: &str, code: &str, label: &str) -> String {
 /// local strip's key, `sessions::chip_order_key`; nothing here is in flight,
 /// because the crab's activity travels on its own roster, which badges the
 /// row as `running`.
+///
+/// A row the host has pinned draws its pin and leads the rail, the way a
+/// pinned local row does (#3409); the rest keep the host's order.
 pub(crate) fn remote_rail_rows_of(
     sessions: &[Session],
     parents: &HashMap<Uuid, Uuid>,
+    pinned: &HashSet<Uuid>,
     selected: Option<Uuid>,
     running: &HashMap<Uuid, SharedString>,
     expanded: &HashMap<Uuid, std::time::Instant>,
@@ -4816,16 +4831,20 @@ pub(crate) fn remote_rail_rows_of(
     for kids in children_by_parent.values_mut() {
         kids.sort_by_key(|chip| sessions::chip_order_key(chip, now));
     }
-    sessions
+    // Pinned rows first, each group in the host's order: a stable partition.
+    let (lead, rest): (Vec<&Session>, Vec<&Session>) = sessions
         .iter()
         // This child paints as a chip on its parent's card, not a row.
         .filter(|s| !chip_children.contains(&s.id))
+        .partition(|s| pinned.contains(&s.id));
+    lead.into_iter()
+        .chain(rest)
         .map(|s| rail_view::RailRow {
             card: sessions::RailCard {
                 id: s.id,
                 title: s.title.clone().filter(|t| !t.is_empty()),
             },
-            favorite: false,
+            favorite: pinned.contains(&s.id),
             flags: rail_view::RailRowFlags {
                 selected: selected == Some(s.id),
                 cursored: false,

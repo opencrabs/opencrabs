@@ -103,6 +103,10 @@ impl Dashboard {
         self.projects.next_generation();
         let generation = self.projects.generation;
         let crab = self.crab.clone();
+        // A write on a paired crab moves the host's rows (#3409): the rail
+        // reads them back, so a row's project is the one the host stored.
+        let host_write =
+            self.crab.as_remote().is_some() && !matches!(action, ProjectAction::Refresh { .. });
         let membership_update = match &action {
             ProjectAction::AssignMany {
                 project_id,
@@ -160,6 +164,9 @@ impl Dashboard {
                                 session.project_id = Some(project_id);
                             }
                             this.close_projects(cx);
+                        }
+                        if host_write {
+                            this.refresh_remote_rail(cx);
                         }
                     }
                     Err(error) => this.projects.error = Some(error),

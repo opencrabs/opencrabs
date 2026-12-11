@@ -485,11 +485,17 @@ impl Dashboard {
     /// Pin or unpin one conversation, then re-read the pinned set from the
     /// ledger. The star flips on the click so the rail never lags a slow
     /// write, and the refetch replaces the guess with what was stored.
+    ///
+    /// The pin is written on the crab on screen (#3409): this machine's
+    /// sidecar, or the host's over `session/pin` for a paired crab's row,
+    /// whose pinned set came with the host's rows. A pairing without
+    /// `a2a:manage` is refused by the host, and the refusal lands in the
+    /// notices like any other host write.
     pub(crate) fn toggle_favorite(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let pinned = self.sessions.is_favorite(id);
-        let db_path = self.db_path.clone();
+        let crab = self.crab();
         cx.spawn(async move |this, cx| {
-            if let Err(e) = sessions::set_favorite(db_path, id, !pinned).await {
+            if let Err(e) = sessions::set_favorite(crab, id, !pinned).await {
                 logging::error(&format!("favorite {id}: {e}"));
                 this.update(cx, |this, cx| {
                     this.turn.live.notices.push(format!("favorite: {e}"));
@@ -625,9 +631,12 @@ impl Dashboard {
     /// Re-read the pinned ids. A separate fetch from the rows because the
     /// sidecar can change on its own (the TUI pins too).
     pub(crate) fn refresh_favorites(&mut self, cx: &mut Context<Self>) {
-        // The pins are this machine's sidecar (#3250): not read for a paired
-        // crab, and an answer for a crab the window has left is dropped.
+        // A paired crab's pins ride its rows (#3409): `session/list` carries
+        // each row's pin, so they are read back with the host's rows rather
+        // than from this machine's sidecar (#3250). An answer for a crab the
+        // window has left is dropped.
         if self.crab.as_remote().is_some() {
+            self.refresh_remote_rail(cx);
             return;
         }
         let epoch = self.crab_epoch;

@@ -84,9 +84,11 @@ impl Dashboard {
     /// through the crab switch to whichever crab is on screen. The only fork
     /// is where the rows come from: a remote row adds opening the
     /// conversation and taking its id on top, and draws what the host cannot
-    /// do for this pairing (a write without `a2a:manage`) and what only this
-    /// machine holds (pins, projects) disabled with its reason, never wired.
-    /// A remote row's split opens a pane of the crab's own split (#3402).
+    /// do for this pairing (a write without `a2a:manage`) disabled with its
+    /// reason, never wired. Pin and Assign project are host writes too
+    /// (#3409): the pin is the host's, read with its rows, and the project
+    /// picker runs the host's organizer. A remote row's split opens a pane of
+    /// the crab's own split (#3402).
     pub(crate) fn rail_menu_popover_for(
         &self,
         id: Uuid,
@@ -121,9 +123,14 @@ impl Dashboard {
             });
             items.push(menu::menu_item("open the conversation").on_click(open));
             items.push(menu::menu_item("copy the session id").on_click(copy));
-            // Pins are this machine's sidecar, so a host row is never pinned
-            // here.
-            sessions::remote_rail_menu_entries(false, topics_on, is_topic, self.remote_may_manage())
+            // The host's pin, which came with its rows into the rail's pinned
+            // set (#3409), so Pin / Unpin says what the host stored.
+            sessions::remote_rail_menu_entries(
+                self.sessions.is_favorite(id),
+                topics_on,
+                is_topic,
+                self.remote_may_manage(),
+            )
         } else {
             let favorite = self.sessions.is_favorite(id);
             sessions::rail_menu_entries(favorite, topics_on, is_topic)

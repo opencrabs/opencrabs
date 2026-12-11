@@ -1270,46 +1270,17 @@ pub async fn merge_topics(crab: CrabSource, id: uuid::Uuid) -> Result<usize, Str
     .map_err(|e| format!("{e:#}"))
 }
 
-/// Pin or unpin one session in the shared sidecar table. The caller refetches
-/// afterwards instead of patching its own list, so the rail can never show a
-/// pin the ledger does not have.
-pub async fn set_favorite(
-    db_path: std::path::PathBuf,
-    id: uuid::Uuid,
-    pinned: bool,
-) -> Result<(), String> {
-    let (tx, rx) = futures::channel::oneshot::channel::<Result<(), String>>();
-    let spawned = std::thread::Builder::new()
-        .name("favorite-write".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => rt
-                    .block_on(async {
-                        let db = Database::connect(&db_path).await?;
-                        let repo = SessionFavoritesRepository::new(db.pool().clone());
-                        let sid = id.to_string();
-                        if pinned {
-                            repo.add(&sid).await
-                        } else {
-                            repo.remove(&sid).await
-                        }
-                    })
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("tokio runtime failed: {e}")),
-            };
-            let _ = tx.send(result);
-        });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("favorite write thread dropped its result".into()),
-        },
-        Err(e) => Err(format!("favorite write thread failed to spawn: {e}")),
-    }
+/// Pin or unpin one session on the crab on screen (#3409): this machine's
+/// sidecar, or the host's over `session/pin`, both written by
+/// `SessionService::set_favorite`. The caller refetches afterwards instead of
+/// patching its own list, so the rail can never show a pin the crab does not
+/// have.
+pub async fn set_favorite(crab: CrabSource, id: uuid::Uuid, pinned: bool) -> Result<(), String> {
+    crab.run("favorite-write", move |crab| async move {
+        crab.set_favorite(id, pinned).await
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Char-safe truncation: walk chars, never slice bytes (#2271's whole class).
@@ -1575,14 +1546,6 @@ pub fn rail_menu_entries(favorited: bool, topics_enabled: bool, is_topic: bool) 
 /// without the scope the host checks (#3376).
 pub const REMOTE_NEEDS_MANAGE: &str = "this pairing lacks a2a:manage; pair again with it";
 
-/// Why a paired crab's row cannot be pinned: pins are this machine's sidecar,
-/// and the host serves no A2A method that sets one (#3402 checked).
-const REMOTE_PIN_LOCAL: &str = "pins live on this machine";
-
-/// Why a paired crab's row cannot take a project: projects are this machine's,
-/// and the host serves no A2A method that binds one (#3402 checked).
-const REMOTE_PROJECT_LOCAL: &str = "projects live on this machine";
-
 /// Why a paired crab's topic shows no info panel: the panel reads this
 /// machine's ledger, and the host serves no A2A method that answers it (#3408).
 pub const REMOTE_TOPIC_INFO_LOCAL: &str = "topic info reads this machine's ledger";
@@ -1638,8 +1601,9 @@ pub struct RemoteMenuEntry {
 /// Built from [`rail_menu_entries`] so the two menus cannot drift. A row the
 /// host cannot run for this pairing stays on the card with its reason rather
 /// than leaving it, so the menu's shape never depends on the credential:
-/// a host write without `a2a:manage`, and whatever only this machine holds
-/// (pins, projects) whatever the scope. The two splits run whatever the scope:
+/// a host write without `a2a:manage`. Pin and Assign project are host writes
+/// like the rest (#3409): the host's `session/pin` and `projects/update` take
+/// them. The two splits run whatever the scope:
 /// they open the row in a pane of the crab's own split, which is this window's
 /// layout and writes nothing on the host (#3402). The match is exhaustive on
 /// purpose, so a verb added to the local menu has to say what it does here.
@@ -1654,10 +1618,10 @@ pub fn remote_rail_menu_entries(
         .into_iter()
         .map(|entry| {
             let refusal = match entry.kind {
-                MenuKind::Pin => Some(REMOTE_PIN_LOCAL),
-                MenuKind::AssignProject => Some(REMOTE_PROJECT_LOCAL),
                 MenuKind::SplitSide | MenuKind::SplitStack => None,
-                MenuKind::Rename
+                MenuKind::Pin
+                | MenuKind::AssignProject
+                | MenuKind::Rename
                 | MenuKind::EnableTopics
                 | MenuKind::NewTopic
                 | MenuKind::DisableTopics
