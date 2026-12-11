@@ -150,6 +150,14 @@ fn mark_orphans_interrupted() -> Vec<WorkStatus> {
                 status.id,
                 status.session_id
             ),
+            WorkKind::Tool => tracing::warn!(
+                target: "background_task",
+                "Detached tool call '{}' ({}) for session {} was interrupted by a restart \
+                 (report rides the DB row, #763)",
+                status.label,
+                status.id,
+                status.session_id
+            ),
         }
         orphans.push(status);
     }

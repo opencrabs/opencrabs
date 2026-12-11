@@ -90,6 +90,10 @@ pub enum WorkKind {
     Command,
     /// A spawned sub-agent (#1038).
     Agent,
+    /// A tool call that outlived its probe window (#3390). Like a command
+    /// it goes straight to work, and it never enters
+    /// [`WorkState::AwaitingInput`].
+    Tool,
 }
 
 impl Default for WorkKind {
@@ -148,8 +152,9 @@ pub struct ProgressSnapshot {
 ///
 /// Commands fill the exit side (`success`/`code`/`elapsed_secs`/
 /// `output_bytes`, #1160), agents the outcome side (`error`/
-/// `output_full`, #147). `completed_at` is shared and is what the
-/// stale sweep ages files out by.
+/// `output_full`, #147). A tool call fills `success`, `elapsed_secs` and
+/// `output_bytes` and has no exit code to stamp (#3390). `completed_at` is
+/// shared and is what the stale sweep ages files out by.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkFinish {
     /// RFC3339 time of the terminal transition.
@@ -179,6 +184,17 @@ pub struct WorkFinish {
 pub struct CommandExit {
     pub success: bool,
     pub code: i32,
+    pub elapsed_secs: f32,
+    pub output_bytes: usize,
+}
+
+/// Outcome of a detached tool call (#3390).
+///
+/// A tool has no exit code, so none is carried and none is invented: whether
+/// it succeeded, how long it took, and how much it said.
+#[derive(Debug, Clone, Copy)]
+pub struct ToolFinish {
+    pub success: bool,
     pub elapsed_secs: f32,
     pub output_bytes: usize,
 }
@@ -213,7 +229,8 @@ pub struct WorkStatus {
     pub parent_session_id: Option<String>,
     pub label: String,
     /// The work itself: the shell command for [`WorkKind::Command`], the
-    /// prompt for [`WorkKind::Agent`].
+    /// prompt for [`WorkKind::Agent`], the tool and its input for
+    /// [`WorkKind::Tool`].
     pub task: String,
     /// RFC3339 time of spawn.
     pub spawned_at: String,
@@ -312,6 +329,67 @@ impl WorkStatus {
         status.write()
     }
 
+    /// Create a detached-tool-call status in `Running` state and write the
+    /// JSON file (#3390). Like a command it goes straight to work: the call
+    /// was already running when it outlived its window. `detail` says which
+    /// tool and what it was asked, the way a command's line does.
+    pub fn new_tool(
+        id: &str,
+        session_id: &str,
+        label: &str,
+        detail: &str,
+    ) -> std::io::Result<Self> {
+        ensure_dir()?;
+        let status = Self {
+            id: id.to_string(),
+            kind: WorkKind::Tool,
+            session_id: session_id.to_string(),
+            label: label.to_string(),
+            task: detail.to_string(),
+            spawned_at: now_rfc3339(),
+            state: WorkState::Running,
+            progress: None,
+            finish: None,
+            parent_session_id: None,
+        };
+        status.write()?;
+        Ok(status)
+    }
+
+    /// Rewrite a tool call record with its outcome (#3390). Falls back to a
+    /// minimal fresh record if the spawn write never landed.
+    pub fn finish_tool(
+        id: &str,
+        session_id: &str,
+        label: &str,
+        detail: &str,
+        outcome: ToolFinish,
+    ) -> std::io::Result<()> {
+        let mut status = Self::read(id).unwrap_or_else(|| Self {
+            id: id.to_string(),
+            kind: WorkKind::Tool,
+            session_id: session_id.to_string(),
+            label: label.to_string(),
+            task: detail.to_string(),
+            spawned_at: now_rfc3339(),
+            state: WorkState::Running,
+            progress: None,
+            finish: None,
+            parent_session_id: None,
+        });
+        status.state = if outcome.success {
+            WorkState::Completed
+        } else {
+            WorkState::Failed
+        };
+        let mut finish = finish_now();
+        finish.success = Some(outcome.success);
+        finish.elapsed_secs = Some(outcome.elapsed_secs);
+        finish.output_bytes = Some(outcome.output_bytes);
+        status.finish = Some(finish);
+        status.write()
+    }
+
     /// Transition to `Running`.
     pub fn mark_running(&mut self) -> std::io::Result<()> {
         self.state = WorkState::Running;
@@ -376,6 +454,7 @@ impl WorkStatus {
         let subject = match self.kind {
             WorkKind::Command => "this command",
             WorkKind::Agent => "this agent",
+            WorkKind::Tool => "this tool call",
         };
         let mut finish = finish_now();
         finish.error = Some(format!(

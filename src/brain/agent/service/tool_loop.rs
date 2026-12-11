@@ -475,6 +475,13 @@ pub(crate) fn strip_ansi_output(raw: &str) -> String {
     strip_ansi::strip_ansi(raw)
 }
 
+/// The most text one tool result may put in front of the model. Anything
+/// past it is cut with a note that says how to fetch the part that is
+/// wanted. Shared with the receipt of a detached tool call (#3390), so a
+/// call that outlived its window can never put more into a context than the
+/// same call staying inline would have.
+pub(crate) const MAX_TOOL_RESULT_CHARS: usize = 50_000;
+
 /// Whether `candidate` is text the turn has already accumulated, i.e. a
 /// re-emission that must not be appended a second time (#1070).
 ///
@@ -8514,7 +8521,6 @@ impl AgentService {
             // (50 KB chars ≈ 12k tokens, ~6% of a 200k window) and
             // instruct the agent to re-call with offsets / grep / line
             // ranges for the part it actually needs.
-            const MAX_TOOL_RESULT_CHARS: usize = 50_000;
             for block in tool_results.iter_mut() {
                 if let ContentBlock::ToolResult { content, .. } = block
                     && content.len() > MAX_TOOL_RESULT_CHARS
