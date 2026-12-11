@@ -6,7 +6,7 @@
 
 use crate::dashboard_instances::{
     PairingForm, RemoteState, RemoteView, ShareTunnel, ShareView, apply_tunnel, follow_reads_tail,
-    pair_link, parse_pair_link, release_chat_leaf, remote_stream_repaint_due,
+    pair_link, parse_pair_link, release_chat_leaf, remote_stream_repaint_due, swap_return_session,
 };
 use opencrabs::config::A2aConfig;
 use opencrabs::ui_core::pane_tree::PaneTree;
@@ -1129,5 +1129,94 @@ fn the_swap_releases_the_leaf_where_it_closes_the_chat() {
     assert!(
         body.contains("release_chat_leaf(&mut self.panes, from)"),
         "the swap must drop the chat leaf it leaves behind (#3361)"
+    );
+}
+
+/// #3404: a split on this crab, swap to a paired crab and back. The chat's
+/// leaf still named the conversation, but nothing reopened it, so the chat's
+/// pane came back empty. The swap away remembers it and the swap back hands it
+/// to the open path.
+#[test]
+fn a_swap_back_to_this_crab_reopens_the_conversation_it_left() {
+    let chat = Uuid::new_v4();
+    let mut parked = None;
+    assert_eq!(
+        swap_return_session(&mut parked, true, Some(chat), false),
+        None,
+        "leaving this crab opens nothing on the paired one"
+    );
+    assert_eq!(parked, Some(chat));
+    assert_eq!(
+        swap_return_session(&mut parked, false, None, true),
+        Some(chat),
+        "coming back must reopen the conversation the swap closed"
+    );
+    assert_eq!(parked, None, "a reopen is spent once");
+}
+
+#[test]
+fn a_swap_between_paired_crabs_reopens_nothing_and_keeps_the_local_one() {
+    let chat = Uuid::new_v4();
+    let remote_chat = Uuid::new_v4();
+    let mut parked = None;
+    swap_return_session(&mut parked, true, Some(chat), false);
+    assert_eq!(
+        swap_return_session(&mut parked, false, Some(remote_chat), false),
+        None,
+        "a remote to remote swap must not open a local conversation"
+    );
+    assert_eq!(
+        parked,
+        Some(chat),
+        "a paired crab's session id is never filed to be reopened locally"
+    );
+    assert_eq!(
+        swap_return_session(&mut parked, false, Some(remote_chat), true),
+        Some(chat),
+        "the way home still reopens the conversation left on this crab"
+    );
+}
+
+#[test]
+fn a_swap_from_an_empty_chat_reopens_nothing() {
+    let stale = Uuid::new_v4();
+    let mut parked = Some(stale);
+    swap_return_session(&mut parked, true, None, false);
+    assert_eq!(
+        swap_return_session(&mut parked, false, None, true),
+        None,
+        "with no conversation open when this crab was left, none comes back"
+    );
+}
+
+#[test]
+fn a_remote_session_left_on_the_way_home_is_never_reopened_here() {
+    let mut parked = None;
+    assert_eq!(
+        swap_return_session(&mut parked, false, Some(Uuid::new_v4()), true),
+        None
+    );
+}
+
+/// The reopen goes through the window's own open door, the one that restores
+/// the parked turn and the filed draft, and it reads the chat before the leave
+/// closes it.
+#[test]
+fn the_swap_back_reopens_through_the_open_door() {
+    let source = include_str!("../dashboard_instances.rs");
+    let body = fn_body(source, "fn crab_switch").expect("the swap lives somewhere");
+    let decide = body
+        .find("swap_return_session(")
+        .expect("the swap decides what to reopen");
+    let leave = body
+        .find("self.leave_conversation_for_swap(cx)")
+        .expect("the swap closes the conversation");
+    assert!(
+        decide < leave,
+        "the chat must be read before the leave closes it"
+    );
+    assert!(
+        body.contains("self.open_session_handing_back(id, false, cx)"),
+        "the reopen must go through the open path that restores turn and draft"
     );
 }
