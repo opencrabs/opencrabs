@@ -10,8 +10,59 @@
 //! lands on all three surfaces, instead of on whichever one the author looked at.
 
 use super::*;
-use crate::composer_view::{command_popup_view, emoji_popup_view};
+use crate::composer_view::{command_popup_view, emoji_popup_view, queue_strip};
 use crate::status::{FooterPartKind, footer_parts};
+
+/// The messages waiting over a composer, with the click that unfolds them.
+/// `None` when nothing waits.
+///
+/// Every composer that queues draws its strip through here: the chat, a split
+/// pane and a paired crab's panel (#3365). The strip and its fold used to be
+/// written out at each of them, and the remote panel had neither, so a message
+/// typed while the crab worked had nowhere to wait. `toggle` flips the fold;
+/// it only runs on a list long enough to fold, so a two-message strip does not
+/// react to a stray tap (#2629). `contain` keeps every press on the strip: a
+/// split pane passes it so the press does not also hand its leaf the keyboard,
+/// while the chat lets it reach the window, which closes an open menu.
+pub(crate) fn queue_card(
+    queued: &[agent_bridge::PendingMessage],
+    expanded: bool,
+    id: impl Into<gpui::ElementId>,
+    contain: bool,
+    toggle: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Option<AnyElement> {
+    if queued.is_empty() {
+        return None;
+    }
+    let folds = queued.len() > 2;
+    Some(
+        queue_strip(queued, expanded)
+            .id(id)
+            .on_mouse_down(
+                MouseButton::Left,
+                move |ev: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                    if contain {
+                        cx.stop_propagation();
+                    }
+                    if folds {
+                        toggle(ev, window, cx);
+                    }
+                },
+            )
+            .into_any_element(),
+    )
+}
+
+/// What a send carries once its turn may start: everything that waited,
+/// oldest first, then the words just typed, joined the way the local flush
+/// joins a queue (`PendingMessage::join`). A paired crab's send goes out
+/// through this, so the words queued while the crab worked are never left
+/// behind by the next send (#3365).
+pub(crate) fn queued_then(waiting: Vec<agent_bridge::PendingMessage>, text: String) -> String {
+    let mut msgs = waiting;
+    msgs.push(agent_bridge::PendingMessage::plain(text));
+    agent_bridge::PendingMessage::join(&msgs).map_or_else(String::new, |joined| joined.context_text)
+}
 
 /// The list hanging over the field: slash commands while a name is being
 /// spelled, emoji while a `:query` is. `None` when neither is open, or when

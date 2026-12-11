@@ -281,6 +281,9 @@ pub(crate) fn view(
     // The card a tool waiting on a yes is answered on (#3251), drawn above
     // the composer. `None` when nothing waits.
     approval: Option<AnyElement>,
+    // The messages typed while the crab works (#3365), the strip the local
+    // composer draws over its field. `None` when nothing waits.
+    queue: Option<AnyElement>,
     // The composer chrome the chat draws (#3365), built by
     // `composer_chrome` so the two surfaces cannot drift: the slash or emoji
     // list hanging over the field, the identity row under it (session,
@@ -553,6 +556,8 @@ pub(crate) fn view(
         .child(div().flex().flex_col().flex_1().min_h_0().child(body))
         .children(notice)
         .children(approval)
+        // The queue sits over the card the way it sits over the chat's.
+        .children(queue.map(|strip| div().mx_2().child(strip)))
         // The list sits directly above the card, where the chat puts it, with
         // the card's own side step so its edges line up with the field's.
         .children(popup.map(|list| div().mx_2().child(list)))

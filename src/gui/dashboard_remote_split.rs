@@ -232,6 +232,9 @@ impl Dashboard {
             }
         }
         self.persist_remote_layout();
+        // A parked pane's turn can settle while another pane is live, and only
+        // the live slot sends: what queued behind it goes out now (#3365).
+        self.drain_remote_pending(session, cx);
         cx.notify();
     }
 

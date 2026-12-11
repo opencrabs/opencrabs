@@ -2304,6 +2304,21 @@ impl Dashboard {
         } else {
             None
         };
+        // The messages waiting on this pane's conversation, drawn by the strip
+        // every local composer draws (#3365).
+        let expanded = self.composer.queue_expanded;
+        let queue = session.and_then(|id| {
+            composer_chrome::queue_card(
+                &agent_bridge::queue_snapshot(id),
+                expanded,
+                SharedString::from(format!("queue-strip-remote-{id}")),
+                false,
+                cx.listener(|this: &mut Self, _: &MouseDownEvent, _, cx| {
+                    this.composer.queue_expanded = !this.composer.queue_expanded;
+                    cx.notify();
+                }),
+            )
+        });
         let identity = if live {
             self.identity_footer(cx)
         } else {
@@ -2483,6 +2498,7 @@ impl Dashboard {
             move |ev, window, app| close(ev, window, app),
             move |ev, window, app| stop(ev, window, app),
             approval,
+            queue,
             popup,
             identity,
             trailing,
@@ -2569,12 +2585,24 @@ impl Dashboard {
             self.remote_new_then_send(vec![text], cx);
             return;
         }
-        // One send at a time. The field empties the moment the words leave, so
-        // a second Enter would post nothing, but a second *click* on "enviar"
-        // could still fire on the frame before `sending` paints.
-        if self.remote_transcript.as_ref().is_some_and(|t| t.sending) {
+        // One turn at a time, and nothing typed is lost to it (#3365). While a
+        // send is in flight or the crab is still answering, the words join the
+        // session's queue, the local composer's own store, and the strip over
+        // the field shows them. They used to be dropped here, after the field
+        // had already emptied itself. The settled turn flushes the queue
+        // (`drain_remote_pending`); an idle send carries whatever still waits
+        // ahead of its own words.
+        if let Some(t) = self.remote_transcript.as_ref()
+            && (t.sending || t.following.is_some())
+        {
+            agent_bridge::queue_push(t.session_id, agent_bridge::PendingMessage::plain(text));
+            cx.notify();
             return;
         }
+        let text = match self.remote_transcript.as_ref() {
+            Some(t) => composer_chrome::queued_then(agent_bridge::queue_take(t.session_id), text),
+            None => text,
+        };
         // The conversation this send belongs to. A transcript read carries the
         // host's context; a send without it makes the host open a new session,
         // which is what made the composer look like it sent nothing at all
@@ -2800,6 +2828,10 @@ impl Dashboard {
                                 t.live_done = true;
                             }
                             this.reload_remote_tail(follow_session, cx);
+                            // What was typed while the crab worked goes out
+                            // now, the way the local queue drains when its
+                            // turn ends (#3365).
+                            this.drain_remote_pending(follow_session, cx);
                             cx.notify();
                         });
                         return;
@@ -2813,6 +2845,31 @@ impl Dashboard {
             }
         })
         .detach();
+    }
+
+    /// Send what queued behind a remote turn, once that turn has ended: the
+    /// remote half of `drain_pending`, over the same store (#3365).
+    ///
+    /// Only the live slot sends, because `send_remote_text` writes into the
+    /// conversation on screen. A pane parked in a split keeps its queue until
+    /// it takes the caret, and its next send carries it.
+    pub(crate) fn drain_remote_pending(&mut self, session: uuid::Uuid, cx: &mut Context<Self>) {
+        let idle = self
+            .remote_transcript
+            .as_ref()
+            .is_some_and(|t| t.session_id == session && !t.sending && t.following.is_none());
+        if !idle {
+            return;
+        }
+        let msgs = agent_bridge::queue_take(session);
+        let Some(joined) = agent_bridge::PendingMessage::join(&msgs) else {
+            return;
+        };
+        logging::info(&format!(
+            "remote queue flush: session {session}, sending {} queued as one turn",
+            msgs.len()
+        ));
+        self.send_remote_text(joined.context_text, cx);
     }
 
     /// The `+` chip was clicked. It opens the pairing form; it does not touch

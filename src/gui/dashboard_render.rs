@@ -2842,24 +2842,17 @@ impl Render for Dashboard {
                     // something the window is doing right now, one line at
                     // a time: the queue and the detached command.
                     let waiting = self.queued_for_strip();
-                    if !waiting.is_empty() {
-                        above = above.child(session_row(
-                            queue_strip(&waiting, self.composer.queue_expanded)
-                                .id("queue-strip-chat")
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this: &mut Self, _, _, cx| {
-                                        if this.queued_for_strip().len() > 2 {
-                                            this.composer.queue_expanded =
-                                                !this.composer.queue_expanded;
-                                            cx.notify();
-                                        }
-                                    }),
-                                )
-                                .into_any_element(),
-                            centred_chat,
-                            chat_measure_px,
-                        ));
+                    if let Some(card) = composer_chrome::queue_card(
+                        &waiting,
+                        self.composer.queue_expanded,
+                        "queue-strip-chat",
+                        false,
+                        cx.listener(|this: &mut Self, _: &MouseDownEvent, _, cx| {
+                            this.composer.queue_expanded = !this.composer.queue_expanded;
+                            cx.notify();
+                        }),
+                    ) {
+                        above = above.child(session_row(card, centred_chat, chat_measure_px));
                         above_used = true;
                     }
                     // A detached command sits directly above the editor: the same

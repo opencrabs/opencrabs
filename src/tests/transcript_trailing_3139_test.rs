@@ -136,7 +136,7 @@ fn the_rows_are_no_longer_in_the_above_box() {
         );
     }
     // What names something the window is doing right now stays where it was.
-    assert!(above.contains("queue_strip("), "the queue keeps its row");
+    assert!(above.contains("queue_card("), "the queue keeps its row");
     assert!(
         above.contains("running_tasks_label()"),
         "so does the detached command"
@@ -209,7 +209,7 @@ fn a_split_pane_hands_its_rows_over_too() {
         "the offers are no longer appended above the input"
     );
     assert!(
-        pane_above_box().contains("queue_strip("),
+        pane_above_box().contains("queue_card("),
         "the queue keeps its row above the input"
     );
     assert!(

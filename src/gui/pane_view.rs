@@ -34,7 +34,7 @@ use uuid::Uuid;
 
 use crate::agent_bridge;
 use crate::chat_leaf;
-use crate::composer_view::{options_strip, queue_strip};
+use crate::composer_view::options_strip;
 use crate::editor;
 use crate::middle_scroll;
 use crate::palette;
@@ -284,27 +284,20 @@ impl PaneView {
         // work belongs to.
         let mut pane_rows: Vec<AnyElement> = Vec::new();
         let queued = agent_bridge::queue_snapshot(session);
-        if !queued.is_empty() {
-            // Only a folded queue is worth a click, so a two-message list does
-            // not react to a stray tap (#2629).
-            let folds = queued.len() > 2;
-            let weak = self.window.clone();
-            above = above.child(
-                queue_strip(&queued, queue_expanded)
-                    .id(SharedString::from(format!("queue-strip-{session}")))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        move |_ev: &MouseDownEvent, _window: &mut Window, cx: &mut App| {
-                            cx.stop_propagation();
-                            if folds {
-                                let _ = weak.update(cx, |this, cx| {
-                                    this.composer.queue_expanded = !this.composer.queue_expanded;
-                                    cx.notify();
-                                });
-                            }
-                        },
-                    ),
-            );
+        let weak = self.window.clone();
+        if let Some(card) = crate::composer_chrome::queue_card(
+            &queued,
+            queue_expanded,
+            SharedString::from(format!("queue-strip-{session}")),
+            true,
+            move |_ev: &MouseDownEvent, _window: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.composer.queue_expanded = !this.composer.queue_expanded;
+                    cx.notify();
+                });
+            },
+        ) {
+            above = above.child(card);
             above_used = true;
         }
         // The follow-up offer is a row of the conversation now (#3139): it is

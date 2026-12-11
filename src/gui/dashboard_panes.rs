@@ -1331,26 +1331,17 @@ impl Dashboard {
                             ),
                     );
                 }
-                if !queued.is_empty() {
-                    let strip_session = *session;
-                    // Only a folded queue is worth a click, so a two-message
-                    // list does not react to a stray tap (#2629).
-                    let folds = queued.len() > 2;
-                    col = col.child(
-                        queue_strip(&queued, self.composer.queue_expanded)
-                            .id(SharedString::from(format!("queue-strip-{strip_session}")))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this: &mut Self, _, _, cx| {
-                                    cx.stop_propagation();
-                                    if folds {
-                                        this.composer.queue_expanded =
-                                            !this.composer.queue_expanded;
-                                        cx.notify();
-                                    }
-                                }),
-                            ),
-                    );
+                if let Some(card) = composer_chrome::queue_card(
+                    &queued,
+                    self.composer.queue_expanded,
+                    SharedString::from(format!("queue-strip-{session}")),
+                    true,
+                    cx.listener(|this: &mut Self, _: &MouseDownEvent, _, cx| {
+                        this.composer.queue_expanded = !this.composer.queue_expanded;
+                        cx.notify();
+                    }),
+                ) {
+                    col = col.child(card);
                 }
                 // The follow-up offer sits with the queue, above the composer
                 // it will send into (#2708).
