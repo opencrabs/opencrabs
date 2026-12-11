@@ -31,7 +31,7 @@ use opencrabs::remote::instance_client::{self, Target};
 use opencrabs::remote::instance_store::{InstanceStore, KnownInstance, now};
 use opencrabs::remote::pairing::{CODE_TTL_SECS, PairingStore};
 use opencrabs::remote::tunnel;
-use opencrabs::ui_core::crab_source::CrabSource;
+use opencrabs::ui_core::crab_source::{CrabSource, NEW_SESSION_TITLE};
 use opencrabs::ui_core::palette::CrabPick;
 use opencrabs::ui_core::scroll::{Follow, scrolled_from_top};
 
@@ -681,24 +681,123 @@ impl Dashboard {
         self.new_session(cx);
     }
 
-    /// A fresh conversation on the open crab.
+    /// A fresh conversation on the open crab (#3396).
     ///
-    /// Nothing is created here on purpose: the A2A surface has no "make me an
-    /// empty session", and a send with no `context_id` is what makes the host
-    /// open one. So the panel empties, the next message carries no context, and
-    /// the session that appears in the other crab's rail is one with a message
-    /// in it rather than an empty row somebody has to clean up.
+    /// The local New, on the host: the session is created there first, with
+    /// `session/create`, and then opened like any picked row, so the panel
+    /// shows a real, empty session and every chip under it (folder, model,
+    /// New topic, approvals) reads that session's id. The first send names it
+    /// and lands in it.
+    ///
+    /// This used to only empty the panel and let the first send open a
+    /// session on the host. The host did, but the window never learned which,
+    /// so the panel stayed blank and the message never showed.
     pub(crate) fn instance_new_remote(&mut self, cx: &mut Context<Self>) {
         if !self.instance_remote_open() {
             return;
         }
-        self.remote_transcript = None;
-        self.remote_new = true;
+        // A second New while one is on its way is the same New: the host
+        // must not be left with two empty rows for one press repeated.
+        if matches!(self.remote_new, Some(RemoteNew::Creating { .. })) {
+            return;
+        }
         self.reset_remote_field(cx);
+        self.remote_new_then_send(Vec::new(), cx);
+    }
+
+    /// Create a session on the open crab, open it, then send `held` into it.
+    ///
+    /// The one door both a New and a send with no conversation on screen walk
+    /// (#3396), the way the local composer queues a message and opens a
+    /// session when none is open. The call runs on the crab's own runtime
+    /// through [`CrabSource::run`] (#3378), never on this executor.
+    ///
+    /// While the create is in flight nothing can be sent anywhere else: the
+    /// panel holds no transcript, and a send typed meanwhile joins `held`
+    /// instead of going out with no session. A refusal is said in the panel,
+    /// and the held words go back into the field.
+    fn remote_new_then_send(&mut self, held: Vec<String>, cx: &mut Context<Self>) {
+        if let Some(RemoteNew::Creating { held: waiting }) = self.remote_new.as_mut() {
+            waiting.extend(held);
+            return;
+        }
+        let Some(crab) = self.remote_crab() else {
+            return;
+        };
+        let Some(host_id) = self.instance_remote.as_ref().map(|r| r.host_id.clone()) else {
+            return;
+        };
+        let epoch = self.crab_epoch;
+        self.remote_transcript = None;
+        self.remote_new = Some(RemoteNew::Creating { held });
         self.remote_editor.update(cx, |editor, _| {
             editor.focus_pending = true;
         });
         cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let created = crab
+                .run("remote-new", |crab| async move {
+                    crab.create_session(None).await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // Landed for a crab the window has since left, or after the
+                // reader picked a row: the empty session stays on the host,
+                // a row the rail shows like any other, and the panel is not
+                // pulled away from what the reader chose.
+                let current = this.crab_epoch == epoch
+                    && this
+                        .instance_remote
+                        .as_ref()
+                        .is_some_and(|r| r.host_id == host_id);
+                let held = match this.remote_new.take() {
+                    Some(RemoteNew::Creating { held }) if current => held,
+                    other => {
+                        this.remote_new = other;
+                        if current && created.is_ok() {
+                            this.refresh_remote_rail(cx);
+                        }
+                        return;
+                    }
+                };
+                match created {
+                    Ok(id) => {
+                        this.open_remote_session(id, NEW_SESSION_TITLE.to_string(), cx);
+                        this.refresh_remote_rail(cx);
+                        if !held.is_empty() {
+                            this.send_remote_text(held.join("\n\n"), cx);
+                        }
+                    }
+                    Err(e) => {
+                        this.remote_new = Some(RemoteNew::Failed(SharedString::from(format!(
+                            "could not open a new conversation: {e:#}"
+                        ))));
+                        this.give_back_held(held, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Put words a New was holding back into the remote field, after what
+    /// the reader may have typed since: a typed message is never lost.
+    fn give_back_held(&mut self, held: Vec<String>, cx: &mut Context<Self>) {
+        if held.is_empty() {
+            return;
+        }
+        let editor = self.remote_editor.clone();
+        editor.update(cx, |editor, cx| {
+            let mut text = held.join("\n\n");
+            if !editor.content.trim().is_empty() {
+                text.push_str("\n\n");
+                text.push_str(&editor.content);
+            }
+            editor.restore_draft(text, cx);
+            editor.focus_pending = true;
+        });
     }
 
     /// Open one of the remote's sessions: fetch its transcript.
@@ -711,7 +810,11 @@ impl Dashboard {
         let Some(crab) = self.remote_crab() else {
             return;
         };
-        self.remote_new = false;
+        // A pick while a New is on its way wins (#3396): the New lands as a
+        // row on the rail, and words it was holding come back to the field.
+        if let Some(RemoteNew::Creating { held }) = self.remote_new.take() {
+            self.give_back_held(held, cx);
+        }
         self.remote_transcript = Some(RemoteTranscript {
             session_id,
             facts: None,
@@ -2050,15 +2153,15 @@ impl Dashboard {
             (RemoteState::Loading, _) => Some(SharedString::from("talking to the crab…")),
             (RemoteState::Failed(e), _) => Some(SharedString::from(e.clone())),
             (_, Some(t)) => t.notice.clone(),
-            // A conversation that has not started yet says so, instead of
-            // asking for a pick the reader has already made: `/new` on a crab
-            // empties the panel and the next message opens the session (#3133).
-            (_, None) if self.remote_new => {
-                Some(SharedString::from("new conversation: type below to start"))
-            }
-            (_, None) => Some(SharedString::from(
-                "pick a session on the rail to read the conversation",
-            )),
+            // A New on its way, or refused, says so instead of asking for a
+            // pick the reader has already made (#3396).
+            (_, None) => Some(match &self.remote_new {
+                Some(RemoteNew::Creating { .. }) => {
+                    SharedString::from("opening a new conversation on the crab…")
+                }
+                Some(RemoteNew::Failed(e)) => e.clone(),
+                None => SharedString::from("pick a session on the rail to read the conversation"),
+            }),
         };
         let frame = RemotePanelFrame {
             // `label()` borrows the entry; `SharedString` only takes `'static`, so
@@ -2281,6 +2384,15 @@ impl Dashboard {
                 }
                 commands::RemoteRoute::Host => {}
             }
+        }
+        // No conversation on screen means no session to send into (#3396).
+        // A send with none used to go out bare: the host opened a session the
+        // window never learned, and the words vanished. Now one is opened on
+        // the host first and the words go into it, the way the local composer
+        // opens a session for a message typed with none open.
+        if self.remote_transcript.is_none() {
+            self.remote_new_then_send(vec![text], cx);
+            return;
         }
         // One send at a time. The field empties the moment the words leave, so
         // a second Enter would post nothing, but a second *click* on "enviar"
@@ -2702,8 +2814,10 @@ impl Dashboard {
         // the Ctrl+Alt+Up/Down switch. The draft is per crab, so it is dropped
         // at the one door they all use.
         self.reset_remote_field(cx);
-        // A pick is not a new conversation: the flag belongs to `/new` alone.
-        self.remote_new = false;
+        // A crab opened afresh holds no New: one on its way for the crab left
+        // behind lands as a row there, and its held words go with that crab's
+        // draft, dropped just above.
+        self.remote_new = None;
         // And the field takes the keyboard, the way a freshly opened chat puts
         // the caret in its composer: a remote you have to click before typing
         // reads as broken, and the local composer is not on screen to hold
@@ -3974,6 +4088,17 @@ fn qr_modules(link: &str) -> (Vec<bool>, usize) {
 /// comparable: it carries the loaded rows and their drawn turns. Nothing in the
 /// window ever copies or compares two transcripts, so a derive would only be a
 /// promise the type cannot keep.
+/// A New on a paired crab that has not opened its session yet (#3396).
+pub(crate) enum RemoteNew {
+    /// `session/create` is on its way to the host. `held` is what the reader
+    /// sent meanwhile, oldest first: it goes into the new session once that is
+    /// open, never out with no session.
+    Creating { held: Vec<String> },
+    /// The host refused or could not be reached. The panel says this line
+    /// until the reader picks a row or tries again.
+    Failed(SharedString),
+}
+
 pub(crate) struct RemoteTranscript {
     pub(crate) session_id: uuid::Uuid,
     /// The crab's own facts for this session (#3313): where it works, the

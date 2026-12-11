@@ -44,6 +44,10 @@ use crate::ui_core::directory_list;
 /// same rows.
 pub const MAX_PAGE: usize = 200;
 
+/// The title a session opened without one gets, on this machine and on the
+/// host's `session/create` alike.
+pub const NEW_SESSION_TITLE: &str = "New Chat";
+
 /// The crab a window reads and writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CrabSource {
@@ -812,6 +816,35 @@ impl CrabSource {
                     &task.to_string(),
                 )
                 .await
+            }
+        }
+    }
+
+    /// Open an empty conversation and answer its id: the window's New
+    /// (#3396). Titled `title`, or "New Chat" when it names none, the title
+    /// both crabs give a fresh session.
+    ///
+    /// A paired crab is asked with `session/create`, which a `read,send`
+    /// pairing may call: the session exists on the host before the first
+    /// message, so the window opens it and the send names it.
+    pub async fn create_session(&self, title: Option<&str>) -> Result<Uuid> {
+        match self {
+            Self::Local(local) => {
+                let title = title
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or(NEW_SESSION_TITLE);
+                Ok(local
+                    .sessions()
+                    .await?
+                    .create_session(Some(title.to_string()))
+                    .await?
+                    .id)
+            }
+            Self::Remote(remote) => {
+                let id = instance_client::create_session(&remote.target(), title).await?;
+                Uuid::parse_str(&id)
+                    .map_err(|_| anyhow!("the crab answered a session id that is no UUID"))
             }
         }
     }
