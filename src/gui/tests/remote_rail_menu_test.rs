@@ -183,12 +183,12 @@ fn rail_fn(rail: &'static str, signature: &str) -> &'static str {
     let start = rail
         .find(signature)
         .unwrap_or_else(|| panic!("`{signature}` exists"));
-    let menu = rail.get(start..).unwrap_or_default();
-    let rest = menu.get(1..).unwrap_or_default();
-    let end = rest
-        .find("\n    pub(crate) fn ")
+    let menu = rail.get(start..).expect("find lands on a char boundary");
+    let end = menu
+        .get(1..)
+        .and_then(|rest| rest.find("\n    pub(crate) fn "))
         .map_or(menu.len(), |i| i + 1);
-    menu.get(..end).unwrap_or(menu)
+    menu.get(..end).expect("a marker starts on a char boundary")
 }
 
 /// One rail menu serves both crabs (#3376). The remote card used to be a

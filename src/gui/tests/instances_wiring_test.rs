@@ -897,8 +897,9 @@ fn a_remote_rail_row_offers_only_what_the_host_answers() {
     let refused = popover
         .find("menu_item_refused(entry.label, reason)")
         .expect("a refused row is drawn with its reason");
-    let skipped = popover[refused..]
-        .find("continue;")
+    let skipped = popover
+        .get(refused..)
+        .and_then(|rest| rest.find("continue;"))
         .expect("and never reaches the wiring");
     let wired = popover
         .find("match kind {")
@@ -1025,9 +1026,11 @@ fn a_new_conversation_follows_the_crab_on_screen() {
         .expect("a send with no session is caught");
     let wire = send.find(".send_turn(").expect("the wire call");
     assert!(guard < wire, "caught before the wire: {send}");
+    let between = send
+        .get(guard..wire)
+        .expect("both finds land on char boundaries");
     assert!(
-        send.get(guard..wire)
-            .is_some_and(|s| s.contains("self.remote_new_then_send(vec![text], cx)")),
+        between.contains("self.remote_new_then_send(vec![text], cx)"),
         "the words wait for the session New opens: {send}"
     );
 

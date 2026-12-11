@@ -18,7 +18,7 @@ fn fn_body<'a>(source: &'a str, signature: &str) -> &'a str {
     let start = source
         .find(signature)
         .unwrap_or_else(|| panic!("{signature} is not in the source"));
-    let rest = &source[start..];
+    let rest = source.get(start..).expect("find lands on a char boundary");
     let end = [
         "\n    fn ",
         "\n    pub(crate) fn ",
@@ -30,7 +30,7 @@ fn fn_body<'a>(source: &'a str, signature: &str) -> &'a str {
     .min()
     .map(|i| i + 1)
     .unwrap_or(rest.len());
-    &rest[..end]
+    rest.get(..end).expect("a marker starts on a char boundary")
 }
 
 /// The source with its whitespace collapsed, so a pin survives rustfmt

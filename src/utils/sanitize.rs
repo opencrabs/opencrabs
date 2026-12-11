@@ -640,9 +640,9 @@ fn redact_secrets_core(text: &str) -> String {
             // space, a quote, `=`, `:` or the start of the text, never a
             // letter, a digit or `_`. The matched bytes are ASCII, so `after`
             // is a char boundary.
-            if result[..true_pos]
-                .chars()
-                .next_back()
+            if result
+                .get(..true_pos)
+                .and_then(|before| before.chars().next_back())
                 .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
             {
                 search_from = after;

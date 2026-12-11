@@ -127,10 +127,12 @@ fn crab_switch_body() -> &'static str {
     let at = INSTANCES
         .find("pub(crate) fn crab_switch")
         .expect("the swap is a method on the dashboard");
-    let end = INSTANCES[at..]
+    let body = INSTANCES.get(at..).expect("find lands on a char boundary");
+    let end = body
         .find("\n    }\n")
         .expect("crab_switch closes at the impl's indent");
-    &INSTANCES[at..at + end]
+    body.get(..end)
+        .expect("the close starts on a char boundary")
 }
 
 #[test]

@@ -191,9 +191,10 @@ fn the_rename_and_the_create_write_the_icon_through_the_crab() {
         .find("pub(crate) fn start_group_topics(")
         .expect("the group picker follows the submit");
     for (branch, body) in [
-        ("rename", &topics[rename_at..create_at]),
-        ("create", &topics[create_at..create_end]),
+        ("rename", topics.get(rename_at..create_at)),
+        ("create", topics.get(create_at..create_end)),
     ] {
+        let body = body.expect("the branches start on char boundaries");
         assert!(
             body.contains("sessions::set_session_icon(crab"),
             "the {branch} writes the icon on the crab on screen"

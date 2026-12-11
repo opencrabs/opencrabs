@@ -241,13 +241,13 @@ fn fn_body<'a>(source: &'a str, signature: &str) -> &'a str {
     let start = source
         .find(signature)
         .unwrap_or_else(|| panic!("{signature} is in the source"));
-    let rest = &source[start..];
+    let rest = source.get(start..).expect("find lands on a char boundary");
     let end = ["\n    fn ", "\n    pub(crate) fn ", "\n    pub fn "]
         .iter()
-        .filter_map(|marker| rest[1..].find(marker))
+        .filter_map(|marker| rest.get(1..)?.find(marker))
         .min()
         .map_or(rest.len(), |i| i + 1);
-    &rest[..end]
+    rest.get(..end).expect("a marker starts on a char boundary")
 }
 
 #[test]
