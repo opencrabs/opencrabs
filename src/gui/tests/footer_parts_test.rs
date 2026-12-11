@@ -347,7 +347,7 @@ fn the_remote_cd_picker_has_two_doors_and_esc_closes_it() {
         .split_once("\n    pub(crate) fn ")
         .expect("the open path ends at the next item");
     assert!(
-        picker.contains("logging::info(&format!(\"cd picker: open"),
+        picker.contains("logging::info(") && picker.contains("\"cd picker: open for"),
         "an open picker leaves a line in the log"
     );
     assert!(
