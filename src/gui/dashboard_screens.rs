@@ -80,7 +80,7 @@ impl Dashboard {
         }
         // #3339, #3394: the tabs are the other way into the ledger
         // `reload_usage` reads, so they read the same crab. They used to open
-        // `self.db_path` whatever the panel showed, which under a paired crab
+        // this machine's path whatever the panel showed, which under a paired crab
         // replaced its ledger with this machine's spend.
         logging::info(&format!("period -> {period:?}: fetching"));
         self.pending += 1;
@@ -150,7 +150,7 @@ impl Dashboard {
         }
         // The snapshot is read from the crab on screen (#3394): this
         // machine's ledger for this crab, the host's own loader over
-        // `mission/snapshot` for a paired one. It used to read `self.db_path`
+        // `mission/snapshot` for a paired one. It used to read this machine's path
         // whatever the panel showed, and then refused under a paired crab
         // (#3336) rather than paint the wrong box.
         self.mc_loading = true;
