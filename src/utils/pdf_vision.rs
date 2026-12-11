@@ -71,11 +71,7 @@ pub fn render_pdf_pages(
 /// `output_dir` must hold this page's render alone. A failed render cleans the
 /// directory out, and a shared directory would take every other page's render
 /// with it.
-pub fn render_pdf_page(
-    pdf_path: &str,
-    page: usize,
-    output_dir: &str,
-) -> Result<PathBuf, String> {
+pub fn render_pdf_page(pdf_path: &str, page: usize, output_dir: &str) -> Result<PathBuf, String> {
     let pdf = PathBuf::from(pdf_path);
     let out = PathBuf::from(output_dir);
 
@@ -198,9 +194,7 @@ fn render_page_with_pdftoppm(
     if file_path.is_file() {
         Ok(file_path)
     } else {
-        Err(format!(
-            "pdftoppm wrote no file for page {page}"
-        ))
+        Err(format!("pdftoppm wrote no file for page {page}"))
     }
 }
 
