@@ -555,6 +555,7 @@ fn a_remote_session_row_keeps_what_the_rail_reads() {
         updated_at: 1_795_183_391,
         created_at: 1_795_176_000,
         model: Some("m".to_string()),
+        parent_id: None,
     })
     .expect("a UUID id converts");
     assert_eq!(row.id, id);
@@ -569,6 +570,7 @@ fn a_remote_session_row_keeps_what_the_rail_reads() {
         updated_at: 0,
         created_at: 0,
         model: None,
+        parent_id: None,
     })
     .expect("converts");
     assert_eq!(untitled.title, None, "an empty title is no title");
@@ -580,6 +582,7 @@ fn a_remote_session_row_keeps_what_the_rail_reads() {
             updated_at: 0,
             created_at: 0,
             model: None,
+            parent_id: None,
         })
         .is_none(),
         "a row the rail cannot key is dropped"

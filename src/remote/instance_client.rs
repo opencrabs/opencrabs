@@ -1906,6 +1906,7 @@ mod tests {
             "\"contextId\"",
             "\"timestamp\"",
             "\"title\"",
+            "\"parentId\"",
         ] {
             assert!(
                 host.contains(key),
@@ -1913,6 +1914,24 @@ mod tests {
                  the parser in this file reads it, so one of the two has to move"
             );
         }
+    }
+
+    /// A topic's row names its parent (#3393); a top-level chat says null,
+    /// and a host on an older build says nothing at all, which reads as no
+    /// parent so the rail stays flat instead of refusing the list.
+    #[test]
+    fn sessions_parse_the_parent_a_row_names() {
+        let value = serde_json::json!({
+            "sessions": [
+                {"id": "topic", "parentId": "chat"},
+                {"id": "chat", "parentId": null},
+                {"id": "old-host"}
+            ]
+        });
+        let rows = parse_sessions(&value).expect("array present");
+        assert_eq!(rows[0].parent_id.as_deref(), Some("chat"));
+        assert_eq!(rows[1].parent_id, None, "null is a top-level chat");
+        assert_eq!(rows[2].parent_id, None, "an older host sends no parent");
     }
 
     #[test]

@@ -92,19 +92,23 @@ async fn seeded(ctx: &ServiceContext) -> (Session, Vec<Message>) {
     (session, rows)
 }
 
-fn assert_session_matches(remote: &RemoteSession, local: &Session) {
+/// `parent` is the row's parent as the ledger's `topic_parents()` names it:
+/// `Session` carries no parent column, so the caller states it.
+fn assert_session_matches(remote: &RemoteSession, local: &Session, parent: Option<Uuid>) {
     let RemoteSession {
         id,
         title,
         updated_at,
         created_at,
         model,
+        parent_id,
     } = remote;
     assert_eq!(id, &local.id.to_string());
     assert_eq!(Some(title.as_str()), local.title.as_deref());
     assert_eq!(*updated_at, local.updated_at.timestamp());
     assert_eq!(*created_at, local.created_at.timestamp());
     assert_eq!(model, &local.model);
+    assert_eq!(parent_id, &parent.map(|p| p.to_string()));
 }
 
 fn assert_message_matches(remote: &RemoteMessage, local: &Message) {
@@ -143,7 +147,64 @@ async fn session_list_over_a2a_matches_the_local_session() {
     let remote = parse_sessions(&result).expect("parse");
 
     assert_eq!(remote.len(), 1, "one session seeded, one listed");
-    assert_session_matches(&remote[0], &session);
+    assert_session_matches(&remote[0], &session, None);
+}
+
+/// Every `session/list` row names its parent, null for a top-level chat
+/// (#3393). The rail groups a topic under its parent (#2701); without the key
+/// a paired window painted every topic as one more loose row.
+#[tokio::test]
+async fn session_list_over_a2a_names_each_rows_parent() {
+    let ctx = helpers::placeholder_service_context().await;
+    let (parent, _) = seeded(&ctx).await;
+    let (child, _) = seeded(&ctx).await;
+    SessionRepository::new(ctx.pool())
+        .attach_topic(child.id, parent.id)
+        .await
+        .expect("attach");
+
+    let result = call(&ctx, "session/list", serde_json::json!({})).await;
+    let rows = result["sessions"].as_array().expect("sessions array");
+    let row = |id: Uuid| {
+        rows.iter()
+            .find(|r| r["id"] == id.to_string())
+            .expect("the row is listed")
+            .clone()
+    };
+    assert_eq!(row(child.id)["parentId"], parent.id.to_string());
+    let top = row(parent.id);
+    assert!(
+        top.get("parentId").is_some_and(serde_json::Value::is_null),
+        "a top-level chat says null, not nothing: {top}"
+    );
+
+    let remote = parse_sessions(&result).expect("parse");
+    let by_id = |id: Uuid| {
+        remote
+            .iter()
+            .find(|r| r.id == id.to_string())
+            .expect("parsed")
+    };
+    let topics = SessionRepository::new(ctx.pool())
+        .topic_parents()
+        .await
+        .expect("topic parents");
+    assert_eq!(topics, vec![(child.id, parent.id)]);
+    // The local row is read back after the attach, which bumps no column the
+    // wire carries, but read it anyway so the comparison is to the ledger.
+    let sessions = SessionService::new(ctx.clone());
+    let child_row = sessions
+        .get_session(child.id)
+        .await
+        .expect("read")
+        .expect("exists");
+    let parent_row = sessions
+        .get_session(parent.id)
+        .await
+        .expect("read")
+        .expect("exists");
+    assert_session_matches(by_id(child.id), &child_row, Some(parent.id));
+    assert_session_matches(by_id(parent.id), &parent_row, None);
 }
 
 #[tokio::test]
