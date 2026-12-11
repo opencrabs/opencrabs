@@ -62,6 +62,30 @@ pub(crate) fn release_chat_leaf(panes: &mut Option<PaneTree>, chat: uuid::Uuid) 
     }
 }
 
+/// Which conversation a crab swap reopens on this machine (#3404).
+///
+/// A swap away from this crab closes the chat and parks its turn and draft
+/// under the session, but the way back opened nothing: with a split up, the
+/// chat's leaf still named the conversation and its pane came back empty. So
+/// the session the chat held when this crab was left is filed in `parked`,
+/// and the swap that lands on this crab again takes it back to reopen.
+///
+/// Only a swap that leaves THIS crab files anything: a paired crab's session
+/// id means nothing in the local database, so a remote to remote swap keeps
+/// the local one filed and reopens nothing. `leaving_local` and `to_local`
+/// are never both true, the swap to the crab already on screen returns early.
+pub(crate) fn swap_return_session(
+    parked: &mut Option<uuid::Uuid>,
+    leaving_local: bool,
+    chat: Option<uuid::Uuid>,
+    to_local: bool,
+) -> Option<uuid::Uuid> {
+    if leaving_local {
+        *parked = chat;
+    }
+    if to_local { parked.take() } else { None }
+}
+
 /// Whether this poll tick repaints the window for the remote stream (#3308).
 ///
 /// A streamed step only grows the live card, so it waits for the tick the
@@ -183,6 +207,14 @@ impl Dashboard {
         if self.settings_open {
             self.close_settings(cx);
         }
+        // Read before the leave closes the chat: the conversation on this crab
+        // comes back when the window does (#3404).
+        let reopen = swap_return_session(
+            &mut self.swap_parked,
+            self.crab.as_remote().is_none(),
+            self.chat_state.session(),
+            to.is_none(),
+        );
         self.leave_conversation_for_swap(cx);
         self.crab = target;
         // The remote field's microphone follows the crab on screen (#3322):
@@ -216,6 +248,17 @@ impl Dashboard {
                 // opening another crab, send one crab's draft to a different
                 // machine.
                 self.reset_remote_field(cx);
+                // The conversation the swap away closed opens again through the
+                // window's own door (#3404), which brings back the turn and the
+                // draft parked under it and puts the chat on the leaf that still
+                // names it, so a split comes back as it was arranged. The
+                // caret and the screen stay where the human left them.
+                if let Some(id) = reopen {
+                    let screen = self.screen;
+                    self.open_session_handing_back(id, false, cx);
+                    self.screen = screen;
+                    self.refocus_screen();
+                }
                 // And the keyboard goes back to this window's own composer:
                 // the remote field is about to leave the tree. The focused
                 // pane's field, not necessarily the window's: a split draws
@@ -344,7 +387,8 @@ impl Dashboard {
         self.set_chat_session(None);
         // The chat's leaf leaves with the chat (#3361): a one-leaf tree still
         // naming `from` made the pick of that same row, back on this crab,
-        // read as "already open in another pane" and open nothing.
+        // read as "already open in another pane" and open nothing. The swap
+        // back reopens `from` (#3404), which grows the leaf again.
         release_chat_leaf(&mut self.panes, from);
         self.sync_composer_session(cx);
         self.chat_state.transcript.error = None;

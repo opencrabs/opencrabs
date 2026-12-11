@@ -1001,6 +1001,9 @@ pub(crate) struct Dashboard {
     /// screen and restores the destination's, and the window never has to
     /// guess which conversation a card belongs to.
     pub(crate) stashed: std::collections::HashMap<Uuid, chat_leaf::Turn>,
+    /// The conversation this crab's chat held when a swap took the window to a
+    /// paired crab (#3404). The swap back reopens it; never a remote's id.
+    pub(crate) swap_parked: Option<Uuid>,
     /// Sessions whose spoken reply is being made right now (#3092).
     ///
     /// The turn has settled and its card is on screen, and the clip is still a

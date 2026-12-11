@@ -831,6 +831,7 @@ pub(crate) fn run() {
                         setup_confirmation: None,
                         turn: chat_leaf::Turn::default(),
                         stashed: HashMap::new(),
+                        swap_parked: None,
                         voice_pending: std::collections::HashSet::new(),
                         ctx_max: 0,
                         metrics: chat_leaf::Metrics::default(),
