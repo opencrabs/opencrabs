@@ -50,6 +50,8 @@ const KNOWN_METHODS: &[&str] = &[
     "session/approval-answer",
     "mission/snapshot",
     "usage/view",
+    // #3399: the skills list a paired window's `/skills` opens.
+    "skills/list",
 ];
 
 /// The session writes and the tool approval answer: every one of them is
@@ -163,6 +165,9 @@ fn scope_assignment_matrix() {
     assert_eq!(scope_for_method("config/get"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("models/list"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("cwd/list"), Some(SCOPE_READ));
+    // #3399: the skills list is a look, like a transcript; running a pick
+    // rides the send scope as any other turn does.
+    assert_eq!(scope_for_method("skills/list"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("message/send"), Some(SCOPE_SEND));
     assert_eq!(scope_for_method("message/stream"), Some(SCOPE_SEND));
     assert_eq!(scope_for_method("tasks/cancel"), Some(SCOPE_SEND));

@@ -589,6 +589,8 @@ pub mod remote_previews_wire_test;
 pub mod remote_mission_control_test;
 // The usage ledger and its period tabs read the crab on screen (#3339, #3394).
 pub mod remote_usage_test;
+// The skills screen lists and runs the crab on screen's skills (#3399).
+pub mod remote_skills_test;
 // The microphone and the speaker of a paired window (#3322).
 pub mod remote_voice_surface_test;
 // A remote row's tile and link never read, decode or open this disk (#3320).

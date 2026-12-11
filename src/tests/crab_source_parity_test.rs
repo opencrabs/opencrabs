@@ -681,6 +681,40 @@ async fn crab_source_names_a_usage_read_without_manage_as_a_refusal() {
     assert!(line.contains("a2a:manage"), "{line}");
 }
 
+/// `/skills` on a paired crab lists the host's skills (#3399): the host runs
+/// the window's own loader (`brain::skills::load_all_skills`) and answers the
+/// same rows, so the two arms agree on every field, compared as JSON over the
+/// whole list. The body travels too: a pick runs the host's prompt.
+#[tokio::test]
+async fn crab_source_lists_the_same_skills_local_and_remote() {
+    let crab = crab().await;
+    let local = crab.local.skills().await.expect("local skills");
+    let remote = crab.remote.skills().await.expect("remote skills");
+
+    assert!(
+        local
+            .iter()
+            .any(|s| s.source == crate::brain::skills::SkillSource::Builtin),
+        "the shipped skills are listed"
+    );
+    assert_eq!(
+        serde_json::to_value(&remote).expect("encodes"),
+        serde_json::to_value(&local).expect("encodes"),
+        "the host's skills are the local ones, row for row"
+    );
+}
+
+/// The skills list is a look, like the transcripts a read pairing already
+/// reads: a read-and-send pairing lists it and runs a pick through its send,
+/// so the screen opens without the owner bar.
+#[tokio::test]
+async fn crab_source_lists_skills_on_a_pairing_without_manage() {
+    let crab = crab().await;
+    let window = read_send_pairing(&crab, "sem-manage-skills");
+    let rows = window.skills().await.expect("a read pairing lists skills");
+    assert!(!rows.is_empty(), "the host's skills reached the window");
+}
+
 // ── the remote-only side: turns and live events ────────────────────────────
 
 /// A stop for a task the gateway never ran reaches `tasks/cancel` and is
