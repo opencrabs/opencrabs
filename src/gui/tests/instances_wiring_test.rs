@@ -977,13 +977,57 @@ fn a_new_conversation_follows_the_crab_on_screen() {
     let fresh = fn_body(dash, "pub(crate) fn instance_new_remote(")
         .expect("a fresh remote conversation has its own door");
     assert!(
-        fresh.contains("remote_transcript = None"),
-        "an empty panel is what drops the context, and no context is what makes \
-         the host open a session: {fresh}"
+        !fresh.contains("spawn_create_session") && !fresh.contains("self.new_session("),
+        "nothing is created on this machine for a crab's conversation: {fresh}"
+    );
+    // #3396: emptying the panel and letting the first send open a session
+    // left the window not knowing which one the host made, so the panel
+    // stayed blank and the message never showed. New creates on the host
+    // first, and a second press while that is on its way is the same New.
+    let busy = fresh
+        .find("Some(RemoteNew::Creating { .. })")
+        .expect("a New in flight must refuse a second one");
+    let create = fresh
+        .find("self.remote_new_then_send(")
+        .expect("New creates the session on the host");
+    assert!(busy < create, "the guard comes before the create: {fresh}");
+
+    let door = fn_body(dash, "fn remote_new_then_send(").expect("the create's own door");
+    let run = door
+        .find(".run(\"remote-new\"")
+        .expect("the create runs on the crab's runtime, never this executor (#3378)");
+    let call = door
+        .find("crab.create_session(None)")
+        .expect("the host's session/create, through the switch");
+    let open = door
+        .find("this.open_remote_session(id,")
+        .expect("the session the host made is the one opened");
+    assert!(run < call && call < open, "create, then open: {door}");
+    assert!(
+        !door.contains("instance_client::create_session"),
+        "the switch is the one door to the crab: {door}"
     );
     assert!(
-        !fresh.contains("spawn_create_session") && !fresh.contains("new_session"),
-        "nothing is created on this machine for a crab's conversation: {fresh}"
+        door.contains("RemoteNew::Failed("),
+        "a refused create is said in the panel, not dropped: {door}"
+    );
+    let panel = fn_body(dash, "pub(crate) fn remote_panel_element(").expect("the panel");
+    assert!(
+        panel.contains("Some(RemoteNew::Failed(e)) => e.clone()"),
+        "the panel draws the refusal: {panel}"
+    );
+
+    // A send with no conversation on screen never goes out bare: the host
+    // would open a session this window never learns. It opens one first.
+    let send = fn_body(dash, "pub(crate) fn send_remote_text(").expect("the remote send");
+    let guard = send
+        .find("if self.remote_transcript.is_none()")
+        .expect("a send with no session is caught");
+    let wire = send.find(".send_turn(").expect("the wire call");
+    assert!(guard < wire, "caught before the wire: {send}");
+    assert!(
+        send[guard..wire].contains("self.remote_new_then_send(vec![text], cx)"),
+        "the words wait for the session New opens: {send}"
     );
 
     // Both doors: the chord and the command.

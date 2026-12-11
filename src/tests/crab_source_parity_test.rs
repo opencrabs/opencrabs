@@ -328,6 +328,79 @@ async fn crab_source_writes_leave_the_same_ledger_local_and_remote() {
     );
 }
 
+/// New on either arm opens one empty "New Chat" row (#3396): the window's New
+/// on a paired crab makes the same session the local New makes here.
+#[tokio::test]
+async fn crab_source_new_opens_the_same_session_local_and_remote() {
+    let by_local = crab().await;
+    let by_remote = crab().await;
+
+    let local_id = by_local
+        .local
+        .create_session(None)
+        .await
+        .expect("local new");
+    let remote_id = by_remote
+        .remote
+        .create_session(None)
+        .await
+        .expect("remote new");
+
+    let local = ledger(&by_local.ctx).await;
+    assert_eq!(local.len(), 1, "one session, made by New");
+    assert_eq!(local[0].title.as_deref(), Some("New Chat"));
+    assert_eq!(ledger(&by_remote.ctx).await, local);
+    for (source, id) in [(&by_local.local, local_id), (&by_remote.remote, remote_id)] {
+        let read = source
+            .transcript(id, 10)
+            .await
+            .expect("the new session reads");
+        assert!(read.messages.is_empty(), "New opens an empty conversation");
+    }
+}
+
+/// New on a paired crab, over the `read,send` pairing the window holds, opens
+/// a session the first message then lands in (#3396). The window used to send
+/// with no session at all: the host opened one the window never learned, and
+/// the panel stayed blank. Now the send names the session New made, the host
+/// binds the turn's context to it, and the transcript read the panel does
+/// next hands that context back, so the second send joins the same session.
+#[tokio::test]
+async fn a_new_remote_session_receives_the_first_message() {
+    let crab = crab().await;
+    let store = PairingStore::new(crab._dir.path().join("pairing.json"));
+    let scopes = vec!["a2a:read".to_string(), "a2a:send".to_string()];
+    let code = store.mint_code(&scopes).expect("mint");
+    let (token, _) = store.verify_code(&code, "window").expect("redeem");
+    let window = CrabSource::remote("window".to_string(), crab.url.clone(), Some(token));
+
+    let id = window
+        .create_session(None)
+        .await
+        .expect("a send-scoped pairing may open a session");
+    let sid = id.to_string();
+    let sent = window
+        .require_remote()
+        .expect("remote arm")
+        .send_turn("olá do outro lado", None, Some(&sid))
+        .await
+        .expect("the first message goes out");
+    let context = sent.context_id.expect("the host names the turn's context");
+
+    assert_eq!(
+        crate::a2a::persistence::lookup_session_for_context(&crab.ctx.pool(), &context).await,
+        Some(id),
+        "the first message lands in the session New opened"
+    );
+    assert_eq!(
+        ledger(&crab.ctx).await.len(),
+        1,
+        "the send must not open a second session beside it"
+    );
+    let read = window.transcript(id, 10).await.expect("the panel's read");
+    assert_eq!(read.context_id.as_deref(), Some(context.as_str()));
+}
+
 #[tokio::test]
 async fn crab_source_reports_a_refused_attach_on_both_arms() {
     let crab = crab().await;
