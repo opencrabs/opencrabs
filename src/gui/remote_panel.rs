@@ -433,7 +433,7 @@ pub(crate) fn view(
     // A send's answer has to be readable whatever the body holds. It used to
     // live only in the empty-body branch, so a reply that landed in a session
     // with messages was written nowhere the owner could see it, which is the
-    // other half of "não consigo enviar mensagem" (#3133).
+    // other half of "could not send the message" (#3133).
     let notice = frame
         .notice
         .clone()

@@ -361,8 +361,8 @@ pub async fn list_sessions(target: &Target<'_>, limit: usize) -> Result<Vec<Remo
 /// `context_id` is not decoration. `message/send` maps a task onto a session
 /// through the context, so a send that omits it opens a new context, and a new
 /// context is a new session on the far side: the reply lands in a conversation
-/// the panel is not showing, which is exactly what "não consigo enviar
-/// mensagem" looked like from the owner's chair (#3133).
+/// the panel is not showing, which is exactly what "could not send the
+/// message" looked like from the owner's chair (#3133).
 #[derive(Debug, Clone, Default)]
 pub struct RemoteTranscript {
     pub title: String,

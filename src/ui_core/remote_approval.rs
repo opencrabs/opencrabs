@@ -160,7 +160,7 @@ pub enum AnswerOutcome {
 }
 
 /// The refusal a token without `a2a:manage` gets, in the card's words.
-pub const REFUSED_WITHOUT_MANAGE: &str = "o crab recusou a resposta: este emparelhamento não tem a2a:manage, por isso não pode aprovar tools. Emparelha de novo com um código que o inclua (opencrabs connect --scopes read,send,manage).";
+pub const REFUSED_WITHOUT_MANAGE: &str = "the crab refused the response: this pairing has no a2a:manage, so it cannot approve tools. Pair again with a code that includes it (opencrabs connect --scopes read,send,manage).";
 
 /// Read the crab's reply to `session/approval-answer`.
 pub fn outcome_of(reply: &anyhow::Result<()>) -> AnswerOutcome {
@@ -171,13 +171,13 @@ pub fn outcome_of(reply: &anyhow::Result<()>) -> AnswerOutcome {
         Some(Failure::NotPending) => AnswerOutcome::NotPending,
         Some(Failure::Unauthorized) => AnswerOutcome::Refused(REFUSED_WITHOUT_MANAGE.to_string()),
         Some(Failure::MethodNotFound) => AnswerOutcome::Refused(
-            "o crab não conhece session/approval-answer: corre uma versão sem aprovações remotas, e a espera dele recusa a tool."
+            "the crab does not know session/approval-answer: it runs a version without remote approvals, and waiting for it refuses the tool."
                 .to_string(),
         ),
         // The crab's own words, escaped like everything else it sends: a
         // refusal is printed on the card too.
         Some(Failure::Other) | None => {
-            AnswerOutcome::Refused(visible(&format!("o crab recusou a resposta: {e:#}")))
+            AnswerOutcome::Refused(visible(&format!("the crab refused the response: {e:#}")))
         }
     }
 }
@@ -257,7 +257,7 @@ impl Approvals {
             AnswerOutcome::NotPending => {
                 let card = cards.remove(at);
                 Settled::Stale(format!(
-                    "{}: o crab já não esperava por esta aprovação",
+                    "{}: the crab was no longer waiting for this approval",
                     card.tool_name
                 ))
             }
