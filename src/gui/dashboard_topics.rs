@@ -98,10 +98,11 @@ impl Dashboard {
     pub(crate) fn chat_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let target = self.topic_menu?;
         let is_topic = self.sessions.parents.contains_key(&target);
-        // A paired crab's strip opens this same card (#3408). What the host
-        // runs for this pairing stays wired; what only this machine's ledger
-        // answers is drawn disabled with its reason, never run on the local
-        // crab under the host's id.
+        // A paired crab's strip opens this same card (#3408), and every verb
+        // runs on the crab on screen: View info and Close topic too, over the
+        // host's `session/topic-info` and `session/close` (#3410). A host
+        // write this pairing lacks the scope for is drawn disabled with its
+        // reason, never run on the local crab under the host's id.
         let remote = self.instance_remote_open();
         let manage = self.remote_may_manage();
         let mut items: Vec<Stateful<Div>> = Vec::new();

@@ -1009,10 +1009,14 @@ impl Dashboard {
 
     /// Load the info panel for a session. The panel is read-only: it shows
     /// the id, the parent, the created time, and the message count.
+    ///
+    /// Read from the crab on screen (#3410): a paired crab's topic is the
+    /// host's, answered over `session/topic-info`, never looked up in this
+    /// machine's ledger under the host's id.
     pub(crate) fn open_topic_info(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        let db_path = self.db_path.clone();
+        let crab = self.crab();
         cx.spawn(
-            async move |this, cx| match sessions::load_topic_info(db_path, id).await {
+            async move |this, cx| match sessions::load_topic_info(crab, id).await {
                 Ok(Some(info)) => {
                     this.update(cx, |this, cx| {
                         this.topic_info = Some(info);
@@ -1038,11 +1042,15 @@ impl Dashboard {
     /// Close a topic, or reopen it if it is closed (#2305). The state is
     /// re-read from the database, so the dimming and the send guard follow
     /// what was actually written.
+    ///
+    /// Written on the crab on screen (#3410): a paired crab's topic closes on
+    /// the host over `session/close`, and the closed set is read back from
+    /// the host's `session/topics` by the same refresh.
     pub(crate) fn toggle_closed_topic(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let closed = self.sessions.is_closed(id);
-        let db_path = self.db_path.clone();
+        let crab = self.crab();
         cx.spawn(async move |this, cx| {
-            if let Err(e) = sessions::set_closed(db_path, id, !closed).await {
+            if let Err(e) = sessions::set_closed(crab, id, !closed).await {
                 logging::error(&format!("close topic {id}: {e}"));
                 this.update(cx, |this, cx| {
                     this.turn.live.notices.push(format!("close topic: {e}"));

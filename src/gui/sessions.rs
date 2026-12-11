@@ -839,61 +839,23 @@ pub async fn load_content_matches(
     }
 }
 
-/// What the topic info panel shows (#2304). Read once per open, never edited.
-#[derive(Clone)]
-pub struct TopicInfo {
-    pub id: uuid::Uuid,
-    pub parent_title: Option<String>,
-    pub created_at: i64,
-    pub messages: i64,
-}
+/// What the topic info panel shows (#2304), the shape both crabs answer
+/// (#3410).
+pub use opencrabs::services::session::TopicInfo;
 
-/// Read one session's info for the panel. A session that is not a topic
-/// reports no parent.
+/// Read one session's info for the panel, on the crab on screen (#3410):
+/// this machine's ledger, or the host's over `session/topic-info`, both read
+/// by `SessionService::topic_info`. A session that is not a topic reports no
+/// parent; one the crab does not have reports no panel.
 pub async fn load_topic_info(
-    db_path: std::path::PathBuf,
+    crab: CrabSource,
     id: uuid::Uuid,
 ) -> Result<Option<TopicInfo>, String> {
-    let (tx, rx) = futures::channel::oneshot::channel::<Result<Option<TopicInfo>, String>>();
-    let spawned = std::thread::Builder::new()
-        .name("topic-info-fetch".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => rt
-                    .block_on(async {
-                        let db = Database::connect(&db_path).await?;
-                        let repo = SessionRepository::new(db.pool().clone());
-                        let Some((parent, created_at, messages)) = repo.topic_info(id).await?
-                        else {
-                            return Ok(None);
-                        };
-                        let parent_title = match parent {
-                            Some(p) => repo.find_by_id(p).await?.and_then(|s| s.title),
-                            None => None,
-                        };
-                        Ok::<_, anyhow::Error>(Some(TopicInfo {
-                            id,
-                            parent_title,
-                            created_at,
-                            messages,
-                        }))
-                    })
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("tokio runtime failed: {e}")),
-            };
-            let _ = tx.send(result);
-        });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("topic info thread dropped its result".into()),
-        },
-        Err(e) => Err(format!("topic info thread failed to spawn: {e}")),
-    }
+    crab.run("topic-info-fetch", move |crab| async move {
+        crab.topic_info(id).await
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Rename a session or topic. The caller re-reads the rail afterwards.
@@ -936,39 +898,16 @@ pub async fn load_closed(db_path: std::path::PathBuf) -> Result<Vec<uuid::Uuid>,
     }
 }
 
-/// Close or reopen one topic. The caller re-reads the closed set afterwards.
-pub async fn set_closed(
-    db_path: std::path::PathBuf,
-    id: uuid::Uuid,
-    closed: bool,
-) -> Result<(), String> {
-    let (tx, rx) = futures::channel::oneshot::channel::<Result<(), String>>();
-    let spawned = std::thread::Builder::new()
-        .name("closed-write".into())
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            let result = match runtime {
-                Ok(rt) => rt
-                    .block_on(async {
-                        let db = Database::connect(&db_path).await?;
-                        let repo = SessionRepository::new(db.pool().clone());
-                        repo.set_closed(id, closed).await
-                    })
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(format!("tokio runtime failed: {e}")),
-            };
-            let _ = tx.send(result);
-        });
-    match spawned {
-        Ok(_) => match rx.await {
-            Ok(result) => result,
-            Err(_) => Err("closed write thread dropped its result".into()),
-        },
-        Err(e) => Err(format!("closed write thread failed to spawn: {e}")),
-    }
+/// Close or reopen one topic on the crab on screen (#3410): this machine's
+/// ledger, or the host's over `session/close`, both written by
+/// `SessionService::set_closed`. The caller re-reads the closed set
+/// afterwards.
+pub async fn set_closed(crab: CrabSource, id: uuid::Uuid, closed: bool) -> Result<(), String> {
+    crab.run("closed-write", move |crab| async move {
+        crab.set_closed(id, closed).await
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Every (topic, parent) pair. Read separately from the rows, like favorites,
@@ -1546,15 +1485,6 @@ pub fn rail_menu_entries(favorited: bool, topics_enabled: bool, is_topic: bool) 
 /// without the scope the host checks (#3376).
 pub const REMOTE_NEEDS_MANAGE: &str = "this pairing lacks a2a:manage; pair again with it";
 
-/// Why a paired crab's topic shows no info panel: the panel reads this
-/// machine's ledger, and the host serves no A2A method that answers it (#3408).
-pub const REMOTE_TOPIC_INFO_LOCAL: &str = "topic info reads this machine's ledger";
-
-/// Why a paired crab's topic cannot be closed from here: the closed flag is
-/// written to this machine's ledger, and the host serves no A2A method that
-/// sets it (#3408).
-pub const REMOTE_TOPIC_CLOSE_LOCAL: &str = "closing a topic writes this machine's ledger";
-
 /// The verbs of the chat's menu, the card a right press on a topic tab opens
 /// (#2480).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1569,21 +1499,22 @@ pub enum ChatMenuKind {
 /// Why one verb of the chat's menu cannot run, or `None` when it can (#3408).
 ///
 /// A paired crab's strip opens this same menu. New topic, rename and delete
-/// already travel to the host (#3376), so they ask only for `a2a:manage`; the
-/// info panel and the closed flag live in this machine's ledger, so on a crab
-/// they stay on the card disabled with the reason instead of acting on the
-/// local crab under the host's id. Exhaustive on purpose: a verb added to the
+/// travel to the host (#3376), and so do the info panel and the closed flag
+/// (#3410): the panel is a read (`session/topic-info`, `a2a:read`, like the
+/// topic grouping the strip already reads), so it runs whatever the scope,
+/// and the close is a host write (`session/close`) that asks for
+/// `a2a:manage` like the rest. Exhaustive on purpose: a verb added to the
 /// menu has to say what it does on a crab.
 pub fn chat_menu_refusal(kind: ChatMenuKind, remote: bool, manage: bool) -> Option<&'static str> {
     if !remote {
         return None;
     }
     match kind {
-        ChatMenuKind::ViewInfo => Some(REMOTE_TOPIC_INFO_LOCAL),
-        ChatMenuKind::CloseTopic => Some(REMOTE_TOPIC_CLOSE_LOCAL),
-        ChatMenuKind::NewTopic | ChatMenuKind::Edit | ChatMenuKind::Delete => {
-            (!manage).then_some(REMOTE_NEEDS_MANAGE)
-        }
+        ChatMenuKind::ViewInfo => None,
+        ChatMenuKind::NewTopic
+        | ChatMenuKind::Edit
+        | ChatMenuKind::CloseTopic
+        | ChatMenuKind::Delete => (!manage).then_some(REMOTE_NEEDS_MANAGE),
     }
 }
 
