@@ -55,6 +55,9 @@ const WRITE_METHODS: &[&str] = &[
     // #3409: the rail's Pin on a paired crab's row, the sidecar the host's
     // own rail reads.
     "session/pin",
+    // #3410: Close topic on a paired crab's strip, the flag the host's own
+    // strip dims by and its send guard reads.
+    "session/close",
 ];
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -129,6 +132,8 @@ struct Shape {
     icon: Option<String>,
     /// Whether the row is pinned in the favorites sidecar (#3409).
     pinned: bool,
+    /// Whether the row is closed (#3410).
+    closed: bool,
     messages: usize,
 }
 
@@ -168,6 +173,7 @@ async fn shape(ctx: &ServiceContext, id: Uuid) -> Shape {
         .await
         .expect("favorites")
         .contains(&id.to_string());
+    let closed = repo.closed_ids().await.expect("closed").contains(&id);
     let messages = MessageService::new(ctx.clone())
         .list_messages_for_session(id)
         .await
@@ -189,6 +195,7 @@ async fn shape(ctx: &ServiceContext, id: Uuid) -> Shape {
         topics_enabled,
         icon,
         pinned,
+        closed,
         messages,
     }
 }
@@ -306,6 +313,7 @@ async fn params_for(ctx: &ServiceContext, method: &str) -> serde_json::Value {
         }
         "session/icon" => serde_json::json!({ "sessionId": target, "icon": "topic:crab_wave" }),
         "session/pin" => serde_json::json!({ "sessionId": target, "pinned": true }),
+        "session/close" => serde_json::json!({ "sessionId": target, "closed": true }),
         other => panic!("no params for {other}"),
     }
 }
@@ -925,6 +933,53 @@ async fn pin_over_a2a_matches_the_local_pin_and_unpins() {
     assert!(!shape(&remote, r).await.pinned, "pinned: false unpins");
 }
 
+/// Close topic on a paired crab's strip (#3410): the host's closed flag is
+/// written through the same `SessionService::set_closed` the window's own
+/// Close topic runs, and `closed: false` reopens it.
+#[tokio::test]
+async fn close_over_a2a_matches_the_local_close_and_reopens() {
+    let (remote, local) = (
+        helpers::placeholder_service_context().await,
+        helpers::placeholder_service_context().await,
+    );
+    let agent = helpers::placeholder_agent_service().await;
+    let (rp, lp) = (seed(&remote, "pai").await, seed(&local, "pai").await);
+    let r = SessionService::new(remote.clone())
+        .create_topic(rp, "fecha")
+        .await
+        .expect("remote topic");
+    let l = SessionService::new(local.clone())
+        .create_topic(lp, "fecha")
+        .await
+        .expect("local topic");
+
+    let answer = write(
+        &remote,
+        &agent,
+        "session/close",
+        serde_json::json!({ "sessionId": r.to_string(), "closed": true }),
+    )
+    .await;
+    assert_eq!(sid(&answer), r);
+    assert_eq!(answer["closed"], true);
+    SessionService::new(local.clone())
+        .set_closed(l, true)
+        .await
+        .expect("local close");
+    let (rs, ls) = (shape(&remote, r).await, shape(&local, l).await);
+    assert_eq!(rs, ls);
+    assert!(rs.closed, "the host's topic is closed: {rs:?}");
+
+    write(
+        &remote,
+        &agent,
+        "session/close",
+        serde_json::json!({ "sessionId": r.to_string(), "closed": false }),
+    )
+    .await;
+    assert!(!shape(&remote, r).await.closed, "closed: false reopens");
+}
+
 #[tokio::test]
 async fn an_image_icon_must_name_a_bare_file_in_the_hosts_store() {
     // The host reads `img:` files back out for `session/topics`, so a value
@@ -986,6 +1041,10 @@ async fn a_write_on_a_missing_session_is_not_found_and_writes_nothing() {
             "session/pin",
             serde_json::json!({ "sessionId": ghost, "pinned": true }),
         ),
+        (
+            "session/close",
+            serde_json::json!({ "sessionId": ghost, "closed": true }),
+        ),
     ] {
         let resp = dispatch_with(&ctx, &agent, method, params).await;
         assert_eq!(
@@ -1015,6 +1074,7 @@ async fn bad_params_are_invalid_params() {
         ("session/delete", serde_json::json!({})),
         ("session/topics-set", serde_json::json!({ "sessionId": id })),
         ("session/pin", serde_json::json!({ "sessionId": id })),
+        ("session/close", serde_json::json!({ "sessionId": id })),
         (
             "session/topic-attach",
             serde_json::json!({ "sessionId": id, "parentId": id }),

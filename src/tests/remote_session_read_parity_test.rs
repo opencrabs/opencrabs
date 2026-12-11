@@ -282,6 +282,54 @@ async fn session_list_over_a2a_names_each_rows_parent() {
     assert_session_matches(by_id(parent.id), &parent_row, None, false);
 }
 
+/// A paired crab's View info (#3410): `session/topic-info` answers the panel
+/// the window's own info reads, through the same `SessionService::topic_info`,
+/// and a session the host does not have answers no panel, as the local read
+/// does.
+#[tokio::test]
+async fn topic_info_over_a2a_matches_the_local_panel() {
+    let ctx = helpers::placeholder_service_context().await;
+    let (parent, _) = seeded(&ctx).await;
+    let (child, _) = seeded(&ctx).await;
+    SessionRepository::new(ctx.pool())
+        .attach_topic(child.id, parent.id)
+        .await
+        .expect("attach");
+    let sessions = SessionService::new(ctx.clone());
+
+    for id in [child.id, parent.id] {
+        let result = call(
+            &ctx,
+            "session/topic-info",
+            serde_json::json!({ "sessionId": id.to_string() }),
+        )
+        .await;
+        let remote: Option<crate::services::session::TopicInfo> =
+            serde_json::from_value(result["info"].clone()).expect("decodes");
+        let local = sessions.topic_info(id).await.expect("local info");
+        assert_eq!(remote, local, "{id}");
+    }
+    let info = sessions
+        .topic_info(child.id)
+        .await
+        .expect("info")
+        .expect("the topic exists");
+    assert_eq!(info.id, child.id);
+    assert_eq!(info.parent_title, parent.title);
+    assert_eq!(info.messages, 3, "the seeded rows are counted");
+
+    let ghost = call(
+        &ctx,
+        "session/topic-info",
+        serde_json::json!({ "sessionId": Uuid::new_v4().to_string() }),
+    )
+    .await;
+    assert!(
+        ghost.get("info").is_some_and(serde_json::Value::is_null),
+        "no session, no panel: {ghost}"
+    );
+}
+
 #[tokio::test]
 async fn transcript_over_a2a_matches_the_local_rows_field_by_field() {
     let ctx = helpers::placeholder_service_context().await;

@@ -52,6 +52,9 @@ const KNOWN_METHODS: &[&str] = &[
     "session/icon",
     // #3409: the rail's Pin on a paired crab's row.
     "session/pin",
+    // #3410: a paired crab's topic strip, View info and Close topic.
+    "session/topic-info",
+    "session/close",
     "session/approval-answer",
     "mission/snapshot",
     "usage/view",
@@ -84,6 +87,8 @@ const MANAGE_METHODS: &[&str] = &[
     // #3409: a pin writes the host's favorites sidecar, a ledger write like
     // the icon beside it.
     "session/pin",
+    // #3410: the closed flag refuses new turns on the host's topic.
+    "session/close",
     "session/approval-answer",
     "blob/upload",
     "blob/fetch",
@@ -183,6 +188,9 @@ fn unknown_methods_are_not_gated_here() {
 fn scope_assignment_matrix() {
     assert_eq!(scope_for_method("tasks/get"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("session/topics"), Some(SCOPE_READ));
+    // #3410: the info panel is a look at one topic, like the grouping read.
+    assert_eq!(scope_for_method("session/topic-info"), Some(SCOPE_READ));
+    assert_eq!(scope_for_method("session/close"), Some(SCOPE_MANAGE));
     assert_eq!(scope_for_method("session/notify-status"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("tasks/list"), Some(SCOPE_READ));
     assert_eq!(scope_for_method("session/list"), Some(SCOPE_READ));

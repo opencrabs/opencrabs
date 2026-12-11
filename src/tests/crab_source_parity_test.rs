@@ -313,6 +313,102 @@ async fn a_pin_needs_manage() {
     );
 }
 
+/// A read-only pairing for `crab`, the default `opencrabs connect` mints.
+fn read_send_pairing(crab: &Crab) -> CrabSource {
+    let store = PairingStore::new(crab._dir.path().join("pairing.json"));
+    let scopes = vec!["a2a:read".to_string(), "a2a:send".to_string()];
+    let code = store.mint_code(&scopes).expect("mint");
+    let (token, _) = store.verify_code(&code, "read-send").expect("redeem");
+    CrabSource::remote("read-send".to_string(), crab.url.clone(), Some(token))
+}
+
+/// The topic info panel reads the same through either arm (#3410), and a
+/// pairing that may only read still opens it: the panel is a look, like the
+/// topic grouping the strip already reads.
+#[tokio::test]
+async fn crab_source_reads_the_same_topic_info_local_and_remote() {
+    let crab = crab().await;
+    let parent = seeded(&crab.ctx, "pai").await;
+    let topic = SessionService::new(crab.ctx.clone())
+        .create_topic(parent, "tema")
+        .await
+        .expect("topic");
+
+    let local = crab.local.topic_info(topic).await.expect("local info");
+    let remote = crab.remote.topic_info(topic).await.expect("remote info");
+    assert_eq!(remote, local, "same panel from either arm");
+    let info = local.expect("the topic exists");
+    assert_eq!(info.parent_title.as_deref(), Some("pai"));
+
+    let read_only = read_send_pairing(&crab);
+    assert_eq!(
+        read_only
+            .topic_info(topic)
+            .await
+            .expect("a read pairing reads"),
+        Some(info)
+    );
+    assert_eq!(
+        crab.remote
+            .topic_info(Uuid::new_v4())
+            .await
+            .expect("a missing session is no panel"),
+        None
+    );
+}
+
+/// Close and reopen through either arm leave the same closed set (#3410):
+/// the local arm writes this machine's ledger, the remote arm the host's over
+/// `session/close`, both through `SessionService::set_closed`.
+#[tokio::test]
+async fn crab_source_closes_the_same_local_and_remote() {
+    let by_local = crab().await;
+    let by_remote = crab().await;
+    for (crab, source) in [
+        (&by_local, &by_local.local),
+        (&by_remote, &by_remote.remote),
+    ] {
+        let parent = seeded(&crab.ctx, "pai").await;
+        let sessions = SessionService::new(crab.ctx.clone());
+        let kept = sessions.create_topic(parent, "fica").await.expect("topic");
+        let reopened = sessions.create_topic(parent, "volta").await.expect("topic");
+        source.set_closed(kept, true).await.expect("close");
+        source.set_closed(reopened, true).await.expect("close");
+        source.set_closed(reopened, false).await.expect("reopen");
+        let closed = SessionRepository::new(crab.ctx.pool())
+            .closed_ids()
+            .await
+            .expect("closed");
+        assert_eq!(closed, vec![kept], "{reopened} was reopened");
+    }
+}
+
+/// Closing is a host write: a pairing without `a2a:manage` is refused, and
+/// the switch names the refusal as the pairing's (#3410).
+#[tokio::test]
+async fn a_close_needs_manage() {
+    let crab = crab().await;
+    let parent = seeded(&crab.ctx, "pai").await;
+    let topic = SessionService::new(crab.ctx.clone())
+        .create_topic(parent, "tema")
+        .await
+        .expect("topic");
+
+    let refused = read_send_pairing(&crab)
+        .set_closed(topic, true)
+        .await
+        .expect_err("a read-only pairing may not close");
+    assert_eq!(failure_of(&refused), Some(Failure::Unauthorized));
+    assert!(
+        SessionRepository::new(crab.ctx.pool())
+            .closed_ids()
+            .await
+            .expect("closed")
+            .is_empty(),
+        "the refusal wrote nothing"
+    );
+}
+
 #[tokio::test]
 async fn crab_source_reads_the_same_transcript_local_and_remote() {
     let crab = crab().await;
