@@ -12,7 +12,7 @@ use crate::a2a::{agent_card, handler, pairing_http, routes_http, types::*};
 use crate::brain::agent::service::AgentService;
 use crate::config::A2aConfig;
 use crate::remote::pairing::PairingStore;
-use crate::remote::scopes::{ALL_SCOPES, BASE_SCOPES, allows, scope_for_method};
+use crate::remote::scopes::{ALL_SCOPES, BASE_SCOPES, allows, method_allowed, scope_for_method};
 use crate::services::ServiceContext;
 use axum::{
     Extension, Router,
@@ -372,7 +372,7 @@ async fn handle_jsonrpc(
     // message/stream is covered). Unknown methods fall through to the
     // dispatcher's MethodNotFound — credentials don't change that.
     if let Some(required) = scope_for_method(&req.method)
-        && !allows(&granted.0, required)
+        && !method_allowed(&granted.0, &req.method)
     {
         return (
             StatusCode::OK,

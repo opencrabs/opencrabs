@@ -130,3 +130,16 @@ pub fn is_elevated(s: &str) -> bool {
 pub fn allows(granted: &[String], required: &str) -> bool {
     granted.iter().map(String::as_str).any(|g| g == required)
 }
+
+/// Whether `granted` may call `method`: the gate the server runs before any
+/// dispatch. An ungated method passes (the dispatcher answers it, or answers
+/// MethodNotFound). `session/create` takes `a2a:send` or `a2a:manage`: #3396
+/// moved it to `send`, and a manage-only pairing that held it before keeps it,
+/// so the move only ever widens.
+pub fn method_allowed(granted: &[String], method: &str) -> bool {
+    match scope_for_method(method) {
+        None => true,
+        Some(_) if method == "session/create" && allows(granted, SCOPE_MANAGE) => true,
+        Some(required) => allows(granted, required),
+    }
+}
