@@ -714,6 +714,30 @@ pub async fn set_pin(target: &Target<'_>, session_id: &str, pinned: bool) -> Res
     Ok(())
 }
 
+/// `session/close`: close one of the host's topics, or reopen it, the chat
+/// menu's Close topic (#3410). `a2a:manage` on the far side.
+pub async fn set_closed(target: &Target<'_>, session_id: &str, closed: bool) -> Result<()> {
+    call(
+        target,
+        "session/close",
+        serde_json::json!({ "sessionId": session_id, "closed": closed }),
+    )
+    .await?;
+    Ok(())
+}
+
+/// `session/topic-info`: one of the host's sessions as its info panel shows
+/// it, read by the host's own reader (#3410). `None` for a session the host
+/// does not have. `a2a:read`.
+pub async fn topic_info(
+    target: &Target<'_>,
+    session: uuid::Uuid,
+) -> Result<Option<crate::services::session::TopicInfo>> {
+    let params = serde_json::json!({ "sessionId": session.to_string() });
+    let result = call(target, "session/topic-info", params).await?;
+    screen_field(result, "info", "session/topic-info")
+}
+
 /// `session/approval-answer`: answer the tool a remote turn waits on
 /// (#3249). `a2a:manage` on the far side, like the session writes: a yes runs
 /// a tool on that crab. A request that no longer waits answers

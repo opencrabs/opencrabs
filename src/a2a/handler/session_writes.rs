@@ -1,7 +1,8 @@
 //! Write-side JSON-RPC methods on a crab's sessions: `session/create`,
 //! `session/rename`, `session/delete`, `session/topic-create`,
 //! `session/topic-attach`, `session/topics-set`, `session/topics-merge`,
-//! `session/move`, `session/icon` and `session/pin`, and the writes a paired window's rows
+//! `session/move`, `session/icon`, `session/pin` and `session/close`, and the
+//! writes a paired window's rows
 //! make on a session's messages: `session/truncate-after` and
 //! `message/react` (#3367).
 //!
@@ -106,6 +107,13 @@ struct MoveParams {
 struct PinParams {
     session_id: String,
     pinned: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CloseParams {
+    session_id: String,
+    closed: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -606,6 +614,39 @@ pub async fn handle_pin(
             serde_json::json!({ "sessionId": session_id.to_string(), "pinned": p.pinned }),
         ),
         Err(e) => failed(id, "pin session", e),
+    }
+}
+
+/// `session/close`: close a topic, or reopen it with `closed: false`, the
+/// chat menu's Close topic on a paired window (#3410). The same
+/// `SessionService::set_closed` the window's own Close topic runs, so the
+/// host's strip dims the topic and its send guard refuses new turns exactly as
+/// a local close does.
+pub async fn handle_close(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: CloseParams = match parse(&id, params) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    let session_id = match uuid_field(&id, "sessionId", &p.session_id) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    let sessions = SessionService::new(service_context);
+    // Checked first: the write is a plain UPDATE, which would succeed against
+    // zero rows and answer a missing id as closed.
+    if let Err(resp) = require_session(&id, &sessions, session_id).await {
+        return resp;
+    }
+    match sessions.set_closed(session_id, p.closed).await {
+        Ok(()) => JsonRpcResponse::success(
+            id,
+            serde_json::json!({ "sessionId": session_id.to_string(), "closed": p.closed }),
+        ),
+        Err(e) => failed(id, "close topic", e),
     }
 }
 

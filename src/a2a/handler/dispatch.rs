@@ -71,6 +71,11 @@ pub async fn dispatch(
         "session/files" => {
             sessions::handle_session_files(req.id, req.params, service_context).await
         }
+        // The chat menu's View info for a paired peer (#3410): one session's
+        // info panel, read by the window's own reader on this pool.
+        "session/topic-info" => {
+            sessions::handle_session_topic_info(req.id, req.params, service_context).await
+        }
         // Config read/write for a paired peer's settings table (#3310).
         // Read is `a2a:read`; both writes are `a2a:manage` (gated in
         // `a2a::server`), and every key is checked against the table's own
@@ -155,6 +160,9 @@ pub async fn dispatch(
         // The rail's Pin on a paired window (#3409), `a2a:manage`: the
         // host's favorites sidecar, written by the window's own writer.
         "session/pin" => session_writes::handle_pin(req.id, req.params, service_context).await,
+        // The chat menu's Close topic on a paired window (#3410), `a2a:manage`:
+        // the closed flag the host's strip and send guard read.
+        "session/close" => session_writes::handle_close(req.id, req.params, service_context).await,
         // The row menu's React on a paired window (#3367), `a2a:send`: the
         // reader's own mark on a row, and a second toggle takes it back.
         "message/react" => session_writes::handle_react(req.id, req.params, service_context).await,

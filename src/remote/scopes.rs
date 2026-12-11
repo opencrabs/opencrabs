@@ -5,9 +5,9 @@
 //!
 //! | Scope        | Grants                                                  |
 //! |--------------|---------------------------------------------------------|
-//! | `a2a:read`   | `tasks/get`, `tasks/list`, `tasks/running`, `tasks/output`, `session/list`, `session/transcript`, `session/facts`, `session/plan`, `session/topics`, `session/previews`, `session/files`, `channel/status`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list` |
+//! | `a2a:read`   | `tasks/get`, `tasks/list`, `tasks/running`, `tasks/output`, `session/list`, `session/transcript`, `session/facts`, `session/plan`, `session/topics`, `session/previews`, `session/files`, `session/topic-info`, `channel/status`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list` |
 //! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify`, `session/create`, `message/react` |
-//! | `a2a:manage` | `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/move`, `session/icon`, `session/pin`, `session/truncate-after`, `session/approval-answer`, `blob/upload`, `blob/fetch`, `voice/transcribe`, `voice/speak`, `config/set`, `config/remove`, `models/switch`, `cwd/set` |
+//! | `a2a:manage` | `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/move`, `session/icon`, `session/pin`, `session/close`, `session/truncate-after`, `session/approval-answer`, `blob/upload`, `blob/fetch`, `voice/transcribe`, `voice/speak`, `config/set`, `config/remove`, `models/switch`, `cwd/set` |
 //!
 //! Rules:
 //! - Scopes only ever narrow: a pairing exchange picks a subset of
@@ -81,6 +81,10 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         // the transcript `read` already opens, whose tool calls carry the
         // same paths and what was written to them.
         | "session/files"
+        // #3410: one topic's info panel, the parent's title, a stamp and a
+        // row count. Less than the transcript `read` already opens, and the
+        // same class as the grouping `session/topics` serves.
+        | "session/topic-info"
         | "channel/status"
         | "session/notify-status"
         | "config/get"
@@ -119,6 +123,9 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         // own rail and sessions dialog order by: a write on the owner's view
         // like the icon beside it.
         | "session/pin"
+        // #3410: the closed flag refuses new turns on the host's topic, a
+        // ledger write like moving it.
+        | "session/close"
         // #3367: an edit's cut deletes every row after the edited one, the
         // host's answers included. The words are the reader's own, but the
         // rows that go are not, and none of them comes back: destructive on

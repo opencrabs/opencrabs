@@ -1219,6 +1219,37 @@ impl CrabSource {
         }
     }
 
+    /// One session's info panel, `None` when the crab has no such session
+    /// (#3410): the chat menu's View info.
+    ///
+    /// Both arms run `SessionService::topic_info`: this machine's over its
+    /// ledger, a paired crab's on the host behind `session/topic-info`, which
+    /// `a2a:read` opens, like the topic grouping the strip already reads.
+    pub async fn topic_info(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<crate::services::session::TopicInfo>> {
+        match self {
+            Self::Local(local) => local.sessions().await?.topic_info(id).await,
+            Self::Remote(remote) => instance_client::topic_info(&remote.target(), id).await,
+        }
+    }
+
+    /// Close a topic, or reopen it with `false` (#3410): the chat menu's
+    /// Close topic.
+    ///
+    /// Both arms run `SessionService::set_closed`: this machine's over its
+    /// ledger, a paired crab's on the host behind `session/close`, which needs
+    /// `a2a:manage`. The closed set is read back through [`Self::topic_state`].
+    pub async fn set_closed(&self, id: Uuid, closed: bool) -> Result<()> {
+        match self {
+            Self::Local(local) => local.sessions().await?.set_closed(id, closed).await,
+            Self::Remote(remote) => {
+                instance_client::set_closed(&remote.target(), &id.to_string(), closed).await
+            }
+        }
+    }
+
     /// Fold every topic of `parent` back into it. Answers how many came home.
     pub async fn merge_topics(&self, parent: Uuid) -> Result<usize> {
         match self {

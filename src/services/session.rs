@@ -14,6 +14,21 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 use uuid::Uuid;
 
+/// What the topic info panel shows (#2304): read once per open, never edited.
+/// One shape for both crabs (#3410): the window reads it from its own ledger
+/// and a host answers it for a paired window over `session/topic-info`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicInfo {
+    pub id: Uuid,
+    /// The parent's title, `None` for a session that is not a topic or a
+    /// parent with no title.
+    pub parent_title: Option<String>,
+    /// Unix seconds.
+    pub created_at: i64,
+    pub messages: i64,
+}
+
 /// Service for managing sessions
 #[derive(Clone)]
 pub struct SessionService {
@@ -508,6 +523,34 @@ impl SessionService {
     pub async fn set_session_icon(&self, id: Uuid, icon: Option<&str>) -> Result<()> {
         let repo = SessionRepository::new(self.context.pool());
         repo.set_topic_icon(id, icon).await
+    }
+
+    /// One session's info panel (#2304), `None` when the session does not
+    /// exist. A session that is not a topic reports no parent. The window's
+    /// panel and the host's `session/topic-info` both read it here (#3410).
+    pub async fn topic_info(&self, id: Uuid) -> Result<Option<TopicInfo>> {
+        let repo = SessionRepository::new(self.context.pool());
+        let Some((parent, created_at, messages)) = repo.topic_info(id).await? else {
+            return Ok(None);
+        };
+        let parent_title = match parent {
+            Some(p) => repo.find_by_id(p).await?.and_then(|s| s.title),
+            None => None,
+        };
+        Ok(Some(TopicInfo {
+            id,
+            parent_title,
+            created_at,
+            messages,
+        }))
+    }
+
+    /// Close a topic, or reopen it (#2305). A closed topic stays readable and
+    /// refuses new turns until reopened. The window's Close topic and the
+    /// host's `session/close` both write it here (#3410).
+    pub async fn set_closed(&self, id: Uuid, closed: bool) -> Result<()> {
+        let repo = SessionRepository::new(self.context.pool());
+        repo.set_closed(id, closed).await
     }
 
     /// Turn topics on or off for one session. Only the flag moves: existing

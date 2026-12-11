@@ -1,6 +1,6 @@
 //! Read-side JSON-RPC methods the instance rail calls on a remote crab:
-//! `session/list`, `session/transcript`, `session/facts`, `session/plan` and
-//! `tasks/list`.
+//! `session/list`, `session/transcript`, `session/facts`, `session/plan`,
+//! `session/topic-info` and `tasks/list`.
 //!
 //! All three are `a2a:read`. None of them mutates: a paired window may look
 //! at another crab's work, it may not change it. Sending stays behind
@@ -577,6 +577,58 @@ pub async fn handle_session_topics(
                 .collect::<Vec<_>>(),
         }),
     )
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TopicInfoParams {
+    session_id: String,
+}
+
+/// `session/topic-info`: one session's info panel, the chat menu's View info
+/// on a paired window (#3410). The same `SessionService::topic_info` the
+/// window's own panel reads: the parent's title, when the session was made and
+/// how many rows it holds. `info` is null for a session this host does not
+/// have, which is what the local read answers too.
+///
+/// Read-only and `a2a:read`, like `session/topics`: a title, a stamp and a
+/// count, less than the transcript `read` already opens.
+pub async fn handle_session_topic_info(
+    id: serde_json::Value,
+    params: serde_json::Value,
+    service_context: ServiceContext,
+) -> JsonRpcResponse {
+    let p: TopicInfoParams = match serde_json::from_value(params) {
+        Ok(p) => p,
+        Err(e) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INVALID_PARAMS,
+                format!("Invalid params: {e}"),
+            );
+        }
+    };
+    let session_id = match uuid::Uuid::parse_str(&p.session_id) {
+        Ok(u) => u,
+        Err(_) => {
+            return JsonRpcResponse::error(
+                id,
+                error_codes::INVALID_PARAMS,
+                "sessionId must be a UUID".to_string(),
+            );
+        }
+    };
+    match SessionService::new(service_context)
+        .topic_info(session_id)
+        .await
+    {
+        Ok(info) => JsonRpcResponse::success(id, serde_json::json!({ "info": info })),
+        Err(e) => JsonRpcResponse::error(
+            id,
+            error_codes::INTERNAL_ERROR,
+            format!("Could not read topic info: {e:#}"),
+        ),
+    }
 }
 
 #[cfg(test)]
