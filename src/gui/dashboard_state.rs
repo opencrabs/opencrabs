@@ -926,6 +926,10 @@ pub(crate) struct Dashboard {
     /// Every paired crab's split as the file keeps it, so a swap back to a
     /// crab puts its panes back (#3402). Read once when the window opens.
     pub(crate) remote_layouts: crate::remote_split::SavedRemoteLayouts,
+    /// Where each split of the remote tree was painted, by path, the remote
+    /// counterpart of `split_areas` (#3407). Its own map because the local
+    /// tree can be split at the same time and its paths would collide.
+    pub(crate) remote_split_areas: Rc<std::cell::RefCell<HashMap<Vec<usize>, [f32; 4]>>>,
     /// The last instance error, said in one line at the bottom of the strip's
     /// column. `None` is the normal state.
     pub(crate) instance_error: Option<SharedString>,

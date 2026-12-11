@@ -940,11 +940,43 @@ impl Dashboard {
         self.parked_panes.clear();
     }
 
+    /// The tree a divider belongs to: the window's own panes, or the open
+    /// crab's remote split (#3407).
+    pub(crate) fn split_tree_mut(&mut self, target: SplitTree) -> Option<&mut PaneTree> {
+        match target {
+            SplitTree::Local => self.panes.as_mut(),
+            SplitTree::Remote => self.remote_split.as_mut().map(|split| &mut split.tree),
+        }
+    }
+
+    /// Where that tree's splits were painted on the last frame, by path.
+    pub(crate) fn split_areas_of(
+        &self,
+        target: SplitTree,
+    ) -> &Rc<std::cell::RefCell<HashMap<Vec<usize>, [f32; 4]>>> {
+        match target {
+            SplitTree::Local => &self.split_areas,
+            SplitTree::Remote => &self.remote_split_areas,
+        }
+    }
+
+    /// Write that tree's layout to its own file: the local one beside the
+    /// window's geometry, the remote one keyed by its crab (#3402, #3407).
+    pub(crate) fn persist_split(&mut self, target: SplitTree) {
+        match target {
+            SplitTree::Local => self.persist_layout(),
+            SplitTree::Remote => self.persist_remote_layout(),
+        }
+    }
+
     /// Grab the divider between two children of one split (#2472, #2476).
     /// A double click puts that pair back to even, the quick way out of a
-    /// share dragged somewhere awkward.
+    /// share dragged somewhere awkward. `target` names the tree the divider
+    /// was drawn for, so a remote split resizes through this same door
+    /// (#3407).
     pub(crate) fn begin_divider_drag(
         &mut self,
+        target: SplitTree,
         path: &[usize],
         divider: usize,
         ev: &MouseDownEvent,
@@ -955,17 +987,16 @@ impl Dashboard {
         // answered before the borrow below so the write can take the window.
         if ev.click_count == 2 {
             let evened = self
-                .panes
-                .as_mut()
+                .split_tree_mut(target)
                 .is_some_and(|tree| tree.even_divider(path, divider));
             if evened {
-                self.persist_layout();
+                self.persist_split(target);
                 cx.notify();
             }
             return;
         }
         let stacked = {
-            let Some(tree) = self.panes.as_mut() else {
+            let Some(tree) = self.split_tree_mut(target) else {
                 return;
             };
             let Some(PaneTree::Split {
@@ -985,6 +1016,7 @@ impl Dashboard {
             ev.position.x
         };
         self.split_drag = Some(DividerDrag {
+            tree: target,
             path: path.to_vec(),
             divider,
             stacked,
@@ -1421,6 +1453,8 @@ impl Dashboard {
             chrome: &mut chrome,
             tops: &mut tops,
             drop: self.pane_drop,
+            tree: SplitTree::Local,
+            leaves: HashMap::new(),
         };
         let mut path = Vec::new();
         let tree = self.panes.as_ref().expect("checked a moment ago");
@@ -1432,6 +1466,8 @@ impl Dashboard {
 /// the axis it moves along, and where the pointer was on the last move.
 #[derive(Clone, Debug)]
 pub(crate) struct DividerDrag {
+    /// The tree the divider belongs to (#3407).
+    pub(crate) tree: SplitTree,
     /// The split's path from the root, the way [`PaneTree::at`] addresses it.
     pub(crate) path: Vec<usize>,
     /// Which divider of that split: the one between children `divider` and
@@ -1441,6 +1477,17 @@ pub(crate) struct DividerDrag {
     pub(crate) stacked: bool,
     /// Where the pointer was along that axis on the last move, in px.
     pub(crate) last: f32,
+}
+
+/// Which pane tree a divider belongs to (#3407). Both are drawn by the one
+/// walk in `pane_layout`; the drag only has to know which tree to move and
+/// which file to write when it is released.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SplitTree {
+    /// The window's own panes, written to `gui_layout.json`.
+    Local,
+    /// The open crab's remote split, written to `gui_remote_layout.json`.
+    Remote,
 }
 
 /// A pane picked up by its header (#2683). The drag carries the session that

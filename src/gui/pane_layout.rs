@@ -26,6 +26,7 @@ use std::rc::Rc;
 use uuid::Uuid;
 
 use crate::Dashboard;
+use crate::dashboard_panes::SplitTree;
 use crate::pane_chrome::{PaneFooterPart, split_divider};
 use crate::pane_view::{LeafBox, PaneView, leaf_box, pane_root_style};
 
@@ -65,6 +66,14 @@ pub(crate) struct PanesCtx<'a> {
     /// the half of it. The chat leaf is drawn while the window's own state is
     /// borrowed, so it cannot read this back through the handle a pane uses.
     pub(crate) drop: Option<(Uuid, DropHalf)>,
+    /// Which tree the walk draws, so a divider's drag moves that tree and is
+    /// written to that tree's file (#3407).
+    pub(crate) tree: SplitTree,
+    /// Leaves the caller drew itself, by session: a paired crab's panes, which
+    /// hold no `PaneView` and draw through the remote panel (#3402, #3407).
+    /// The walk lays them out exactly as it lays out a local pane, so the two
+    /// splits share their geometry and their dividers.
+    pub(crate) leaves: HashMap<Uuid, AnyElement>,
 }
 
 /// Draw the pane tree (#2472). A leaf is one pane and draws itself; a split
@@ -84,6 +93,9 @@ pub(crate) fn pane_element(
 ) -> AnyElement {
     match tree {
         PaneTree::Leaf { session, .. } => {
+            if let Some(element) = ctx.leaves.remove(session) {
+                return element;
+            }
             let is_chat = Some(*session) == ctx.chat_session;
             // A split pane draws its own frame: its transcript, its strips, its
             // composer, its name, its topics and its status row all live on the
@@ -186,12 +198,13 @@ pub(crate) fn pane_element(
                     let weak = ctx.entity.clone();
                     let drag_path = here.clone();
                     let interactive = ctx.interactive;
+                    let tree = ctx.tree;
                     let grab = move |ev: &MouseDownEvent, _window: &mut Window, cx: &mut App| {
                         if !interactive {
                             return;
                         }
                         let _ = weak.update(cx, |this, cx| {
-                            this.begin_divider_drag(&drag_path, ix, ev, cx);
+                            this.begin_divider_drag(tree, &drag_path, ix, ev, cx);
                         });
                     };
                     row = row.child(split_divider(stacked, grab));

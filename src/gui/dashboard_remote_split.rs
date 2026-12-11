@@ -10,7 +10,9 @@
 //! The walk lays panes out and nothing else. Every pane, live or parked, is
 //! drawn by `remote_leaf_element`, the builder the single remote view uses, so
 //! a remote pane has no painter of its own to drift from the one the reader
-//! already knows.
+//! already knows. The layout is not its own either: the panes are handed to
+//! the local split's walk, `pane_element`, so the slots, the dividers and
+//! their drag are the ones a local split has (#3407).
 
 use super::*;
 use crate::composer_chrome::{remote_chrome_model, remote_chrome_place};
@@ -381,13 +383,40 @@ impl Dashboard {
             .is_some_and(|split| split.is_split())
     }
 
-    /// The open crab's split, laid out across the conversation column.
+    /// The open crab's split, laid out across the conversation column by the
+    /// walk the local split draws with (#3407). A walk of its own drifted
+    /// from that one: its nested column sat at content height over a dead
+    /// band, and it drew no divider to drag. Here the panes are built and
+    /// handed to `pane_element`, which owns the geometry, the slots, the
+    /// measured areas and the dividers for both trees.
     pub(crate) fn remote_split_element(
         &mut self,
         width: f32,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // The shares are clamped to the pixel floor against the area the last
+        // frame painted, the same clamp `panes_body` runs on the local tree.
+        let root_area = self.remote_split_areas.borrow().get(&Vec::new()).copied();
+        if let Some([x0, y0, x1, y1]) = root_area
+            && let Some(tree) = self
+                .remote_split
+                .as_mut()
+                .filter(|split| split.is_split())
+                .map(|split| &mut split.tree)
+        {
+            let span = match tree {
+                PaneTree::Split { layout, .. } => {
+                    if layout.is_stacked() {
+                        y1 - y0
+                    } else {
+                        x1 - x0
+                    }
+                }
+                PaneTree::Leaf { .. } => 0.0,
+            };
+            tree.normalize(span);
+        }
         let Some((tree, live)) = self
             .remote_split
             .as_ref()
@@ -396,83 +425,99 @@ impl Dashboard {
         else {
             return div().into_any_element();
         };
-        self.remote_tree_node(&tree, live, width, window, cx)
+        // Every pane is built before the walk, because the walk borrows the
+        // window's state and a pane's builder needs it whole.
+        let mut leaves: HashMap<Uuid, AnyElement> = HashMap::new();
+        for session in tree.leaves() {
+            let share = tree.leaf_width_share(session).unwrap_or(1.0);
+            let span = if share < 1.0 {
+                split_pane_width(width, false, share)
+            } else {
+                width
+            };
+            let pane = self.remote_pane_leaf(session, live, span, window, cx);
+            leaves.insert(session, pane);
+        }
+        // The remote panes hold no `PaneView` and no window chrome: every
+        // slot the local leaves read is empty, and each leaf comes from
+        // `leaves`.
+        let states = HashMap::new();
+        let footers = HashMap::new();
+        let mut chrome = HashMap::new();
+        let mut tops = HashMap::new();
+        let mut ctx = PanesCtx {
+            chat: None,
+            chat_session: None,
+            chat_title: SharedString::from(""),
+            states: &states,
+            focus: None,
+            areas: &self.remote_split_areas,
+            entity: cx.entity().downgrade(),
+            interactive: true,
+            footers: &footers,
+            chrome: &mut chrome,
+            tops: &mut tops,
+            drop: None,
+            tree: SplitTree::Remote,
+            leaves,
+        };
+        let mut path = Vec::new();
+        let body = pane_element(&tree, &mut ctx, &mut path);
+        // The column a local split sits in: it fills the conversation's slot
+        // top to bottom and keeps the gutter a focus ring needs.
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .min_h_0()
+            .px_4()
+            .pt_3()
+            .pb_4()
+            .child(body)
+            .into_any_element()
     }
 
-    /// One node of the remote split: a pane, drawn by the leaf builder, or a
-    /// split laying its children along its axis by the tree's shares.
-    fn remote_tree_node(
+    /// One pane of the remote split, drawn by the leaf builder the single
+    /// remote view uses, in the frame a local pane wears: it takes the slack
+    /// of the slot the walk gives it, and its ring says which pane is live.
+    fn remote_pane_leaf(
         &mut self,
-        node: &PaneTree,
+        id: Uuid,
         live: Uuid,
         width: f32,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        match node {
-            PaneTree::Leaf { session, .. } => {
-                let id = *session;
-                let leaf = (id != live).then_some(id);
-                // A split pane takes its own span, never the single pane's
-                // centred measure (#2586).
-                let measure = chat_measure(width, true);
-                let body = self.remote_leaf_element(leaf, measure, false, window, cx);
-                let p = palette::current();
-                div()
-                    .id(SharedString::from(format!("remote-pane-{id}")))
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .size_full()
-                    .min_w_0()
-                    .min_h_0()
-                    .rounded(px(transcript::MESSAGE_RADIUS))
-                    .border_1()
-                    .border_color(rgb(if leaf.is_none() { p.accent } else { p.panel_hi }))
-                    .overflow_hidden()
-                    // A press anywhere in a parked pane gives it the caret:
-                    // its field, its buttons and its follow all run from the
-                    // live slot.
-                    .when_some(leaf, |d, id| {
-                        d.on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _ev: &MouseDownEvent, _window, cx| {
-                                this.focus_remote_leaf(id, cx);
-                            }),
-                        )
-                    })
-                    .child(body)
-                    .into_any_element()
-            }
-            PaneTree::Split {
-                layout, children, ..
-            } => {
-                let stacked = layout.is_stacked();
-                let mut row = div()
-                    .flex()
-                    .flex_1()
-                    .size_full()
-                    .min_w_0()
-                    .min_h_0()
-                    .gap_2()
-                    .when(stacked, |d| d.flex_col())
-                    .when(!stacked, |d| d.flex_row());
-                for child in children {
-                    let span = split_pane_width(width, stacked, child.share());
-                    let element = self.remote_tree_node(child, live, span, window, cx);
-                    row = row.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_shrink()
-                            .flex_basis(gpui::relative(child.share()))
-                            .min_w_0()
-                            .min_h_0()
-                            .child(element),
-                    );
-                }
-                row.into_any_element()
-            }
-        }
+        let leaf = (id != live).then_some(id);
+        // A split pane takes its own span, never the single pane's centred
+        // measure (#2586).
+        let measure = chat_measure(width, true);
+        let body = self.remote_leaf_element(leaf, measure, false, window, cx);
+        let p = palette::current();
+        div()
+            .id(SharedString::from(format!("remote-pane-{id}")))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .rounded(px(transcript::MESSAGE_RADIUS))
+            .border_1()
+            .border_color(rgb(if leaf.is_none() { p.accent } else { p.panel_hi }))
+            .overflow_hidden()
+            // A press anywhere in a parked pane gives it the caret: its field,
+            // its buttons and its follow all run from the live slot.
+            .when_some(leaf, |d, id| {
+                d.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _ev: &MouseDownEvent, _window, cx| {
+                        this.focus_remote_leaf(id, cx);
+                    }),
+                )
+            })
+            .child(body)
+            .into_any_element()
     }
 }

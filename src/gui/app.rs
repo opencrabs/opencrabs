@@ -830,6 +830,7 @@ pub(crate) fn run() {
                         remote_new: None,
                         remote_split: None,
                         remote_layouts: crate::remote_split::load(&crate::remote_split::path()),
+                        remote_split_areas: Rc::new(std::cell::RefCell::new(HashMap::new())),
                         composer: chat_leaf::Composer::new(editor),
                         history: dashboard_history,
                         agent_rx,

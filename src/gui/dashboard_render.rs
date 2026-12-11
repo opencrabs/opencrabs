@@ -3083,9 +3083,11 @@ impl Render for Dashboard {
                 }
                 // The divider drag, mapped onto the pane span recorded at paint
                 // time. The floor lives in split::share_after_drag, so a fast
-                // drag narrows a pane but never shuts it (#2476).
+                // drag narrows a pane but never shuts it (#2476). The drag
+                // names its tree, so a remote split moves here too (#3407).
                 if let Some(drag) = this.split_drag.clone() {
-                    let area = this.split_areas.borrow().get(&drag.path).copied();
+                    let areas = this.split_areas_of(drag.tree).clone();
+                    let area = areas.borrow().get(&drag.path).copied();
                     if let Some([x0, y0, x1, y1]) = area {
                         let span = if drag.stacked { y1 - y0 } else { x1 - x0 };
                         let now = if drag.stacked {
@@ -3095,7 +3097,7 @@ impl Render for Dashboard {
                         };
                         let travelled = now - drag.last;
                         if travelled != 0.0 {
-                            if let Some(tree) = this.panes.as_mut() {
+                            if let Some(tree) = this.split_tree_mut(drag.tree) {
                                 tree.drag_divider(&drag.path, drag.divider, travelled, span);
                             }
                             if let Some(active) = this.split_drag.as_mut() {
@@ -3158,9 +3160,10 @@ impl Render for Dashboard {
                     // (#2683): the band belongs to the drag, so it goes with it.
                     this.pane_drop = None;
                     // A divider dragged to a new size is a layout the user
-                    // chose, so the release is when it gets written (#2675).
-                    if this.split_drag.take().is_some() {
-                        this.persist_layout();
+                    // chose, so the release is when it gets written (#2675),
+                    // to the file of the tree it moved (#3407).
+                    if let Some(drag) = this.split_drag.take() {
+                        this.persist_split(drag.tree);
                     }
                 }),
             )

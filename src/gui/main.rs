@@ -155,7 +155,7 @@ mod window_platform;
 mod x11_window_state;
 
 use crate::composer_view::options_strip;
-use crate::dashboard_panes::{DividerDrag, PaneDrag, PaneGhost, splitter};
+use crate::dashboard_panes::{DividerDrag, PaneDrag, PaneGhost, SplitTree, splitter};
 use crate::dashboard_rail::{RAIL_DEFAULT_REM, RAIL_MAX_REM, RAIL_MIN_REM};
 use crate::dashboard_state::{Dashboard, FooterPlace, Screen, SendOrigin};
 use crate::help_view::{CommandLists, HelpView, help_screen};
