@@ -27,6 +27,22 @@ pub enum SubAgentState {
     Cancelled,
 }
 
+/// A plan worker's place in the plan it works for (#3391): the session
+/// whose plan it is, and the order of its one task in that plan.
+///
+/// Set by `plan start` at spawn and kept for the worker's lifetime, resume
+/// included. It is what lets a worker's result carry the line that tells
+/// the parent to record the verdict, and what stops a second start on a
+/// task a worker still owns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlanWorker {
+    /// The session whose plan the task belongs to.
+    pub plan_session_id: Uuid,
+
+    /// The task's order in that plan (1-based).
+    pub task_order: usize,
+}
+
 /// A spawned child agent.
 pub struct SubAgent {
     /// Unique identifier for this child
@@ -65,6 +81,12 @@ pub struct SubAgent {
     /// workers are spawned with this false (worker purity); root sessions
     /// are never registered here and are always unrestricted.
     pub allow_nested: bool,
+
+    /// The plan task this child works for, when `plan start` spawned it
+    /// (#3391). `None` for every other child. Kept for the child's
+    /// lifetime: a resumed plan worker reports the same way a fresh one
+    /// does.
+    pub plan_task: Option<PlanWorker>,
 
     /// Current state
     pub state: SubAgentState,
@@ -116,6 +138,7 @@ impl SubAgent {
             read_only: false,
             include_brain: false,
             allow_nested: true,
+            plan_task: None,
             state: SubAgentState::Running,
             cancel_token: CancellationToken::new(),
             join_handle: None,
@@ -321,7 +344,7 @@ impl SubAgentManager {
     /// `wait_agent` ([`Self::mark_completed`]'s bool): a waiter reads the
     /// result inline, and pushing anyway would duplicate it in the parent
     /// chat. Returns whether the result was delivered.
-    pub fn complete_and_deliver(
+    pub async fn complete_and_deliver(
         &self,
         id: &str,
         output: String,
@@ -330,14 +353,41 @@ impl SubAgentManager {
     ) -> bool {
         let should_push = self.mark_completed(id, output.clone());
         if should_push {
-            crate::brain::tools::subagent::spawn::push_result(
+            self.deliver_outcome(id, parent_session_id, label, Ok(&output)).await;
+        }
+        should_push
+    }
+
+    /// Deliver a finished child's outcome to the session that spawned it,
+    /// by the route its kind takes (#3391). A plan worker's result carries
+    /// the line that tells the parent to record the verdict on the plan;
+    /// any other child's keeps the plain framing. Callers decide whether to
+    /// deliver at all ([`Self::mark_completed`], [`Self::mark_failed`]).
+    pub(crate) async fn deliver_outcome(
+        &self,
+        id: &str,
+        parent_session_id: uuid::Uuid,
+        label: &str,
+        outcome: std::result::Result<&str, &str>,
+    ) {
+        match self.plan_task_of(id) {
+            Some(worker) => {
+                crate::brain::tools::plan_tool::push_worker_result(
+                    parent_session_id,
+                    worker,
+                    label,
+                    id,
+                    outcome,
+                )
+                .await
+            }
+            None => crate::brain::tools::subagent::spawn::push_result(
                 parent_session_id,
                 label,
                 id,
-                Ok(&output),
-            );
+                outcome,
+            ),
         }
-        should_push
     }
 
     /// Update agent state after failure. Returns whether to push, on the same
@@ -435,6 +485,34 @@ impl SubAgentManager {
                 SubAgentState::AwaitingInput => (working, awaiting + 1),
                 _ => (working, awaiting),
             })
+    }
+
+    /// The plan task a child works for (#3391), when `plan start` spawned
+    /// it.
+    pub fn plan_task_of(&self, id: &str) -> Option<PlanWorker> {
+        self.agents
+            .read()
+            .expect("subagent manager lock poisoned")
+            .get(id)
+            .and_then(|a| a.plan_task)
+    }
+
+    /// The child still working on one plan task (#3391): its id and label.
+    ///
+    /// `plan start` does not wait for a worker, so this is how a second
+    /// start on the same task finds out. A child parked at a round boundary
+    /// (`AwaitingInput`) still owns the task: its work is not collected
+    /// yet. Terminal children never match, whatever they worked on.
+    pub fn live_plan_worker(&self, worker: PlanWorker) -> Option<(String, String)> {
+        self.agents
+            .read()
+            .expect("subagent manager lock poisoned")
+            .values()
+            .find(|a| {
+                a.plan_task == Some(worker)
+                    && matches!(a.state, SubAgentState::Running | SubAgentState::AwaitingInput)
+            })
+            .map(|a| (a.id.clone(), a.label.clone()))
     }
 
     /// Check if an agent exists.

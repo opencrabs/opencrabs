@@ -402,12 +402,14 @@ impl Tool for TeamCreateTool {
                     }
                 };
 
-                manager.complete_and_deliver(
-                    &agent_id_clone,
-                    final_output,
-                    parent_of_member,
-                    &member_label,
-                );
+                manager
+                    .complete_and_deliver(
+                        &agent_id_clone,
+                        final_output,
+                        parent_of_member,
+                        &member_label,
+                    )
+                    .await;
             });
 
             // Register in subagent manager

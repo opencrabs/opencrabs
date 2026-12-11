@@ -3,7 +3,7 @@
 //! Sub-agent progress is streamed to `~/.opencrabs/tmp/detached/<agent_id>.json`
 //! so the main orchestrator can track status without session_search.
 
-use super::manager::{SubAgent, SubAgentManager};
+use super::manager::{PlanWorker, SubAgent, SubAgentManager};
 use crate::brain::agent::service::work_status::{WorkState, WorkStatus};
 use crate::brain::tools::error::{Result, ToolError};
 use crate::brain::tools::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
@@ -28,16 +28,7 @@ pub(crate) fn completion_message(
 ) -> crate::brain::agent::QueuedUserMessage {
     let (context_text, display_text) = match outcome {
         Ok(output) => {
-            let full_report_hint = if output.chars().count() > PUSHED_OUTPUT_LIMIT {
-                let path = crate::brain::agent::service::work_status::status_path(agent_id);
-                format!(
-                    "Preview truncated - the FULL untruncated report is persisted in {} \
-                     (field output_full).\n",
-                    path.display()
-                )
-            } else {
-                String::new()
-            };
+            let (clamped, full_report_hint) = clamped_output(agent_id, output);
             (
                 format!(
                     "[System: the sub-agent you spawned has finished.\n\
@@ -47,7 +38,7 @@ pub(crate) fn completion_message(
                      {full_report_hint}\
                      Report the result to the user and continue anything that was waiting on it. \
                      Do not re-spawn the agent — this IS its result.]",
-                    truncate_output(output)
+                    clamped
                 ),
                 format!("🤖 sub-agent finished: {label}"),
             )
@@ -72,15 +63,25 @@ pub(crate) fn completion_message(
     }
 }
 
-/// Keep the tail of a long output: the conclusion matters more than the
-/// opening, same as the detached-command completion path.
-fn truncate_output(output: &str) -> String {
+/// How much of a long output goes into the parent's context, and the note
+/// that says where the rest is (#3391). The tail is kept: the conclusion
+/// matters more than the opening, same as the detached-command completion
+/// path. Shared by every push that carries a child's output, so no route
+/// lets a long report in whole. Returns the text to carry and the hint
+/// about the status file that holds the full report (empty when nothing
+/// was cut).
+pub(crate) fn clamped_output(agent_id: &str, output: &str) -> (String, String) {
     if output.chars().count() <= PUSHED_OUTPUT_LIMIT {
-        return output.to_string();
+        return (output.to_string(), String::new());
     }
     let skip = output.chars().count() - PUSHED_OUTPUT_LIMIT;
     let tail: String = output.chars().skip(skip).collect();
-    format!("…(truncated)\n{tail}")
+    let hint = format!(
+        "Preview truncated - the FULL untruncated report is persisted in {} \
+         (field output_full).\n",
+        crate::brain::agent::service::work_status::status_path(agent_id).display()
+    );
+    (format!("…(truncated)\n{tail}"), hint)
 }
 
 /// Deliver a finished sub-agent's outcome to the session that spawned it.
@@ -90,9 +91,23 @@ pub(crate) fn push_result(
     agent_id: &str,
     outcome: std::result::Result<&str, &str>,
 ) {
+    deliver_push(
+        parent_session_id,
+        agent_id,
+        completion_message(label, agent_id, outcome),
+    );
+}
+
+/// Hand a finished child's message to the session that spawned it, and say
+/// where it went. The plain sub-agent framing and a plan worker's (#3391)
+/// both leave through here.
+pub(crate) fn deliver_push(
+    parent_session_id: uuid::Uuid,
+    agent_id: &str,
+    msg: crate::brain::agent::QueuedUserMessage,
+) {
     use crate::brain::agent::service::session_routes::{Delivery, deliver_to_session};
 
-    let msg = completion_message(label, agent_id, outcome);
     // interrupt=true (fork #13): a sub-agent completion is the parent's own
     // awaited work — it must reach the parent even mid-turn, exactly as
     // before the gate existed.
@@ -215,6 +230,10 @@ impl Tool for SpawnAgentTool {
                 "plan_session": {
                     "type": "string",
                     "description": "Optional session UUID whose plan state this child operates on (#908). When set, the child's plan tool resolves that session's plan (JSON, design .md, markers, task goal) instead of its own. Plan-driven execution passes the parent session id here so a task worker sees the parent's checklist; the child's own session stays fresh. Omit for normal sub-agents."
+                },
+                "plan_task_order": {
+                    "type": "integer",
+                    "description": "Set by `plan start` with isolated: true, for a plan task worker only (#3391): the order of the plan task this child works on, in the plan named by `plan_session`. A child spawned with both reports its result with the line that tells the parent to record the verdict, and `plan start` does not start that task again while the child runs. Needs `plan_session`. Omit for every other sub-agent."
                 }
             },
             "required": ["prompt"]
@@ -337,6 +356,38 @@ impl Tool for SpawnAgentTool {
                 ToolError::InvalidInput(format!("'plan_session' must be a valid UUID: {e}"))
             })?),
             None => None,
+        };
+        // #3391: a plan task worker is known by two keys together, the
+        // session whose plan it works for and the order of its task in that
+        // plan. The pair rides on the child's record, so its result can
+        // carry the line that tells the parent to record the verdict, and a
+        // second start on the same task can be refused. Either key alone is
+        // a mistake, so it is refused rather than ignored.
+        let plan_task_order = match input.get("plan_task_order") {
+            None => None,
+            Some(value) => {
+                let order = value
+                    .as_u64()
+                    .filter(|order| *order > 0)
+                    .ok_or_else(|| {
+                        ToolError::InvalidInput(
+                            "'plan_task_order' must be a whole number of 1 or more".into(),
+                        )
+                    })?;
+                Some(order as usize)
+            }
+        };
+        let plan_task = match (plan_session_override, plan_task_order) {
+            (Some(plan_session_id), Some(task_order)) => Some(PlanWorker {
+                plan_session_id,
+                task_order,
+            }),
+            (None, Some(_)) => {
+                return Err(ToolError::InvalidInput(
+                    "'plan_task_order' names a task in a plan, so it needs 'plan_session'".into(),
+                ));
+            }
+            _ => None,
         };
 
         // We need a ServiceContext to create a session for the child
@@ -687,12 +738,14 @@ impl Tool for SpawnAgentTool {
                             );
                         }
                         if manager.mark_failed(&agent_id_clone, e.to_string()) {
-                            push_result(
-                                parent_session_id,
-                                &label_clone,
-                                &agent_id_clone,
-                                Err(&e.to_string()),
-                            );
+                            manager
+                                .deliver_outcome(
+                                    &agent_id_clone,
+                                    parent_session_id,
+                                    &label_clone,
+                                    Err(&e.to_string()),
+                                )
+                                .await;
                         }
                         return;
                     }
@@ -725,12 +778,14 @@ impl Tool for SpawnAgentTool {
                 }
                 None => final_output,
             };
-            manager.complete_and_deliver(
-                &agent_id_clone,
-                final_output,
-                parent_session_id,
-                &label_clone,
-            );
+            manager
+                .complete_and_deliver(
+                    &agent_id_clone,
+                    final_output,
+                    parent_session_id,
+                    &label_clone,
+                )
+                .await;
         });
 
         // Register in manager
@@ -738,6 +793,7 @@ impl Tool for SpawnAgentTool {
             read_only,
             include_brain,
             allow_nested,
+            plan_task,
             cancel_token,
             join_handle: Some(handle),
             input_tx: Some(input_tx),
@@ -749,7 +805,7 @@ impl Tool for SpawnAgentTool {
             )
         });
 
-        Ok(ToolResult::success(format!(
+        let mut spawned = ToolResult::success(format!(
             "Spawned sub-agent '{}' with id: {}\nSession: {}\nAccess: {}\nBrain: {}\nPrompt: {}{}",
             label,
             agent_id,
@@ -765,6 +821,10 @@ impl Tool for SpawnAgentTool {
                 .as_deref()
                 .map(|n| format!("\nNote: {n}"))
                 .unwrap_or_default()
-        )))
+        ));
+        // The id on its own, for a caller that acts on the child instead of
+        // showing the receipt (#3391: `plan start` names it).
+        spawned.metadata.insert("agent_id".to_string(), agent_id);
+        Ok(spawned)
     }
 }

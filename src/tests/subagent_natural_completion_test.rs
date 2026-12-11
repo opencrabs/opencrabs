@@ -90,8 +90,9 @@ fn resumed_and_team_created_agents_deliver_results_to_parent() {
     );
     let spawn_src = include_str!("../brain/tools/subagent/spawn.rs");
     assert!(
-        spawn_src.contains("push_result("),
-        "spawn path must push its result to the parent session (#1197)"
+        spawn_src.contains(".complete_and_deliver(") && spawn_src.contains(".deliver_outcome("),
+        "spawn path must deliver its result to the parent session (#1197), \
+         through the shared route (#3391)"
     );
     let manager_src = include_str!("../brain/tools/subagent/manager.rs");
     assert!(

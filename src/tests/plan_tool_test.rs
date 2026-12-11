@@ -1096,8 +1096,9 @@ fn task_execution_decision_table() {
             reason: "task already in progress — retry resumes inline"
         }
     );
-    // Row 6 exception — explicit isolation forces a fresh worker even for
-    // an InProgress task (start blocks, so no live worker can exist).
+    // Row 6 exception: explicit isolation forces a fresh worker even for
+    // an InProgress task. A live worker on it is refused earlier, by the
+    // start handler and for every path (#3391), so it never reaches here.
     assert_eq!(
         resolve_task_execution(Some(true), true, true, true, false, true, true, true),
         Isolated
@@ -1533,16 +1534,20 @@ fn audit_criteria_policy_unchanged_no_belief() {
 
 #[test]
 fn start_announcements_name_the_subagent_explicitly() {
-    use crate::brain::tools::plan_tool::{inline_executor_suffix, subagent_outcome_notice};
+    use crate::brain::tools::plan_tool::{inline_executor_suffix, worker_executor_suffix};
 
-    // Isolated mode receipt: parent learns a subagent DID the work.
-    let ok = subagent_outcome_notice(true);
-    assert!(ok.contains("A subagent completed this task"));
-    assert!(ok.contains("dedicated subagent session was spawned"));
-    assert!(ok.contains("verified against the plan on disk"));
-
-    let failed = subagent_outcome_notice(false);
-    assert!(failed.contains("did NOT complete"));
+    // Worker mode receipt (#3391): the parent learns a subagent is RUNNING
+    // the task and that nothing is verified yet. The old text claimed the
+    // work was finished and verified, which is never true at spawn time.
+    let running = worker_executor_suffix(3, "ab12cd34");
+    assert!(running.contains("executor=worker"));
+    assert!(running.contains("'plan-task-3'"));
+    assert!(running.contains("id ab12cd34"));
+    assert!(running.contains("nothing is verified yet"));
+    assert!(running.contains("comes to you as a message when it ends"));
+    assert!(running.contains("Do not do the work inline"));
+    assert!(!running.contains("completed this task"));
+    assert!(!running.contains("verified against the plan"));
 
     // Inline mode echo: parent learns NO subagent exists.
     let inline = inline_executor_suffix();
@@ -1697,4 +1702,161 @@ fn validate_task_scope_rejects_malformed() {
         validate_task_scope(&ok, wd).is_ok(),
         "disjoint scope with allowed tools must validate"
     );
+}
+
+// ── #3391: the isolated start returns at spawn ─────────────────────
+
+/// #3391: `plan start` with a worker returns at spawn. The start handler
+/// must not collect at spawn time (the old bug reported a finished,
+/// verified worker from the spawn receipt), and the worker's spawn must
+/// name its task so its result takes the plan route.
+#[test]
+fn isolated_start_reports_a_spawned_worker_not_a_finished_one() {
+    let src = include_str!("../brain/tools/plan_tool.rs");
+    let isolated = src
+        .find("TaskExecutionPath::Isolated =>")
+        .expect("isolated arm missing");
+    let inline = src
+        .find("TaskExecutionPath::Inline { reason } =>")
+        .expect("inline arm missing");
+    assert!(isolated < inline, "arm order changed; fix the pins");
+    let arm = &src[isolated..inline];
+    assert!(
+        !arm.contains("report_after_worker("),
+        "the isolated arm must not collect at spawn time (#3391)"
+    );
+    assert!(
+        arm.contains("worker_executor_suffix("),
+        "the isolated arm must answer with a worker-started receipt (#3391)"
+    );
+    assert!(
+        src.contains("\"plan_task_order\": order"),
+        "the plan worker spawn must name its task (#3391)"
+    );
+    // The collector keeps its definition and exactly one caller: the
+    // message built when the worker's result is delivered.
+    assert_eq!(
+        src.matches("report_after_worker(").count(),
+        2,
+        "report_after_worker must keep only its definition and the \
+         delivery-time caller (#3391)"
+    );
+}
+
+/// #3391: only a running worker, or one parked at a round boundary, holds
+/// its plan task. Terminal children and other tasks never match, so a
+/// finished worker cannot block the task it worked on.
+#[test]
+fn live_plan_worker_matches_only_a_running_owner() {
+    use crate::brain::tools::subagent::manager::PlanWorker;
+    use crate::brain::tools::subagent::{SubAgent, SubAgentManager};
+
+    let manager = SubAgentManager::new();
+    let sid = uuid::Uuid::new_v4();
+    let key = PlanWorker {
+        plan_session_id: sid,
+        task_order: 1,
+    };
+    // Nobody registered: nothing holds the task.
+    assert!(manager.live_plan_worker(key).is_none());
+
+    manager.insert(SubAgent {
+        plan_task: Some(key),
+        ..SubAgent::new("w1", "plan-task-1", uuid::Uuid::new_v4(), sid)
+    });
+    let live = manager.live_plan_worker(key).expect("a running worker holds its task");
+    assert_eq!(live, ("w1".to_string(), "plan-task-1".to_string()));
+
+    // Parked at a round boundary: its work is not collected yet.
+    manager.mark_awaiting_input("w1");
+    assert!(manager.live_plan_worker(key).is_some());
+
+    // Another task in the same plan, or the same order in another plan.
+    let other_task = PlanWorker {
+        plan_session_id: sid,
+        task_order: 2,
+    };
+    assert!(manager.live_plan_worker(other_task).is_none());
+    let other_plan = PlanWorker {
+        plan_session_id: uuid::Uuid::new_v4(),
+        task_order: 1,
+    };
+    assert!(manager.live_plan_worker(other_plan).is_none());
+
+    // Terminal: the task is free again.
+    manager.mark_failed("w1", "boom".to_string());
+    assert!(manager.live_plan_worker(key).is_none());
+}
+
+/// A worker's result reaches the parent as its own message, carrying the
+/// worker's real output and the line that tells the parent to record the
+/// verdict (#3391). Workers hold no plan pen (#1195), so the row is left
+/// exactly as it is.
+#[tokio::test]
+async fn worker_result_message_carries_the_real_output_and_the_verdict_line() {
+    in_temp_home(async {
+        use crate::brain::agent::PushOrigin;
+        use crate::brain::tools::plan_tool::{report_failed_worker, worker_result_message};
+        use crate::brain::tools::subagent::manager::PlanWorker;
+
+        let tool = PlanTool;
+        let ctx = setup_plan_with_tasks(&tool, 2).await;
+        let plan = load_plan(ctx.session_id)
+            .await
+            .expect("plan must exist");
+        let worker = PlanWorker {
+            plan_session_id: ctx.session_id,
+            task_order: 1,
+        };
+
+        // Success: the worker's own words come through, under the line
+        // that tells the parent to record the verdict.
+        let msg = worker_result_message(
+            worker,
+            "plan-task-1",
+            "ab12cd34",
+            Some(&plan),
+            Ok("tests pass: 3 run, 0 failed"),
+        );
+        assert_eq!(msg.origin, PushOrigin::SubAgent);
+        assert!(msg.bg_meta.is_none(), "a worker result draws no task card");
+        assert!(msg.context_text.contains("tests pass: 3 run, 0 failed"));
+        assert!(msg.context_text.contains("Task #1"));
+        assert!(msg.context_text.contains("Record the verdict yourself"));
+        assert!(msg.context_text.contains("Progress: 0/2 done"));
+        assert!(msg.display_text.contains("plan task #1 worker finished"));
+
+        // A long report is clamped like every pushed child output, and the
+        // message says where the full one is.
+        let long = format!("HEAD{}", "x".repeat(5000));
+        let msg = worker_result_message(worker, "plan-task-1", "ab12cd34", Some(&plan), Ok(&long));
+        assert!(msg.context_text.contains("…(truncated)"));
+        assert!(msg.context_text.contains("(field output_full)"));
+        assert!(!msg.context_text.contains("HEAD"), "the cut head leaked back in");
+
+        // Failure: says the worker failed, tells the parent to record a
+        // fail, and never reads as a finish.
+        let msg = worker_result_message(
+            worker,
+            "plan-task-1",
+            "ab12cd34",
+            Some(&plan),
+            Err("boom"),
+        );
+        assert!(msg.context_text.contains("has failed"));
+        assert!(msg.context_text.contains("action=fail"));
+        assert!(msg.context_text.contains("boom"));
+        assert!(!msg.context_text.contains("has finished"));
+        assert!(msg.display_text.contains("plan task #1 worker failed"));
+
+        // Plan or task gone: the collector's anomaly text, and nothing
+        // claimed about the row.
+        let (ok, report) = report_failed_worker(1, None, "boom");
+        assert!(!ok);
+        assert!(report.contains("vanished"));
+        let (ok, report) = report_failed_worker(9, Some(&plan), "boom");
+        assert!(!ok);
+        assert!(report.contains("missing from the plan"));
+    })
+    .await;
 }
