@@ -1256,6 +1256,9 @@ pub fn pin_mark(favorited: bool) -> (bool, u32) {
 /// Full rail cards use one media size for stored pictures, platform marks and
 /// initials placeholders.
 pub const RAIL_MARK_REMS: f32 = 1.75;
+/// A row nested under a crab's card (#3424) hangs a step smaller: its mark
+/// sheds a half rem so the crab's own square above it stays the larger one.
+pub const RAIL_NEST_MARK_REMS: f32 = 1.25;
 /// The closed rail fits its 24px mark with 4px on either side (#2982).
 pub const COLLAPSED_RAIL_REM: f32 = 2.0;
 /// The rail's left inset, shared by the brand header and every full row so
@@ -1310,13 +1313,14 @@ fn placeholder_colour(id: uuid::Uuid) -> u32 {
 /// A same-size rounded square for a session with neither stored artwork nor a
 /// platform mark. The explicit flex display makes the alignment center the one
 /// initial instead of leaving it at the content edge of a block container.
-fn initial_placeholder(id: uuid::Uuid, label: &str) -> AnyElement {
+/// The caller picks the size, so a nested row's square hangs smaller (#3424).
+fn initial_placeholder(id: uuid::Uuid, label: &str, mark_rems: f32) -> AnyElement {
     let base = placeholder_colour(id);
     let highlight = gui_theme::mix(base, 0xffffff, 18, 100);
     div()
         .flex()
         .flex_none()
-        .size(rems(RAIL_MARK_REMS))
+        .size(rems(mark_rems))
         .rounded_md()
         .items_center()
         .justify_center()
@@ -1600,6 +1604,12 @@ pub struct RowFlags {
     /// The view-wired pin/unpin control (#2803), shared by full and compact rows.
     pub pin_toggle: Option<Stateful<Div>>,
     pub indented: bool,
+    /// The row hangs under a crab's collapsible card (#3424). Nested rows
+    /// keep their identity (name, platform mark, stamp, live activity, plan
+    /// bar, running line) and shed the bulk a top-level card carries. Topics
+    /// keep `indented` instead: a topic drops its platform mark, its stamp
+    /// and its own label, which a session under a crab keeps.
+    pub nested: bool,
     pub closed: bool,
     /// The spinner glyph for a row that has work in flight (#2636), or `None`.
     /// The rail supplies the frame from its one shared clock; this module only
@@ -1898,6 +1908,7 @@ pub fn row(card: &RailCard, flags: RowFlags, chips: Option<Stateful<Div>>) -> St
         cursored,
         pin_toggle,
         indented,
+        nested,
         closed,
         badge,
         preview,
@@ -1924,6 +1935,13 @@ pub fn row(card: &RailCard, flags: RowFlags, chips: Option<Stateful<Div>>) -> St
     // a supported channel keeps its standalone mark; every other session gets
     // a stable initial placeholder so its title never shifts left.
     let platform = rail::platform_of(stored.filter(|_| !indented));
+    // One media size per row: nested rows hang a half rem smaller (#3424),
+    // so the crab's own square above them stays the larger one.
+    let mark_rems = if nested {
+        RAIL_NEST_MARK_REMS
+    } else {
+        RAIL_MARK_REMS
+    };
     let picture = icon.map(|icon| {
         let badge = platform
             .and_then(|platform| {
@@ -1951,16 +1969,16 @@ pub fn row(card: &RailCard, flags: RowFlags, chips: Option<Stateful<Div>>) -> St
         div()
             .relative()
             .flex_none()
-            .size(rems(RAIL_MARK_REMS))
+            .size(rems(mark_rems))
             .child(icon)
             .when_some(badge, |d, badge| d.child(badge))
             .into_any_element()
     });
     let marks = picture
         .or_else(|| {
-            platform.and_then(|platform| platform_icons::platform_icon(platform, RAIL_MARK_REMS))
+            platform.and_then(|platform| platform_icons::platform_icon(platform, mark_rems))
         })
-        .unwrap_or_else(|| initial_placeholder(card.id, &label));
+        .unwrap_or_else(|| initial_placeholder(card.id, &label, mark_rems));
     let title_text = div()
         // A closed topic reads dimmed: still there, no longer taking work.
         .text_color(rgb(if closed {
@@ -1977,7 +1995,7 @@ pub fn row(card: &RailCard, flags: RowFlags, chips: Option<Stateful<Div>>) -> St
         .flex_1()
         .min_w_0()
         .child(SharedString::from(fit(&label, 42)));
-    let title_text = if indented {
+    let title_text = if indented || nested {
         title_text.text_xs()
     } else {
         title_text.text_sm().font_weight(gpui::FontWeight::BOLD)
@@ -2087,7 +2105,14 @@ pub fn row(card: &RailCard, flags: RowFlags, chips: Option<Stateful<Div>>) -> St
             // the preview is streaming, and it hands the slot back the
             // moment the turn settles.
             let live_line = activity.is_some();
-            let preview = activity.or(preview);
+            // A nested row sheds the settled message and keeps the live line
+            // (#3424): the preview is the bulk a card under a crab does not
+            // carry, while "what is happening now" must still show.
+            let preview = if nested {
+                activity
+            } else {
+                activity.or(preview)
+            };
             // The message line is pure conversation context: it paints only
             // when a readable user/assistant message exists. The ledger
             // stamp lives on the title line, so a quiet card simply stops
@@ -2138,6 +2163,7 @@ pub fn row(card: &RailCard, flags: RowFlags, chips: Option<Stateful<Div>>) -> St
         .w_full()
         .p_2()
         .when(indented, |d| d.pr_2().py_1())
+        .when(nested, |d| d.pr_2().py_1())
         // The left inset is computed, not a utility class: the selected row
         // gives the accent bar's width back so its media stays on the axis
         // every other row and the brand logo share (#3013).

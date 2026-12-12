@@ -431,7 +431,7 @@ impl Render for RailView {
             for group in groups {
                 rows.push(self.crab_group_header(group, cx));
                 for row in &self.frame.rows[group.row_start..group.row_start + group.row_len] {
-                    rows.push(self.row_element(row, phase, window, cx));
+                    rows.push(self.row_element(row, phase, false, window, cx));
                 }
                 if !group.folded
                     && group.row_len == 0
@@ -451,7 +451,7 @@ impl Render for RailView {
             }
         } else {
             for row in &self.frame.rows {
-                rows.push(self.row_element(row, phase, window, cx));
+                rows.push(self.row_element(row, phase, false, window, cx));
             }
         }
         // The channel chip (#2452): quiet notice plus the one action, drawn at
@@ -496,6 +496,7 @@ impl RailView {
         &self,
         row: &RailRow,
         phase: Duration,
+        nested: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -531,6 +532,7 @@ impl RailView {
             cursored: row.flags.cursored,
             pin_toggle: Some(pin_toggle),
             indented: row.flags.indented,
+            nested,
             closed: row.flags.closed,
             // One glyph cell, from the rail's own clock, so a list of busy rows
             // blinks as one spinner instead of ten (#2636). Only a live turn
