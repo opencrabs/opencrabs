@@ -291,3 +291,43 @@ fn a_remote_rewrite_stops_cuts_and_sends_on_the_crab() {
         "the rows the cut dropped leave the screen"
     );
 }
+
+const KEYS: &str = include_str!("../dashboard_keys.rs");
+
+/// The field a rewrite opens on a paired crab's row keeps the keyboard until
+/// it is sent or closed, the way the chat's does (#3414). The window's key
+/// handler sees every key the field types, and its crab branch used to read
+/// "the crab's composer is not focused" as "the frame before the composer
+/// takes the keys" and ask the composer for the caret: the first key landed
+/// in the row, every key after it in the composer under it. The row's field
+/// has to be asked first, and a key it holds is left to it.
+#[test]
+fn a_remote_rewrite_keeps_the_keyboard_it_was_opened_with() {
+    let on_key = flat(fn_body(KEYS, "pub(crate) fn on_key("));
+    let branch = on_key
+        .find("ifself.screen==Screen::Chat&&self.instance_remote_open(){")
+        .unwrap_or_else(|| panic!("the crab's keys have their own branch: {on_key}"));
+    let rest = on_key.get(branch..).expect("find lands on a char boundary");
+    let reclaim = rest
+        .find("editor.focus_pending=true;")
+        .unwrap_or_else(|| panic!("the branch hands the composer the caret: {rest}"));
+    let held = rest
+        .find("ifself.remote_edit_focused(window,cx){return;}")
+        .unwrap_or_else(|| panic!("a focused row field keeps its keys: {rest}"));
+    assert!(
+        held < reclaim,
+        "the row's field is asked before the composer takes the caret: {rest}"
+    );
+    let focused = flat(fn_body(MESSAGES, "pub(crate) fn remote_edit_focused("));
+    for needle in [
+        "self.remote_transcript.iter()",
+        "split.parked.values()",
+        "t.edit.as_ref()",
+        "open.editor.read(cx).focus_handle.is_focused(window)",
+    ] {
+        assert!(
+            focused.contains(needle),
+            "every pane's open rewrite is asked, live or parked ({needle}): {focused}"
+        );
+    }
+}
