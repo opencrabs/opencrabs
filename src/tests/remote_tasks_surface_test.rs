@@ -23,7 +23,7 @@
 //! tests follow.
 
 use crate::remote::instance_client::{parse_running_tasks, parse_task_output};
-use crate::remote::scopes::{SCOPE_READ, scope_for_method};
+use crate::remote::scopes::{scope_for_method, SCOPE_READ};
 use crate::utils::sanitize::redact_command_always;
 
 /// The host side of the two methods.
@@ -261,8 +261,9 @@ fn a_swap_drops_the_roster() {
     // The roster is pinned at both hops: the group hands the caller's roster
     // to the one row builder, and that builder paints the badge from it.
     let rows = body(INSTANCES, "fn remote_group_rows(");
+    let rows_flat: String = rows.split_whitespace().collect();
     assert!(
-        rows.contains("remote_rail_rows_of(sessions, parents, pinned, selected, &running,"),
+        rows_flat.contains("remote_rail_rows_of(sessions,parents,pinned,closed,selected,&running,"),
         "the group's rows are built from the running roster the caller passes (#3411)"
     );
     let built = body(INSTANCES, "fn remote_rail_rows_of(");
