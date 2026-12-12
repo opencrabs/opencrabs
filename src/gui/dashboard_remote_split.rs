@@ -257,6 +257,18 @@ impl Dashboard {
                 self.install_remote_live(state, cx);
             }
         }
+        // A pick or a picker on the pane that closed leaves with its rows
+        // (#3412), the way the chat's leave on a switch.
+        if self.msg_select_leaf == Some(session) {
+            self.msg_select_leaf = None;
+            self.msg_select.cancel();
+        }
+        if self.forward_leaf == Some(session) {
+            self.forward_pick = None;
+            self.forward_leaf = None;
+            self.forward_query.clear();
+            self.forward_cursor = None;
+        }
         if !self
             .remote_split
             .as_ref()

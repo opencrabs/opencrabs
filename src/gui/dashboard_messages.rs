@@ -314,6 +314,28 @@ impl Dashboard {
     /// it came from is not a forward. Used by the picker, and by the menu to
     /// decide whether Forward has anywhere to go at all.
     fn forward_destinations_from(&self, source: Uuid) -> Vec<(Uuid, String)> {
+        // A paired crab's row forwards between that crab's own sessions
+        // (#3412): the rows its rail lists, topic chips included, in the
+        // rail's order, never this machine's. Cross-crab forward is #3413.
+        if self.remote_leaf(source).is_some() {
+            return self
+                .remote_rail_rows()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|row| !row.flags.closed)
+                .flat_map(|row| {
+                    let card = (row.card.id, rail::rail_title(row.card.title.as_deref(), None));
+                    let kids: Vec<(Uuid, String)> = row
+                        .chips
+                        .iter()
+                        .flat_map(|chips| chips.kids.iter())
+                        .map(|kid| (kid.id, kid.title.to_string()))
+                        .collect();
+                    std::iter::once(card).chain(kids)
+                })
+                .filter(|(id, _)| *id != source && !self.sessions.is_closed(*id))
+                .collect();
+        }
         self.sessions
             .ordered()
             .filter(|s| s.id != source && !self.sessions.is_closed(s.id))
@@ -1103,25 +1125,28 @@ impl Dashboard {
         });
         items.push((MessageAction::Reply.label().to_string(), Rc::new(reply)));
         // Forward needs somewhere to go: with no other session on the rail
-        // the item would open an empty picker, so it is left out instead.
-        // A paired crab's row is left out too (#3367): the picker writes into
-        // this machine's sessions, and the row lives on another one.
+        // the item would open an empty picker, so it is left out instead. A
+        // paired crab's row forwards between that crab's own sessions
+        // (#3412): the picker lists the host's rail, so the same test holds.
         let remote_row = self
             .msg_menu_leaf
             .is_some_and(|session| self.remote_leaf(session).is_some());
-        if !remote_row && !self.forward_destinations_from(row.session_id).is_empty() {
+        if !self.forward_destinations_from(row.session_id).is_empty() {
             let forward = cx.listener(move |this, _ev, _window, cx| {
                 cx.stop_propagation();
                 this.msg_forward_row(cx);
             });
             items.push((MessageAction::Forward.label().to_string(), Rc::new(forward)));
         }
-        // Select needs a row in the window's persisted transcript. Split rows
-        // and unsaved live entries cannot be counted by that mode (#2827/#2925).
-        if !self.msg_menu_live && self.msg_menu_leaf.is_none() {
+        // Select needs a stored row in a transcript the mode can count: the
+        // window's chat, or a paired crab's pane, whose rows are the host's
+        // (#3412). Local split rows and unsaved live entries cannot be counted
+        // by that mode (#2827/#2925).
+        if !self.msg_menu_live && (self.msg_menu_leaf.is_none() || remote_row) {
+            let leaf = self.msg_menu_leaf;
             let select = cx.listener(move |this, _ev, _window, cx| {
                 cx.stop_propagation();
-                this.msg_select_row(id, cx);
+                this.msg_select_row(id, leaf, cx);
             });
             items.push((MessageAction::Select.label().to_string(), Rc::new(select)));
         }
@@ -1135,7 +1160,7 @@ impl Dashboard {
         if !self.msg_select.is_active() {
             self.msg_select.begin();
         }
-        let order: Vec<Uuid> = self.chat_state.transcript.message_ids();
+        let order: Vec<Uuid> = self.msg_select_state().message_ids();
         if shift {
             self.msg_select.extend(&order, &id);
         } else {
@@ -1146,8 +1171,11 @@ impl Dashboard {
     }
 
     /// "Select" from a row's menu: enter select mode with that row picked, so
-    /// a run of rows starts at the one the user pointed at.
-    pub(crate) fn msg_select_row(&mut self, id: Uuid, cx: &mut Context<Self>) {
+    /// a run of rows starts at the one the user pointed at. `leaf` is the
+    /// surface the row was pressed on: `None` for the window's chat, or the
+    /// paired crab's pane, whose rows the mode then counts (#3412).
+    pub(crate) fn msg_select_row(&mut self, id: Uuid, leaf: Option<Uuid>, cx: &mut Context<Self>) {
+        self.msg_select_leaf = leaf.filter(|session| self.remote_leaf(*session).is_some());
         self.msg_select.begin();
         self.msg_select.toggle(id);
         self.msg_menu = None;
@@ -1228,8 +1256,11 @@ impl Dashboard {
         if rows.is_empty() {
             return;
         }
+        // The picks' own surface answers them: a paired crab's pane quotes
+        // into that pane's field (#3412), the chat into the chat's.
+        let leaf = self.msg_select_leaf;
         self.msg_select.cancel();
-        self.reply_rows(rows, None, cx);
+        self.reply_rows(rows, leaf, cx);
     }
 
     /// Answer the row the menu was opened on (#2827), whichever role it has.
@@ -1245,19 +1276,21 @@ impl Dashboard {
     /// Order matters: the destination reads them the way the source showed
     /// them, not the order they happened to be clicked.
     pub(crate) fn msg_picked_rows(&self) -> Vec<Message> {
-        let order: Vec<Uuid> = self.chat_state.transcript.message_ids();
+        let state = self.msg_select_state();
+        let order: Vec<Uuid> = state.message_ids();
         self.msg_select
             .picked_in_order(&order)
             .into_iter()
-            .filter_map(|id| {
-                self.chat_state
-                    .transcript
-                    .rows
-                    .iter()
-                    .find(|m| m.id == id)
-                    .cloned()
-            })
+            .filter_map(|id| state.rows.iter().find(|m| m.id == id).cloned())
             .collect()
+    }
+
+    /// The transcript select mode counts in: the window's chat, or the paired
+    /// crab's pane the mode was started on (#3412), whose rows are the host's.
+    pub(crate) fn msg_select_state(&self) -> &transcript::TranscriptState {
+        self.msg_select_leaf
+            .and_then(|session| self.remote_leaf(session))
+            .map_or(&self.chat_state.transcript, |t| &t.state)
     }
 
     /// "Forward" on the row the menu was opened on: pick it and go straight
@@ -1279,7 +1312,9 @@ impl Dashboard {
     /// open (#2608).
     pub(crate) fn msg_forward_begin(&mut self, cx: &mut Context<Self>) {
         let rows = self.msg_picked_rows();
-        self.forward_open(rows, None, cx);
+        // A paired crab's picks open the picker in that crab's pane (#3412).
+        let leaf = self.msg_select_leaf;
+        self.forward_open(rows, leaf, cx);
     }
 
     /// Hand the rows to the picker. The source leaf's composer is swapped for
@@ -1299,8 +1334,14 @@ impl Dashboard {
         self.forward_cursor = self.forward_destinations().first().map(|(id, _)| *id);
         self.msg_menu = None;
         if let Some(session) = leaf {
-            self.pane_focus = Some(session);
-            self.sync_composer_session(cx);
+            // A paired crab's pane takes the caret the way a split leaf
+            // does (#3412), so the picker draws where its field stands.
+            if self.remote_leaf(session).is_some() {
+                self.focus_remote_leaf(session, cx);
+            } else {
+                self.pane_focus = Some(session);
+                self.sync_composer_session(cx);
+            }
             self.refocus_screen();
         }
         cx.notify();
@@ -1367,6 +1408,14 @@ impl Dashboard {
         if target == source {
             return;
         }
+        // A paired crab's rows go to another of that crab's sessions (#3412):
+        // the destination opens on the host through the panel's own door, and
+        // the quote is staged in the field that sends there. Nothing is written
+        // here or on the host until the user sends it, like a local forward.
+        if self.remote_leaf(source).is_some() {
+            self.forward_into_remote(target, rows, cx);
+            return;
+        }
 
         let in_chat = self.chat_session == Some(target);
         let already_open = in_chat
@@ -1405,6 +1454,34 @@ impl Dashboard {
         self.msg_menu = None;
         self.reply_rows(rows, leaf, cx);
         logging::info(&format!("forward staged for review in {target}"));
+    }
+
+    /// The paired crab's half of `forward_into` (#3412). The target is one of
+    /// that crab's sessions: a pane that already holds it takes the caret, any
+    /// other opens in the live pane through `open_remote_session_by_id`, the
+    /// door a rail pick walks. The quote then rides `reply_rows`, the local
+    /// forward's own staging, into the field that sends to the crab.
+    fn forward_into_remote(&mut self, target: Uuid, rows: Vec<Message>, cx: &mut Context<Self>) {
+        let live = self
+            .remote_transcript
+            .as_ref()
+            .is_some_and(|t| t.session_id == target);
+        if !live {
+            self.open_remote_session_by_id(target, cx);
+        }
+        // The open is refused while the crab is unreachable: the picks stay
+        // with the picker rather than land in a field that sends elsewhere.
+        if self.remote_leaf(target).is_none() {
+            return;
+        }
+        self.forward_pick = None;
+        self.forward_leaf = None;
+        self.forward_query.clear();
+        self.forward_cursor = None;
+        self.msg_select.cancel();
+        self.msg_menu = None;
+        self.reply_rows(rows, Some(target), cx);
+        logging::info(&format!("forward staged for review in remote {target}"));
     }
 
     /// Refetch the turn's session transcript from the DB, and drop the live

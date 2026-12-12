@@ -437,6 +437,10 @@ pub(crate) struct Dashboard {
     /// so a scroll or a refresh never drops one; `is_active` is what the
     /// selection bar answers to.
     pub(crate) msg_select: Selection<Uuid>,
+    /// The paired crab's pane select mode was started on (#3412). `None` is
+    /// the window's chat; `Some` counts that pane's rows, the host's, and
+    /// draws the selection bar where that pane's field stands.
+    pub(crate) msg_select_leaf: Option<Uuid>,
     /// A forward waiting for its destination (#2608): the rows picked when
     /// Forward was pressed. `Some` swaps the composer for the session picker.
     pub(crate) forward_pick: Option<Vec<Message>>,

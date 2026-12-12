@@ -201,6 +201,10 @@ pub(crate) struct RowActions {
     /// rewrite drawn in its row.
     pub(crate) edit: HashMap<uuid::Uuid, transcript::ClickHandler>,
     pub(crate) edit_row: Option<transcript::InlineEditView>,
+    /// Select mode on this pane (#3412): the picked rows, `None` when the
+    /// mode is off or runs elsewhere, and the chat's toggle on every row.
+    pub(crate) selection: Option<std::collections::HashSet<uuid::Uuid>>,
+    pub(crate) click: HashMap<uuid::Uuid, transcript::ClickHandler>,
 }
 
 impl RowActions {
@@ -212,6 +216,8 @@ impl RowActions {
         hooks.reaction_click = self.reaction_click;
         hooks.edit = self.edit;
         hooks.edit_row = self.edit_row;
+        hooks.selection = self.selection;
+        hooks.message_click = self.click;
     }
 }
 
@@ -343,6 +349,10 @@ pub(crate) fn view(
     // `topic_strip`, and the edge it is saved on. `None` when the session
     // carries no topics. This module only places it.
     topics: Option<(topic_tabs::Edge, AnyElement)>,
+    // The chat's forward picker or selection bar (#3412), built by the window
+    // through `forward_picker` and `select_bar`. `Some` stands where the
+    // composer card stands, the chat's own swap (#2924).
+    standin: Option<AnyElement>,
 ) -> AnyElement {
     let p = palette::current();
     let dot = match frame.health {
@@ -559,27 +569,41 @@ pub(crate) fn view(
 
     // No `w_full` here: the panel is a column, so the card stretches to it and
     // the side margins inset it instead of pushing it past the edge.
-    let composer = div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .min_w_0()
-        // The chat's own step, not a wider one: `session_row` spends half a rem
-        // of the gutter on each side of the local card, and the transcript
-        // hands its rows `measure - rem`. A rem of margin here put this card a
-        // half rem inside the bubbles above it and made the panel read as a
-        // narrower column than the conversation it holds (#3133).
-        .mx_2()
-        .mt_1()
-        .mb_2()
-        .bg(opencrabs::ui_core::card::glass_fill(p.panel))
-        .border_1()
-        .border_color(rgb(p.panel_hi))
-        .rounded(px(transcript::MESSAGE_RADIUS))
-        .overflow_hidden()
-        .child(field)
-        .child(div().w_full().h(px(1.)).bg(rgb(p.panel_hi)))
-        .child(footer);
+    // The forward picker and the selection bar stand in for the card while
+    // either is up (#3412), the chat's own swap (#2924): the field has nothing
+    // to say while a destination or a set of rows is being chosen.
+    let composer: AnyElement = match standin {
+        Some(view) => div()
+            .flex_none()
+            .min_w_0()
+            .mx_2()
+            .mt_1()
+            .mb_2()
+            .child(view)
+            .into_any_element(),
+        None => div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .min_w_0()
+            // The chat's own step, not a wider one: `session_row` spends half a rem
+            // of the gutter on each side of the local card, and the transcript
+            // hands its rows `measure - rem`. A rem of margin here put this card a
+            // half rem inside the bubbles above it and made the panel read as a
+            // narrower column than the conversation it holds (#3133).
+            .mx_2()
+            .mt_1()
+            .mb_2()
+            .bg(opencrabs::ui_core::card::glass_fill(p.panel))
+            .border_1()
+            .border_color(rgb(p.panel_hi))
+            .rounded(px(transcript::MESSAGE_RADIUS))
+            .overflow_hidden()
+            .child(field)
+            .child(div().w_full().h(px(1.)).bg(rgb(p.panel_hi)))
+            .child(footer)
+            .into_any_element(),
+    };
 
     // A send's answer has to be readable whatever the body holds. It used to
     // live only in the empty-body branch, so a reply that landed in a session

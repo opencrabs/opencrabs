@@ -673,6 +673,7 @@ pub(crate) fn run() {
                         react_menu: None,
                         react_menu_at: None,
                         msg_select: Selection::new(),
+                        msg_select_leaf: None,
                         forward_pick: None,
                         forward_leaf: None,
                         forward_query: String::new(),

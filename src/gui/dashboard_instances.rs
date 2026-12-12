@@ -262,6 +262,20 @@ impl Dashboard {
         self.remote_editor
             .update(cx, |editor, _| editor.set_voice_crab(voice_crab));
         self.crab_epoch = self.crab_epoch.wrapping_add(1);
+        // Select mode and a forward picker opened on the crab being left count
+        // its rows (#3412): neither may stay up over the next crab's panel.
+        if self.msg_select_leaf.take().is_some() {
+            self.msg_select.cancel();
+        }
+        if self
+            .forward_source()
+            .is_some_and(|source| self.remote_leaf(source).is_some())
+        {
+            self.forward_pick = None;
+            self.forward_leaf = None;
+            self.forward_query.clear();
+            self.forward_cursor = None;
+        }
         self.remote_transcript = None;
         // The split's panes are the crab being left's conversations (#3402).
         // The file still holds them, so coming back to that crab puts them
@@ -1113,6 +1127,20 @@ impl Dashboard {
         // the way a rail pick moves the local chat leaf.
         if self.remote_pick_lands_in_split(session_id, cx) {
             return;
+        }
+        // A pick or a forward belongs to the rows on screen (#2613, #3412):
+        // the live pane's select mode and picker leave with its conversation,
+        // the way the chat's do on a switch.
+        let leaving = self.remote_transcript.as_ref().map(|t| t.session_id);
+        if leaving.is_some() && self.msg_select_leaf == leaving {
+            self.msg_select_leaf = None;
+            self.msg_select.cancel();
+        }
+        if leaving.is_some() && self.forward_leaf == leaving {
+            self.forward_pick = None;
+            self.forward_leaf = None;
+            self.forward_query.clear();
+            self.forward_cursor = None;
         }
         self.remote_transcript = Some(RemoteTranscript::opening(session_id, title));
         cx.notify();
@@ -2637,6 +2665,19 @@ impl Dashboard {
         // field does: Up off its top asks for that session's offer (#3367).
         let editor = self.remote_field_of(session);
         editor.update(cx, |field, _| field.set_session(session));
+        // The chat's forward picker and selection bar, on the pane they were
+        // opened from (#3412). Built before the reads below borrow the pane:
+        // both builders take the window. The picker outranks the bar, the
+        // chat's own order (#2608).
+        let standin = match session {
+            Some(sid) if self.forward_pick.is_some() && self.forward_leaf == Some(sid) => {
+                Some(self.forward_picker(cx))
+            }
+            Some(sid) if self.msg_select.is_active() && self.msg_select_leaf == Some(sid) => {
+                Some(self.select_bar(cx))
+            }
+            _ => None,
+        };
         let Some(remote) = self.instance_remote.as_ref() else {
             return div().into_any_element();
         };
@@ -2805,6 +2846,27 @@ impl Dashboard {
                     .edit
                     .as_ref()
                     .map(|open| Self::remote_inline_edit(open, sid, cx));
+                // Select mode on this pane (#3412): the chat's pick boxes and
+                // its toggle on every stored row, the way the chat mints them.
+                let selecting = self.msg_select.is_active() && self.msg_select_leaf == Some(sid);
+                let selection = selecting.then(|| {
+                    t.state
+                        .rows
+                        .iter()
+                        .map(|r| r.id)
+                        .filter(|id| self.msg_select.contains(id))
+                        .collect::<std::collections::HashSet<uuid::Uuid>>()
+                });
+                let mut click: std::collections::HashMap<uuid::Uuid, transcript::ClickHandler> =
+                    std::collections::HashMap::new();
+                if selecting {
+                    for id in t.state.rows.iter().map(|r| r.id) {
+                        let toggle = cx.listener(move |this, ev: &ClickEvent, _window, cx| {
+                            this.msg_toggle(id, ev.modifiers().shift, cx);
+                        });
+                        click.insert(id, std::rc::Rc::new(toggle));
+                    }
+                }
                 remote_panel::RowActions {
                     press,
                     menu_dismiss: Some(std::rc::Rc::new(dismiss)),
@@ -2812,6 +2874,8 @@ impl Dashboard {
                     reaction_click: Self::reaction_clicks(&t.state.reactions, Some(sid), cx),
                     edit,
                     edit_row,
+                    selection,
+                    click,
                 }
             }
             None => remote_panel::RowActions::default(),
@@ -2862,6 +2926,7 @@ impl Dashboard {
             identity,
             trailing,
             topics,
+            standin,
         );
         // The measure and the centre, the way the local conversation gets them
         // (#2586): the transcript caps itself, and the column it sits in is
