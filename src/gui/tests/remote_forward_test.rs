@@ -4,7 +4,8 @@
 //! listed this machine's sessions, so Forward was gated off and Select had no
 //! transcript to count. Both now run on the crab the row lives on, between
 //! that crab's own sessions, through the chat's own picker, bar and staging.
-//! Cross-crab forward is #3413.
+//! Cross-crab forward (#3413) widened the picker to every crab; its pins are
+//! in `cross_crab_forward_test`.
 //!
 //! The window has no headless harness, so the wiring is read from source, the
 //! way the other remote parity tests do it. What these pins hold is the reuse:
@@ -73,30 +74,31 @@ fn a_remote_row_offers_select() {
 
 // ── the picker ─────────────────────────────────────────────────────────────
 
-/// The picker lists the host's sessions for a remote row: the rows the crab's
-/// rail lists, topic chips included, and never this machine's.
+/// The picker lists the host's sessions for a remote row: the held crab's
+/// group reads the list the switch fetched, through the builder its rail card
+/// paints with, topic chips included. Every other crab is a group of its own
+/// (#3413), so the held crab's rows no longer stand in for the whole list.
 #[test]
 fn the_picker_lists_the_hosts_sessions_for_a_remote_row() {
-    let from = flat(fn_body(MESSAGES, "fn forward_destinations_from("));
-    let remote = at(&from, "ifself.remote_leaf(source).is_some(){");
-    let rail = at(&from, "self.remote_rail_rows()");
-    let local = at(&from, "self.sessions.ordered()");
+    let from = flat(fn_body(MESSAGES, "fn forward_groups_from("));
     assert!(
-        remote < rail && rail < local,
-        "a remote source reads the host's rail before the local list is reached: {from}"
-    );
-    let branch = from.get(remote..local).unwrap_or_default();
-    assert!(
-        branch.contains("returnself"),
-        "the remote branch answers on its own and never falls through: {branch}"
+        from.contains("self.remote_group_state(&host)")
+            && from.contains("self.remote_group_card_rows(&host,sessions,parents)"),
+        "a paired crab's group is its rail card's rows: {from}"
     );
     assert!(
-        branch.contains("chips.kids.iter()"),
-        "a topic the rail hangs off its parent is still a destination: {branch}"
+        from.contains("*id!=source"),
+        "the row's own conversation is never offered: {from}"
     );
+    let targets = flat(fn_body(MESSAGES, "pub(crate) fn forward_rail_targets("));
     assert!(
-        branch.contains("*id!=source"),
-        "the row's own conversation is never offered: {branch}"
+        targets.contains("chips.kids.iter()"),
+        "a topic the rail hangs off its parent is still a destination: {targets}"
+    );
+    let state = flat(fn_body(INSTANCES, "pub(crate) fn remote_group_state("));
+    assert!(
+        state.contains("ifletSome(remote)=self.instance_remote.as_ref()&&remote.host_id==host_id"),
+        "the held crab's group reads the list the switch fetched: {state}"
     );
 }
 
@@ -120,11 +122,12 @@ fn the_picker_opens_on_the_remote_pane() {
 #[test]
 fn a_remote_forward_stages_in_the_hosts_session() {
     let into = flat(fn_body(MESSAGES, "pub(crate) fn forward_into("));
-    let remote = at(&into, "ifself.remote_leaf(source).is_some(){");
+    // The destination's crab decides the half (#3413), not the source's.
+    let remote = at(&into, "ifhost.is_some(){");
     let local = at(&into, "open_picked_in_focused_pane(target,true,cx)");
     assert!(
         remote < local,
-        "a remote source turns off before the local open: {into}"
+        "a paired crab's destination turns off before the local open: {into}"
     );
     assert!(
         into.contains("self.forward_into_remote(target,rows,cx);return;"),

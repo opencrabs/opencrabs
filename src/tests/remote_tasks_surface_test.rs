@@ -271,9 +271,10 @@ fn a_swap_drops_the_roster() {
         built.contains("running.get(&s.id)"),
         "the rail badge is painted from that roster (#3411)"
     );
-    let assembly = include_str!("../gui/dashboard_rail.rs");
+    // The card's builder, shared with the forward picker (#3413), reads it.
+    let card = body(INSTANCES, "pub(crate) fn remote_group_card_rows(");
     assert!(
-        assembly.contains("self.remote_rail_running()"),
+        card.contains("self.remote_rail_running()"),
         "and that roster is the held crab's own read, passed in at assembly"
     );
 }

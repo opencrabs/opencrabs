@@ -321,8 +321,9 @@ fn every_crab_is_a_card_and_the_logo_pairs_only() {
         assembly.contains("groups = Some(cards);"),
         "the frame carries the grouped cards"
     );
+    // The card's rows come from the builder the forward picker shares (#3413).
     assert!(
-        assembly.contains("&host, &sessions, &parents, &pinned, &closed, selected, running,"),
+        assembly.contains("self.remote_group_card_rows(&host, &sessions, &parents)"),
         "a paired crab's sessions nest inside its own card"
     );
 }
