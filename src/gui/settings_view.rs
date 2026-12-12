@@ -319,6 +319,26 @@ pub const SPECS: &[SettingSpec] = &[
         group: SettingsSection::Connect,
     },
     SettingSpec {
+        section: "gui",
+        key: "home_name",
+        label: "Home name",
+        kind: SettingKind::Text,
+        restart: false,
+        blurb: "what this machine's own crab is called; empty keeps this crab",
+        requires: None,
+        group: SettingsSection::Connect,
+    },
+    SettingSpec {
+        section: "gui",
+        key: "home_glyph",
+        label: "Home glyph",
+        kind: SettingKind::Text,
+        restart: false,
+        blurb: "one or two characters for the home square, like a paired badge; empty keeps the logo",
+        requires: None,
+        group: SettingsSection::Connect,
+    },
+    SettingSpec {
         section: "memory",
         key: "vector_enabled",
         label: "Vector embeddings",
@@ -521,6 +541,21 @@ pub fn values_from_json(settings: &serde_json::Map<String, serde_json::Value>) -
         .collect()
 }
 
+/// The name the home header paints for this machine's own crab: the saved
+/// `[gui] home_name` when one is set, else the built-in "this crab" (#3428).
+/// One path for every surface that names the home card (the rail header,
+/// this table's rows, the menus), so they cannot disagree. Home identity is
+/// this machine's own display state: `KnownInstance` holds paired crabs
+/// only, so it is never consulted here.
+pub fn home_display_name(config: &Config) -> String {
+    config
+        .gui
+        .home_name
+        .clone()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "this crab".to_string())
+}
+
 /// The wire shape of one row's write, for the remote arm (#3310): the value
 /// string plus whether it must stay a TOML string, or a removal. `None` when
 /// the value does not fit the row's kind, exactly like [`write_op`].
@@ -574,6 +609,8 @@ pub fn current_values(config: &Config) -> Vec<RowValue> {
                 RowValue::Masked(a2.api_key.as_ref().is_some_and(|key| !key.is_empty()))
             }
             ("a2a", "allowed_origins") => RowValue::List(a2.allowed_origins.clone()),
+            ("gui", "home_name") => RowValue::Text(g.home_name.clone().unwrap_or_default()),
+            ("gui", "home_glyph") => RowValue::Text(g.home_glyph.clone().unwrap_or_default()),
             ("memory", "vector_enabled") => RowValue::Bool(m.vector_enabled),
             ("memory", "sweep_interval_secs") => RowValue::Number(m.sweep_interval_secs),
             ("memory", "backfill_interval_secs") => RowValue::Number(m.backfill_interval_secs),

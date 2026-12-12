@@ -12,6 +12,7 @@ const GUI_COMMAND_DISPATCH: &str = include_str!("../gui/dashboard_commands.rs");
 const GUI_COMPOSER_VIEW: &str = include_str!("../gui/composer_view.rs");
 const GUI_EDITOR: &str = include_str!("../gui/editor.rs");
 const GUI_FINDER: &str = include_str!("../gui/dashboard_finder.rs");
+const GUI_RAIL: &str = include_str!("../gui/dashboard_rail.rs");
 const GUI_MAIN: &str = concat!(
     include_str!("../gui/main.rs"),
     include_str!("../gui/app.rs"),
@@ -349,4 +350,25 @@ fn the_masked_key_edit_writes_the_store_the_loader_reads() {
             "missing clear wiring: {needle}"
         );
     }
+}
+
+#[test]
+fn the_home_header_resolves_the_saved_name_with_the_this_crab_fallback() {
+    // The rail header paints the home card's name through the one resolver
+    // the settings rows also use, so the header and the table cannot
+    // disagree about what this machine is called (#3428).
+    assert!(
+        GUI_RAIL.contains("settings_view::home_display_name(&Config::current())"),
+        "the home header must go through home_display_name, not a hardcoded label"
+    );
+    // The hardcoded literal is gone from the header site; the only
+    // "this crab" left in the rail file is none.
+    let header = GUI_RAIL
+        .split("CrabGroupFrame {")
+        .nth(1)
+        .expect("the rail paints CrabGroupFrame cards");
+    assert!(
+        !header.contains("this crab"),
+        "the header must not hardcode the fallback; home_display_name owns it"
+    );
 }

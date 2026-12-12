@@ -4,8 +4,8 @@ use opencrabs::config::{Config, ProviderConfig};
 
 use crate::settings_view::{
     RowValue, SPECS, SettingKind, SettingSpec, SettingsSection, WriteOp, advance, credential_rows,
-    current_values, pane_index, parse_port, row_editable, section_rows, step_number,
-    value_from_json, value_label, write_op,
+    current_values, home_display_name, pane_index, parse_port, row_editable, section_rows,
+    step_number, value_from_json, value_label, write_op,
 };
 
 fn spec_of(key: &str) -> &'static SettingSpec {
@@ -106,14 +106,19 @@ fn connect_dependents_wait_for_remote_access() {
     assert_eq!(hidden, vec![spec_index("instance_rail")]);
 
     // With it on, the switch is the pane's first row and the a2a rows
-    // follow in table order.
+    // follow in table order, with the home identity rows closing the pane.
     let shown = section_rows(SettingsSection::Connect, &on, 0);
     assert_eq!(
         shown,
         vec![
             spec_index("instance_rail"),
             spec_index("enabled"),
+            spec_index("bind"),
             spec_index("port"),
+            spec_index("api_key"),
+            spec_index("allowed_origins"),
+            spec_index("home_name"),
+            spec_index("home_glyph"),
         ]
     );
     assert_eq!(SPECS[shown[0]].label, "Remote access");
@@ -546,4 +551,91 @@ fn the_wire_never_carries_a_secret() {
         RowValue::Text("0.0.0.0".to_string())
     );
     assert_eq!(value_from_json(bind, None), RowValue::Text(String::new()));
+}
+
+// ---- home identity (#3428) -------------------------------------------------
+
+#[test]
+fn home_display_name_falls_back_to_this_crab() {
+    let unset = Config::default();
+    assert_eq!(home_display_name(&unset), "this crab");
+    assert_eq!(
+        home_display_name(&unset),
+        "this crab",
+        "None keeps the builtin"
+    );
+
+    let mut blank = Config::default();
+    blank.gui.home_name = Some("   ".to_string());
+    assert_eq!(
+        home_display_name(&blank),
+        "this crab",
+        "whitespace-only is treated as unset"
+    );
+
+    let mut named = Config::default();
+    named.gui.home_name = Some("lenovo".to_string());
+    assert_eq!(home_display_name(&named), "lenovo");
+}
+
+#[test]
+fn home_rows_read_the_gui_fields() {
+    let config = Config::default();
+    assert_eq!(
+        value_of(&config, "home_name"),
+        RowValue::Text(String::new())
+    );
+    assert_eq!(
+        value_of(&config, "home_glyph"),
+        RowValue::Text(String::new())
+    );
+
+    let mut config = Config::default();
+    config.gui.home_name = Some("den".to_string());
+    config.gui.home_glyph = Some("H!".to_string());
+    assert_eq!(
+        value_of(&config, "home_name"),
+        RowValue::Text("den".to_string())
+    );
+    assert_eq!(
+        value_of(&config, "home_glyph"),
+        RowValue::Text("H!".to_string())
+    );
+}
+
+#[test]
+fn home_display_name_never_consults_the_paired_crab_store() {
+    let src = include_str!("settings_view.rs");
+    let body = src
+        .split("pub fn home_display_name")
+        .nth(1)
+        .expect("home_display_name exists")
+        .split("pub fn wire_write")
+        .next()
+        .expect("helper body ends at the next pub fn");
+    assert!(
+        !body.contains("KnownInstance") && !body.contains("instance_store"),
+        "home identity is this machine's display state; the paired-crab store holds remote crabs only"
+    );
+}
+
+#[test]
+fn the_home_specs_sit_in_connect_and_are_local_only() {
+    let name = spec_of("home_name");
+    assert_eq!(name.group, SettingsSection::Connect);
+    assert!(
+        name.requires.is_none(),
+        "home rows do not hinge on remote access"
+    );
+    assert!(!name.restart, "a name change repaints, it does not restart");
+    let glyph = spec_of("home_glyph");
+    assert_eq!(glyph.group, SettingsSection::Connect);
+    assert!(!glyph.restart);
+    // Local-only rows must never cross the wire: their (section, key) stays
+    // out of the visible-config key list the host answers remote reads with.
+    let loader = include_str!("../config/types/loader.rs");
+    assert!(
+        !loader.contains("\"home_name\"") && !loader.contains("\"home_glyph\""),
+        "home identity never rides the remote-visible config"
+    );
 }

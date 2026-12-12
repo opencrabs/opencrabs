@@ -2645,6 +2645,19 @@ pub struct GuiConfig {
     /// mounts or drops the rail, probe included (#3318).
     #[serde(default)]
     pub instance_rail: bool,
+
+    /// What the home header calls this machine's own crab (#3428). Empty or
+    /// unset keeps the built-in "this crab". This is a display preference of
+    /// this machine alone: it never rides the remote-visible config, and the
+    /// paired-crab store (`KnownInstance`) is never consulted for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_name: Option<String>,
+
+    /// The one or two characters this machine's own square draws, the same
+    /// shape a paired crab's `glyph` holds (#3428). Empty or unset keeps the
+    /// logo. Local display state, like the name above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_glyph: Option<String>,
 }
 
 /// Debug configuration options

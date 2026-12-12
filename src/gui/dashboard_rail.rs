@@ -968,7 +968,11 @@ impl Dashboard {
             cards.push(rail_view::CrabGroupFrame {
                 host_id: None,
                 badge: None,
-                label: SharedString::from("this crab"),
+                // The home card names this machine's crab from the saved
+                // [gui] home_name, falling back to the built-in when it is
+                // empty (#3428). The paired-crab store never answers for
+                // the home card: it holds remote crabs only.
+                label: SharedString::from(settings_view::home_display_name(&Config::current())),
                 held: home,
                 folded: local_folded,
                 count: local_count,
