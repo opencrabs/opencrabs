@@ -2155,6 +2155,16 @@ impl App {
                 }
                 true
             }
+            "/settings" => {
+                // The settings page is a real terminal command now (#3428):
+                // it used to be desktop-only, so a typed /settings here hit
+                // the unknown-command path. The page edits this machine's
+                // own Connect any crab rows; a bare arg means the same page.
+                if let Err(e) = self.switch_mode(AppMode::Settings).await {
+                    tracing::warn!("Failed to open settings: {e}");
+                }
+                true
+            }
             "/mission-control" => {
                 crate::tui::app::mission_control::actions::open(self).await;
                 true

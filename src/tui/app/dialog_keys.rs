@@ -266,14 +266,24 @@ const TABLE_6: &[DialogKey] = &[
 
 const TABLE_7: &[DialogKey] = &[
     DialogKey {
-        events: &[
-            k(KeyCode::Up),
-            k(KeyCode::Down),
-            k(KeyCode::PageUp),
-            k(KeyCode::PageDown),
-        ],
+        events: &[k(KeyCode::Up), k(KeyCode::Down)],
         label: "↑↓",
+        verb: "select",
+    },
+    DialogKey {
+        events: &[k(KeyCode::PageUp), k(KeyCode::PageDown)],
+        label: "Pg↑↓",
         verb: "scroll",
+    },
+    DialogKey {
+        events: &[k(KeyCode::Enter)],
+        label: "Enter",
+        verb: "edit",
+    },
+    DialogKey {
+        events: &[k(KeyCode::Char('x'))],
+        label: "x",
+        verb: "clear key",
     },
     DialogKey {
         events: &[k(KeyCode::Esc)],

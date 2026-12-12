@@ -439,6 +439,103 @@ pub(super) fn render_settings(f: &mut Frame, app: &mut App, area: Rect) {
         Line::from(""),
     ];
 
+    // The Connect any crab editor (#3428): the same six rows the desktop
+    // modal edits, on the page itself. Values read from the live merged
+    // config, so what the rows show is what the files hold, and the
+    // masked row names a state rather than a value.
+    let config = crate::config::Config::current();
+    lines.push(Line::from(""));
+    lines.push(section("CONNECT ANY CRAB"));
+    lines.push(Line::from(Span::styled(
+        "   listener rows apply on restart",
+        Style::default().fg(theme::role(Role::GrayDim)),
+    )));
+    if let Some(warning) = crate::tui::app::settings_rows::bind_guard(&config) {
+        lines.push(Line::from(Span::styled(
+            format!("   {warning}"),
+            Style::default().fg(theme::role(Role::Warning)),
+        )));
+    }
+    app.settings_connect_base = lines.len();
+    for (index, row) in crate::tui::app::settings_rows::ROWS.iter().enumerate() {
+        let selected = app.settings_cursor == Some(index);
+        let armed = app
+            .settings_edit
+            .as_ref()
+            .filter(|(row_index, _)| row_index == &index)
+            .map(|(_, buffer)| buffer.clone());
+        let gated = crate::tui::app::settings_rows::row_gated(row, &config);
+        let marker = if selected { "  ▸ " } else { "    " };
+        let mut spans = vec![Span::styled(
+            marker,
+            Style::default().fg(theme::role(Role::Accent)),
+        )];
+        spans.push(Span::styled(
+            format!("{:<18}", row.label),
+            Style::default()
+                .fg(theme::role(if selected {
+                    Role::Accent
+                } else {
+                    Role::TextPrimary
+                }))
+                .add_modifier(if selected {
+                    Modifier::BOLD
+                } else {
+                    Modifier::empty()
+                }),
+        ));
+        match armed {
+            Some(buffer) => {
+                // The armed editor paints the buffer with a caret. The
+                // masked row paints dots: the secret itself never becomes
+                // text, on the page or anywhere else.
+                let shown = if row.kind == crate::tui::app::settings_rows::ConnectKind::MaskedKey {
+                    "•".repeat(buffer.chars().count())
+                } else {
+                    buffer
+                };
+                spans.push(Span::styled(
+                    shown,
+                    Style::default().fg(theme::role(Role::TextPrimary)),
+                ));
+                spans.push(Span::styled(
+                    "▌",
+                    Style::default().fg(theme::role(Role::Accent)),
+                ));
+            }
+            None => {
+                let value = crate::tui::app::settings_rows::row_text(row, &config);
+                if gated {
+                    spans.push(Span::styled(
+                        format!("{value} (enable remote access first)"),
+                        Style::default().fg(theme::role(Role::GrayDim)),
+                    ));
+                } else {
+                    spans.push(Span::styled(
+                        value,
+                        Style::default().fg(theme::role(Role::TextPrimary)),
+                    ));
+                }
+                if selected && row.kind == crate::tui::app::settings_rows::ConnectKind::MaskedKey {
+                    spans.push(Span::styled(
+                        "   x clears",
+                        Style::default().fg(theme::role(Role::GrayDim)),
+                    ));
+                }
+            }
+        }
+        lines.push(Line::from(spans));
+    }
+    // The status line: what the last action did or refused. It paints in
+    // the warning color for both saves and refusals, because the message
+    // text carries the direction and the rows themselves already repainted.
+    if let Some(status) = app.settings_status.clone() {
+        lines.push(Line::from(Span::styled(
+            format!("   {status}"),
+            Style::default().fg(theme::role(Role::Warning)),
+        )));
+    }
+
     // Footer row at the bottom (#1775): shared footer replaces the
     // in-content bracket strip.
     let rows = Layout::default()
@@ -479,5 +576,20 @@ pub(super) fn render_settings(f: &mut Frame, app: &mut App, area: Rect) {
         .scroll((scroll, 0));
 
     f.render_widget(para, rows[0]);
-    hints::render_footer(f, rows[1], dialog_keys(DialogScope::Settings));
+    // The footer follows the page's three states (#3428): typing belongs
+    // to the armed editor, a selected row answers enter, and an unselected
+    // page still scrolls and offers selection.
+    let footer_context = if app.settings_edit.is_some() {
+        "enter saves · esc cancels"
+    } else if app.settings_cursor.is_some() {
+        "enter edits · x clears the api key"
+    } else {
+        "↓ selects the connect rows"
+    };
+    hints::render_footer_with_context(
+        f,
+        rows[1],
+        dialog_keys(DialogScope::Settings),
+        footer_context,
+    );
 }

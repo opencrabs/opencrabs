@@ -165,15 +165,14 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
         name: "/profiles",
         description: "Manage OpenCrabs profiles (list, create, switch, migrate)",
     },
+    // Shared since #3428: the terminal runs it too, as the settings page
+    // with the local Connect any crab editor. It was desktop-only before,
+    // so the terminal could not advertise it (#2878).
+    SlashCommand {
+        name: "/settings",
+        description: "Open agent, memory and credential settings",
+    },
 ];
-
-/// Commands the window answers without pretending the terminal has the same
-/// screen. Keeping these out of `SLASH_COMMANDS` stops the terminal's help and
-/// autocomplete advertising a modal it cannot open (#2878).
-pub const GUI_ONLY_COMMANDS: &[SlashCommand] = &[SlashCommand {
-    name: "/settings",
-    description: "Open agent, memory and credential settings",
-}];
 
 /// Names a user may type for a command that is spelled differently in the
 /// table. `/themes` is what a window user reaches for, because the screen is
@@ -284,9 +283,12 @@ pub fn parse(input: &str) -> Option<Invocation> {
     })
 }
 
-/// Every command the window can offer: the shared set plus its own screens.
+/// Every command the window can offer. The window's own screens used to be
+/// a separate table (`GUI_ONLY_COMMANDS`) so the terminal could not
+/// advertise modals it could not open (#2878); since #3428 the terminal
+/// runs every command in the shared table, `/settings` included.
 pub fn gui_commands() -> impl Iterator<Item = &'static SlashCommand> {
-    SLASH_COMMANDS.iter().chain(GUI_ONLY_COMMANDS)
+    SLASH_COMMANDS.iter()
 }
 
 /// Commands that only ever act on the machine the frontend runs on (#3314).
@@ -321,9 +323,10 @@ pub fn is_local_only(name: &str) -> bool {
 /// a promise the surface cannot keep, the same reason the key table leaves out
 /// a chord the window does not bind (#2438).
 ///
-/// `gui_commands` rather than `SLASH_COMMANDS` because the window's own
-/// screens are commands here too: `/settings` has no terminal equivalent and
-/// was invisible on the reference for exactly that reason (#3048).
+/// `gui_commands` rather than `SLASH_COMMANDS` so the two surfaces share one
+/// source of truth: `/settings` was window-only and invisible on the
+/// reference for exactly that reason (#3048), and #3428 made the terminal
+/// run it too, closing the gap instead of documenting it.
 pub fn gui_help_commands() -> Vec<&'static SlashCommand> {
     gui_commands()
         .filter(|command| support_gui(command.name) == Support::Runs)
@@ -345,12 +348,11 @@ pub fn lookup(name: &str) -> Option<&'static SlashCommand> {
     })
 }
 
-/// The window's command lookup, including screens the terminal does not own.
+/// The window's command lookup. It matched a separate table of window-only
+/// screens before #3428; with `/settings` shared, it is the same lookup the
+/// terminal runs, kept so window call sites read by their own name.
 pub fn lookup_gui(name: &str) -> Option<&'static SlashCommand> {
-    GUI_ONLY_COMMANDS
-        .iter()
-        .find(|command| command.name == name)
-        .or_else(|| lookup(name))
+    lookup(name)
 }
 
 /// Whether this frontend runs the command, knows it and cannot run it, or has
@@ -539,9 +541,16 @@ mod tests {
     }
 
     #[test]
-    fn settings_is_a_window_command_without_a_dead_terminal_entry() {
-        assert!(lookup("/settings").is_none());
-        assert_eq!(support("/settings"), Support::Unknown);
+    fn settings_runs_on_both_surfaces_now() {
+        // #2878 kept /settings out of the terminal's table while only the
+        // window could open it. #3428 gave the terminal a real settings
+        // page, so the command moved into the shared table: one name, one
+        // description, both frontends answer it.
+        assert_eq!(
+            lookup("/settings").map(|command| command.description),
+            Some("Open agent, memory and credential settings")
+        );
+        assert_eq!(support("/settings"), Support::Runs);
         assert_eq!(
             lookup_gui("/settings").map(|command| command.description),
             Some("Open agent, memory and credential settings")
@@ -549,7 +558,8 @@ mod tests {
         assert_eq!(support_gui("/settings"), Support::Runs);
         assert!(gui_commands().any(|command| command.name == "/settings"));
         assert_eq!(gui_completions("/set"), vec!["/settings"]);
-        assert!(completions("/set").is_empty());
+        // The terminal advertises it too now, from the same table.
+        assert_eq!(completions("/set"), vec!["/settings"]);
     }
 
     #[test]

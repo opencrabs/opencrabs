@@ -26,6 +26,7 @@ pub mod profiles_dialog;
 /// as `ledger_scan` above.
 pub mod reasoning_split;
 pub(crate) mod session_cards;
+pub mod settings_rows;
 pub mod skills_dialog;
 pub(crate) mod state;
 

@@ -8,6 +8,7 @@ use super::events::{
 };
 
 use super::onboarding::{OnboardingWizard, WizardAction};
+use super::settings_rows;
 use crate::brain::agent::AgentService;
 use crate::brain::provider::Provider;
 use crate::brain::{BrainLoader, CommandLoader, SelfUpdater, UserCommand};
@@ -576,6 +577,22 @@ pub struct App {
     /// of the content into blank space.
     pub help_content_rows: usize,
     pub help_viewport_rows: usize,
+    /// The Connect any crab editor's cursor (#3428): a row index into
+    /// `settings_rows::ROWS`, or None while nothing is selected. The page
+    /// keeps scrolling with `help_scroll_offset`; selection is separate.
+    pub settings_cursor: Option<usize>,
+    /// The armed typed editor: row index and buffer. Some while keystrokes
+    /// belong to the editor. The masked row paints the buffer as dots and
+    /// never the characters themselves.
+    pub settings_edit: Option<(usize, String)>,
+    /// The line the Connect section starts on, written by the renderer so
+    /// the key handler can scroll the cursor into view without guessing
+    /// where the info sections above it ended.
+    pub settings_connect_base: usize,
+    /// The editor's status line: what the last action on the page did or
+    /// refused. Chat-transcript messages are invisible while the settings
+    /// page is up, so outcomes land here, under the rows (#3428).
+    pub settings_status: Option<String>,
     /// Scroll offset for the Plan overlay (Editing design .md viewer).
     pub plan_overlay_scroll: usize,
     /// Selected row in the Tasks overlay. Clamped at render time, because
@@ -1215,6 +1232,10 @@ impl App {
             help_search_active: false,
             help_content_rows: 0,
             help_viewport_rows: 0,
+            settings_cursor: None,
+            settings_edit: None,
+            settings_connect_base: 0,
+            settings_status: None,
             plan_overlay_scroll: 0,
             tasks_overlay_selected: 0,
             tasks_detail: None,
@@ -4994,11 +5015,74 @@ impl App {
             AppMode::Onboarding => {
                 self.handle_onboarding_key(event).await?;
             }
-            AppMode::Help | AppMode::Settings => {
+            AppMode::Settings => {
                 use crossterm::event::KeyCode;
-                // Typing goes into the filter while it is open (#1527). Only
-                // the help screen has a catalogue to filter; Settings shares
-                // this arm for scrolling and falls through to it.
+                // The armed typed editor owns every key while it is open,
+                // like the desktop modal's editor: characters go into the
+                // buffer and nothing else on the page answers (#3428).
+                if self.settings_edit.is_some() {
+                    match event.code {
+                        KeyCode::Esc => self.settings_edit = None,
+                        KeyCode::Enter => self.commit_connect_edit(),
+                        KeyCode::Backspace => {
+                            if let Some((_, buffer)) = self.settings_edit.as_mut() {
+                                buffer.pop();
+                            }
+                        }
+                        KeyCode::Char(c) if !c.is_control() => {
+                            if let Some((_, buffer)) = self.settings_edit.as_mut() {
+                                buffer.push(c);
+                            }
+                        }
+                        _ => {}
+                    }
+                    return Ok(());
+                }
+
+                let max = super::help_catalog::max_scroll(
+                    self.help_content_rows,
+                    self.help_viewport_rows,
+                );
+                if keys::is_cancel(&event) {
+                    self.help_scroll_offset = 0;
+                    self.settings_cursor = None;
+                    self.switch_mode(AppMode::Chat).await?;
+                } else if keys::is_up(&event) {
+                    if self.settings_cursor.is_some() {
+                        self.move_connect_cursor(-1);
+                    } else {
+                        self.help_scroll_offset = self.help_scroll_offset.saturating_sub(1);
+                    }
+                } else if keys::is_down(&event) {
+                    if self.settings_cursor.is_some() {
+                        self.move_connect_cursor(1);
+                    } else {
+                        // The first down starts selecting instead of
+                        // scrolling: selection is the page's whole point
+                        // now, and PgDn still scrolls while nothing is
+                        // selected.
+                        self.settings_cursor = Some(0);
+                        self.keep_connect_cursor_visible();
+                    }
+                } else if keys::is_page_up(&event) {
+                    self.help_scroll_offset = self.help_scroll_offset.saturating_sub(10);
+                } else if keys::is_page_down(&event) {
+                    self.help_scroll_offset = self.help_scroll_offset.saturating_add(10).min(max);
+                } else if event.code == KeyCode::Enter || event.code == KeyCode::Char(' ') {
+                    if self.settings_cursor.is_none() {
+                        self.settings_cursor = Some(0);
+                        self.keep_connect_cursor_visible();
+                    } else {
+                        self.activate_connect_row();
+                    }
+                } else if event.code == KeyCode::Char('x') && self.settings_cursor.is_some() {
+                    self.clear_connect_key();
+                }
+            }
+            AppMode::Help => {
+                use crossterm::event::KeyCode;
+                // Typing goes into the filter while it is open (#1527).
+                // Only the help screen has a catalogue to filter.
                 if self.help_search_active && self.mode == AppMode::Help {
                     match event.code {
                         // Esc clears the filter and stays, matching the
@@ -5311,10 +5395,115 @@ impl App {
         self.clipboard_hint_shown_at = Some(now);
     }
 
+    /// The Connect any crab editor's cursor movement (#3428): clamp to the
+    /// row list, then scroll the page so the selected row stays visible.
+    /// The renderer records where the Connect section starts
+    /// (`settings_connect_base`), so the math here is one line per row.
+    fn move_connect_cursor(&mut self, dir: i32) {
+        let count = settings_rows::ROWS.len() as i32;
+        let current = self.settings_cursor.unwrap_or(0) as i32;
+        let next = (current + dir).clamp(0, count - 1);
+        self.settings_cursor = Some(next as usize);
+        self.keep_connect_cursor_visible();
+    }
+
+    /// Keep the selected row on screen: one line per row from the base the
+    /// renderer recorded, clamped into the viewport the renderer measured.
+    fn keep_connect_cursor_visible(&mut self) {
+        let Some(cursor) = self.settings_cursor else {
+            return;
+        };
+        let line = self.settings_connect_base + cursor;
+        let viewport = self.help_viewport_rows.max(1);
+        if line < self.help_scroll_offset {
+            self.help_scroll_offset = line;
+        } else if line >= self.help_scroll_offset + viewport {
+            self.help_scroll_offset = line + 1 - viewport;
+        }
+    }
+
+    /// Enter/Space on a selected row: a switch flips, everything else arms
+    /// the typed editor, which then owns the whole keyboard while open.
+    /// A gated row (an a2a row under the remote access switch) refuses with
+    /// the reason instead of pretending the edit did something (#3428).
+    fn activate_connect_row(&mut self) {
+        let Some(row_index) = self.settings_cursor else {
+            return;
+        };
+        let Some(row) = settings_rows::ROWS.get(row_index) else {
+            return;
+        };
+        let config = crate::config::Config::current();
+        if settings_rows::row_gated(row, &config) {
+            self.settings_status = Some("enable remote access first".to_string());
+            return;
+        }
+        match row.kind {
+            settings_rows::ConnectKind::Toggle => match settings_rows::flip(row, &config) {
+                Ok(message) => self.settings_status = Some(message),
+                Err(message) => self.settings_status = Some(format!("not saved: {message}")),
+            },
+            _ => {
+                let buffer = settings_rows::edit_buffer(row, &config);
+                self.settings_edit = Some((row_index, buffer));
+            }
+        }
+    }
+
+    /// Save the armed typed edit. A refused value keeps the editor armed
+    /// with the reason, exactly the desktop modal's rule: a dropped edit
+    /// teaches nobody anything.
+    fn commit_connect_edit(&mut self) {
+        let Some((row_index, buffer)) = self.settings_edit.take() else {
+            return;
+        };
+        let Some(row) = settings_rows::ROWS.get(row_index) else {
+            return;
+        };
+        let config = crate::config::Config::current();
+        match settings_rows::commit(row, &buffer, &config) {
+            Ok(message) => self.settings_status = Some(message),
+            Err(message) => {
+                self.settings_edit = Some((row_index, buffer));
+                self.settings_status = Some(format!("not saved: {message}"));
+            }
+        }
+    }
+
+    /// x on the masked row: remove the key from both stores, the TUI's
+    /// version of the desktop modal's clear button. Rows without a key
+    /// simply do nothing, because x is not their verb.
+    fn clear_connect_key(&mut self) {
+        let Some(row_index) = self.settings_cursor else {
+            return;
+        };
+        let Some(row) = settings_rows::ROWS.get(row_index) else {
+            return;
+        };
+        if row.kind != settings_rows::ConnectKind::MaskedKey {
+            return;
+        }
+        let config = crate::config::Config::current();
+        match settings_rows::clear_key(row, &config) {
+            Ok(message) => self.settings_status = Some(message),
+            Err(message) => self.settings_status = Some(format!("not saved: {message}")),
+        }
+    }
+
     /// Switch to a different mode
     pub(crate) async fn switch_mode(&mut self, mode: AppMode) -> Result<()> {
         tracing::info!("🔄 Switching mode to: {:?}", mode);
         self.mode = mode;
+
+        if mode == AppMode::Settings {
+            // A fresh page each visit: no stale cursor row from the last
+            // time, no armed editor, and the page starts at the top where
+            // the info sections live (#3428).
+            self.settings_cursor = None;
+            self.settings_edit = None;
+            self.settings_status = None;
+            self.help_scroll_offset = 0;
+        }
 
         if mode == AppMode::Sessions {
             self.load_sessions().await?;
