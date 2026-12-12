@@ -378,12 +378,14 @@ fn a_late_config_answer_never_paints_the_wrong_crab() {
     // The paired read lands a beat after the modal opens (#3310). When the
     // window moves to another crab or home while the read is in flight, the
     // answer must be dropped, not repainted into a table it does not belong
-    // to (#3428).
+    // to (#3428). The open path is shared by ctrl+comma and the crab menus'
+    // deep link (#3428), so the guard lives in open_settings_on, not in any
+    // one entry.
     let open = GUI_SETTINGS
-        .split("fn toggle_settings(")
+        .split("fn open_settings_on(")
         .nth(1)
         .and_then(|tail| tail.split("fn close_settings").next())
-        .expect("toggle_settings has a body");
+        .expect("open_settings_on has a body");
     assert!(
         open.contains("if !this.settings_open || this.settings_crab.as_ref() != Some(&crab)"),
         "the config answer must check the open target before it paints"
@@ -395,6 +397,49 @@ fn a_late_config_answer_never_paints_the_wrong_crab() {
     assert!(
         open.contains("RowValue::Text(value)"),
         "the record's name and mark land in the identity rows"
+    );
+}
+
+#[test]
+fn the_crab_menus_deep_link_the_connect_section() {
+    // The rescope wants right-click, settings, Connect any crab (#3428):
+    // both menu builders carry a settings row that names its crab and
+    // opens the modal with the section preselected, while the conversation
+    // stays put and ctrl+comma keeps its General landing.
+    let menus = include_str!("../../gui/dashboard_instances.rs");
+    assert!(
+        menus.contains("this.open_settings_for(None, cx)"),
+        "the home mark's settings row aims at this machine"
+    );
+    assert!(
+        menus.contains("this.open_settings_for(Some(&settings_host), cx)"),
+        "the badge's settings row aims at the clicked crab"
+    );
+    assert!(
+        menus.contains("menu_item_owned(SharedString::from(format!(\"settings for {label}\")))"),
+        "the badge's row says whose settings it opens"
+    );
+    let settings = GUI_SETTINGS
+        .split("fn open_settings_for(")
+        .nth(1)
+        .and_then(|tail| tail.split("fn open_settings_on").next())
+        .expect("the deep link has a body");
+    assert!(
+        settings.contains("settings_view::SettingsSection::Connect"),
+        "the deep link lands on Connect any crab, not General"
+    );
+    assert!(
+        settings.contains("if self.settings_open"),
+        "a menu row that names a crab re-aims the modal instead of toggling it"
+    );
+    let general = GUI_SETTINGS
+        .split("fn toggle_settings(")
+        .nth(1)
+        .and_then(|tail| tail.split("fn open_settings_for").next())
+        .expect("ctrl+comma's open path is still the shared one");
+    assert!(
+        general.contains("self.open_settings_on(crab, cx);"),
+        "ctrl+comma opens the on-screen crab and keeps its General landing"
     );
 }
 

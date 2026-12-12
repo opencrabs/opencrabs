@@ -6,15 +6,50 @@
 use super::*;
 
 impl Dashboard {
-    /// ctrl+comma: the settings modal (#2878). It opens over the conversation,
-    /// centred like the theme modal, and every change writes at once through
-    /// the config file's own locked, revalidating path. Values are read fresh
-    /// on open, so a hand edit between opens shows up.
+    /// ctrl+comma: the settings modal (#2878), aimed at the crab on screen.
+    /// It opens over the conversation, centred like the theme modal, and
+    /// every change writes at once through the config file's own locked,
+    /// revalidating path.
     pub(crate) fn toggle_settings(&mut self, cx: &mut Context<Self>) {
         if self.settings_open {
             self.close_settings(cx);
             return;
         }
+        let crab = self.crab.clone();
+        self.open_settings_on(crab, cx);
+    }
+
+    /// The crab menus' deep link (#3428): settings for the crab the menu
+    /// belongs to, not for whichever crab the conversation holds right now.
+    /// The home mark passes None and lands on this machine's own table; a
+    /// badge passes its host and the paired table opens without the window
+    /// switching conversations. Both land on Connect any crab, the section
+    /// the rail's first row names; ctrl+comma keeps its General landing.
+    pub(crate) fn open_settings_for(&mut self, host_id: Option<&str>, cx: &mut Context<Self>) {
+        let target = match host_id {
+            None => CrabSource::local(self.db_path.clone()),
+            Some(host_id) => match self.instances.get(host_id) {
+                Some(entry) => entry.crab(),
+                None => return,
+            },
+        };
+        // Re-aiming beats toggling: a menu row that says "settings for X"
+        // while a modal for Y is up means X, not "close the modal".
+        if self.settings_open {
+            self.close_settings(cx);
+        }
+        self.open_settings_on(target, cx);
+        self.settings_section = settings_view::SettingsSection::Connect;
+        self.settings_cursor = self.settings_section_rows().first().copied().unwrap_or(0);
+        self.settings_scroll.scroll_to_item(0);
+        cx.notify();
+    }
+
+    /// The open path every entry shares: reset the page, then read the
+    /// target crab's table, over the wire for a paired crab and from this
+    /// machine's file for home. Values are read fresh on open, so a hand
+    /// edit between opens shows up.
+    fn open_settings_on(&mut self, target: CrabSource, cx: &mut Context<Self>) {
         self.settings_section = settings_view::SettingsSection::General;
         self.settings_cursor = 0;
         self.settings_scroll.scroll_to_item(0);
@@ -25,8 +60,8 @@ impl Dashboard {
         // beat after the modal opens; until then the table stays empty rather
         // than painting this machine's values, which is exactly the lie the
         // issue is about.
-        if self.crab.host_id().is_some() {
-            let crab = self.crab.clone();
+        if target.host_id().is_some() {
+            let crab = target;
             let host = crab.host_id().unwrap_or("this crab").to_string();
             self.settings_crab = Some(crab.clone());
             self.settings_values = Vec::new();

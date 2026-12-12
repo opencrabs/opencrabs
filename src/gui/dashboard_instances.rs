@@ -3715,8 +3715,10 @@ impl Dashboard {
     }
 
     /// Whatever the open card is, wired. The mark's menu has three rows,
-    /// because the head of the column can hand a code out, take one in, or open
-    /// this machine's settings; a badge's has the one row that forgets it.
+    /// because the head of the column can hand a code out, take one in, or
+    /// open this machine's settings on the Connect section; a badge's rows
+    /// are its settings, the ways to fix its card, and the one row that
+    /// forgets it.
     pub(crate) fn instance_mark_menu_items(
         &mut self,
         cx: &mut Context<Self>,
@@ -3733,7 +3735,7 @@ impl Dashboard {
         });
         let settings = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
             this.instance_menu_at = None;
-            this.toggle_settings(cx);
+            this.open_settings_for(None, cx);
         });
         vec![
             menu::menu_item("generate remote access code").on_click(share),
@@ -3742,12 +3744,14 @@ impl Dashboard {
         ]
     }
 
-    /// A badge's menu: open it, or forget it.
+    /// A badge's menu: open it, open its settings, fix its card, or forget
+    /// it.
     ///
-    /// "open" is the left-click's job, repeated here because a menu whose only
-    /// row is destructive is a trap: the pointer lands on it and a slip of the
-    /// hand costs the pairing. Forgetting keeps the name in the row so nobody
-    /// deletes the wrong crab.
+    /// "open" is the left-click's job, repeated here because a menu whose
+    /// last row is destructive is a trap: the pointer lands on it and a slip
+    /// of the hand costs the pairing. Forgetting keeps the name in the row
+    /// so nobody deletes the wrong crab. The settings row opens the modal
+    /// aimed at this crab without moving the conversation (#3428).
     fn instance_badge_menu_items(
         &mut self,
         host_id: &str,
@@ -3763,6 +3767,16 @@ impl Dashboard {
             this.instance_menu_at = None;
             this.instance_menu_for = None;
             this.instance_open(&open_host, cx);
+        });
+        // The badge's own settings (#3428): the modal opens with this crab's
+        // Connect section preselected while the conversation stays where it
+        // was. A paired table's rows read over the wire, so nothing here
+        // writes home's config under a borrowed name.
+        let settings_host = host_id.to_string();
+        let settings = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+            this.instance_menu_at = None;
+            this.instance_menu_for = None;
+            this.open_settings_for(Some(&settings_host), cx);
         });
         let forget_host = host_id.to_string();
         let forget = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
@@ -3790,6 +3804,8 @@ impl Dashboard {
         });
         vec![
             menu::menu_item("open").on_click(open),
+            menu::menu_item_owned(SharedString::from(format!("settings for {label}")))
+                .on_click(settings),
             menu::menu_item("change icon").on_click(mark),
             menu::menu_item("new address").on_click(repoint),
             menu::menu_item_owned(SharedString::from(format!("forget {label}"))).on_click(forget),

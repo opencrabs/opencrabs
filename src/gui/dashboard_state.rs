@@ -968,8 +968,8 @@ pub(crate) struct Dashboard {
     /// coordinates. `None` is the normal state.
     pub(crate) instance_menu_at: Option<gpui::Point<gpui::Pixels>>,
     /// Which crab the open menu belongs to. `None` means the workspace mark's
-    /// menu (share / pair / settings); `Some(host_id)` is that badge's own,
-    /// which today holds the one row that forgets it. Same card, same press
+    /// menu (share / pair / settings); `Some(host_id)` is that badge's own
+    /// (open / settings / mark / address / forget). Same card, same press
     /// point, so the two never need two overlays.
     pub(crate) instance_menu_for: Option<String>,
     /// The sharing card: a fresh single-use code and the QR that carries it,
