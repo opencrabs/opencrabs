@@ -962,6 +962,23 @@ impl Dashboard {
         }
     }
 
+    /// Whether the field of a rewrite open on a paired crab's row holds the
+    /// caret (#3414), in the live pane or a parked one. The row's field is the
+    /// chat's own (#2826), which keeps the keyboard until it is sent or
+    /// closed; the crab's key gate asks this before it hands the caret to the
+    /// composer under the row.
+    pub(crate) fn remote_edit_focused(&self, window: &Window, cx: &App) -> bool {
+        let parked = self
+            .remote_split
+            .iter()
+            .flat_map(|split| split.parked.values().map(|leaf| &leaf.transcript));
+        self.remote_transcript
+            .iter()
+            .chain(parked)
+            .filter_map(|t| t.edit.as_ref())
+            .any(|open| open.editor.read(cx).focus_handle.is_focused(window))
+    }
+
     /// Copy the row the menu captured (#2613/#2925). Stored rows remain
     /// selection-aware; an unsaved live entry always wins over stale picks.
     pub(crate) fn msg_copy_row(&mut self, cx: &mut Context<Self>) {

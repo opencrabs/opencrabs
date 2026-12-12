@@ -1036,6 +1036,14 @@ impl Dashboard {
                 // as they would with the local composer focused.
                 return;
             }
+            // A rewrite open on one of the crab's rows holds the caret the
+            // way the chat's own does (#2826, #3414): the field types its own
+            // keys, and this handler leaves them to it until it is sent or
+            // closed. Reading it as "the composer is not focused yet" handed
+            // the composer the caret after the first key.
+            if self.remote_edit_focused(window, cx) {
+                return;
+            }
             // On screen but not focused yet (the frame before the field takes
             // the keyboard): the keys are still the remote's, so they are not
             // dropped into the rail behind it.
