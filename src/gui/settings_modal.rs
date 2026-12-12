@@ -9,13 +9,16 @@ use crate::palette;
 use crate::theme::{Size, text};
 
 /// The row shell: cursor highlight, label and blurb on the left, the control
-/// (built by the caller, listeners included) on the right.
+/// (built by the caller, listeners included) on the right. A `warning` paints
+/// an amber line under the blurb: the row's honest consequence, like the
+/// startup gate refusing a non-loopback bind with no api key (#3428).
 pub fn row_shell(
     id: SharedString,
     selected: bool,
     label: &str,
     blurb: &'static str,
     restart: bool,
+    warning: Option<&'static str>,
     control: Div,
 ) -> Stateful<Div> {
     let shown = palette::current();
@@ -44,6 +47,9 @@ pub fn row_shell(
             // story", so it paints nothing instead of a blank line.
             if !blurb.is_empty() {
                 left = left.child(text(blurb, Size::Xs, shown.text_faint));
+            }
+            if let Some(warning) = warning {
+                left = left.child(text(warning, Size::Xs, shown.amber));
             }
             left
         })

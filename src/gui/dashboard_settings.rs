@@ -769,12 +769,22 @@ impl Dashboard {
                         shown.accent,
                     ))
                 };
+                // The bind row speaks for the startup gate (#3428): the
+                // server refuses a non-loopback bind with no api key, so
+                // the row carries that consequence instead of looking
+                // silently safe.
+                let warning = if spec.key == "bind" {
+                    settings_view::bind_warning(&self.settings_values)
+                } else {
+                    None
+                };
                 let row = settings_modal::row_shell(
                     SharedString::from(format!("settings-row-{index}")),
                     self.settings_cursor == index,
                     spec.label,
                     spec.blurb,
                     spec.restart,
+                    warning,
                     control,
                 );
                 if !editable {
@@ -831,6 +841,7 @@ impl Dashboard {
                 &cred.label,
                 "api key; enter to replace",
                 false,
+                None,
                 control,
             );
             let arm = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {

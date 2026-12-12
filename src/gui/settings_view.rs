@@ -552,6 +552,40 @@ pub fn values_from_json(settings: &serde_json::Map<String, serde_json::Value>) -
         .collect()
 }
 
+/// What the startup gate does with a bind, as the editor should say it
+/// (#3428). The server's `check_gate_authenticated` refuses to start an
+/// a2a gateway bound off loopback with no api key, so the table must not
+/// leave that row looking silently safe. The pair mirrors the server's
+/// exact rule: a configured key makes any bind safe, loopback is safe on
+/// its own, and anything else, including a bind that fails to parse as an
+/// IP, is refused (the server fails safe the same way).
+pub fn bind_guard_note(bind: &RowValue, key: &RowValue) -> Option<&'static str> {
+    if *key == RowValue::Masked(true) {
+        return None;
+    }
+    let loopback = matches!(bind, RowValue::Text(text))
+        && text
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    if loopback {
+        return None;
+    }
+    Some("refused at startup: non-loopback bind needs an api key")
+}
+
+/// The bind row's warning out of the live values, if the guard trips.
+/// The modal calls this only when painting the bind row; the lookup stays
+/// here so the pair rule above is the one place that knows it.
+pub fn bind_warning(values: &[RowValue]) -> Option<&'static str> {
+    let bind = values.get(spec_position("bind")?)?;
+    let key = values.get(spec_position("api_key")?)?;
+    bind_guard_note(bind, key)
+}
+
+fn spec_position(key: &str) -> Option<usize> {
+    SPECS.iter().position(|spec| spec.key == key)
+}
+
 /// The name the home header paints for this machine's own crab: the saved
 /// `[gui] home_name` when one is set, else the built-in "this crab" (#3428).
 /// One path for every surface that names the home card (the rail header,

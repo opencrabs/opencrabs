@@ -397,3 +397,35 @@ fn a_late_config_answer_never_paints_the_wrong_crab() {
         "the record's name and mark land in the identity rows"
     );
 }
+
+#[test]
+fn the_bind_row_says_what_the_startup_gate_does() {
+    // The server refuses a non-loopback bind with no api key at startup
+    // (check_gate_authenticated in a2a/server.rs). The editor must carry
+    // that consequence on the bind row instead of leaving it silently safe
+    // (#3428).
+    assert!(
+        SETTINGS_VIEW.contains("refused at startup: non-loopback bind needs an api key"),
+        "the refusal wording lives with the guard rule"
+    );
+    assert!(
+        SETTINGS_MODAL.contains("warning: Option<&'static str>"),
+        "row_shell must take the row's honest warning"
+    );
+    assert!(
+        SETTINGS_MODAL.contains("if let Some(warning) = warning"),
+        "the warning paints only when the guard trips"
+    );
+    let paint = GUI_SETTINGS
+        .split("fn toggle_settings(")
+        .nth(1)
+        .expect("the settings paint lives past the open path");
+    assert!(
+        paint.contains("settings_view::bind_warning(&self.settings_values)"),
+        "the bind row computes the warning from the live values"
+    );
+    assert!(
+        paint.contains("if spec.key == \"bind\""),
+        "only the bind row carries the startup refusal"
+    );
+}

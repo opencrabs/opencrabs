@@ -3,9 +3,9 @@
 use opencrabs::config::{Config, ProviderConfig};
 
 use crate::settings_view::{
-    RowValue, SPECS, SettingKind, SettingSpec, SettingsSection, WriteOp, advance, credential_rows,
-    current_values, home_display_name, pane_index, parse_port, row_editable, section_rows,
-    step_number, value_from_json, value_label, write_op,
+    RowValue, SPECS, SettingKind, SettingSpec, SettingsSection, WriteOp, advance, bind_guard_note,
+    bind_warning, credential_rows, current_values, home_display_name, pane_index, parse_port,
+    row_editable, section_rows, step_number, value_from_json, value_label, write_op,
 };
 
 fn spec_of(key: &str) -> &'static SettingSpec {
@@ -688,4 +688,37 @@ fn the_paired_connect_rows_read_their_wire_values() {
     // Identity rows the wire does not carry stay empty here: the modal
     // overlays the pairing record's name and mark for a paired crab.
     assert_eq!(get("home_name"), RowValue::Text(String::new()));
+}
+
+#[test]
+fn the_bind_row_carries_the_startup_gate_refusal() {
+    // Mirrors the server's check_gate_authenticated: a configured key makes
+    // any bind safe, loopback is safe on its own, everything else is
+    // refused, and a bind that fails to parse as an IP fails safe (#3428).
+    let refused = "refused at startup: non-loopback bind needs an api key";
+    let note = |bind: &str, key: RowValue| bind_guard_note(&RowValue::Text(bind.to_string()), &key);
+    assert_eq!(note("127.0.0.1", RowValue::Masked(false)), None);
+    assert_eq!(note("::1", RowValue::Masked(false)), None);
+    assert_eq!(note("0.0.0.0", RowValue::Masked(false)), Some(refused));
+    assert_eq!(note("192.168.1.10", RowValue::Masked(false)), Some(refused));
+    assert_eq!(
+        note("localhost", RowValue::Masked(false)),
+        Some(refused),
+        "a bind that does not parse as an IP fails safe, like the server"
+    );
+    assert_eq!(
+        note("0.0.0.0", RowValue::Masked(true)),
+        None,
+        "a configured key makes any bind safe"
+    );
+    // The live-values lookup: the default bind is loopback, so no warning;
+    // a non-loopback bind with no key warns; a configured key silences it.
+    assert_eq!(bind_warning(&current_values(&Config::default())), None);
+    let mut config = Config::default();
+    config.a2a.bind = "0.0.0.0".to_string();
+    assert_eq!(bind_warning(&current_values(&config)), Some(refused));
+    let mut keyed = Config::default();
+    keyed.a2a.bind = "0.0.0.0".to_string();
+    keyed.a2a.api_key = Some("sk-test".to_string());
+    assert_eq!(bind_warning(&current_values(&keyed)), None);
 }
