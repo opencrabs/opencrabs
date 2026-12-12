@@ -563,10 +563,12 @@ pub fn bind_guard_note(bind: &RowValue, key: &RowValue) -> Option<&'static str> 
     if *key == RowValue::Masked(true) {
         return None;
     }
-    let loopback = matches!(bind, RowValue::Text(text))
-        && text
+    let loopback = match bind {
+        RowValue::Text(text) => text
             .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback());
+            .is_ok_and(|ip| ip.is_loopback()),
+        _ => false,
+    };
     if loopback {
         return None;
     }

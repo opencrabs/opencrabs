@@ -4,6 +4,7 @@
 //! GPUI shells in `settings_modal`, and this impl owns the live dashboard state.
 
 use super::*;
+use opencrabs::ui_core::crab_source::CrabSource;
 
 impl Dashboard {
     /// ctrl+comma: the settings modal (#2878), aimed at the crab on screen.
