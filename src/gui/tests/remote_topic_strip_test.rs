@@ -15,7 +15,9 @@
 
 use std::collections::HashMap;
 
-use crate::sessions::{ChatMenuKind, REMOTE_NEEDS_MANAGE, chat_menu_refusal};
+use crate::sessions::{
+    CLOSED_TOPIC_NOTICE, ChatMenuKind, REMOTE_NEEDS_MANAGE, SessionsState, chat_menu_refusal,
+};
 use opencrabs::ui_core::topic_bar::{Family, family};
 use uuid::Uuid;
 
@@ -277,4 +279,63 @@ fn the_chat_strip_never_draws_over_a_paired_crab() {
         "the chat's strip steps aside for the crab's"
     );
     assert!(render.contains("self.topic_tabs(TopicSurface::Window,cx)"));
+}
+
+/// A closed topic refuses new turns through one gate (#2305, #3410): the
+/// topic on screen is closed, the line says why; open, or no session at all,
+/// the send goes.
+#[test]
+fn a_closed_topic_refuses_a_send_and_an_open_one_does_not() {
+    let (closed, open) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut state = SessionsState::default();
+    state.closed.insert(closed);
+    assert_eq!(
+        state.closed_send_refusal(Some(closed)),
+        Some(CLOSED_TOPIC_NOTICE),
+        "a closed topic names why the send did not go"
+    );
+    assert_eq!(state.closed_send_refusal(Some(open)), None);
+    assert_eq!(
+        state.closed_send_refusal(None),
+        None,
+        "with nothing on screen there is no topic to be closed"
+    );
+}
+
+/// A paired crab's composer runs the chat's closed-topic gate (#3410). Close
+/// topic wrote `closed_at` on the host and the panel kept sending into the
+/// topic, because only the local composer read the closed set. Both sends
+/// now ask the same `closed_send_refusal`, after the command read (a command
+/// is not a turn) and before anything leaves or queues.
+#[test]
+fn both_composers_refuse_a_closed_topic_through_one_gate() {
+    let turns = dense(fn_body(
+        include_str!("../dashboard_turns.rs"),
+        "pub(crate) fn send_message_showing(",
+    ));
+    assert!(
+        turns.contains("self.sessions.closed_send_refusal(self.chat_state.session())"),
+        "the chat's composer reads the shared gate: {turns}"
+    );
+    let remote = dense(fn_body(
+        include_str!("../dashboard_instances.rs"),
+        "pub(crate) fn send_remote_text(",
+    ));
+    let gate = remote
+        .find("self.sessions.closed_send_refusal(on_screen)")
+        .unwrap_or_else(|| panic!("the crab's composer reads the shared gate: {remote}"));
+    let command = remote
+        .find("commands::parse_command(&text)")
+        .expect("the remote send reads a command");
+    assert!(command < gate, "a command still runs from a closed topic");
+    for later in [
+        "self.remote_new_then_send(",
+        "agent_bridge::queue_push(",
+        ".send_turn(",
+    ] {
+        let at = remote
+            .find(later)
+            .unwrap_or_else(|| panic!("{later} is in the remote send"));
+        assert!(gate < at, "the gate runs before {later}");
+    }
 }

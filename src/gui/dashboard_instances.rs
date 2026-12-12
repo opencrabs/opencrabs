@@ -2928,6 +2928,19 @@ impl Dashboard {
                 commands::RemoteRoute::Host => {}
             }
         }
+        // A topic closed on the host refuses new turns, through the chat's
+        // own gate and after the same command read (#3410): a command is not
+        // a turn. The closed set is the host's, read back by
+        // `refresh_topic_state` after the close. Without this the panel kept
+        // sending into a topic the host had closed.
+        let on_screen = self.remote_transcript.as_ref().map(|t| t.session_id);
+        if let Some(refusal) = self.sessions.closed_send_refusal(on_screen) {
+            if let Some(t) = self.remote_transcript.as_mut() {
+                t.notice = Some(SharedString::from(refusal));
+            }
+            cx.notify();
+            return;
+        }
         // No conversation on screen means no session to send into (#3396).
         // A send with none used to go out bare: the host opened a session the
         // window never learned, and the words vanished. Now one is opened on

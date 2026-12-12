@@ -693,16 +693,10 @@ impl Dashboard {
         // A closed topic refuses new turns. The notice says why, so the send is
         // never dropped without a word (#2305). It sits after the parse above
         // because a command is not a turn: `/new` and `/sessions` still work
-        // from a closed topic.
-        if self
-            .chat_state
-            .session()
-            .is_some_and(|id| self.sessions.is_closed(id))
-        {
-            self.turn
-                .live
-                .notices
-                .push("This topic is closed. Reopen it to continue.".to_string());
+        // from a closed topic. The gate is shared with a paired crab's
+        // composer (#3410).
+        if let Some(refusal) = self.sessions.closed_send_refusal(self.chat_state.session()) {
+            self.turn.live.notices.push(refusal.to_string());
             cx.notify();
             return;
         }

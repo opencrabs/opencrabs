@@ -287,6 +287,17 @@ impl SessionsState {
         self.closed.contains(&id)
     }
 
+    /// The closed-topic gate every composer runs before a turn leaves
+    /// (#2305, #3410): the line to show when `session` is closed, or `None`
+    /// when the send may go. One gate for the chat's composer and a paired
+    /// crab's, so a topic closed on the host refuses new turns exactly as a
+    /// local one does. A send with no session on screen is never refused.
+    pub fn closed_send_refusal(&self, session: Option<uuid::Uuid>) -> Option<&'static str> {
+        session
+            .is_some_and(|id| self.is_closed(id))
+            .then_some(CLOSED_TOPIC_NOTICE)
+    }
+
     /// Whether this session is pinned right now.
     pub fn is_favorite(&self, id: uuid::Uuid) -> bool {
         self.favorites.contains(&id)
@@ -1259,6 +1270,9 @@ pub const RAIL_MARK_REMS: f32 = 1.75;
 /// A row nested under a crab's card (#3424) hangs a step smaller: its mark
 /// sheds a half rem so the crab's own square above it stays the larger one.
 pub const RAIL_NEST_MARK_REMS: f32 = 1.25;
+
+/// Why a send into a closed topic did not go (#2305): the TUI's own words.
+pub const CLOSED_TOPIC_NOTICE: &str = "This topic is closed. Reopen it to continue.";
 /// The closed rail fits its 24px mark with 4px on either side (#2982).
 pub const COLLAPSED_RAIL_REM: f32 = 2.0;
 /// The rail's left inset, shared by the brand header and every full row so
