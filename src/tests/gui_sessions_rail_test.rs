@@ -78,16 +78,21 @@ fn rail_card_media_is_large_dual_and_the_title_is_bold() {
     }
     // #2933 moved the glyph draw out of the resolver and into the rail: the
     // resolver now answers `RailIcon::Glyph(stored)` and the rail paints it,
-    // so the full-card size is pinned where the paint happens.
+    // so the size is pinned where the paint happens. #3424 gave the row two
+    // media sizes: the rail picks one `mark_rems` per row from the nested
+    // flag and hands the same value to the custom picture and the stored
+    // mark, so the pair never mismatches at either size.
     assert!(
         wiring.contains("rail_view::RailIcon::Glyph(stored.to_string())"),
         "the stored mark resolver answers data for the rail to size"
     );
     assert!(
-        RAIL_VIEW.contains("topic_icons::cached_picture(")
-            && RAIL_VIEW.contains("topic_icons::tab_glyph(stored, sessions::RAIL_MARK_REMS)")
-            && RAIL_VIEW.contains("sessions::RAIL_MARK_REMS"),
-        "a custom picture and a stored mark are drawn at the same full-card size"
+        RAIL_VIEW.contains("let mark_rems = if nested {")
+            && RAIL_VIEW.contains("sessions::RAIL_NEST_MARK_REMS")
+            && RAIL_VIEW.contains("sessions::RAIL_MARK_REMS")
+            && RAIL_VIEW.contains("topic_icons::cached_picture(image.clone(), mark_rems)")
+            && RAIL_VIEW.contains("topic_icons::tab_glyph(stored, mark_rems)"),
+        "a custom picture and a stored mark are drawn at the row's own size"
     );
 
     let row = block(SESSIONS, "pub fn row(", "pub fn on_click(");
@@ -98,8 +103,8 @@ fn rail_card_media_is_large_dual_and_the_title_is_bold() {
         "the stored picture has one mount, not a second icon beside it"
     );
     assert!(
-        media.contains(".relative()") && media.contains(".size(rems(RAIL_MARK_REMS))"),
-        "the picture owns one 28px positioning box"
+        media.contains(".relative()") && media.contains(".size(rems(mark_rems))"),
+        "the picture owns one positioning box at the row's own size"
     );
     let badge = block(media, "let badge =", "            .relative()");
     for needle in [
@@ -120,8 +125,9 @@ fn rail_card_media_is_large_dual_and_the_title_is_bold() {
     }
     assert!(
         media.contains("let marks = picture")
-            && media.contains("platform_icons::platform_icon(platform, RAIL_MARK_REMS)")
-            && media.contains(".unwrap_or_else(|| initial_placeholder(card.id, &label))"),
+            && media.contains("platform_icons::platform_icon(platform, mark_rems)")
+            && media
+                .contains(".unwrap_or_else(|| initial_placeholder(card.id, &label, mark_rems))"),
         "stored art wins, then a channel mark, then a same-size initial placeholder"
     );
     let placeholder = block(
@@ -131,7 +137,7 @@ fn rail_card_media_is_large_dual_and_the_title_is_bold() {
     );
     for needle in [
         ".flex()",
-        ".size(rems(RAIL_MARK_REMS))",
+        ".size(rems(mark_rems))",
         ".rounded_md()",
         ".items_center()",
         ".justify_center()",
@@ -725,7 +731,7 @@ fn selected_topic_owns_the_parent_activity_line() {
     );
     let chips = body.find(".when_some(footer,").expect("chip strip");
     let fallback = body
-        .find("let preview = activity.or(preview);")
+        .find("let preview = if nested {")
         .expect("live activity wins over the selected topic's preview");
     let activity = body
         .find(".when_some(preview,")
