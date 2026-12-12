@@ -992,44 +992,15 @@ impl Dashboard {
                     Some(dashboard_instances::RemoteState::Ready(sessions, parents)) => {
                         count = Some(sessions.len());
                         if !folded {
-                            // The running roster is the selected remote's own
-                            // read (#3323); a crab the window is not holding
-                            // has none on the wire, so its rows say nothing
-                            // rather than invent activity.
-                            let running = if held {
-                                self.remote_rail_running()
-                            } else {
-                                HashMap::new()
-                            };
-                            let selected = if held {
-                                self.remote_transcript.as_ref().map(|t| t.session_id)
-                            } else {
-                                None
-                            };
-                            // The host's pins, read with its rows (#3409): the
-                            // held crab's from the store the switch filled,
-                            // any other's from what its card's fetch brought.
-                            let pinned = if held {
-                                self.sessions.favorites.clone()
-                            } else {
-                                self.remote_group_pins
-                                    .get(&host)
-                                    .cloned()
-                                    .unwrap_or_default()
-                            };
-                            // The host's closed set (#3410): only the held
-                            // crab's is read back, so any other card dims none.
-                            let closed = if held {
-                                self.sessions.closed.clone()
-                            } else {
-                                std::collections::HashSet::new()
-                            };
                             if sessions.is_empty() {
                                 notice = Some(SharedString::from("no sessions on this crab"));
                             }
-                            assembled.extend(self.remote_group_rows(
-                                &host, &sessions, &parents, &pinned, &closed, selected, running,
-                            ));
+                            // The card's rows, built by the call the forward
+                            // picker lists them through (#3413): the held
+                            // crab's roster, selection, pins and closed set
+                            // (#3323, #3409, #3410), any other's own pins.
+                            assembled
+                                .extend(self.remote_group_card_rows(&host, &sessions, &parents));
                         }
                     }
                     other if !folded => {

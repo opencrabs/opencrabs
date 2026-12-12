@@ -860,6 +860,47 @@ impl Dashboard {
         .collect()
     }
 
+    /// One paired crab's card rows, as its unfolded rail card paints them
+    /// (#3411) and as the forward picker lists them (#3413): one builder, so
+    /// the picker offers exactly the rows the card shows.
+    ///
+    /// The held crab's card reads the live signals and the stores the switch
+    /// filled: its roster (#3323), the open conversation, its pins (#3409) and
+    /// its closed set (#3410). Any other crab's card has no roster on the wire,
+    /// selects nothing, reads the pins its own fetch brought and dims none.
+    pub(crate) fn remote_group_card_rows(
+        &self,
+        host: &str,
+        sessions: &[Session],
+        parents: &std::collections::HashMap<uuid::Uuid, uuid::Uuid>,
+    ) -> Vec<rail_view::RailRow> {
+        let held = self.crab.host_id() == Some(host);
+        let running = if held {
+            self.remote_rail_running()
+        } else {
+            std::collections::HashMap::new()
+        };
+        let selected = if held {
+            self.remote_transcript.as_ref().map(|t| t.session_id)
+        } else {
+            None
+        };
+        let pinned = if held {
+            self.sessions.favorites.clone()
+        } else {
+            self.remote_group_pins
+                .get(host)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let closed = if held {
+            self.sessions.closed.clone()
+        } else {
+            HashSet::new()
+        };
+        self.remote_group_rows(host, sessions, parents, &pinned, &closed, selected, running)
+    }
+
     /// The title a paired crab's rail row carries, for the pick and the menu
     /// (#3411). Reads the same overlay the card paints, so opening from the
     /// menu lands on the conversation the row named.
