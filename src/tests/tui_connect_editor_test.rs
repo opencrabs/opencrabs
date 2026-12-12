@@ -30,6 +30,19 @@ fn empty_home() -> (tempfile::TempDir, PathBuf) {
     (dir, home)
 }
 
+/// A home with remote access already on: the state the a2a row tests
+/// exercise, because every a2a row refuses while the rail switch is off,
+/// exactly like the desktop's requires gate.
+fn enabled_home() -> (tempfile::TempDir, PathBuf) {
+    let (dir, home) = empty_home();
+    std::fs::write(
+        home.join("config.toml"),
+        "[agent]\napproval_policy = \"ask\"\n\n[gui]\ninstance_rail = true\n",
+    )
+    .expect("write config");
+    (dir, home)
+}
+
 fn loaded() -> Config {
     Config::load().expect("config loads")
 }
@@ -66,7 +79,7 @@ fn toggles_write_the_config_file() {
 
 #[test]
 fn the_port_row_refuses_junk_and_saves_whole_numbers() {
-    let (_temp, home) = empty_home();
+    let (_temp, home) = enabled_home();
     with_home_override(home.clone(), || {
         let port = row("port");
         let config = loaded();
@@ -94,7 +107,7 @@ fn the_port_row_refuses_junk_and_saves_whole_numbers() {
 
 #[test]
 fn text_and_list_rows_round_trip_through_config() {
-    let (_temp, home) = empty_home();
+    let (_temp, home) = enabled_home();
     with_home_override(home.clone(), || {
         let bind = row("bind");
         let config = loaded();
@@ -127,7 +140,7 @@ fn text_and_list_rows_round_trip_through_config() {
 
 #[test]
 fn an_empty_text_commit_writes_nothing() {
-    let (_temp, home) = empty_home();
+    let (_temp, home) = enabled_home();
     with_home_override(home.clone(), || {
         let bind = row("bind");
         let config = loaded();
@@ -141,7 +154,7 @@ fn an_empty_text_commit_writes_nothing() {
 
 #[test]
 fn the_masked_key_goes_to_keys_toml_and_never_echoes() {
-    let (_temp, home) = empty_home();
+    let (_temp, home) = enabled_home();
     with_home_override(home.clone(), || {
         let key = row("api_key");
         let config = loaded();
@@ -177,7 +190,7 @@ fn the_masked_key_goes_to_keys_toml_and_never_echoes() {
 
 #[test]
 fn clearing_the_key_removes_it_from_both_stores() {
-    let (_temp, home) = empty_home();
+    let (_temp, home) = enabled_home();
     with_home_override(home.clone(), || {
         let key = row("api_key");
         let config = loaded();
@@ -200,7 +213,7 @@ fn clearing_the_key_removes_it_from_both_stores() {
 
 #[test]
 fn the_bind_guard_mirrors_the_desktop_rule() {
-    let (_temp, home) = empty_home();
+    let (_temp, home) = enabled_home();
     with_home_override(home.clone(), || {
         let config = loaded();
         assert_eq!(
@@ -299,7 +312,7 @@ fn the_tui_page_wires_the_editor_end_to_end() {
 
 #[test]
 fn the_masked_row_starts_empty_and_never_reveals() {
-    let (_temp, home) = empty_home();
+    let (_temp, home) = enabled_home();
     with_home_override(home.clone(), || {
         let key = row("api_key");
         let config = loaded();

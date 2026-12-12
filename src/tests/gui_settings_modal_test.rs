@@ -361,14 +361,11 @@ fn the_home_header_resolves_the_saved_name_with_the_this_crab_fallback() {
         GUI_RAIL.contains("settings_view::home_display_name(&Config::current())"),
         "the home header must go through home_display_name, not a hardcoded label"
     );
-    // The hardcoded literal is gone from the header site; the only
-    // "this crab" left in the rail file is none.
-    let header = GUI_RAIL
-        .split("CrabGroupFrame {")
-        .nth(1)
-        .expect("the rail paints CrabGroupFrame cards");
+    // The hardcoded label literal is gone from the header site. The pin
+    // bans the exact label construction, not the phrase: the remote card's
+    // "no sessions on this crab" notice legitimately keeps the words.
     assert!(
-        !header.contains("this crab"),
+        !GUI_RAIL.contains("SharedString::from(\"this crab\")"),
         "the header must not hardcode the fallback; home_display_name owns it"
     );
 }
