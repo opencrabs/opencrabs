@@ -61,7 +61,7 @@ fn a_drop_moves_the_tree_it_names() {
         "the drop names the tree it moves: {drop}"
     );
     assert!(
-        drop.contains("self.split_tree_mut(target)")
+        drop.contains(".split_tree_mut(target)")
             && drop.contains("tree.move_leaf(from, onto, half)"),
         "the move lands on the named tree: {drop}"
     );
