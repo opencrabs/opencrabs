@@ -754,6 +754,8 @@ impl Dashboard {
             parents,
             // The host's pins, read with its rows (#3409).
             &self.sessions.favorites,
+            // The host's closed set, read back after a close (#3410).
+            &self.sessions.closed,
             selected,
             &running,
             &self.rail_chips_expanded,
@@ -5089,11 +5091,13 @@ pub(crate) fn pair_link(url: &str, code: &str, label: &str) -> String {
 /// row as `running`.
 ///
 /// A row the host has pinned draws its pin and leads the rail, the way a
-/// pinned local row does (#3409); the rest keep the host's order.
+/// pinned local row does (#3409); the rest keep the host's order. A row the
+/// host has closed draws dimmed, the way a closed local row does (#3410).
 pub(crate) fn remote_rail_rows_of(
     sessions: &[Session],
     parents: &HashMap<Uuid, Uuid>,
     pinned: &HashSet<Uuid>,
+    closed: &HashSet<Uuid>,
     selected: Option<Uuid>,
     running: &HashMap<Uuid, SharedString>,
     expanded: &HashMap<Uuid, std::time::Instant>,
@@ -5139,7 +5143,9 @@ pub(crate) fn remote_rail_rows_of(
                 selected: selected == Some(s.id),
                 cursored: false,
                 indented: false,
-                closed: false,
+                // A topic the host closed reads dimmed, the local rail's own
+                // `is_closed` read over the host's closed set (#3410).
+                closed: closed.contains(&s.id),
                 mark: rail_activity::RowState::default(),
                 preview: s.model.clone().map(SharedString::from),
                 activity: None,

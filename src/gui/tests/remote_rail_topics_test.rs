@@ -38,6 +38,7 @@ fn rows_of(
         sessions,
         parents,
         &HashSet::new(),
+        &HashSet::new(),
         selected,
         &HashMap::new(),
         &HashMap::new(),
@@ -56,6 +57,7 @@ fn a_host_pinned_row_draws_its_pin_on_top() {
         &sessions,
         &parents,
         &pinned,
+        &HashSet::new(),
         None,
         &HashMap::new(),
         &HashMap::new(),
@@ -75,6 +77,34 @@ fn a_host_pinned_row_draws_its_pin_on_top() {
     assert!(
         rows[1].chips.is_some(),
         "the parent keeps its topic strip wherever it sits"
+    );
+}
+
+/// A row the host has closed draws dimmed, as a closed local row does
+/// (#3410). The rail hardcoded `closed: false`, so a topic closed on the host
+/// kept painting as open beside the window that had just closed it.
+#[test]
+fn a_host_closed_row_draws_dimmed_like_a_local_one() {
+    let (sessions, parents) = crab();
+    let (chat, stray, plain) = (sessions[0].id, sessions[2].id, sessions[3].id);
+    let closed = HashSet::from([stray]);
+    let rows = remote_rail_rows_of(
+        &sessions,
+        &parents,
+        &HashSet::new(),
+        &closed,
+        None,
+        &HashMap::new(),
+        &HashMap::new(),
+    );
+    let dimmed: Vec<(Uuid, bool)> = rows
+        .iter()
+        .map(|r| (r.card.id, r.flags.closed))
+        .collect();
+    assert_eq!(
+        dimmed,
+        vec![(chat, false), (stray, true), (plain, false)],
+        "only the row the host closed reads closed"
     );
 }
 
