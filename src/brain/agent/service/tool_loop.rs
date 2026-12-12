@@ -1127,18 +1127,21 @@ impl AgentService {
             // not returned, so failures pay one read to keep the same
             // human-only rule the success path gets for free. Failures are
             // rare and the whole arm is behind an opt-in default-off flag.
-            let human = match SessionService::new(self.context.clone())
+            let (human, session_title) = match SessionService::new(self.context.clone())
                 .get_session(session_id)
                 .await
             {
-                Ok(Some(session)) => notifications_for_human(&session),
-                _ => false,
+                // The row is in hand here, so the banner can name the
+                // conversation it is about (#3427) instead of a bare id.
+                Ok(Some(session)) => (notifications_for_human(&session), session.title.clone()),
+                _ => (false, None),
             };
             if human {
                 crate::utils::desktop_notify::raise(
                     crate::utils::desktop_notify::NotificationEvent::TurnFailed {
                         reason: err.to_string(),
                         session: Some(session_id),
+                        session_title,
                     },
                 );
             }

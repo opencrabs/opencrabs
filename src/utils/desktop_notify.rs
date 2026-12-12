@@ -81,9 +81,16 @@ pub enum NotificationEvent {
         session: Option<Uuid>,
     },
     /// The turn ended in an error the user might have walked away from.
+    ///
+    /// `session_title` is the human name of that session, read by the caller
+    /// that already has the row in hand (#3427): a banner that names the
+    /// conversation is findable in a stack of cards, a bare id is not. It is
+    /// `None` when the caller could not read a row, and the banner falls
+    /// back to the short id in its title.
     TurnFailed {
         reason: String,
         session: Option<Uuid>,
+        session_title: Option<String>,
     },
 }
 
@@ -98,7 +105,21 @@ impl NotificationEvent {
             Self::PlanCompleted { title, .. } => {
                 format!("Plan complete: {}", truncate(title, 60))
             }
-            Self::TurnFailed { .. } => "Turn failed".to_string(),
+            // #3427: a failed turn names the conversation it died in, on
+            // every platform: the title is the only line a person scanning a
+            // stack of cards reads. The session title wins, a session with
+            // no title yet falls back to its short id, and a banner with no
+            // session at all stays informational.
+            Self::TurnFailed {
+                session,
+                session_title,
+                ..
+            } => {
+                let Some(name) = session_name(*session, session_title.as_deref()) else {
+                    return "Turn failed".to_string();
+                };
+                format!("Turn failed: {}", truncate(&name, 48))
+            }
         }
     }
 
@@ -131,6 +152,33 @@ impl NotificationEvent {
             Self::TurnFailed { .. } => None,
         }
     }
+}
+
+/// The human name a failed-turn banner carries for its session (#3427).
+///
+/// The session title wins when the caller had a row to read it from; a blank
+/// or whitespace title is treated as no title. Without any title the short
+/// id stands in: eight hex characters are enough to find the conversation in
+/// the rail, a log line or a search. `None` means the banner names no
+/// session at all and invents nothing.
+fn session_name(session: Option<Uuid>, title: Option<&str>) -> Option<String> {
+    let from_title = title
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string);
+    match (session, from_title) {
+        (_, Some(name)) => Some(name),
+        (Some(id), None) => Some(short_session_id(id)),
+        (None, None) => None,
+    }
+}
+
+/// The short form of a session id: its first eight hex characters.
+///
+/// Cut with `chars` rather than a byte slice, so the cut cannot land inside
+/// a character even though hex is ASCII on every platform.
+pub(crate) fn short_session_id(id: Uuid) -> String {
+    id.simple().to_string().chars().take(8).collect()
 }
 
 /// Last focus state reported by a surface. `0` means nobody reported yet.

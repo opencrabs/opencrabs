@@ -20,7 +20,7 @@ use crate::tui::plan::{PlanDocument, PlanStatus, PlanTask, TaskStatus, TaskType}
 use crate::utils::desktop_notify::{
     ACTIVATION_SCHEME, MAX_PENDING_ACTIVATIONS, NotificationEvent, activation_from_arg, enabled,
     first_time, fresh_settled_tasks, post_activation, post_activation_from_args, raise,
-    should_raise, take_activation, toast_xml, truncate, xml_escape,
+    should_raise, short_session_id, take_activation, toast_xml, truncate, xml_escape,
 };
 
 const SOURCE: &str = include_str!("../utils/desktop_notify.rs");
@@ -107,6 +107,7 @@ fn one_finish_keeps_one_key_and_turns_carry_none() {
         NotificationEvent::TurnFailed {
             reason: "boom".to_string(),
             session: None,
+            session_title: None,
         }
         .dedupe_key(),
         None
@@ -163,6 +164,7 @@ fn should_raise_refuses_without_consent() {
     let event = NotificationEvent::TurnFailed {
         reason: "boom".to_string(),
         session: None,
+        session_title: None,
     };
     assert!(
         !should_raise(&event, Some("1"), true),
@@ -196,6 +198,7 @@ fn a_test_build_never_reaches_the_desktop_transport() {
         let raised = raise(NotificationEvent::TurnFailed {
             reason: "probe".to_string(),
             session: None,
+            session_title: None,
         });
         assert!(!raised, "a test build must never dispatch a banner");
     });
@@ -268,6 +271,7 @@ fn every_banner_names_the_session_it_is_about() {
         NotificationEvent::TurnFailed {
             reason: "boom".to_string(),
             session: Some(session),
+            session_title: None,
         },
     ];
     for event in &events {
@@ -283,8 +287,63 @@ fn every_banner_names_the_session_it_is_about() {
     let bare = NotificationEvent::TurnFailed {
         reason: "boom".to_string(),
         session: None,
+        session_title: None,
     };
     assert_eq!(bare.session(), None);
+}
+
+#[test]
+fn a_failed_turn_names_the_conversation_it_died_in() {
+    // #3427: a stack of cards is only scannable when its cards name their
+    // conversation. The session title the caller read from the row wins; a
+    // blank title is not a name; a session with no title yet falls back to
+    // the short id; no session means no name and no invented one.
+    let session = Uuid::new_v4();
+    let named = NotificationEvent::TurnFailed {
+        reason: "boom".to_string(),
+        session: Some(session),
+        session_title: Some("loop no fallback".to_string()),
+    };
+    assert_eq!(named.title(), "Turn failed: loop no fallback");
+
+    let blank = NotificationEvent::TurnFailed {
+        reason: "boom".to_string(),
+        session: Some(session),
+        session_title: Some("   ".to_string()),
+    };
+    assert_eq!(
+        blank.title(),
+        format!("Turn failed: {}", short_session_id(session)),
+        "a blank title falls back to the short id"
+    );
+
+    let id_only = NotificationEvent::TurnFailed {
+        reason: "boom".to_string(),
+        session: Some(session),
+        session_title: None,
+    };
+    assert_eq!(
+        id_only.title(),
+        format!("Turn failed: {}", short_session_id(session))
+    );
+
+    let bare = NotificationEvent::TurnFailed {
+        reason: "boom".to_string(),
+        session: None,
+        session_title: None,
+    };
+    assert_eq!(bare.title(), "Turn failed", "no session, no invented name");
+
+    // A title is one line on every OS: a long session name is cut on a
+    // character boundary, never mid-glyph, and says it was cut.
+    let long = NotificationEvent::TurnFailed {
+        reason: "boom".to_string(),
+        session: Some(session),
+        session_title: Some("á".repeat(80)),
+    };
+    let title = long.title();
+    assert!(title.chars().count() < 80, "the name is cut to one line");
+    assert!(title.ends_with('…'), "a truncated name says so");
 }
 
 #[test]
