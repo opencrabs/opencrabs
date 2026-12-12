@@ -223,7 +223,10 @@ fn the_remote_pane_draws_the_chats_picker_and_bar() {
         "and the stand-in: {leaf}"
     );
 
-    let install = flat(fn_body(PANEL, "fn install(self, hooks: &mut transcript::ViewHooks)"));
+    let install = flat(fn_body(
+        PANEL,
+        "fn install(self, hooks: &mut transcript::ViewHooks)",
+    ));
     for hook in [
         "hooks.selection=self.selection;",
         "hooks.message_click=self.click;",

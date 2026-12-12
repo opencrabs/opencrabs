@@ -324,7 +324,10 @@ impl Dashboard {
                 .into_iter()
                 .filter(|row| !row.flags.closed)
                 .flat_map(|row| {
-                    let card = (row.card.id, rail::rail_title(row.card.title.as_deref(), None));
+                    let card = (
+                        row.card.id,
+                        rail::rail_title(row.card.title.as_deref(), None),
+                    );
                     let kids: Vec<(Uuid, String)> = row
                         .chips
                         .iter()
