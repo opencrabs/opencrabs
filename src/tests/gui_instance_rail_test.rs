@@ -340,9 +340,7 @@ fn a_crabs_rows_hang_from_its_card_under_a_guide() {
         "the shell wraps a group's rows and its notice, and nowhere else"
     );
     assert!(
-        rail.contains(
-            "rows.push(nested_shell(self.row_element(row, phase, true, window, cx)));"
-        ),
+        rail.contains("rows.push(nested_shell(self.row_element(row, phase, true, window, cx)));"),
         "the grouped loop paints its rows nested"
     );
     assert!(

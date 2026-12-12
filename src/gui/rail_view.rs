@@ -28,8 +28,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Image, IntoElement, MouseButton, MouseDownEvent,
-    Render, SharedString, Stateful, StyleRefinement, WeakEntity, Window, div, prelude::*, px,
-    rems, rgb,
+    Render, SharedString, Stateful, StyleRefinement, WeakEntity, Window, div, prelude::*, px, rems,
+    rgb,
 };
 
 use crate::palette;
