@@ -17,6 +17,8 @@
 use super::*;
 use crate::composer_chrome::{remote_chrome_model, remote_chrome_place};
 use crate::dashboard_instances::{RemoteNew, RemoteTranscript};
+use crate::pane_chrome::drop_indicator;
+use crate::pane_view::pane_drop_target;
 use crate::remote_split::{self, Closed, RemoteSplit};
 use crate::status::footer_parts;
 
@@ -496,8 +498,15 @@ impl Dashboard {
         let measure = chat_measure(width, true);
         let body = self.remote_leaf_element(leaf, measure, false, window, cx);
         let p = palette::current();
-        div()
+        // Where a dragged pane would land on this one, read here because the
+        // band is drawn by the pane it covers (#2683, #3416).
+        let landing = self
+            .pane_drop
+            .filter(|(target, _)| *target == id)
+            .map(|(_, half)| half);
+        let node = div()
             .id(SharedString::from(format!("remote-pane-{id}")))
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
@@ -518,6 +527,11 @@ impl Dashboard {
                 )
             })
             .child(body)
+            // Painted last, so the band covers the pane's rows (#2683).
+            .when_some(landing, |d, half| d.child(drop_indicator(half)));
+        // The local pane's drop target, on the remote tree (#3416): the move
+        // goes through `drop_pane` and is written to the remote layout file.
+        pane_drop_target(node, id, SplitTree::Remote, cx.entity().downgrade())
             .into_any_element()
     }
 }

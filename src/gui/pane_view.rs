@@ -27,7 +27,6 @@ use gpui::{
 use opencrabs::brain::tools::suggest_options::SuggestionItem;
 use opencrabs::ui_core::pane_tree::{DropHalf, drop_half};
 use opencrabs::ui_core::scroll::{Follow, scrolled_from_top, wheel_releases_follow};
-use opencrabs::ui_core::split::Layout;
 use std::collections::HashMap;
 use std::rc::Rc;
 use uuid::Uuid;
@@ -35,6 +34,7 @@ use uuid::Uuid;
 use crate::agent_bridge;
 use crate::chat_leaf;
 use crate::composer_view::options_strip;
+use crate::dashboard_panes::SplitTree;
 use crate::editor;
 use crate::middle_scroll;
 use crate::palette;
@@ -872,6 +872,61 @@ pub(crate) struct LeafBox {
     pub(crate) window: WeakEntity<Dashboard>,
 }
 
+/// Make `node` a pane's drop target (#2683): the half of it the pointer is
+/// nearest picks the axis and the side while a pane drag is in flight, so the
+/// band under it is the layout the release will produce, and the release moves
+/// the dragged pane onto it. `tree` names the tree the move lands in, so a
+/// paired crab's pane is the same target on its own tree (#3416), the way a
+/// divider names its tree (#3407).
+pub(crate) fn pane_drop_target(
+    node: gpui::Stateful<Div>,
+    session: Uuid,
+    tree: SplitTree,
+    window: WeakEntity<Dashboard>,
+) -> gpui::Stateful<Div> {
+    let hover_weak = window.clone();
+    let drop_weak = window;
+    node.on_drag_move::<PaneDrag>(move |ev, _window, cx| {
+        let from = ev.drag(cx).session;
+        let b = ev.bounds;
+        let bounds = [
+            f32::from(b.origin.x),
+            f32::from(b.origin.y),
+            f32::from(b.origin.x + b.size.width),
+            f32::from(b.origin.y + b.size.height),
+        ];
+        let x = f32::from(ev.event.position.x);
+        let y = f32::from(ev.event.position.y);
+        // gpui delivers `on_drag_move` to EVERY pane while a drag is live,
+        // hovered or not (the dispatch has no `is_hovered` gate, unlike
+        // `on_mouse_move`), so each pane used to answer with its own bounds
+        // and the last pane painted won: the band landed on a pane the
+        // pointer was nowhere near, and its half described that pane's
+        // nearest edge instead of the one under the pointer (#2759).
+        let inside = x >= bounds[0] && x <= bounds[2] && y >= bounds[1] && y <= bounds[3];
+        let _ = hover_weak.update(cx, |this, cx| {
+            if inside {
+                // A pane dropped on itself is not a move, so it never shows a
+                // landing band of its own.
+                let next = (from != session).then(|| (session, drop_half(bounds, x, y)));
+                if this.pane_drop != next {
+                    this.pane_drop = next;
+                    cx.notify();
+                }
+            } else if this.pane_drop.is_some_and(|(target, _)| target == session) {
+                // Clear only a band this pane owns, so a pane hearing the move
+                // does not wipe the band the pane under the pointer set.
+                this.pane_drop = None;
+                cx.notify();
+            }
+        });
+    })
+    .on_drop::<PaneDrag>(move |drag, _window, cx| {
+        let from = drag.session;
+        let _ = drop_weak.update(cx, |this, cx| this.drop_pane(tree, from, session, cx));
+    })
+}
+
 /// Draw one leaf's frame (#2612, #2624, #2683, #2687).
 pub(crate) fn leaf_box(leaf: LeafBox) -> AnyElement {
     let LeafBox {
@@ -916,8 +971,7 @@ pub(crate) fn leaf_box(leaf: LeafBox) -> AnyElement {
             }
         });
     };
-    let hover_weak = window.clone();
-    let drop_weak = window.clone();
+    let drop_window = window.clone();
     let mut node = div()
         .id(SharedString::from(format!("pane-{session}")))
         .relative()
@@ -953,77 +1007,14 @@ pub(crate) fn leaf_box(leaf: LeafBox) -> AnyElement {
             // most of a pane: the caret stayed on another leaf and ctrl+|
             // split that one while the window called the pane just clicked
             // focused (#2758).
-            d.capture_any_mouse_down(take_keyboard)
-                // Every pane is a drop target (#2683). The half the pointer is
-                // nearest picks the axis and the side while the drag is still
-                // in flight, so the band under it is the layout the release
-                // will produce.
-                .on_drag_move::<PaneDrag>(move |ev, _window, cx| {
-                    let from = ev.drag(cx).session;
-                    let b = ev.bounds;
-                    let bounds = [
-                        f32::from(b.origin.x),
-                        f32::from(b.origin.y),
-                        f32::from(b.origin.x + b.size.width),
-                        f32::from(b.origin.y + b.size.height),
-                    ];
-                    let x = f32::from(ev.event.position.x);
-                    let y = f32::from(ev.event.position.y);
-                    // gpui delivers `on_drag_move` to EVERY pane while a drag
-                    // is live, hovered or not (the dispatch has no
-                    // `is_hovered` gate, unlike `on_mouse_move`), so each pane
-                    // used to answer with its own bounds and the last pane
-                    // painted won: the band landed on a pane the pointer was
-                    // nowhere near, and its half described that pane's nearest
-                    // edge instead of the one under the pointer (#2759).
-                    let inside =
-                        x >= bounds[0] && x <= bounds[2] && y >= bounds[1] && y <= bounds[3];
-                    let _ = hover_weak.update(cx, |this, cx| {
-                        if inside {
-                            // A pane dropped on itself is not a move, so it
-                            // never shows a landing band of its own.
-                            let next =
-                                (from != session).then(|| (session, drop_half(bounds, x, y)));
-                            if this.pane_drop != next {
-                                this.pane_drop = next;
-                                cx.notify();
-                            }
-                        } else if this.pane_drop.is_some_and(|(target, _)| target == session) {
-                            // Clear only a band this pane owns, so a pane
-                            // hearing the move does not wipe the band the pane
-                            // under the pointer set.
-                            this.pane_drop = None;
-                            cx.notify();
-                        }
-                    });
-                })
-                .on_drop::<PaneDrag>(move |drag, _window, cx| {
-                    let from = drag.session;
-                    let _ = drop_weak.update(cx, |this, cx| {
-                        // The half the last move recorded here, or the right
-                        // half when the pointer arrived and left without a
-                        // move of its own.
-                        let half = this
-                            .pane_drop
-                            .filter(|(target, _)| *target == session)
-                            .map(|(_, half)| half)
-                            .unwrap_or(DropHalf {
-                                layout: Layout::Side,
-                                after: true,
-                            });
-                        this.pane_drop = None;
-                        let moved = this
-                            .panes
-                            .as_mut()
-                            .is_some_and(|tree| tree.move_leaf(from, session, half));
-                        if moved {
-                            // A move is the layout the user chose, so the
-                            // release is when it gets written (#2683, #2675).
-                            this.persist_layout();
-                        }
-                        cx.notify();
-                    });
-                })
+            // Every pane is a drop target (#2683), the one a remote pane is
+            // too (#3416): the release moves the local tree.
+            pane_drop_target(
+                d.capture_any_mouse_down(take_keyboard),
+                session,
+                SplitTree::Local,
+                drop_window,
+            )
         })
         .child(pane_header(
             SharedString::from(format!("pane-close-{session}")),

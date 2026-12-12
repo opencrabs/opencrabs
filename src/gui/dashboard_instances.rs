@@ -2690,6 +2690,9 @@ impl Dashboard {
             // In a split the banner's button closes this pane (#3402); alone,
             // it leaves the crab.
             closes_pane: pane.is_some(),
+            // In a split the banner is the pane's grip, the local header's own
+            // (#3416); the single view has nowhere to move to.
+            grip: pane,
         };
         // One fold click per turn anchor, minted here because only this `cx`
         // can build one and only this view owns the state the click mutates.

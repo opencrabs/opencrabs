@@ -279,6 +279,23 @@ pub(crate) fn pane_composer_dim(
         .into_any_element()
 }
 
+/// The grip a pane is picked up by (#2683): pressing it and moving lifts the
+/// pane, and the drop target under the pointer decides where it lands. The
+/// ghost carries the pane's title, so what follows the pointer is the pane the
+/// user grabbed and not a blank chip. One grip for both splits: the local
+/// header and a paired crab's banner wear this same one (#3416).
+pub(crate) fn pane_grip(
+    grip: gpui::Stateful<gpui::Div>,
+    session: Uuid,
+    title: SharedString,
+) -> gpui::Stateful<gpui::Div> {
+    grip.cursor(CursorStyle::OpenHand)
+        .on_drag(PaneDrag { session }, move |_drag, _offset, _window, cx| {
+            let title = title.clone();
+            cx.new(|_| PaneGhost { title })
+        })
+}
+
 /// One pane's header: the session's name and the × that closes that pane
 /// (#2474). Every pane carries one, so a split reads as two sessions rather
 /// than a session beside a nameless strip, and the pane holding the caret
@@ -339,15 +356,7 @@ pub(crate) fn pane_header(
         // `StatefulInteractiveElement`, and a bare `Div` has no id to key the
         // drag on, so the pane's own key rides here (#2683).
         .id(SharedString::from(format!("pane-grip-{id}")))
-        .when(draggable, |d| {
-            d.cursor(CursorStyle::OpenHand).on_drag(
-                PaneDrag { session },
-                move |_drag, _offset, _window, cx| {
-                    let title = drag_title.clone();
-                    cx.new(|_| PaneGhost { title })
-                },
-            )
-        })
+        .when(draggable, |d| pane_grip(d, session, drag_title))
         .child(
             // The name is a door, the same shape the × is: a stateful child
             // of the grip, so a plain click opens the rail while a

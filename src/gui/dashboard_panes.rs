@@ -1027,6 +1027,38 @@ impl Dashboard {
         cx.notify();
     }
 
+    /// A pane dragged by its grip was released over `onto` (#2683): it lands
+    /// on the half the last move recorded there, or the right half when the
+    /// pointer arrived and left without a move of its own. `target` names the
+    /// tree both panes belong to, so a paired crab's pane moves through this
+    /// same door (#3416), the way a divider does (#3407).
+    pub(crate) fn drop_pane(
+        &mut self,
+        target: SplitTree,
+        from: Uuid,
+        onto: Uuid,
+        cx: &mut Context<Self>,
+    ) {
+        let half = self
+            .pane_drop
+            .filter(|(pane, _)| *pane == onto)
+            .map(|(_, half)| half)
+            .unwrap_or(DropHalf {
+                layout: Layout::Side,
+                after: true,
+            });
+        self.pane_drop = None;
+        let moved = self
+            .split_tree_mut(target)
+            .is_some_and(|tree| tree.move_leaf(from, onto, half));
+        if moved {
+            // A move is the layout the user chose, so the release is when it
+            // gets written (#2683, #2675), to the file of the tree it moved.
+            self.persist_split(target);
+        }
+        cx.notify();
+    }
+
     /// N in the pick: a new session that fills the second pane (#2438).
     pub(crate) fn split_new(&mut self, cx: &mut Context<Self>) {
         self.split_creating = true;

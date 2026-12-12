@@ -27,6 +27,7 @@ use gpui::{
 
 use crate::instances::Health;
 use crate::palette;
+use crate::pane_chrome::pane_grip;
 use crate::topic_tabs;
 use crate::transcript;
 use opencrabs::db::models::Message;
@@ -167,6 +168,10 @@ pub(crate) struct RemotePanelFrame {
     /// The panel is one pane of a remote split (#3402): the banner's button
     /// closes this pane instead of leaving the crab.
     pub(crate) closes_pane: bool,
+    /// The pane of a remote split this panel draws, whose banner is its grip
+    /// (#3416): pressing the banner and moving picks the pane up, the way the
+    /// local header does. `None` for the single view, which has nowhere to go.
+    pub(crate) grip: Option<uuid::Uuid>,
 }
 
 impl RemotePanelFrame {
@@ -346,7 +351,16 @@ pub(crate) fn view(
         _ => p.text_faint,
     };
 
+    // The pane's title rides the drag ghost when the banner is a grip.
+    let grip_title = frame
+        .session_title
+        .clone()
+        .unwrap_or_else(|| frame.label.clone());
     let banner = div()
+        // Stateful, because `on_drag` is only offered on an element with an
+        // id; unique per pane, since each pane sits under its own id.
+        .id("remote-banner")
+        .when_some(frame.grip, |d, session| pane_grip(d, session, grip_title))
         .flex()
         .flex_row()
         .items_center()
