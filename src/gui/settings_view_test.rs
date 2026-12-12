@@ -29,6 +29,14 @@ fn value_of(config: &Config, key: &str) -> RowValue {
         .expect("one value per setting")
 }
 
+/// The desktop's default values with remote access switched on, so the
+/// Connect pane's dependent rows are visible to the paint-order tests.
+fn rail_on_values() -> Vec<RowValue> {
+    let mut values = current_values(&Config::default());
+    values[spec_index("instance_rail")] = RowValue::Bool(true);
+    values
+}
+
 #[test]
 fn every_spec_has_a_reader_and_a_real_control() {
     let src = include_str!("settings_view.rs");
@@ -68,12 +76,13 @@ fn every_spec_has_a_reader_and_a_real_control() {
 
 #[test]
 fn every_row_declares_a_paintable_section() {
+    let values = rail_on_values();
     let mut painted = 0;
     for section in SettingsSection::ALL {
         if section == SettingsSection::Credentials {
             continue;
         }
-        let rows = section_rows(section, SPECS.len(), 0);
+        let rows = section_rows(section, &values, 0);
         assert!(
             !rows.is_empty(),
             "{} paints no rows, so the rail would open an empty pane",
@@ -86,26 +95,52 @@ fn every_row_declares_a_paintable_section() {
 }
 
 #[test]
+fn connect_dependents_wait_for_remote_access() {
+    let off = current_values(&Config::default());
+    let on = rail_on_values();
+
+    // With remote access off the pane holds only the switch itself, and
+    // the dependent rows are invisible to paint and navigation alike.
+    let hidden = section_rows(SettingsSection::Connect, &off, 0);
+    assert_eq!(hidden, vec![spec_index("instance_rail")]);
+
+    // With it on, the switch is the pane's first row and the a2a rows
+    // follow in table order.
+    let shown = section_rows(SettingsSection::Connect, &on, 0);
+    assert_eq!(
+        shown,
+        vec![
+            spec_index("instance_rail"),
+            spec_index("enabled"),
+            spec_index("port"),
+        ]
+    );
+    assert_eq!(SPECS[shown[0]].label, "Remote access");
+}
+
+#[test]
 fn sections_paint_their_own_rows_only() {
-    let notifications = section_rows(SettingsSection::Notifications, SPECS.len(), 0);
+    let values = rail_on_values();
+    let notifications = section_rows(SettingsSection::Notifications, &values, 0);
     assert_eq!(notifications.len(), 2);
     for index in &notifications {
         assert_eq!(SPECS[*index].group, SettingsSection::Notifications);
     }
     // The approval policy is General, never swept into a neighbouring pane.
-    let general = section_rows(SettingsSection::General, SPECS.len(), 0);
+    let general = section_rows(SettingsSection::General, &values, 0);
     assert_eq!(general, vec![spec_index("approval_policy")]);
 }
 
 #[test]
 fn credentials_are_the_last_section_only() {
-    let creds = section_rows(SettingsSection::Credentials, SPECS.len(), 3);
+    let values = rail_on_values();
+    let creds = section_rows(SettingsSection::Credentials, &values, 3);
     assert_eq!(creds, vec![SPECS.len(), SPECS.len() + 1, SPECS.len() + 2]);
     for section in SettingsSection::ALL {
         if section == SettingsSection::Credentials {
             continue;
         }
-        let rows = section_rows(section, SPECS.len(), 3);
+        let rows = section_rows(section, &values, 3);
         assert!(
             rows.iter().all(|row| *row < SPECS.len()),
             "{} must not paint a credential row",
@@ -116,29 +151,26 @@ fn credentials_are_the_last_section_only() {
 
 #[test]
 fn pane_index_tracks_the_cursor_inside_its_section() {
-    let memory = section_rows(SettingsSection::Memory, SPECS.len(), 2);
+    let values = rail_on_values();
+    let memory = section_rows(SettingsSection::Memory, &values, 2);
     for (position, row) in memory.iter().enumerate() {
         assert_eq!(
-            pane_index(SettingsSection::Memory, *row, SPECS.len(), 2),
+            pane_index(SettingsSection::Memory, *row, &values, 2),
             position
         );
     }
     // A credential row scrolls to its own place in the credentials pane.
     assert_eq!(
-        pane_index(
-            SettingsSection::Credentials,
-            SPECS.len() + 1,
-            SPECS.len(),
-            2
-        ),
+        pane_index(SettingsSection::Credentials, SPECS.len() + 1, &values, 2),
         1
     );
 }
 
 #[test]
 fn tab_walks_the_rail_both_ways_and_wraps() {
+    assert_eq!(SettingsSection::General.step(1), SettingsSection::Connect);
     assert_eq!(
-        SettingsSection::General.step(1),
+        SettingsSection::Connect.step(1),
         SettingsSection::Notifications
     );
     assert_eq!(

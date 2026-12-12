@@ -108,7 +108,7 @@ fn the_modal_owns_the_keyboard_and_paints_above_the_window() {
         "fn close_settings",
         "fn settings_modal_key",
         "settings_view::pane_index(",
-        "settings_view::section_rows(active, setting_count, cred_count)",
+        "settings_view::section_rows(active, &self.settings_values, cred_count)",
     ] {
         assert!(
             GUI_SETTINGS.contains(needle),
@@ -137,7 +137,7 @@ fn the_modal_owns_the_keyboard_and_paints_above_the_window() {
 fn the_rail_paints_one_section_and_switches_on_click() {
     for needle in [
         "pub enum SettingsSection",
-        "pub const ALL: [SettingsSection; 6]",
+        "pub const ALL: [SettingsSection; 7]",
         "pub fn section_rows(",
         "pub fn pane_index(",
     ] {
@@ -161,7 +161,7 @@ fn the_rail_paints_one_section_and_switches_on_click() {
         "for section in settings_view::SettingsSection::ALL {",
         "this.settings_select_section(section, cx);",
         "\"tab\" => {",
-        "let rows = settings_view::section_rows(active, setting_count, cred_count);",
+        "let rows = settings_view::section_rows(active, &self.settings_values, cred_count);",
     ] {
         assert!(
             GUI_SETTINGS.contains(needle),

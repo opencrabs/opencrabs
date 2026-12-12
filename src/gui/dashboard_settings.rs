@@ -330,7 +330,7 @@ impl Dashboard {
             let item = settings_view::pane_index(
                 self.settings_section,
                 self.settings_cursor,
-                self.settings_values.len(),
+                &self.settings_values,
                 self.settings_creds.len(),
             );
             self.settings_scroll.scroll_to_item(item);
@@ -342,7 +342,7 @@ impl Dashboard {
     fn settings_section_rows(&self) -> Vec<usize> {
         settings_view::section_rows(
             self.settings_section,
-            self.settings_values.len(),
+            &self.settings_values,
             self.settings_creds.len(),
         )
     }
@@ -426,7 +426,7 @@ impl Dashboard {
                 );
             }
         }
-        let rows = settings_view::section_rows(active, setting_count, cred_count);
+        let rows = settings_view::section_rows(active, &self.settings_values, cred_count);
         if rows.is_empty() {
             body.push(
                 text(

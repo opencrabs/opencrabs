@@ -96,8 +96,8 @@ fn the_settings_row_applies_on_save() {
         "the row applies on save, so it must not claim a restart"
     );
     assert!(
-        spec.contains("SettingsSection::Advanced,"),
-        "the row groups under Advanced"
+        spec.contains("SettingsSection::Connect,"),
+        "the row groups under Connect any crab"
     );
     assert!(
         src.contains("(\"gui\", \"instance_rail\") => RowValue::Bool(g.instance_rail)"),

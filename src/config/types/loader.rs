@@ -1263,10 +1263,12 @@ impl Config {
     /// This list is the wire contract for `config/get`, `config/set` and
     /// `config/remove`: nothing outside it leaves the host or gets written.
     ///
-    /// It mirrors `settings_view::SPECS` on purpose, and
-    /// `remote_settings_keys_match_the_modal` fails if the two drift — an
-    /// extra key here is a config leak, a missing one is a row the modal
-    /// paints from a host that cannot answer it.
+    /// It mirrors the shareable rows of `settings_view::SPECS` on purpose,
+    /// in the table's order, and the visible-keys test fails if the two
+    /// drift: an extra key here is a config leak, a missing one is a row
+    /// the modal paints from a host that cannot answer it. A row the table
+    /// keeps to this machine (the a2a api key is the reason the list is a
+    /// subset, not a copy) has no pair here and never crosses the wire.
     pub const REMOTE_VISIBLE_KEYS: &'static [(&'static str, &'static str)] = &[
         ("agent", "approval_policy"),
         ("agent", "notify_on_plan_completed"),
@@ -1279,6 +1281,8 @@ impl Config {
         ("agent", "time_marker_interval_secs"),
         ("agent", "debug_logs"),
         ("gui", "instance_rail"),
+        ("a2a", "enabled"),
+        ("a2a", "port"),
         ("memory", "vector_enabled"),
         ("memory", "sweep_interval_secs"),
         ("memory", "backfill_interval_secs"),
@@ -1357,6 +1361,8 @@ impl Config {
             }
             ("agent", "debug_logs") => serde_json::json!(self.agent.debug_logs),
             ("gui", "instance_rail") => serde_json::json!(self.gui.instance_rail),
+            ("a2a", "enabled") => serde_json::json!(self.a2a.enabled),
+            ("a2a", "port") => serde_json::json!(self.a2a.port),
             ("memory", "vector_enabled") => serde_json::json!(self.memory.vector_enabled),
             ("memory", "sweep_interval_secs") => {
                 serde_json::json!(self.memory.sweep_interval_secs)

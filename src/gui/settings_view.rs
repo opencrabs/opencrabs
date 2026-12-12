@@ -31,6 +31,7 @@ pub enum SettingKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsSection {
     General,
+    Connect,
     Notifications,
     Privacy,
     Advanced,
@@ -40,8 +41,9 @@ pub enum SettingsSection {
 
 impl SettingsSection {
     /// Rail order, top to bottom.
-    pub const ALL: [SettingsSection; 6] = [
+    pub const ALL: [SettingsSection; 7] = [
         SettingsSection::General,
+        SettingsSection::Connect,
         SettingsSection::Notifications,
         SettingsSection::Privacy,
         SettingsSection::Advanced,
@@ -52,6 +54,7 @@ impl SettingsSection {
     pub fn label(self) -> &'static str {
         match self {
             SettingsSection::General => "General",
+            SettingsSection::Connect => "Connect any crab",
             SettingsSection::Notifications => "Notifications",
             SettingsSection::Privacy => "Privacy",
             SettingsSection::Advanced => "Advanced",
@@ -64,6 +67,7 @@ impl SettingsSection {
     pub fn hint(self) -> &'static str {
         match self {
             SettingsSection::General => "approval and behaviour",
+            SettingsSection::Connect => "pair crabs, remote access and a2a",
             SettingsSection::Notifications => "sound and OS alerts",
             SettingsSection::Privacy => "what output may show",
             SettingsSection::Advanced => "tools, timeouts, logging",
@@ -100,6 +104,11 @@ pub struct SettingSpec {
     pub kind: SettingKind,
     /// Which rail category paints this row.
     pub group: SettingsSection,
+    /// The `(section, key)` this row depends on, when the row only makes
+    /// sense while that key is `on`. The a2a rows hang off the remote
+    /// access toggle: with it off they do not paint and the keyboard
+    /// cannot reach them, in both the local and the paired table.
+    pub requires: Option<(&'static str, &'static str)>,
     /// True when the running process cannot pick the change up: the row
     /// carries a `restart` chip instead of pretending to apply live.
     pub restart: bool,
@@ -126,6 +135,7 @@ pub const SPECS: &[SettingSpec] = &[
         kind: SettingKind::Choice(&["ask", "auto-session", "auto-always"]),
         restart: false,
         blurb: "how tool calls are approved",
+        requires: None,
         group: SettingsSection::General,
     },
     SettingSpec {
@@ -135,6 +145,7 @@ pub const SPECS: &[SettingSpec] = &[
         kind: SettingKind::Toggle,
         restart: false,
         blurb: "plays the completion chime and raises an OS banner; one per plan",
+        requires: None,
         group: SettingsSection::Notifications,
     },
     SettingSpec {
@@ -144,6 +155,7 @@ pub const SPECS: &[SettingSpec] = &[
         kind: SettingKind::Toggle,
         restart: false,
         blurb: "raises an OS banner when a turn ends in an error",
+        requires: None,
         group: SettingsSection::Notifications,
     },
     SettingSpec {
@@ -153,6 +165,7 @@ pub const SPECS: &[SettingSpec] = &[
         kind: SettingKind::Toggle,
         restart: false,
         blurb: "hide keys, tokens, passwords and IPs in output",
+        requires: None,
         group: SettingsSection::Privacy,
     },
     SettingSpec {
@@ -162,6 +175,7 @@ pub const SPECS: &[SettingSpec] = &[
         kind: SettingKind::OptBool,
         restart: false,
         blurb: "default follows the global switch",
+        requires: None,
         group: SettingsSection::Privacy,
     },
     SettingSpec {
@@ -171,6 +185,7 @@ pub const SPECS: &[SettingSpec] = &[
         kind: SettingKind::OptBool,
         restart: false,
         blurb: "default shows secrets in owner-private DMs",
+        requires: None,
         group: SettingsSection::Privacy,
     },
     SettingSpec {
@@ -180,6 +195,7 @@ pub const SPECS: &[SettingSpec] = &[
         kind: SettingKind::Toggle,
         restart: true,
         blurb: "ship core tools only, discover the rest on demand",
+        requires: None,
         group: SettingsSection::Advanced,
     },
     SettingSpec {
@@ -193,6 +209,7 @@ pub const SPECS: &[SettingSpec] = &[
         },
         restart: false,
         blurb: "kill a stream that produces no output; 0 disables",
+        requires: None,
         group: SettingsSection::Advanced,
     },
     SettingSpec {
@@ -206,6 +223,7 @@ pub const SPECS: &[SettingSpec] = &[
         },
         restart: false,
         blurb: "mid-turn time notices in long tool loops; 0 disables",
+        requires: None,
         group: SettingsSection::Advanced,
     },
     SettingSpec {
@@ -215,6 +233,7 @@ pub const SPECS: &[SettingSpec] = &[
         kind: SettingKind::Toggle,
         restart: false,
         blurb: "hot-reloads; the --debug flag always wins",
+        requires: None,
         group: SettingsSection::Advanced,
     },
     SettingSpec {
@@ -224,7 +243,32 @@ pub const SPECS: &[SettingSpec] = &[
         kind: SettingKind::Toggle,
         restart: false,
         blurb: "the left column of remote crabs; off until you ask for it, applies on save",
-        group: SettingsSection::Advanced,
+        requires: None,
+        group: SettingsSection::Connect,
+    },
+    SettingSpec {
+        section: "a2a",
+        key: "enabled",
+        label: "A2A listener",
+        kind: SettingKind::Toggle,
+        restart: true,
+        blurb: "the gateway other crabs call; binds when the process starts",
+        requires: Some(("gui", "instance_rail")),
+        group: SettingsSection::Connect,
+    },
+    SettingSpec {
+        section: "a2a",
+        key: "port",
+        label: "A2A port",
+        kind: SettingKind::Number {
+            min: 1,
+            step: 1,
+            max: 65535,
+        },
+        restart: true,
+        blurb: "tcp port the gateway binds; default 18790",
+        requires: Some(("gui", "instance_rail")),
+        group: SettingsSection::Connect,
     },
     SettingSpec {
         section: "memory",
@@ -233,6 +277,7 @@ pub const SPECS: &[SettingSpec] = &[
         kind: SettingKind::Toggle,
         restart: true,
         blurb: "semantic memory search",
+        requires: None,
         group: SettingsSection::Memory,
     },
     SettingSpec {
@@ -246,6 +291,7 @@ pub const SPECS: &[SettingSpec] = &[
         },
         restart: false,
         blurb: "freshness sweeps of the external index paths",
+        requires: None,
         group: SettingsSection::Memory,
     },
     SettingSpec {
@@ -259,6 +305,7 @@ pub const SPECS: &[SettingSpec] = &[
         },
         restart: false,
         blurb: "re-reads config each tick; 0 disables",
+        requires: None,
         group: SettingsSection::Memory,
     },
     SettingSpec {
@@ -268,6 +315,7 @@ pub const SPECS: &[SettingSpec] = &[
         kind: SettingKind::Toggle,
         restart: false,
         blurb: "default deny outside the owner session",
+        requires: None,
         group: SettingsSection::Memory,
     },
     SettingSpec {
@@ -277,6 +325,7 @@ pub const SPECS: &[SettingSpec] = &[
         kind: SettingKind::Toggle,
         restart: false,
         blurb: "default deny outside the owner session",
+        requires: None,
         group: SettingsSection::Memory,
     },
 ];
@@ -411,6 +460,7 @@ pub enum WireWrite {
 pub fn current_values(config: &Config) -> Vec<RowValue> {
     let a = &config.agent;
     let g = &config.gui;
+    let a2 = &config.a2a;
     let m = &config.memory;
     SPECS
         .iter()
@@ -428,6 +478,8 @@ pub fn current_values(config: &Config) -> Vec<RowValue> {
             ("agent", "time_marker_interval_secs") => RowValue::Number(a.time_marker_interval_secs),
             ("agent", "debug_logs") => RowValue::Bool(a.debug_logs),
             ("gui", "instance_rail") => RowValue::Bool(g.instance_rail),
+            ("a2a", "enabled") => RowValue::Bool(a2.enabled),
+            ("a2a", "port") => RowValue::Number(a2.port as u64),
             ("memory", "vector_enabled") => RowValue::Bool(m.vector_enabled),
             ("memory", "sweep_interval_secs") => RowValue::Number(m.sweep_interval_secs),
             ("memory", "backfill_interval_secs") => RowValue::Number(m.backfill_interval_secs),
@@ -510,15 +562,34 @@ pub fn value_label(value: &RowValue) -> String {
     }
 }
 
-/// The global row indices a rail section paints, in paint order: its settings
-/// first, then the credential rows when the section is Credentials.
-pub fn section_rows(group: SettingsSection, setting_count: usize, cred_count: usize) -> Vec<usize> {
-    let settings = setting_count.min(SPECS.len());
+/// Whether a row shows now. A row that `requires` another key paints only
+/// while that key's current value is `on`, and the same filter drives
+/// keyboard navigation, so the cursor can never land on a row the pane
+/// does not draw. A requirement the values do not answer hides the row,
+/// rather than painting one whose premise is unknown.
+pub fn row_visible(spec: &SettingSpec, values: &[RowValue]) -> bool {
+    let Some((section, key)) = spec.requires else {
+        return true;
+    };
+    let Some(at) = SPECS
+        .iter()
+        .position(|s| s.section == section && s.key == key)
+    else {
+        return false;
+    };
+    matches!(values.get(at), Some(RowValue::Bool(true)))
+}
+
+/// The global row indices a rail section paints, in paint order: its
+/// settings first, then the credential rows when the section is Credentials.
+/// Dependent rows join or leave with the value they require.
+pub fn section_rows(group: SettingsSection, values: &[RowValue], cred_count: usize) -> Vec<usize> {
+    let settings = values.len().min(SPECS.len());
     let mut rows: Vec<usize> = SPECS
         .iter()
         .take(settings)
         .enumerate()
-        .filter(|(_, spec)| spec.group == group)
+        .filter(|(_, spec)| spec.group == group && row_visible(spec, values))
         .map(|(index, _)| index)
         .collect();
     if group == SettingsSection::Credentials {
@@ -531,10 +602,10 @@ pub fn section_rows(group: SettingsSection, setting_count: usize, cred_count: us
 pub fn pane_index(
     group: SettingsSection,
     row: usize,
-    setting_count: usize,
+    values: &[RowValue],
     cred_count: usize,
 ) -> usize {
-    section_rows(group, setting_count, cred_count)
+    section_rows(group, values, cred_count)
         .iter()
         .position(|candidate| *candidate == row)
         .unwrap_or_default()

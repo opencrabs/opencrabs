@@ -46,10 +46,12 @@ fn modal_spec_keys() -> Vec<(String, String)> {
     out
 }
 
-/// The wire's key list is the modal's row list, in the same order. A key on
-/// the wire that the modal cannot paint is a config leak; a row the modal
-/// paints that the wire cannot answer is a row showing "off" on a host that
-/// has it on.
+/// The wire's key list is the shareable part of the modal's row list, in
+/// the table's order. A key on the wire that the modal cannot paint is a
+/// config leak; a shareable row the wire cannot answer is a row showing
+/// "off" on a host that has it on. Rows the table keeps to this machine
+/// (the a2a api key) sit in `SPECS` but never join the wire list, so the
+/// wire list may be a subset, never a superset, and the order must agree.
 #[test]
 fn the_wire_keys_are_the_modals_rows() {
     let modal = modal_spec_keys();
@@ -61,8 +63,15 @@ fn the_wire_keys_are_the_modals_rows() {
         .iter()
         .map(|(section, key)| (section.to_string(), key.to_string()))
         .collect();
+    for key in &wire {
+        assert!(
+            modal.contains(key),
+            "{key:?} is on the wire but the desktop table has no row for it"
+        );
+    }
+    let shareable: Vec<&(String, String)> = modal.iter().filter(|key| wire.contains(key)).collect();
     assert_eq!(
-        wire, modal,
+        shareable, wire,
         "the wire's visible keys and the desktop table drifted apart"
     );
 }
