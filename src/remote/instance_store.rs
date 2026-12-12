@@ -95,9 +95,22 @@ impl KnownInstance {
     /// An unknown grant answers yes: the host refuses what it never granted,
     /// and a refusal is reported where the verb was pressed.
     pub fn may_manage(&self) -> bool {
-        self.scopes.as_ref().is_none_or(|granted| {
-            crate::remote::scopes::allows(granted, crate::remote::scopes::SCOPE_MANAGE)
-        })
+        self.may(crate::remote::scopes::SCOPE_MANAGE)
+    }
+
+    /// Whether this pairing may send into the host's sessions (`a2a:send`).
+    /// A forward is staged in a field that sends there (#3413), so a pairing
+    /// without it is not offered as a destination. Unknown answers yes, the
+    /// same rule as [`Self::may_manage`].
+    pub fn may_send(&self) -> bool {
+        self.may(crate::remote::scopes::SCOPE_SEND)
+    }
+
+    /// The one grant check both verbs read: an unknown grant answers yes.
+    fn may(&self, scope: &str) -> bool {
+        self.scopes
+            .as_ref()
+            .is_none_or(|granted| crate::remote::scopes::allows(granted, scope))
     }
 }
 
