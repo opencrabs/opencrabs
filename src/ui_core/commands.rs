@@ -367,7 +367,9 @@ pub fn support(name: &str) -> Support {
 }
 
 /// The window's support answer, using its own command table as well as the
-/// shared one. `/settings` runs here without becoming a terminal command.
+/// shared one. Since #3428 the tables are the same, so the answer matches
+/// the terminal's for every command, `/settings` included; the name stays
+/// so window call sites read by their own name.
 pub fn support_gui(name: &str) -> Support {
     match lookup_gui(name) {
         None => Support::Unknown,
