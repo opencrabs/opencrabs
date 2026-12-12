@@ -639,3 +639,53 @@ fn the_home_specs_sit_in_connect_and_are_local_only() {
         "home identity never rides the remote-visible config"
     );
 }
+
+#[test]
+fn the_paired_masked_row_reads_the_hosts_configured_claim() {
+    // The masked row maps off the claim key the host answers with, never
+    // off the key itself, which does not leave the host (#3428).
+    let row = |section: serde_json::Value| {
+        let settings = serde_json::json!({ "a2a": section });
+        let values = values_from_json(settings.as_object().expect("an object"));
+        let index = spec_index("api_key");
+        values[index].clone()
+    };
+    assert_eq!(
+        row(serde_json::json!({ Config::MASKED_STATE_KEY: true })),
+        RowValue::Masked(true)
+    );
+    assert_eq!(
+        row(serde_json::json!({ Config::MASKED_STATE_KEY: false })),
+        RowValue::Masked(false)
+    );
+    assert_eq!(
+        row(serde_json::json!({})),
+        RowValue::Masked(false),
+        "an older host that does not answer the claim paints not configured, never invented state"
+    );
+}
+
+#[test]
+fn the_paired_connect_rows_read_their_wire_values() {
+    let settings = serde_json::json!({
+        "gui": { "instance_rail": true },
+        "a2a": {
+            "enabled": true,
+            "bind": "0.0.0.0",
+            "port": 18790,
+            "allowed_origins": ["http://a"]
+        }
+    });
+    let values = values_from_json(settings.as_object().expect("an object"));
+    let get = |key: &str| values[spec_index(key)].clone();
+    assert_eq!(get("enabled"), RowValue::Bool(true));
+    assert_eq!(get("bind"), RowValue::Text("0.0.0.0".to_string()));
+    assert_eq!(get("port"), RowValue::Number(18790));
+    assert_eq!(
+        get("allowed_origins"),
+        RowValue::List(vec!["http://a".to_string()])
+    );
+    // Identity rows the wire does not carry stay empty here: the modal
+    // overlays the pairing record's name and mark for a paired crab.
+    assert_eq!(get("home_name"), RowValue::Text(String::new()));
+}

@@ -372,3 +372,28 @@ fn the_home_header_resolves_the_saved_name_with_the_this_crab_fallback() {
         "the header must not hardcode the fallback; home_display_name owns it"
     );
 }
+
+#[test]
+fn a_late_config_answer_never_paints_the_wrong_crab() {
+    // The paired read lands a beat after the modal opens (#3310). When the
+    // window moves to another crab or home while the read is in flight, the
+    // answer must be dropped, not repainted into a table it does not belong
+    // to (#3428).
+    let open = GUI_SETTINGS
+        .split("fn toggle_settings(")
+        .nth(1)
+        .and_then(|tail| tail.split("fn close_settings").next())
+        .expect("toggle_settings has a body");
+    assert!(
+        open.contains("if !this.settings_open || this.settings_crab.as_ref() != Some(&crab)"),
+        "the config answer must check the open target before it paints"
+    );
+    assert!(
+        open.contains("instances.get(host_id)"),
+        "the paired identity rows resolve from the local pairing record"
+    );
+    assert!(
+        open.contains("RowValue::Text(value)"),
+        "the record's name and mark land in the identity rows"
+    );
+}

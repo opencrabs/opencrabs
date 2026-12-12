@@ -139,3 +139,65 @@ fn the_handler_writes_through_the_config_route() {
         "a choice row's value must stay a TOML string"
     );
 }
+
+/// The Connect rows ride the wire as reads only (#3428): the rescope grants
+/// no paired-crab writes, and a peer must not be able to flip the gateway's
+/// own switch, port or origins and lock the host's remote access out from
+/// under it. Reads stay open, so the paired table still paints real values.
+#[test]
+fn the_connect_rows_are_reads_never_writes() {
+    for key in ["enabled", "bind", "port", "allowed_origins"] {
+        assert!(
+            !Config::remote_settable("a2a", key),
+            "a2a.{key} must not be writable over the wire"
+        );
+    }
+    assert!(
+        !Config::remote_settable("a2a", Config::MASKED_STATE_KEY),
+        "the masked claim is not a row anyone may write"
+    );
+    let visible = Config::default().remote_visible();
+    let a2a = visible
+        .get("a2a")
+        .and_then(|s| s.as_object())
+        .expect("a2a answers");
+    for key in ["enabled", "bind", "port", "allowed_origins"] {
+        assert!(
+            a2a.contains_key(key),
+            "a2a.{key} must stay readable: {a2a:?}"
+        );
+    }
+}
+
+/// The masked api key never rides the wire; its configured state answers as
+/// a bare boolean under `MASKED_STATE_KEY` (#3428). A host with a key claims
+/// configured, one without claims not, and an older host that answers
+/// nothing leaves the row at "not configured".
+#[test]
+fn the_masked_key_answers_only_its_configured_claim() {
+    let mut config = Config::default();
+    assert_eq!(
+        config
+            .remote_visible()
+            .get("a2a")
+            .unwrap()
+            .get(Config::MASKED_STATE_KEY),
+        Some(&serde_json::json!(false)),
+        "no key means the claim says not configured"
+    );
+    config.a2a.api_key = Some("sk-test".to_string());
+    assert_eq!(
+        config
+            .remote_visible()
+            .get("a2a")
+            .unwrap()
+            .get(Config::MASKED_STATE_KEY),
+        Some(&serde_json::json!(true)),
+        "a configured key claims exactly that, never the material"
+    );
+    let rendered = config.remote_visible().to_string();
+    assert!(
+        !rendered.contains("sk-test"),
+        "the claim must not leak the value"
+    );
+}

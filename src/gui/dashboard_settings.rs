@@ -43,9 +43,41 @@ impl Dashboard {
                     })
                     .await;
                 let _ = this.update(cx, |this, cx| {
+                    // A late answer paints the table it was opened for
+                    // (#3428): if the modal closed, or the window moved to
+                    // another crab or home while the read was in flight,
+                    // the answer is dropped rather than repainting a table
+                    // it does not belong to.
+                    if !this.settings_open || this.settings_crab.as_ref() != Some(&crab) {
+                        return;
+                    }
                     match read {
                         Ok(settings) => {
                             this.settings_values = settings_view::values_from_json(&settings);
+                            // The identity rows are the local pairing
+                            // record's (#3428): a paired crab's name and
+                            // mark live in KnownInstance, not in any config
+                            // the wire carries, and the table paints them
+                            // through the same disabled rows the home
+                            // identity uses.
+                            if let Some(host_id) = crab.host_id() {
+                                if let Some(entry) = this.instances.get(host_id) {
+                                    let identity = [
+                                        ("home_name", entry.label().to_string()),
+                                        ("home_glyph", entry.glyph()),
+                                    ];
+                                    for (key, value) in identity {
+                                        if let Some(index) = settings_view::SPECS
+                                            .iter()
+                                            .position(|spec| spec.key == key)
+                                        {
+                                            if let Some(row) = this.settings_values.get_mut(index) {
+                                                *row = settings_view::RowValue::Text(value);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             this.settings_status = None;
                         }
                         // A write surface we can talk to but a config we

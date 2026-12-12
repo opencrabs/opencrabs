@@ -533,9 +533,20 @@ pub fn values_from_json(settings: &serde_json::Map<String, serde_json::Value>) -
     SPECS
         .iter()
         .map(|spec| {
-            let raw = settings
-                .get(spec.section)
-                .and_then(|section| section.get(spec.key));
+            // The masked row reads the host's boolean configured claim
+            // ([`Config::MASKED_STATE_KEY`]) instead of its own key, which
+            // never leaves the host (#3428). A host that does not answer
+            // the claim paints "not configured" rather than inventing
+            // state.
+            let raw = if spec.kind == SettingKind::MaskedKey {
+                settings
+                    .get(spec.section)
+                    .and_then(|section| section.get(Config::MASKED_STATE_KEY))
+            } else {
+                settings
+                    .get(spec.section)
+                    .and_then(|section| section.get(spec.key))
+            };
             value_from_json(spec, raw)
         })
         .collect()

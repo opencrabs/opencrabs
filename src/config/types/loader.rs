@@ -1269,6 +1269,13 @@ impl Config {
     /// the modal paints from a host that cannot answer it. A row the table
     /// keeps to this machine (the a2a api key is the reason the list is a
     /// subset, not a copy) has no pair here and never crosses the wire.
+    ///
+    /// The a2a rows ride this list as reads only (#3428):
+    /// [`Self::remote_settable`] refuses every `a2a` write, because the
+    /// rescope grants no paired-crab writes and a peer must not flip the
+    /// gateway's own switch. The masked api key is never here at all; its
+    /// configured state answers under [`Self::MASKED_STATE_KEY`], a name
+    /// that carries no key material.
     pub const REMOTE_VISIBLE_KEYS: &'static [(&'static str, &'static str)] = &[
         ("agent", "approval_policy"),
         ("agent", "notify_on_plan_completed"),
@@ -1282,13 +1289,24 @@ impl Config {
         ("agent", "debug_logs"),
         ("gui", "instance_rail"),
         ("a2a", "enabled"),
+        ("a2a", "bind"),
         ("a2a", "port"),
+        ("a2a", "allowed_origins"),
         ("memory", "vector_enabled"),
         ("memory", "sweep_interval_secs"),
         ("memory", "backfill_interval_secs"),
         ("memory", "external_allowed_in_shared"),
         ("memory", "internal_allowed_in_shared"),
     ];
+
+    /// The name under which a host answers "is the masked api key set?"
+    /// (#3428). The key itself never rides the wire: the rescope allows a
+    /// paired view a boolean configured/not-configured claim and nothing
+    /// more, so the claim lives under a name that holds no secret material
+    /// and the no-secret pin keeps it that way. An older host that does not
+    /// answer it leaves the paired row at "not configured" rather than
+    /// inventing state.
+    pub const MASKED_STATE_KEY: &str = "key_configured";
 
     /// The settings a peer's desktop table may paint, as a flat
     /// `{section: {key: value}}` object (#3310). This is the whole config
@@ -1312,6 +1330,17 @@ impl Config {
                 );
             }
         }
+        // The masked api key's configured claim (#3428): a boolean beside
+        // the a2a rows, never the key material itself. It lives outside
+        // `REMOTE_VISIBLE_KEYS` so the write gate can never answer "yes"
+        // for it, and the no-secret pin keeps the claim name free of any
+        // word that would suggest otherwise.
+        if let Some(a2a) = out.get_mut("a2a").and_then(|s| s.as_object_mut()) {
+            a2a.insert(
+                Self::MASKED_STATE_KEY.to_string(),
+                serde_json::json!(self.a2a.api_key.as_ref().is_some_and(|k| !k.is_empty())),
+            );
+        }
         serde_json::Value::Object(out)
     }
 
@@ -1319,7 +1348,18 @@ impl Config {
     /// modal can paint cannot be answered by it either, so it is refused
     /// before the file is touched: the same table the read surface serves
     /// decides both directions.
+    ///
+    /// Every `a2a` key is refused as a write (#3428). The rescope grants no
+    /// paired-crab writes for the Connect rows, and the gateway's own
+    /// switch, port and origins are the last keys a peer should be able to
+    /// flip: disabling the host's remote access over remote access is a
+    /// self-lockout waiting to happen. Reads stay open through
+    /// [`Self::remote_visible`], so the paired table still paints real
+    /// values.
     pub fn remote_settable(section: &str, key: &str) -> bool {
+        if section == "a2a" {
+            return false;
+        }
         Self::REMOTE_VISIBLE_KEYS
             .iter()
             .any(|(s, k)| *s == section && *k == key)
@@ -1362,7 +1402,9 @@ impl Config {
             ("agent", "debug_logs") => serde_json::json!(self.agent.debug_logs),
             ("gui", "instance_rail") => serde_json::json!(self.gui.instance_rail),
             ("a2a", "enabled") => serde_json::json!(self.a2a.enabled),
+            ("a2a", "bind") => serde_json::json!(self.a2a.bind),
             ("a2a", "port") => serde_json::json!(self.a2a.port),
+            ("a2a", "allowed_origins") => serde_json::json!(self.a2a.allowed_origins),
             ("memory", "vector_enabled") => serde_json::json!(self.memory.vector_enabled),
             ("memory", "sweep_interval_secs") => {
                 serde_json::json!(self.memory.sweep_interval_secs)
