@@ -23,6 +23,8 @@ mod onboard_voice_test;
 mod plan_strip_test;
 mod pool_door_test;
 mod prompt_files_test;
+// Each crab is a collapsible session card in the rail (#3411).
+mod rail_groups_test;
 mod remote_local_gate_test;
 mod remote_panel_test;
 // A paired crab's composer queues while the far side works (#3365).
