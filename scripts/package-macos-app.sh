@@ -185,6 +185,20 @@ if [ -n "$GUI" ]; then
     <string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <!-- The notifier helper opens opencrabs://session/<id> through
+         LaunchServices when a banner is clicked (#3427); claiming the scheme
+         here is what routes that click to this app, running or not. -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.opencrabs.desktop.session</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>opencrabs</string>
+            </array>
+        </dict>
+    </array>
     <key>NSMicrophoneUsageDescription</key>
     <string>OpenCrabs uses the microphone for voice input in the chat composer.</string>
 </dict>

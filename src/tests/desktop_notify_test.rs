@@ -20,7 +20,7 @@ use crate::tui::plan::{PlanDocument, PlanStatus, PlanTask, TaskStatus, TaskType}
 use crate::utils::desktop_notify::{
     ACTIVATION_SCHEME, MAX_PENDING_ACTIVATIONS, NotificationEvent, activation_from_arg, enabled,
     first_time, fresh_settled_tasks, post_activation, post_activation_from_args, raise,
-    should_raise, short_session_id, take_activation, toast_xml, truncate, xml_escape,
+    short_session_id, should_raise, take_activation, toast_xml, truncate, xml_escape,
 };
 
 const SOURCE: &str = include_str!("../utils/desktop_notify.rs");
@@ -31,6 +31,10 @@ const DASHBOARD_TURNS: &str = include_str!("../gui/dashboard_turns.rs");
 /// The durable record of announced settles, which is where a session-less plan
 /// is refused a target (#3004).
 const LEDGER: &str = include_str!("../utils/settle_ledger.rs");
+
+/// The macOS banner helper, whose click delegate is what turns a banner into
+/// a session (#3427).
+const NOTIFIER: &str = include_str!("../../packaging/macos/notifier/main.swift");
 
 fn plan_with(title: &str, statuses: &[TaskStatus]) -> PlanDocument {
     let mut plan = PlanDocument::new(Uuid::new_v4(), title.to_string());
@@ -518,11 +522,11 @@ fn a_toast_about_a_session_offers_a_way_back() {
 
 #[test]
 fn both_clickable_platforms_are_wired_and_the_gui_takes_the_uri() {
-    // The transport has to hand the session to the two arms that can use it,
-    // and the window has to drain the URI a protocol launch hands it (#2751).
+    // The transport has to hand the session to every arm that can use it, and
+    // the window has to drain the URI a protocol launch hands it (#2751).
     assert!(
         SOURCE.contains("fn dispatch(title: &str, body: &str, session: Option<Uuid>)"),
-        "both clickable arms take the session"
+        "every clickable arm takes the session"
     );
     for needle in [
         "$env:OC_NOTIFY_XML",
@@ -543,4 +547,44 @@ fn both_clickable_platforms_are_wired_and_the_gui_takes_the_uri() {
         gui.contains("post_activation_from_args(std::env::args().skip(1))"),
         "the window takes the activation URI off argv"
     );
+}
+
+#[test]
+fn the_macos_banner_carries_a_click_back_to_the_window() {
+    // #3427: the helper drew banners that did nothing when clicked, because
+    // it had no delegate, no URI, and no source in the repo. The chain is
+    // now arm to helper to window, and three moving parts only stay wired
+    // while one check pins all three.
+    assert!(
+        SOURCE.contains("command.arg(format!(\"{ACTIVATION_SCHEME}{session}\"))"),
+        "the macOS arm passes the activation URI to the helper"
+    );
+    for needle in [
+        "UNUserNotificationCenterDelegate",
+        "UNNotificationDefaultActionIdentifier",
+        "opencrabs://session/",
+        "NSWorkspace.shared.open",
+        "asyncAfter",
+    ] {
+        assert!(NOTIFIER.contains(needle), "the helper lost {needle:?}");
+    }
+    let gui = concat!(
+        include_str!("../gui/main.rs"),
+        include_str!("../gui/app.rs"),
+        include_str!("../gui/dashboard_render.rs"),
+        include_str!("../gui/dashboard_state.rs"),
+    );
+    assert!(
+        gui.contains("cx.on_open_urls(|urls| {"),
+        "the window never takes the openURLs event a click sends"
+    );
+    // The desktop bundle is what LaunchServices routes the scheme to, and
+    // the packaging script is its source of truth.
+    let package = include_str!("../../scripts/package-macos-app.sh");
+    for needle in ["CFBundleURLSchemes", "<string>opencrabs</string>"] {
+        assert!(
+            package.contains(needle),
+            "the desktop bundle lost {needle:?}"
+        );
+    }
 }

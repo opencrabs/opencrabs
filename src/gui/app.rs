@@ -998,6 +998,15 @@ pub(crate) fn run() {
         // the running TUI/daemon. Claiming before open_window meant a window
         // that failed to open left the user with no surface at all (#2784).
         agent_bridge::window_is_up();
+        // A banner click on macOS arrives here as an openURLs Apple event when
+        // the notifier helper hands opencrabs://session/<id> to LaunchServices:
+        // the desktop bundle claims the scheme, so the click reaches this
+        // running window instead of doing nothing (#3427). A click that starts
+        // the app fresh never reaches this closure, but the argv intake at the
+        // top covers it. Both land in the same queue the poll tick drains.
+        cx.on_open_urls(|urls| {
+            opencrabs::utils::desktop_notify::post_activation_from_args(urls);
+        });
         cx.activate(true);
     });
 }

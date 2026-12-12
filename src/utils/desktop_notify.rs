@@ -26,7 +26,10 @@
 //! authorizes, and because the helper carries our `icon.icns` the banner shows
 //! the crab. When the helper is missing the arm falls back to
 //! `osascript -e 'display notification'`, which runs from a bare binary but
-//! attributes the banner to the parent application.
+//! attributes the banner to the parent application. The helper's source lives
+//! in this repository at `packaging/macos/notifier/` (#3427): it posts the
+//! banner, stays alive for a click window, and hands our activation URI to
+//! LaunchServices when the banner is clicked.
 //!
 //! ## Failure policy
 //!
@@ -423,17 +426,13 @@ pub fn raise(event: NotificationEvent) -> bool {
     let title = event.title();
     let body = event.body();
 
-    // Linux and Windows both have a click path, so both are handed the session
-    // the banner names (#2751). macOS takes the banner alone: the helper that
-    // draws it accepts a title and a body and nothing else, it has no
-    // notification delegate to hear a click, and its source is not in this
-    // repository, so there is nothing here to wire. The intake below is shared,
-    // so the day the helper can report a click the macOS arm needs no more than
-    // passing the URI through.
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    // Every clickable arm is handed the session the banner names (#2751,
+    // #3427). macOS passes the activation URI through to the helper, whose
+    // click delegate hands it to LaunchServices; the desktop bundle claims
+    // the opencrabs scheme, so the click reaches the window whether it is
+    // running or is started by the click. The intake below is shared by all
+    // three arms.
     let dispatched = dispatch(&title, &body, event.session());
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    let dispatched = dispatch(&title, &body);
 
     match dispatched {
         Ok(()) => true,
@@ -563,9 +562,10 @@ fn notifier_app() -> Option<std::path::PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn dispatch(title: &str, body: &str) -> Result<(), String> {
+fn dispatch(title: &str, body: &str, session: Option<Uuid>) -> Result<(), String> {
     // Preferred: the bundled helper. It carries our icon, macOS attributes the
-    // banner to it, and it exits on its own after delivery.
+    // banner to it, and it stays alive for the click window so a click can
+    // reach LaunchServices (#3427).
     if let Some(app) = notifier_app() {
         let mut command = Command::new("open");
         // `-g` keeps the helper out of the foreground, `-n` gives it a fresh
@@ -579,6 +579,11 @@ fn dispatch(title: &str, body: &str) -> Result<(), String> {
             .arg("--args")
             .arg(title)
             .arg(body);
+        // The click needs the URI, not the bare id: the helper opens the whole
+        // string, so the scheme is attached here where it lives (#3427).
+        if let Some(session) = session {
+            command.arg(format!("{ACTIVATION_SCHEME}{session}"));
+        }
         return spawn_detached(&mut command);
     }
 
