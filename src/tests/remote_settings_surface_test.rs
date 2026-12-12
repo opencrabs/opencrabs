@@ -69,7 +69,11 @@ fn the_wire_keys_are_the_modals_rows() {
             "{key:?} is on the wire but the desktop table has no row for it"
         );
     }
-    let shareable: Vec<&(String, String)> = modal.iter().filter(|key| wire.contains(key)).collect();
+    let shareable: Vec<(String, String)> = modal
+        .iter()
+        .filter(|key| wire.contains(key))
+        .cloned()
+        .collect();
     assert_eq!(
         shareable, wire,
         "the wire's visible keys and the desktop table drifted apart"
