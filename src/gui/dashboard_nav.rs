@@ -695,6 +695,12 @@ impl Dashboard {
         if self.split_pick.is_some() {
             open.push(OverlayId::SplitPick);
         }
+        // The forward picker's filter is a field the keys type into, on a
+        // local pane and on a paired crab's alike, so it sits above the crab's
+        // panel and takes focus to the root where `on_key` reads it (#3412).
+        if self.forward_pick.is_some() {
+            open.push(OverlayId::ForwardPick);
+        }
         if self.topic_info.is_some() {
             open.push(OverlayId::TopicInfo);
         }

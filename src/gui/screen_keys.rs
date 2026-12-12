@@ -138,6 +138,11 @@ pub enum OverlayId {
     RailMenu,
     /// Waiting for a second session while a split is set up.
     SplitPick,
+    /// The forward destination picker (#2608): one filter field the user
+    /// types into. Without it the owner stayed `Composer`, the caret repair
+    /// kept focus on the field the picker stands in for (the chat's, or a
+    /// paired crab's), and that editor took every character (#3412).
+    ForwardPick,
     /// A remote crab's panel. It draws the only composer on screen, so the
     /// keyboard is its own: without this the owner stayed `Composer`, the
     /// caret went to the local editor that is not drawn, and every character
