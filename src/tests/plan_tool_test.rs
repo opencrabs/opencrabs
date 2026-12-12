@@ -1725,7 +1725,9 @@ fn isolated_start_reports_a_spawned_worker_not_a_finished_one() {
         .find("TaskExecutionPath::Inline { reason } =>")
         .expect("inline arm missing");
     assert!(isolated < inline, "arm order changed; fix the pins");
-    let arm = &src[isolated..inline];
+    let arm = src
+        .get(isolated..inline)
+        .expect("both offsets start a match, so the span between them is text");
     assert!(
         !arm.contains("report_after_worker("),
         "the isolated arm must not collect at spawn time (#3391)"

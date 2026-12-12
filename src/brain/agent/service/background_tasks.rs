@@ -3249,11 +3249,10 @@ fn tool_outcome_text(outcome: &ToolOutcome) -> String {
         return full;
     }
     let original_len = full.len();
-    let mut cut = MAX_TOOL_RESULT_CHARS;
-    while cut > 0 && !full.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    let mut text = full[..cut].to_string();
+    // The house cut: the longest prefix that fits, snapped down to a char
+    // boundary, so the receipt never splits a multi-byte character.
+    let mut text = crate::utils::truncate_str(&full, MAX_TOOL_RESULT_CHARS).to_string();
+    let cut = text.len();
     text.push_str(&format!(
         "\n\n[Output truncated: {original_len} to {cut} bytes, the same limit an inline \
          tool result has. The rest is not in this message; call the tool again only for \
