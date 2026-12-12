@@ -28,8 +28,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Image, IntoElement, MouseButton, MouseDownEvent,
-    Render, SharedString, Stateful, StyleRefinement, WeakEntity, Window, div, prelude::*, rems,
-    rgb,
+    Render, SharedString, Stateful, StyleRefinement, WeakEntity, Window, div, prelude::*, px,
+    rems, rgb,
 };
 
 use crate::palette;
@@ -417,6 +417,26 @@ pub(crate) fn rail_root_style(width_rem: f32) -> StyleRefinement {
     boxed.style().clone()
 }
 
+/// How far a crab's nested body hangs from the rail's edge (#3424): one step
+/// in from the header's own inset, so the guide reads as hanging from the
+/// header above it.
+const RAIL_NEST_INSET_PX: f32 = 14.0;
+
+/// The body a crab's group paints its rows inside (#3424): the indent and the
+/// quiet vertical guide that make a card's sessions read as children of the
+/// header above them instead of rows that escaped it. The guide is the same
+/// quiet border the pairing form's shell draws.
+fn nested_shell(child: AnyElement) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .ml(px(RAIL_NEST_INSET_PX))
+        .border_l_1()
+        .border_color(rgb(palette::current().panel_hi))
+        .child(child)
+        .into_any_element()
+}
+
 impl Render for RailView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // One phase for the whole column, read once: every spinner in the rail
@@ -426,18 +446,21 @@ impl Render for RailView {
         if let Some(groups) = &self.frame.groups {
             // The grouped rail (#3411): each crab's header, then the rows its
             // fold leaves visible, then the one line an empty unfolded card
-            // owes the reader. The rows themselves are the same cards the
-            // flat rail paints, so a grouped card loses none of its chrome.
+            // owes the reader. The rows are the flat rail's cards painted
+            // nested (#3424): same facts, compact size, hung from the header
+            // by the guide their shell draws.
             for group in groups {
                 rows.push(self.crab_group_header(group, cx));
                 for row in &self.frame.rows[group.row_start..group.row_start + group.row_len] {
-                    rows.push(self.row_element(row, phase, false, window, cx));
+                    rows.push(nested_shell(self.row_element(row, phase, true, window, cx)));
                 }
                 if !group.folded
                     && group.row_len == 0
                     && let Some(notice) = &group.notice
                 {
-                    rows.push(
+                    // The notice hangs inside the same shell, so an empty or
+                    // loading card still reads as the crab's own body (#3424).
+                    rows.push(nested_shell(
                         div()
                             .w_full()
                             .px_3()
@@ -446,7 +469,7 @@ impl Render for RailView {
                             .text_color(rgb(palette::current().text_muted))
                             .child(notice.clone())
                             .into_any_element(),
-                    );
+                    ));
                 }
             }
         } else {
@@ -527,6 +550,13 @@ impl RailView {
         };
         let pin_toggle =
             sessions::pin_toggle(id, row.favorite).on_mouse_down(MouseButton::Left, toggle_pin);
+        // One media size per row (#3424): a nested row's stored icon hangs a
+        // half rem smaller, the size row() gives its own marks.
+        let mark_rems = if nested {
+            sessions::RAIL_NEST_MARK_REMS
+        } else {
+            sessions::RAIL_MARK_REMS
+        };
         let flags = sessions::RowFlags {
             selected: row.flags.selected,
             cursored: row.flags.cursored,
@@ -553,14 +583,11 @@ impl RailView {
             // because it owns the decoded-image cache. The paint never reads a
             // file.
             icon: row.flags.icon.as_ref().and_then(|icon| match icon {
-                RailIcon::Mark(stored) => topic_icons::tab_icon(stored, sessions::RAIL_MARK_REMS),
-                RailIcon::Picture(image) => Some(topic_icons::cached_picture(
-                    image.clone(),
-                    sessions::RAIL_MARK_REMS,
-                )),
-                RailIcon::Glyph(stored) => {
-                    Some(topic_icons::tab_glyph(stored, sessions::RAIL_MARK_REMS))
+                RailIcon::Mark(stored) => topic_icons::tab_icon(stored, mark_rems),
+                RailIcon::Picture(image) => {
+                    Some(topic_icons::cached_picture(image.clone(), mark_rems))
                 }
+                RailIcon::Glyph(stored) => Some(topic_icons::tab_glyph(stored, mark_rems)),
             }),
         };
         let chips = row
