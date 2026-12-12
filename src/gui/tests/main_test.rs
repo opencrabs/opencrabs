@@ -1423,8 +1423,12 @@ fn a_running_turn_says_what_it_is_doing_on_its_card() {
     let sessions = include_str!("../sessions.rs");
     let row = fn_body(sessions, "row");
     assert!(
-        row.contains("let preview = activity.or(preview);"),
+        row.contains("let preview = if nested {"),
         "the live line takes the preview's own slot"
+    );
+    assert!(
+        row.contains("activity.or(preview)"),
+        "a settled flat card keeps its message preview"
     );
     assert!(
         row.contains("live_line"),

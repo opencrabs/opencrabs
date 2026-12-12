@@ -450,17 +450,16 @@ fn rail_card_resolves_the_stored_icon() {
         .next()
         .expect("the icon arm ends at the strip");
     assert!(
-        drawing.contains("topic_icons::tab_icon(stored, sessions::RAIL_MARK_REMS)"),
-        "an embedded mark renders at the full rail-card media size"
+        drawing.contains("topic_icons::tab_icon(stored, mark_rems)"),
+        "an embedded mark renders at the row's own media size"
     );
     assert!(
-        drawing.contains("topic_icons::cached_picture(")
-            && drawing.contains("sessions::RAIL_MARK_REMS"),
-        "a custom image renders from the window's handle at the same size"
+        drawing.contains("topic_icons::cached_picture(image.clone(), mark_rems)"),
+        "a custom image renders from the window's handle at the row's own size"
     );
     assert!(
-        drawing.contains("topic_icons::tab_glyph(stored, sessions::RAIL_MARK_REMS)"),
-        "a legacy glyph keeps its text slot at the same size"
+        drawing.contains("topic_icons::tab_glyph(stored, mark_rems)"),
+        "a legacy glyph keeps its text slot at the row's own size"
     );
 }
 
