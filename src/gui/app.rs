@@ -274,7 +274,17 @@ pub(crate) fn run() {
     // The rail gate (#3178) is read beside the transparency, both once before
     // the window exists: the mount and the probe loop are decided here.
     let instance_rail = Config::current().gui.instance_rail;
-    Application::new().run(move |cx: &mut App| {
+    let app = Application::new();
+    // A banner click on macOS reaches a running window as an openURLs Apple
+    // event when the notifier helper hands opencrabs://session/<id> to
+    // LaunchServices: the desktop bundle claims the scheme, so the click is
+    // queued into the same poll the argv intake feeds (#3427). gpui keeps
+    // on_open_urls on the Application builder; the runtime App context has no
+    // such method, so this is armed before run() starts, not inside it.
+    app.on_open_urls(|urls| {
+        opencrabs::utils::desktop_notify::post_activation_from_args(urls);
+    });
+    app.run(move |cx: &mut App| {
         // Dock icon first: a bare binary has no bundle, so macOS would show
         // its generic "exec" icon for the whole session otherwise.
         icon::apply_dock_icon();
@@ -998,15 +1008,6 @@ pub(crate) fn run() {
         // the running TUI/daemon. Claiming before open_window meant a window
         // that failed to open left the user with no surface at all (#2784).
         agent_bridge::window_is_up();
-        // A banner click on macOS arrives here as an openURLs Apple event when
-        // the notifier helper hands opencrabs://session/<id> to LaunchServices:
-        // the desktop bundle claims the scheme, so the click reaches this
-        // running window instead of doing nothing (#3427). A click that starts
-        // the app fresh never reaches this closure, but the argv intake at the
-        // top covers it. Both land in the same queue the poll tick drains.
-        cx.on_open_urls(|urls| {
-            opencrabs::utils::desktop_notify::post_activation_from_args(urls);
-        });
         cx.activate(true);
     });
 }

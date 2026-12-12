@@ -575,8 +575,13 @@ fn the_macos_banner_carries_a_click_back_to_the_window() {
         include_str!("../gui/dashboard_state.rs"),
     );
     assert!(
-        gui.contains("cx.on_open_urls(|urls| {"),
+        gui.contains(".on_open_urls(|urls| {"),
         "the window never takes the openURLs event a click sends"
+    );
+    assert!(
+        !gui.contains("cx.on_open_urls"),
+        "gpui keeps on_open_urls on the Application builder; the runtime App \
+         context has no such method, so a cx registration would not compile"
     );
     // The desktop bundle is what LaunchServices routes the scheme to, and
     // the packaging script is its source of truth.
