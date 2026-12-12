@@ -10,6 +10,8 @@ mod composer_draft_test;
 mod composer_orb_test;
 mod composer_prompt_test;
 mod composer_view_test;
+// Forward from one crab to another, grouped by crab (#3413).
+mod cross_crab_forward_test;
 // The bang operator's built-in editor (#3163), read as source text.
 mod editor_dialog_test;
 mod footer_parts_test;
