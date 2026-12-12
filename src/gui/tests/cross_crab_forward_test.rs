@@ -19,8 +19,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::dashboard_instances::{RemoteState, remote_rail_rows_of};
 use crate::dashboard_messages::{
-    ForwardGroup, forward_flat, forward_host_of, forward_narrow, forward_rail_targets,
-    paired_forward_group,
+    FORWARD_PICKER_ROWS, ForwardGroup, forward_flat, forward_host_of, forward_narrow,
+    forward_rail_targets, paired_forward_group,
 };
 use opencrabs::db::models::Session;
 use opencrabs::remote::instance_store::KnownInstance;
@@ -240,6 +240,64 @@ fn the_query_narrows_across_every_crab() {
         forward_flat(&groups),
         "an empty query narrows nothing"
     );
+}
+
+/// The cursor walks the rows the picker draws and nothing else: each crab
+/// shows the head of its own match, and the list the arrows, Enter and the
+/// first pick read is cut to the same heads, for this machine and a paired
+/// crab alike. A row past a crab's cap used to be walkable but never drawn.
+#[test]
+fn the_cursor_walks_only_the_rows_the_picker_draws() {
+    let many = |n: usize| -> Vec<(Uuid, String)> {
+        (0..n)
+            .map(|i| (Uuid::new_v4(), format!("chat {i}")))
+            .collect()
+    };
+    let (here, there) = (many(FORWARD_PICKER_ROWS + 3), many(FORWARD_PICKER_ROWS + 2));
+    let groups = vec![
+        ForwardGroup {
+            host: None,
+            label: "this crab".into(),
+            notice: None,
+            rows: here.clone(),
+        },
+        ForwardGroup {
+            host: Some("bb".into()),
+            label: "BB".into(),
+            notice: None,
+            rows: there.clone(),
+        },
+    ];
+    for query in ["", "chat"] {
+        let drawn = forward_narrow(groups.clone(), query);
+        for group in &drawn {
+            assert_eq!(
+                group.rows.len(),
+                FORWARD_PICKER_ROWS,
+                "{query:?}: each crab keeps only the rows it draws"
+            );
+        }
+        let walk: Vec<(Uuid, String)> = here[..FORWARD_PICKER_ROWS]
+            .iter()
+            .chain(&there[..FORWARD_PICKER_ROWS])
+            .cloned()
+            .collect();
+        assert_eq!(
+            forward_flat(&drawn),
+            walk,
+            "{query:?}: the walk is the drawn heads, in order"
+        );
+    }
+    // The picker draws every row of the narrowed groups, no second cap of
+    // its own, so what it paints and what the cursor walks are one list.
+    let picker = flat(fn_body(MESSAGES, "pub(crate) fn forward_picker("));
+    assert!(picker.contains("forgroupin&groups{"), "{picker}");
+    assert!(
+        !picker.contains(".take(FORWARD_PICKER_ROWS)"),
+        "the cap lives in the narrowing alone: {picker}"
+    );
+    let step = flat(fn_body(MESSAGES, "pub(crate) fn forward_step("));
+    assert!(step.contains("self.forward_destinations()"), "{step}");
 }
 
 /// The pick names its crab: this machine's row, a paired crab's, or none.
