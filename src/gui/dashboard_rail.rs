@@ -1017,11 +1017,18 @@ impl Dashboard {
                                     .cloned()
                                     .unwrap_or_default()
                             };
+                            // The host's closed set (#3410): only the held
+                            // crab's is read back, so any other card dims none.
+                            let closed = if held {
+                                self.sessions.closed.clone()
+                            } else {
+                                std::collections::HashSet::new()
+                            };
                             if sessions.is_empty() {
                                 notice = Some(SharedString::from("no sessions on this crab"));
                             }
                             assembled.extend(self.remote_group_rows(
-                                &host, &sessions, &parents, &pinned, selected, running,
+                                &host, &sessions, &parents, &pinned, &closed, selected, running,
                             ));
                         }
                     }

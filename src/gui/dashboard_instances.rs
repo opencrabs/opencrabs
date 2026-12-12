@@ -815,12 +815,15 @@ impl Dashboard {
     /// the window holds, and `running` its roster's read (#3323). Both stay
     /// empty for any other crab: only the held crab paints live signals, and
     /// a card with no activity glyphs never claims work it cannot see.
+    // The host's closed set (#3410) is the eighth, read beside its pins.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn remote_group_rows(
         &self,
         host_id: &str,
         sessions: &[Session],
         parents: &std::collections::HashMap<uuid::Uuid, uuid::Uuid>,
         pinned: &std::collections::HashSet<uuid::Uuid>,
+        closed: &std::collections::HashSet<uuid::Uuid>,
         selected: Option<uuid::Uuid>,
         running: std::collections::HashMap<uuid::Uuid, SharedString>,
     ) -> Vec<rail_view::RailRow> {
@@ -832,13 +835,15 @@ impl Dashboard {
         } else {
             &folded
         };
-        remote_rail_rows_of(sessions, parents, pinned, selected, &running, expanded)
-            .into_iter()
-            .map(|mut row| {
-                row.host = Some(host_id.to_string());
-                row
-            })
-            .collect()
+        remote_rail_rows_of(
+            sessions, parents, pinned, closed, selected, &running, expanded,
+        )
+        .into_iter()
+        .map(|mut row| {
+            row.host = Some(host_id.to_string());
+            row
+        })
+        .collect()
     }
 
     /// The title a paired crab's rail row carries, for the pick and the menu
