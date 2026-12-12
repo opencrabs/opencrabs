@@ -27,6 +27,8 @@ mod prompt_files_test;
 mod rail_groups_test;
 mod remote_local_gate_test;
 mod remote_panel_test;
+// A paired crab's split panes are picked up and dropped like local ones (#3416).
+mod remote_pane_drag_test;
 // A paired crab's composer queues while the far side works (#3365).
 mod remote_queue_test;
 // A paired crab's rows answer the reader like the chat's (#3367).
