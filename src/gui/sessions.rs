@@ -2777,6 +2777,50 @@ mod tests {
         assert!(header.contains(".pl(px(header_media_left()))"));
         assert!(header.contains(".size(rems(RAIL_MARK_REMS))"));
     }
+
+    /// A row nested under a crab's card (#3424) sheds the bulk a top-level
+    /// card carries and keeps the facts. Structural, the same source-split
+    /// style as the other row pins: swapping the branch back to one size for
+    /// every row would compile and read perfectly well in review.
+    #[test]
+    fn a_nested_row_sheds_the_bulk_and_keeps_the_facts() {
+        let source = include_str!("sessions.rs");
+        let row_source = source
+            .split("pub fn row(")
+            .nth(1)
+            .expect("session row renderer")
+            .split("pub fn on_click(")
+            .next()
+            .expect("row source before click handler");
+        assert!(
+            row_source.contains("let title_text = if indented || nested {"),
+            "the nested title shrinks through the same branch a topic uses"
+        );
+        assert!(
+            row_source.contains("let mark_rems = if nested {"),
+            "the mark hangs a half rem smaller under the crab's own square"
+        );
+        assert!(
+            row_source.contains("initial_placeholder(card.id, &label, mark_rems)"),
+            "the initial square paints at the row's own mark size"
+        );
+        assert!(
+            row_source.contains("let preview = if nested {"),
+            "the nested branch exists for the message line"
+        );
+        assert!(
+            row_source.contains("activity.or(preview)"),
+            "the flat branch keeps the settled message union"
+        );
+        assert!(
+            row_source.contains(".when(nested, |d| d.pr_2().py_1())"),
+            "a nested row pays the compact padding a topic pays"
+        );
+        assert!(
+            row_source.contains(".when_some(plan,") && row_source.contains("plan_progress_cell("),
+            "the plan bar still paints under the compact look"
+        );
+    }
     use opencrabs::db::models::{Session, TitleSource};
     use opencrabs::db::repository::ContentSearchRow;
 

@@ -327,6 +327,38 @@ fn every_crab_is_a_card_and_the_logo_pairs_only() {
     );
 }
 
+/// A crab's rows hang from its card under a guide (#3424): the grouped loop
+/// wraps its rows and its notice in the inset shell, and the flat loop paints
+/// plain. The inset is one constant the shell computes, not a utility class,
+/// the same rule #3013 set for the rail's other inset.
+#[test]
+fn a_crabs_rows_hang_from_its_card_under_a_guide() {
+    let rail = include_str!("../gui/rail_view.rs");
+    assert_eq!(
+        rail.matches("nested_shell(").count(),
+        3,
+        "the shell wraps a group's rows and its notice, and nowhere else"
+    );
+    assert!(
+        rail.contains(
+            "rows.push(nested_shell(self.row_element(row, phase, true, window, cx)));"
+        ),
+        "the grouped loop paints its rows nested"
+    );
+    assert!(
+        rail.contains("rows.push(self.row_element(row, phase, false, window, cx));"),
+        "the flat loop keeps its rows full size and unwrapped"
+    );
+    assert!(
+        rail.contains(".border_l_1()"),
+        "the guide is the shell's quiet border"
+    );
+    assert!(
+        rail.contains("const RAIL_NEST_INSET_PX: f32 = 14.0;"),
+        "the inset comes from one constant, not a utility class"
+    );
+}
+
 /// A folded card costs no calls; an unfold asks once, off the UI thread, and
 /// never doubles a fetch in flight (#3411).
 #[test]
