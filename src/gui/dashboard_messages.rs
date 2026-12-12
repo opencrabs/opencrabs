@@ -150,44 +150,81 @@ impl Dashboard {
     /// The destination picker (#2608): the rows that will be forwarded, the
     /// query field, and the sessions a forward can land in. It replaces the
     /// composer so the choice is made where a message would have been typed.
+    ///
+    /// With paired crabs the sessions come grouped by crab (#3413), this
+    /// machine first, each group under its crab's name. A crab with nothing
+    /// to offer right now (down, refused, still answering) keeps its header,
+    /// greyed, with the reason and no rows. With no crab paired there is one
+    /// group and no header: the list reads as it always has.
     pub(crate) fn forward_picker(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let palette = palette::current();
         let count = self.forward_pick.as_ref().map_or(0, Vec::len);
-        let targets = self.forward_destinations();
+        let groups = self.forward_groups();
+        let targets = forward_flat(&groups);
+        let headed = groups.len() > 1;
         let cancel = cx.listener(|this, _ev, _window, cx| {
             cx.stop_propagation();
             this.forward_cancel(cx);
         });
         let mut rows: Vec<AnyElement> = Vec::new();
-        for (id, label) in targets.iter().take(FORWARD_PICKER_ROWS) {
-            let target = *id;
-            let picked = self.forward_cursor == Some(target);
-            let pick = cx.listener(move |this, _ev, _window, cx| {
-                cx.stop_propagation();
-                this.forward_into(target, cx);
-            });
-            rows.push(
-                div()
-                    .id(SharedString::from(format!("forward-to-{id}")))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .w_full()
-                    .px_3()
-                    .py_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .text_sm()
-                    .when(picked, |d| d.bg(rgb(palette.selection)))
-                    .hover(|d| d.bg(rgb(palette.panel_hi)))
-                    .child(SharedString::from(label.clone()))
-                    .child(div().text_xs().text_color(rgb(palette.text_faint)).child(
-                        SharedString::from(target.to_string().chars().take(8).collect::<String>()),
-                    ))
-                    .on_click(pick)
-                    .into_any_element(),
-            );
+        for group in &groups {
+            if headed {
+                let key = group.host.clone().unwrap_or_default();
+                let offline = group.notice.is_some();
+                rows.push(
+                    div()
+                        .id(SharedString::from(format!("forward-group-{key}")))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .pt_1()
+                        .text_xs()
+                        .text_color(rgb(if offline {
+                            palette.text_faint
+                        } else {
+                            palette.text_muted
+                        }))
+                        .child(group.label.clone())
+                        .children(group.notice.clone())
+                        .into_any_element(),
+                );
+            }
+            // Each crab shows the head of its own match (#3413), so a long
+            // list on this machine cannot push a paired crab off the bar.
+            for (id, label) in group.rows.iter().take(FORWARD_PICKER_ROWS) {
+                let target = *id;
+                let picked = self.forward_cursor == Some(target);
+                let pick = cx.listener(move |this, _ev, _window, cx| {
+                    cx.stop_propagation();
+                    this.forward_into(target, cx);
+                });
+                rows.push(
+                    div()
+                        .id(SharedString::from(format!("forward-to-{id}")))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .w_full()
+                        .px_3()
+                        .py_1()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .text_sm()
+                        .when(picked, |d| d.bg(rgb(palette.selection)))
+                        .hover(|d| d.bg(rgb(palette.panel_hi)))
+                        .child(SharedString::from(label.clone()))
+                        .child(div().text_xs().text_color(rgb(palette.text_faint)).child(
+                            SharedString::from(
+                                target.to_string().chars().take(8).collect::<String>(),
+                            ),
+                        ))
+                        .on_click(pick)
+                        .into_any_element(),
+                );
+            }
         }
         let empty = if targets.is_empty() {
             Some(
@@ -291,59 +328,126 @@ impl Dashboard {
             .map(|m| m.session_id)
     }
 
-    /// The sessions a forward can land in, in the rail's own order: every row
-    /// the user can see except the source, minus closed sessions that refuse
-    /// turns, narrowed by the picker's query. A forward into the chat it came
-    /// from is not a forward, so the source is never offered.
+    /// The groups the picker draws (#3413): every crab's destinations, each
+    /// narrowed by the picker's query. The query runs across all of them, so
+    /// a name typed once finds the session on whichever crab holds it.
+    pub(crate) fn forward_groups(&self) -> Vec<ForwardGroup> {
+        let groups = self
+            .forward_source()
+            .map(|source| self.forward_groups_from(source))
+            .unwrap_or_default();
+        forward_narrow(groups, &self.forward_query)
+    }
+
+    /// The sessions a forward can land in, in the picker's order: this
+    /// machine's in the rail's order, then each paired crab's (#3413), minus
+    /// the source and closed sessions that refuse turns, narrowed by the
+    /// picker's query. What the cursor walks and Enter takes.
     pub(crate) fn forward_destinations(&self) -> Vec<(Uuid, String)> {
-        let query = self.forward_query.trim().to_lowercase();
-        self.forward_source()
-            .map(|source| self.forward_destinations_from(source))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(id, label)| {
-                query.is_empty()
-                    || label.to_lowercase().contains(&query)
-                    || id.to_string().starts_with(&query)
+        forward_flat(&self.forward_groups())
+    }
+
+    /// Every session a row from `source` could be forwarded into (#2608),
+    /// across every crab (#3413). Used by the menu to decide whether Forward
+    /// has anywhere to go at all.
+    fn forward_destinations_from(&self, source: Uuid) -> Vec<(Uuid, String)> {
+        forward_flat(&self.forward_groups_from(source))
+    }
+
+    /// Every crab's group a row from `source` could be forwarded into (#3413),
+    /// this machine first, then each paired crab in the store's order, the
+    /// rail's own card order (#3411).
+    ///
+    /// This machine's rows are its rail's: its own list while it holds the
+    /// window, the still the rail keeps while a paired crab does. A paired
+    /// crab's rows are the ones its rail card shows, built by the card's own
+    /// call over the list the card reads, so a held crab's list is the one the
+    /// switch fetched (#3412). The row's own conversation is never offered: a
+    /// forward into the chat it came from is not a forward.
+    fn forward_groups_from(&self, source: Uuid) -> Vec<ForwardGroup> {
+        let label = SharedString::from(settings_view::home_display_name(&Config::current()));
+        let local = if self.crab.host_id().is_none() {
+            ForwardGroup {
+                host: None,
+                label,
+                notice: None,
+                rows: self
+                    .sessions
+                    .ordered()
+                    .map(|s| (s.id, self.session_label(s.id)))
+                    .collect(),
+            }
+        } else {
+            match self.local_rail_snapshot.clone() {
+                Some(still) => ForwardGroup {
+                    host: None,
+                    label,
+                    notice: None,
+                    rows: forward_rail_targets(still),
+                },
+                // The rail's own words for a home card it holds no still of.
+                None => ForwardGroup {
+                    host: None,
+                    label,
+                    notice: Some(SharedString::from("switch back to load its sessions")),
+                    rows: Vec::new(),
+                },
+            }
+        };
+        let paired = self
+            .instances
+            .entries()
+            .iter()
+            .filter(|entry| self.forward_lists_crab(entry.host_id()))
+            .filter_map(|entry| {
+                let host = entry.host_id().to_string();
+                paired_forward_group(
+                    host.clone(),
+                    SharedString::from(entry.label().to_string()),
+                    entry.known.may_send(),
+                    matches!(entry.health, crate::instances::Health::Down { .. }),
+                    self.remote_group_state(&host),
+                    |sessions, parents| self.remote_group_card_rows(&host, sessions, parents),
+                )
+            });
+        std::iter::once(local)
+            .chain(paired)
+            .map(|mut group| {
+                group
+                    .rows
+                    .retain(|(id, _)| *id != source && !self.sessions.is_closed(*id));
+                group
             })
             .collect()
     }
 
-    /// Every session a row from `source` could be forwarded into (#2608).
-    /// The row's own conversation is never offered: a forward into the chat
-    /// it came from is not a forward. Used by the picker, and by the menu to
-    /// decide whether Forward has anywhere to go at all.
-    fn forward_destinations_from(&self, source: Uuid) -> Vec<(Uuid, String)> {
-        // A paired crab's row forwards between that crab's own sessions
-        // (#3412): the rows its rail lists, topic chips included, in the
-        // rail's order, never this machine's. Cross-crab forward is #3413.
-        if self.remote_leaf(source).is_some() {
-            return self
-                .remote_rail_rows()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|row| !row.flags.closed)
-                .flat_map(|row| {
-                    let card = (
-                        row.card.id,
-                        rail::rail_title(row.card.title.as_deref(), None),
-                    );
-                    let kids: Vec<(Uuid, String)> = row
-                        .chips
-                        .iter()
-                        .flat_map(|chips| chips.kids.iter())
-                        .map(|kid| (kid.id, kid.title.to_string()))
-                        .collect();
-                    std::iter::once(card).chain(kids)
-                })
-                .filter(|(id, _)| *id != source && !self.sessions.is_closed(*id))
-                .collect();
+    /// Whether the picker lists this paired crab (#3413): every paired crab
+    /// while the grouped rail is on, the crab the window holds always, so a
+    /// row on that crab still forwards between its sessions (#3412).
+    fn forward_lists_crab(&self, host: &str) -> bool {
+        self.instance_rail || self.crab.host_id() == Some(host)
+    }
+
+    /// Ask each paired crab the picker lists for its sessions (#3413): the
+    /// fetch an unfolded rail card makes, which keeps the answer and never
+    /// asks twice. Nothing repeats it; a crab's group fills when its answer
+    /// lands. A crab the probe found down, or a pairing that may not send, is
+    /// not asked: the first draws greyed, the second not at all.
+    fn forward_fetch_groups(&mut self, cx: &mut Context<Self>) {
+        let hosts: Vec<String> = self
+            .instances
+            .entries()
+            .iter()
+            .filter(|entry| {
+                self.forward_lists_crab(entry.host_id())
+                    && entry.known.may_send()
+                    && !matches!(entry.health, crate::instances::Health::Down { .. })
+            })
+            .map(|entry| entry.host_id().to_string())
+            .collect();
+        for host in hosts {
+            self.remote_group_ensure_fetch(&host, cx);
         }
-        self.sessions
-            .ordered()
-            .filter(|s| s.id != source && !self.sessions.is_closed(s.id))
-            .map(|s| (s.id, self.session_label(s.id)))
-            .collect()
     }
 
     /// Close the message menu or its reaction picker after an outside press or
@@ -394,6 +498,9 @@ impl Dashboard {
         // One menu at a time: the rail's open menu closes, and so does any
         // other row's.
         self.sessions.close_rail_menu();
+        // Forward is offered when some crab has a session to take it (#3413),
+        // so the paired crabs are asked for their lists as the menu opens.
+        self.forward_fetch_groups(cx);
         self.msg_menu = Some(row.id);
         self.msg_menu_row = Some(row);
         self.msg_menu_leaf = leaf;
@@ -1127,10 +1234,10 @@ impl Dashboard {
             this.msg_reply_row(cx);
         });
         items.push((MessageAction::Reply.label().to_string(), Rc::new(reply)));
-        // Forward needs somewhere to go: with no other session on the rail
+        // Forward needs somewhere to go: with no other session on any crab
         // the item would open an empty picker, so it is left out instead. A
-        // paired crab's row forwards between that crab's own sessions
-        // (#3412): the picker lists the host's rail, so the same test holds.
+        // paired crab's row is offered the same crabs a local row is (#3412,
+        // #3413): the picker lists every crab's rail, so one test holds.
         let remote_row = self
             .msg_menu_leaf
             .is_some_and(|session| self.remote_leaf(session).is_some());
@@ -1334,6 +1441,8 @@ impl Dashboard {
         self.forward_pick = Some(rows);
         self.forward_leaf = leaf;
         self.forward_query.clear();
+        // The paired crabs' groups fill as their lists land (#3413).
+        self.forward_fetch_groups(cx);
         self.forward_cursor = self.forward_destinations().first().map(|(id, _)| *id);
         self.msg_menu = None;
         if let Some(session) = leaf {
@@ -1411,11 +1520,24 @@ impl Dashboard {
         if target == source {
             return;
         }
-        // A paired crab's rows go to another of that crab's sessions (#3412):
-        // the destination opens on the host through the panel's own door, and
-        // the quote is staged in the field that sends there. Nothing is written
-        // here or on the host until the user sends it, like a local forward.
-        if self.remote_leaf(source).is_some() {
+        // The crab the destination lives on (#3413): a session no group lists
+        // is not a destination, so a stale pick forwards nowhere.
+        let Some(host) = forward_host_of(&self.forward_groups_from(source), target) else {
+            return;
+        };
+        // A session on another crab: the window takes that crab first, the
+        // move a pick on that crab's rail card makes (#3411). The switch ends
+        // the source crab's picker; its rows were taken above. A switch the
+        // window refused (the pairing went away) forwards nowhere.
+        self.crab_switch(host.as_deref(), cx);
+        if self.crab.host_id() != host.as_deref() {
+            return;
+        }
+        // A paired crab's session (#3412, #3413): the destination opens on the
+        // host through the panel's own door, and the quote is staged in the
+        // field that sends there. Nothing is written here or on the host until
+        // the user sends it, like a local forward.
+        if host.is_some() {
             self.forward_into_remote(target, rows, cx);
             return;
         }
@@ -1460,7 +1582,8 @@ impl Dashboard {
     }
 
     /// The paired crab's half of `forward_into` (#3412). The target is one of
-    /// that crab's sessions: a pane that already holds it takes the caret, any
+    /// the held crab's sessions, taken first when the rows came from another
+    /// crab (#3413): a pane that already holds it takes the caret, any
     /// other opens in the live pane through `open_remote_session_by_id`, the
     /// door a rail pick walks. The quote then rides `reply_rows`, the local
     /// forward's own staging, into the field that sends to the crab.
@@ -1728,6 +1851,121 @@ fn reply_label(rows: &[Message]) -> (String, String) {
 /// can hold hundreds of sessions; the picker is a bar, not a list, so it shows
 /// the head of the match and the query narrows from there.
 pub(crate) const FORWARD_PICKER_ROWS: usize = 6;
+
+/// One crab's group in the forward picker (#3413): this machine's sessions,
+/// or one paired crab's.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ForwardGroup {
+    /// `None` is this machine; `Some(host_id)` a paired crab, the key a pick
+    /// routes on, like `RailRow::host` (#3411).
+    pub(crate) host: Option<String>,
+    /// The crab's name, as its rail card says it.
+    pub(crate) label: SharedString,
+    /// Why the crab offers no rows right now (down, refused, still answering).
+    /// `Some` draws the group greyed, with no rows to pick.
+    pub(crate) notice: Option<SharedString>,
+    /// The sessions it offers, in its rail's order.
+    pub(crate) rows: Vec<(Uuid, String)>,
+}
+
+/// A crab's rail rows as forward destinations (#3412): every card the crab
+/// has not closed and the topic chips it carries, in the rail's order. The
+/// held crab's rows, a paired crab's card and this machine's still all read
+/// through here (#3413).
+pub(crate) fn forward_rail_targets(rows: Vec<rail_view::RailRow>) -> Vec<(Uuid, String)> {
+    rows.into_iter()
+        .filter(|row| !row.flags.closed)
+        .flat_map(|row| {
+            let card = (
+                row.card.id,
+                rail::rail_title(row.card.title.as_deref(), None),
+            );
+            let kids: Vec<(Uuid, String)> = row
+                .chips
+                .iter()
+                .flat_map(|chips| chips.kids.iter())
+                .map(|kid| (kid.id, kid.title.to_string()))
+                .collect();
+            std::iter::once(card).chain(kids)
+        })
+        .collect()
+}
+
+/// One paired crab's group (#3413), or `None` when the pairing may not send:
+/// the quote is staged in a field that sends there, so a read-only crab is
+/// not a destination at all.
+///
+/// A crab the probe found down, or whose list was refused, is "offline"; one
+/// not answered yet is on its way. Either keeps its group with that notice
+/// and no rows, and `rows` (the rail card's own builder) only runs over a
+/// list the crab answered.
+pub(crate) fn paired_forward_group(
+    host: String,
+    label: SharedString,
+    may_send: bool,
+    down: bool,
+    state: Option<dashboard_instances::RemoteState>,
+    rows: impl FnOnce(
+        &[opencrabs::db::models::Session],
+        &HashMap<Uuid, Uuid>,
+    ) -> Vec<rail_view::RailRow>,
+) -> Option<ForwardGroup> {
+    if !may_send {
+        return None;
+    }
+    let (notice, rows) = match state {
+        _ if down => (Some("offline"), Vec::new()),
+        Some(dashboard_instances::RemoteState::Ready(sessions, parents)) => (
+            None,
+            forward_rail_targets(rows(sessions.as_slice(), &parents)),
+        ),
+        Some(dashboard_instances::RemoteState::Failed(_)) => (Some("offline"), Vec::new()),
+        _ => (Some("talking to the crab…"), Vec::new()),
+    };
+    Some(ForwardGroup {
+        host: Some(host),
+        label,
+        notice: notice.map(SharedString::from),
+        rows,
+    })
+}
+
+/// Narrow every group to the rows the query names, by title or id prefix
+/// (#2608), across all crabs at once (#3413). Every group stays, in order,
+/// so a crab with no match still shows where it stands.
+pub(crate) fn forward_narrow(groups: Vec<ForwardGroup>, query: &str) -> Vec<ForwardGroup> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return groups;
+    }
+    groups
+        .into_iter()
+        .map(|mut group| {
+            group.rows.retain(|(id, label)| {
+                label.to_lowercase().contains(&query) || id.to_string().starts_with(&query)
+            });
+            group
+        })
+        .collect()
+}
+
+/// The groups' rows as one list, in the picker's order (#3413): what the
+/// cursor walks and Enter takes.
+pub(crate) fn forward_flat(groups: &[ForwardGroup]) -> Vec<(Uuid, String)> {
+    groups
+        .iter()
+        .flat_map(|group| group.rows.iter().cloned())
+        .collect()
+}
+
+/// The crab a destination lives on (#3413): `Some(None)` this machine,
+/// `Some(Some(host_id))` a paired crab, `None` a session no group offers.
+pub(crate) fn forward_host_of(groups: &[ForwardGroup], target: Uuid) -> Option<Option<String>> {
+    groups
+        .iter()
+        .find(|group| group.rows.iter().any(|(id, _)| *id == target))
+        .map(|group| group.host.clone())
+}
 
 /// A message actions menu never stays parked over history (#2862).
 pub(crate) const MSG_MENU_TTL: std::time::Duration = std::time::Duration::from_secs(5);
