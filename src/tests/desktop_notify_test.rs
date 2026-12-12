@@ -19,8 +19,8 @@ use crate::config::AgentConfig;
 use crate::tui::plan::{PlanDocument, PlanStatus, PlanTask, TaskStatus, TaskType};
 use crate::utils::desktop_notify::{
     ACTIVATION_SCHEME, MAX_PENDING_ACTIVATIONS, NotificationEvent, activation_from_arg, enabled,
-    first_time, fresh_settled_tasks, post_activation, post_activation_from_args, should_raise,
-    take_activation, toast_xml, truncate, xml_escape,
+    first_time, fresh_settled_tasks, post_activation, post_activation_from_args, raise,
+    should_raise, take_activation, toast_xml, truncate, xml_escape,
 };
 
 const SOURCE: &str = include_str!("../utils/desktop_notify.rs");
@@ -172,6 +172,33 @@ fn should_raise_refuses_without_consent() {
         !should_raise(&event, None, false),
         "an unset config switch means no banner"
     );
+}
+
+#[test]
+fn a_test_build_never_reaches_the_desktop_transport() {
+    // #3426: the loop tests drive the real tool loop on the placeholder
+    // provider, and every failed turn there lands in `raise()`. The refusal
+    // has to sit above the config gate so it does not depend on which config
+    // the machine happens to carry: this temp home turns
+    // `notify_on_turn_failed` on exactly like the machine the stray banners
+    // were spotted on, and the transport must still refuse. The override is
+    // what keeps this read out of the live home, which is the write the
+    // guard exists to prevent.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let opencrabs = dir.path().join(".opencrabs");
+    std::fs::create_dir_all(&opencrabs).expect("temp home dir");
+    std::fs::write(
+        opencrabs.join("config.toml"),
+        "[agent]\nnotify_on_turn_failed = true\n",
+    )
+    .expect("write temp config");
+    crate::config::profile::with_home_override(opencrabs, || {
+        let raised = raise(NotificationEvent::TurnFailed {
+            reason: "probe".to_string(),
+            session: None,
+        });
+        assert!(!raised, "a test build must never dispatch a banner");
+    });
 }
 
 #[test]

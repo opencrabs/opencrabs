@@ -352,6 +352,15 @@ where
 /// Fire and forget: the helper process is reaped on a detached thread, so the
 /// caller never waits on a notification.
 pub fn raise(event: NotificationEvent) -> bool {
+    // #3426: a test build must never reach the user's desktop. Tool-loop
+    // tests drive the production path and land here with fixture data, and
+    // without this guard the gate below reads the developer's live
+    // config.toml and the transport posts real banners on their screen. The
+    // refusal sits above the config read on purpose: it is unconditional,
+    // not something a config on disk can talk its way past.
+    if cfg!(test) {
+        return false;
+    }
     let opt_out = std::env::var(ENV_OPT_OUT).ok();
     let wanted = config_allows(&event);
     if !should_raise(&event, opt_out.as_deref(), wanted) {
