@@ -97,10 +97,7 @@ fn a_host_closed_row_draws_dimmed_like_a_local_one() {
         &HashMap::new(),
         &HashMap::new(),
     );
-    let dimmed: Vec<(Uuid, bool)> = rows
-        .iter()
-        .map(|r| (r.card.id, r.flags.closed))
-        .collect();
+    let dimmed: Vec<(Uuid, bool)> = rows.iter().map(|r| (r.card.id, r.flags.closed)).collect();
     assert_eq!(
         dimmed,
         vec![(chat, false), (stray, true), (plain, false)],
