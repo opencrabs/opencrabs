@@ -406,7 +406,7 @@ fn the_crab_menus_deep_link_the_connect_section() {
     // both menu builders carry a settings row that names its crab and
     // opens the modal with the section preselected, while the conversation
     // stays put and ctrl+comma keeps its General landing.
-    let menus = include_str!("../../gui/dashboard_instances.rs");
+    let menus = include_str!("../gui/dashboard_instances.rs");
     assert!(
         menus.contains("this.open_settings_for(None, cx)"),
         "the home mark's settings row aims at this machine"
