@@ -192,8 +192,9 @@ impl Dashboard {
                 );
             }
             // Each crab shows the head of its own match (#3413), so a long
-            // list on this machine cannot push a paired crab off the bar.
-            for (id, label) in group.rows.iter().take(FORWARD_PICKER_ROWS) {
+            // list on this machine cannot push a paired crab off the bar. The
+            // head was cut by `forward_narrow`, the list the cursor walks too.
+            for (id, label) in group.rows.iter() {
                 let target = *id;
                 let picked = self.forward_cursor == Some(target);
                 let pick = cx.listener(move |this, _ev, _window, cx| {
@@ -1931,19 +1932,25 @@ pub(crate) fn paired_forward_group(
 }
 
 /// Narrow every group to the rows the query names, by title or id prefix
-/// (#2608), across all crabs at once (#3413). Every group stays, in order,
-/// so a crab with no match still shows where it stands.
+/// (#2608), across all crabs at once (#3413), and cut each to the head the
+/// picker draws, `FORWARD_PICKER_ROWS`. Every group stays, in order, so a
+/// crab with no match still shows where it stands.
+///
+/// The cut is here, once, rather than in the painter: the picker draws these
+/// rows and the cursor walks them (`forward_destinations`), so the arrows,
+/// Enter and the first pick can only land on a row that is on screen, on
+/// this machine's group and a paired crab's alike.
 pub(crate) fn forward_narrow(groups: Vec<ForwardGroup>, query: &str) -> Vec<ForwardGroup> {
     let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return groups;
-    }
     groups
         .into_iter()
         .map(|mut group| {
-            group.rows.retain(|(id, label)| {
-                label.to_lowercase().contains(&query) || id.to_string().starts_with(&query)
-            });
+            if !query.is_empty() {
+                group.rows.retain(|(id, label)| {
+                    label.to_lowercase().contains(&query) || id.to_string().starts_with(&query)
+                });
+            }
+            group.rows.truncate(FORWARD_PICKER_ROWS);
             group
         })
         .collect()
