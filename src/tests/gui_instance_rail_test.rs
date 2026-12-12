@@ -322,7 +322,7 @@ fn every_crab_is_a_card_and_the_logo_pairs_only() {
         "the frame carries the grouped cards"
     );
     assert!(
-        assembly.contains("&host, &sessions, &parents, &pinned, selected, running,"),
+        assembly.contains("&host, &sessions, &parents, &pinned, &closed, selected, running,"),
         "a paired crab's sessions nest inside its own card"
     );
 }
