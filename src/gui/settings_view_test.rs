@@ -4,7 +4,8 @@ use opencrabs::config::{Config, ProviderConfig};
 
 use crate::settings_view::{
     RowValue, SPECS, SettingKind, SettingSpec, SettingsSection, WriteOp, advance, credential_rows,
-    current_values, pane_index, section_rows, step_number, value_label, write_op,
+    current_values, pane_index, parse_port, row_editable, section_rows, step_number,
+    value_from_json, value_label, write_op,
 };
 
 fn spec_of(key: &str) -> &'static SettingSpec {
@@ -370,4 +371,179 @@ fn no_row_cites_an_issue_number() {
             spec.key
         );
     }
+}
+
+#[test]
+fn typed_rows_write_their_own_shapes() {
+    // A text row writes a TOML string, a port writes a scalar number, a
+    // list writes a JSON array the reader parses back, and a masked row's
+    // "not configured" is the removal intent (#3428).
+    let text = spec_of("bind");
+    assert_eq!(
+        write_op(text, &RowValue::Text("127.0.0.1".to_string())),
+        Some(WriteOp::SetString("127.0.0.1".to_string()))
+    );
+    let port = spec_of("port");
+    assert_eq!(
+        write_op(port, &RowValue::Number(18790)),
+        Some(WriteOp::SetScalar("18790".to_string()))
+    );
+    let origins = spec_of("allowed_origins");
+    assert_eq!(
+        write_op(
+            origins,
+            &RowValue::List(vec!["http://localhost:5173".to_string()])
+        ),
+        Some(WriteOp::SetScalar(
+            "[\"http://localhost:5173\"]".to_string()
+        ))
+    );
+    let key = spec_of("api_key");
+    assert_eq!(
+        write_op(key, &RowValue::Masked(false)),
+        Some(WriteOp::Remove)
+    );
+    // Replacing a key goes through the armed editor's direct write; a row
+    // value can never carry key material, so Masked(true) writes nothing.
+    assert_eq!(write_op(key, &RowValue::Masked(true)), None);
+}
+
+#[test]
+fn typed_rows_never_advance() {
+    // Enter on a typed row arms an editor instead of writing; if advance
+    // returned a value here, a click would silently overwrite the buffer
+    // flow (#3428).
+    for key in ["bind", "port", "api_key", "allowed_origins"] {
+        let spec = spec_of(key);
+        let value = match key {
+            "port" => RowValue::Number(18790),
+            "api_key" => RowValue::Masked(false),
+            "bind" => RowValue::Text("127.0.0.1".to_string()),
+            _ => RowValue::List(vec![]),
+        };
+        assert_eq!(advance(spec, &value), None, "{key} must not advance");
+    }
+}
+
+#[test]
+fn typed_labels_say_what_the_value_is() {
+    assert_eq!(value_label(&RowValue::Text(String::new())), "empty");
+    assert_eq!(
+        value_label(&RowValue::Text("127.0.0.1".to_string())),
+        "127.0.0.1"
+    );
+    assert_eq!(value_label(&RowValue::List(vec![])), "none");
+    assert_eq!(
+        value_label(&RowValue::List(vec![
+            "http://a".to_string(),
+            "http://b".to_string()
+        ])),
+        "http://a, http://b"
+    );
+    assert_eq!(value_label(&RowValue::Masked(true)), "configured");
+    assert_eq!(value_label(&RowValue::Masked(false)), "not configured");
+}
+
+#[test]
+fn a_port_saves_only_whole_numbers_in_range() {
+    assert_eq!(parse_port("18790"), Some(18790));
+    assert_eq!(parse_port(" 18790 "), Some(18790));
+    assert_eq!(parse_port("1"), Some(1));
+    assert_eq!(parse_port("65535"), Some(65535));
+    assert_eq!(parse_port("0"), None, "zero is not a port");
+    assert_eq!(parse_port("65536"), None, "above the range");
+    assert_eq!(parse_port("18790.5"), None, "not a whole number");
+    assert_eq!(parse_port("abc"), None);
+    assert_eq!(parse_port(""), None);
+}
+
+#[test]
+fn a_masked_row_reports_configuration_without_the_secret() {
+    // The row's value is a yes/no about the key, never the key (#3428).
+    let mut config = Config::default();
+    assert_eq!(value_of(&config, "api_key"), RowValue::Masked(false));
+    config.a2a.api_key = Some("sk-test".to_string());
+    assert_eq!(value_of(&config, "api_key"), RowValue::Masked(true));
+    // An empty string is not a configured key: it would look set while no
+    // reader accepts it.
+    config.a2a.api_key = Some(String::new());
+    assert_eq!(value_of(&config, "api_key"), RowValue::Masked(false));
+}
+
+#[test]
+fn connect_rows_read_their_own_fields() {
+    let config = Config::default();
+    assert_eq!(
+        value_of(&config, "bind"),
+        RowValue::Text(config.a2a.bind.clone())
+    );
+    assert_eq!(
+        value_of(&config, "allowed_origins"),
+        RowValue::List(config.a2a.allowed_origins.clone())
+    );
+}
+
+#[test]
+fn paired_connect_rows_are_the_only_disabled_ones() {
+    // The Connect pane is this machine's own wiring: a paired crab's copy
+    // of it is a read-only mirror, and nothing else changes sides (#3428).
+    for section in SettingsSection::ALL {
+        let rows = section_rows(section, &rail_on_values(), 0);
+        for index in rows {
+            let spec = &SPECS[index];
+            if section == SettingsSection::Connect {
+                assert!(
+                    !row_editable(spec, true),
+                    "{} disables only when paired",
+                    spec.key
+                );
+            } else {
+                assert!(
+                    row_editable(spec, true),
+                    "{}.{} stays editable while paired",
+                    spec.section,
+                    spec.key
+                );
+            }
+            assert!(
+                row_editable(spec, false),
+                "{}.{} is always editable locally",
+                spec.section,
+                spec.key
+            );
+        }
+    }
+}
+
+#[test]
+fn the_wire_never_carries_a_secret() {
+    // value_from_json on a masked row reads only the boolean the host's
+    // visible config answers with; the key material never crosses (#3428).
+    let key = spec_of("api_key");
+    assert_eq!(value_from_json(key, None), RowValue::Masked(false));
+    assert_eq!(
+        value_from_json(key, Some(&serde_json::json!(true))),
+        RowValue::Masked(true)
+    );
+    assert_eq!(
+        value_from_json(key, Some(&serde_json::json!("sk-test"))),
+        RowValue::Masked(false),
+        "a string answer is not a configuration claim"
+    );
+    let origins = spec_of("allowed_origins");
+    assert_eq!(
+        value_from_json(origins, Some(&serde_json::json!(["http://a", "http://b"]))),
+        RowValue::List(vec!["http://a".to_string(), "http://b".to_string()])
+    );
+    assert_eq!(
+        value_from_json(origins, Some(&serde_json::json!("http://a"))),
+        RowValue::List(vec![]),
+        "a non-array answer falls back to empty, not to a guessed list"
+    );
+    let bind = spec_of("bind");
+    assert_eq!(
+        value_from_json(bind, Some(&serde_json::json!("0.0.0.0"))),
+        RowValue::Text("0.0.0.0".to_string())
+    );
+    assert_eq!(value_from_json(bind, None), RowValue::Text(String::new()));
 }

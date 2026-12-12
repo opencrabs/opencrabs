@@ -23,6 +23,21 @@ pub enum SettingKind {
     OptBool,
     /// Seconds or counts: left/right or the -/+ buttons step it, clamped.
     Number { min: u64, step: u64, max: u64 },
+    /// One line of free text: enter arms a typed editor, enter again saves,
+    /// esc cancels. The value is written as a TOML string.
+    Text,
+    /// A tcp port: the same typed editor as Text, but only a whole number in
+    /// 1..=65535 saves; anything else keeps the editor armed with the reason
+    /// on the status line.
+    Port,
+    /// A comma-separated list of strings: the buffer splits on commas, an
+    /// empty buffer saves an empty list. Stored as a TOML string array.
+    List,
+    /// A secret the table never shows: the row paints only whether one is
+    /// configured. Enter arms a masked editor (same shape as the credential
+    /// rows), a configured row offers clear, and a clear maps to Remove.
+    /// Key material never reaches a row value, the status line, or a log.
+    MaskedKey,
 }
 
 /// The rail categories (#2890). Every row declares its own group, so a new
@@ -122,6 +137,13 @@ pub enum RowValue {
     Choice(String),
     OptBool(Option<bool>),
     Number(u64),
+    /// A free-text row's current value.
+    Text(String),
+    /// A string-list row's current value.
+    List(Vec<String>),
+    /// Whether a masked row's secret is configured. The secret itself is
+    /// never in the table.
+    Masked(bool),
 }
 
 /// Every row, in index order. This array is the storage order: a row's index
@@ -258,15 +280,41 @@ pub const SPECS: &[SettingSpec] = &[
     },
     SettingSpec {
         section: "a2a",
+        key: "bind",
+        label: "A2A bind address",
+        kind: SettingKind::Text,
+        restart: true,
+        blurb: "address the gateway listens on; 127.0.0.1 keeps it local",
+        requires: Some(("gui", "instance_rail")),
+        group: SettingsSection::Connect,
+    },
+    SettingSpec {
+        section: "a2a",
         key: "port",
         label: "A2A port",
-        kind: SettingKind::Number {
-            min: 1,
-            step: 1,
-            max: 65535,
-        },
+        kind: SettingKind::Port,
         restart: true,
         blurb: "tcp port the gateway binds; default 18790",
+        requires: Some(("gui", "instance_rail")),
+        group: SettingsSection::Connect,
+    },
+    SettingSpec {
+        section: "a2a",
+        key: "api_key",
+        label: "A2A api key",
+        kind: SettingKind::MaskedKey,
+        restart: true,
+        blurb: "bearer token other crabs send; a non-loopback bind refuses to start without one",
+        requires: Some(("gui", "instance_rail")),
+        group: SettingsSection::Connect,
+    },
+    SettingSpec {
+        section: "a2a",
+        key: "allowed_origins",
+        label: "Allowed origins",
+        kind: SettingKind::List,
+        restart: true,
+        blurb: "browser origins the gateway accepts, comma separated; empty denies cross-origin",
         requires: Some(("gui", "instance_rail")),
         group: SettingsSection::Connect,
     },
@@ -355,6 +403,18 @@ pub fn write_op(spec: &SettingSpec, value: &RowValue) -> Option<WriteOp> {
         (SettingKind::Number { .. }, RowValue::Number(n)) => {
             Some(WriteOp::SetScalar(n.to_string()))
         }
+        (SettingKind::Text, RowValue::Text(s)) => Some(WriteOp::SetString(s.clone())),
+        (SettingKind::Port, RowValue::Number(n)) => Some(WriteOp::SetScalar(n.to_string())),
+        (SettingKind::List, RowValue::List(v)) => {
+            // The reader parses this JSON, so the array round-trips: an
+            // empty list writes `[]` and clears the key's value.
+            serde_json::to_string(v).ok().map(WriteOp::SetScalar)
+        }
+        // The masked row's clear action: "not configured" is the intent to
+        // remove. `Masked(true)` maps to None because replacing a key goes
+        // through the armed editor, whose typed buffer must not pass
+        // through a row value; the modal commits it to the keys store.
+        (SettingKind::MaskedKey, RowValue::Masked(false)) => Some(WriteOp::Remove),
         _ => None,
     }
 }
@@ -400,6 +460,14 @@ pub fn step_number(spec: &SettingSpec, current: u64, dir: i32) -> u64 {
     }
 }
 
+/// The port a typed buffer may save, or None when it must not: whole numbers
+/// only, 1..=65535. The editor keeps the row armed on None so the value can
+/// be corrected in place; the reason goes on the status line.
+pub fn parse_port(buffer: &str) -> Option<u64> {
+    let port = buffer.trim().parse::<u64>().ok()?;
+    (1..=65535).contains(&port).then_some(port)
+}
+
 /// One row's value out of the wire's JSON, in the shape its kind expects
 /// (#3310). A value that is missing or of the wrong type falls back to the
 /// kind's empty state, which paints as "unknown" instead of inventing a
@@ -412,6 +480,27 @@ pub fn value_from_json(spec: &SettingSpec, raw: Option<&serde_json::Value>) -> R
         }
         SettingKind::OptBool => RowValue::OptBool(raw.and_then(|v| v.as_bool())),
         SettingKind::Number { .. } => RowValue::Number(raw.and_then(|v| v.as_u64()).unwrap_or(0)),
+        SettingKind::Text => {
+            RowValue::Text(raw.and_then(|v| v.as_str()).unwrap_or_default().to_string())
+        }
+        SettingKind::Port => RowValue::Number(raw.and_then(|v| v.as_u64()).unwrap_or(0)),
+        SettingKind::List => RowValue::List(
+            raw.and_then(|v| v.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        ),
+        // The wire never carries a secret: `config/get` answers the key with
+        // a bare boolean saying whether one is configured, and the paired
+        // table paints that. A host whose visible config omits the key
+        // paints "not configured" rather than inventing state (#3428).
+        SettingKind::MaskedKey => {
+            RowValue::Masked(raw.is_some_and(|v| v.as_bool().unwrap_or(false)))
+        }
     }
 }
 
@@ -479,7 +568,12 @@ pub fn current_values(config: &Config) -> Vec<RowValue> {
             ("agent", "debug_logs") => RowValue::Bool(a.debug_logs),
             ("gui", "instance_rail") => RowValue::Bool(g.instance_rail),
             ("a2a", "enabled") => RowValue::Bool(a2.enabled),
+            ("a2a", "bind") => RowValue::Text(a2.bind.clone()),
             ("a2a", "port") => RowValue::Number(a2.port as u64),
+            ("a2a", "api_key") => {
+                RowValue::Masked(a2.api_key.as_ref().is_some_and(|key| !key.is_empty()))
+            }
+            ("a2a", "allowed_origins") => RowValue::List(a2.allowed_origins.clone()),
             ("memory", "vector_enabled") => RowValue::Bool(m.vector_enabled),
             ("memory", "sweep_interval_secs") => RowValue::Number(m.sweep_interval_secs),
             ("memory", "backfill_interval_secs") => RowValue::Number(m.backfill_interval_secs),
@@ -559,6 +653,21 @@ pub fn value_label(value: &RowValue) -> String {
         RowValue::OptBool(None) => "default".to_string(),
         RowValue::OptBool(Some(b)) => if *b { "on" } else { "off" }.to_string(),
         RowValue::Number(n) => n.to_string(),
+        RowValue::Text(s) => if s.is_empty() { "empty" } else { s.as_str() }.to_string(),
+        RowValue::List(items) => {
+            if items.is_empty() {
+                "none".to_string()
+            } else {
+                items.join(", ")
+            }
+        }
+        RowValue::Masked(configured) => {
+            if *configured {
+                "configured".to_string()
+            } else {
+                "not configured".to_string()
+            }
+        }
     }
 }
 
@@ -578,6 +687,15 @@ pub fn row_visible(spec: &SettingSpec, values: &[RowValue]) -> bool {
         return false;
     };
     matches!(values.get(at), Some(RowValue::Bool(true)))
+}
+
+/// Whether a row accepts input at all (#3428). The Connect section is this
+/// machine's own wiring: a paired crab's copy of it is a read-only mirror of
+/// the peer's state, so its rows paint disabled and every activation path
+/// refuses, no matter what the peer's scopes would allow. Other sections
+/// keep their own behavior on both sides.
+pub fn row_editable(spec: &SettingSpec, paired: bool) -> bool {
+    !(paired && spec.group == SettingsSection::Connect)
 }
 
 /// The global row indices a rail section paints, in paint order: its

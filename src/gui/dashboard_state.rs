@@ -656,6 +656,11 @@ pub(crate) struct Dashboard {
     pub(crate) settings_scroll: ScrollHandle,
     pub(crate) settings_status: Option<String>,
     pub(crate) settings_secret: Option<(usize, String)>,
+    /// The one armed typed-settings edit (#3428): the `SPECS` row index and
+    /// the buffer. Text, port and origins rows paint the buffer in the open;
+    /// a masked-key row paints it as bullets, and its commit writes through
+    /// `Config::write_key_string`, never the provider credential store.
+    pub(crate) settings_edit: Option<(usize, String)>,
     /// The remote crab whose settings the modal is showing (#3310). `None`
     /// means this machine's own config, which is the only case that also
     /// writes keys.toml; a paired crab answers through `config/get` and

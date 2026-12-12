@@ -262,3 +262,91 @@ fn startup_only_settings_are_labelled() {
         assert!(row.contains("restart: true"), "{key} needs a restart label");
     }
 }
+
+#[test]
+fn typed_rows_arm_an_editor_and_paired_connect_rows_refuse() {
+    // The typed rows (#3428) arm the shared editor on enter, exactly the
+    // credential rows' shape; a paired crab's Connect rows are read-only,
+    // so every activation path asks row_editable first.
+    for needle in ["pub fn row_editable(", "pub fn parse_port("] {
+        assert!(
+            SETTINGS_VIEW.contains(needle),
+            "missing row model: {needle}"
+        );
+    }
+    for needle in [
+        // The gate runs in advance (click/enter/space), in step (left/right
+        // and the -/+ buttons), and in the paint (no listener to reach).
+        "settings_view::row_editable(spec, self.settings_crab.is_some())",
+        "self.settings_edit = Some((index, String::new()));",
+        "if self.settings_edit.is_some() {",
+        "\"enter\" => self.settings_commit_edit(cx),",
+        "if !editable {",
+        "body.push(row.into_any_element());",
+        "enter changes or edits",
+    ] {
+        assert!(
+            GUI_SETTINGS.contains(needle),
+            "missing editor wiring: {needle}"
+        );
+    }
+    // Left/right never steers a typed row, so the step path needs the kind
+    // check that keeps the buffer the only writer.
+    assert!(
+        GUI_SETTINGS.contains("!matches!(spec.kind, settings_view::SettingKind::Number { .. })"),
+        "the step path must skip typed rows"
+    );
+}
+
+#[test]
+fn the_masked_key_edit_writes_the_store_the_loader_reads() {
+    // The a2a key is a secret, so it belongs in keys.toml like every other
+    // api key: the loader merges `[a2a] api_key` over the config value on
+    // start, so a config.toml write would be silently clobbered on the
+    // next load. The generic keys writer takes (section, key) exactly like
+    // the provider rows do (#3428).
+    let commit = GUI_SETTINGS
+        .split("fn settings_commit_edit(")
+        .nth(1)
+        .and_then(|tail| tail.split("fn settings_modal_key").next())
+        .expect("settings_commit_edit has a body");
+    assert!(
+        commit.contains("Config::write_keys_key(spec.section, spec.key, &typed)"),
+        "the masked key must write to keys.toml, the store the loader reads"
+    );
+    assert!(
+        !commit.contains("write_key_string(") && !commit.contains("Config::write_key("),
+        "no config.toml write may serve the a2a key: keys.toml wins on load"
+    );
+    // The status names the key and never the value.
+    assert!(
+        commit.contains("saved {}.{}; restart the window to apply"),
+        "the masked key's status must not print what was typed"
+    );
+    assert!(
+        !commit.contains("{typed}"),
+        "no arm of the typed editor may echo the buffer"
+    );
+    // Clear empties both stores: config.toml's backward-compatible field,
+    // and the keys.toml entry the modal itself writes.
+    let write = GUI_SETTINGS
+        .split("fn settings_write(")
+        .nth(1)
+        .and_then(|tail| tail.split("fn settings_advance").next())
+        .expect("settings_write has a body");
+    assert!(
+        write.contains("Config::remove_key(spec.section, spec.key)"),
+        "clear must drop the backward-compatible config.toml field"
+    );
+    assert!(
+        write.contains("remove_secret_section(&format!(\"{}.{}\", spec.section, spec.key))"),
+        "clear must delete the keys.toml entry, the store the loader merges over config"
+    );
+    // Clear is the removal path, painted as its own button.
+    for needle in ["settings-clear-{index}", "RowValue::Masked(false)"] {
+        assert!(
+            GUI_SETTINGS.contains(needle),
+            "missing clear wiring: {needle}"
+        );
+    }
+}

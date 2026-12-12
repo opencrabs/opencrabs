@@ -19,6 +19,7 @@ impl Dashboard {
         self.settings_cursor = 0;
         self.settings_scroll.scroll_to_item(0);
         self.settings_secret = None;
+        self.settings_edit = None;
         // #3310: with a paired crab on screen the table is that crab's, not
         // this machine's. The rows come over `config/get`, so they land a
         // beat after the modal opens; until then the table stays empty rather
@@ -86,6 +87,7 @@ impl Dashboard {
     pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_open = false;
         self.settings_secret = None;
+        self.settings_edit = None;
         // A closed modal owns no crab: the next open decides again whose
         // table it shows (#3310).
         self.settings_crab = None;
@@ -177,7 +179,21 @@ impl Dashboard {
                 Config::write_key_string(spec.section, spec.key, &v).map(|()| String::new())
             }
             settings_view::WriteOp::Remove => {
-                Config::remove_key(spec.section, spec.key).map(|()| String::new())
+                if matches!(spec.kind, settings_view::SettingKind::MaskedKey) {
+                    // Clear the a2a key everywhere it may live: the
+                    // backward-compatible `[a2a] api_key` in config.toml,
+                    // and the keys.toml `[a2a]` entry the modal writes.
+                    // The loader merges keys.toml over the config value,
+                    // so removing only one store would leave the row
+                    // lying after a restart.
+                    Config::remove_key(spec.section, spec.key)
+                        .and_then(|()| {
+                            Config::remove_secret_section(&format!("{}.{}", spec.section, spec.key))
+                        })
+                        .map(|()| String::new())
+                } else {
+                    Config::remove_key(spec.section, spec.key).map(|()| String::new())
+                }
             }
         };
         match result {
@@ -209,6 +225,39 @@ impl Dashboard {
             let Some(spec) = settings_view::SPECS.get(index) else {
                 return;
             };
+            // A paired crab's Connect rows are read-only (#3428): click,
+            // enter and space all refuse, whichever path reached here.
+            if !settings_view::row_editable(spec, self.settings_crab.is_some()) {
+                return;
+            }
+            match spec.kind {
+                // Typed rows do not advance: enter arms the editor instead.
+                // Re-arming the row that is already being edited would
+                // silently drop the typed buffer, so a click there is a
+                // no-op, exactly like the credential rows.
+                kind @ (settings_view::SettingKind::Text
+                | settings_view::SettingKind::Port
+                | settings_view::SettingKind::List
+                | settings_view::SettingKind::MaskedKey) => {
+                    if self
+                        .settings_edit
+                        .as_ref()
+                        .is_some_and(|(armed, _)| *armed == index)
+                    {
+                        return;
+                    }
+                    self.settings_edit = Some((index, String::new()));
+                    self.settings_status =
+                        Some(if matches!(kind, settings_view::SettingKind::MaskedKey) {
+                            "type the key, enter saves, esc cancels; it stays masked".to_string()
+                        } else {
+                            "type the value, enter saves, esc cancels".to_string()
+                        });
+                    cx.notify();
+                    return;
+                }
+                _ => {}
+            }
             let Some(current) = self.settings_values.get(index).cloned() else {
                 return;
             };
@@ -239,6 +288,15 @@ impl Dashboard {
         let Some(spec) = settings_view::SPECS.get(index) else {
             return;
         };
+        // Left/right only steers the step buttons' own rows: a typed row
+        // edits through its buffer (#3428), and a paired crab's Connect
+        // rows refuse everything (#3310 never stepped, but the guard is
+        // what makes the read-only claim true).
+        if !matches!(spec.kind, settings_view::SettingKind::Number { .. })
+            || !settings_view::row_editable(spec, self.settings_crab.is_some())
+        {
+            return;
+        }
         let Some(settings_view::RowValue::Number(current)) = self.settings_values.get(index) else {
             return;
         };
@@ -276,6 +334,79 @@ impl Dashboard {
         cx.notify();
     }
 
+    /// Save the armed typed-settings edit (#3428). A port that is not a
+    /// whole number in range keeps the editor armed with the reason on the
+    /// status line; an empty text writes nothing. The masked-key row
+    /// commits through the config file's own string write, never the
+    /// provider credential store, and an empty buffer writes nothing:
+    /// the clear action is the removal path.
+    fn settings_commit_edit(&mut self, cx: &mut Context<Self>) {
+        let Some((row, buffer)) = self.settings_edit.take() else {
+            return;
+        };
+        let Some(spec) = settings_view::SPECS.get(row) else {
+            return;
+        };
+        let typed = buffer.trim().to_string();
+        match spec.kind {
+            settings_view::SettingKind::Port => match settings_view::parse_port(&typed) {
+                Some(port) => self.settings_write(row, settings_view::RowValue::Number(port), cx),
+                None => {
+                    self.settings_edit = Some((row, buffer));
+                    self.settings_status =
+                        Some("port is a whole number from 1 to 65535".to_string());
+                }
+            },
+            settings_view::SettingKind::List => {
+                let items: Vec<String> = typed
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                self.settings_write(row, settings_view::RowValue::List(items), cx);
+            }
+            settings_view::SettingKind::Text => {
+                if typed.is_empty() {
+                    self.settings_status = Some("nothing typed".to_string());
+                } else {
+                    self.settings_write(row, settings_view::RowValue::Text(typed), cx);
+                }
+            }
+            settings_view::SettingKind::MaskedKey => {
+                if typed.is_empty() {
+                    self.settings_status =
+                        Some("empty key not written; clear removes it".to_string());
+                    cx.notify();
+                    return;
+                }
+                // The a2a key is a secret, so its home is keys.toml, like
+                // every other api key: the loader merges `[a2a] api_key`
+                // from keys.toml over the config value on start, so
+                // writing config.toml instead would be silently clobbered
+                // the next time the process loads. The listener reads the
+                // merged value, hence the restart chip.
+                match Config::write_keys_key(spec.section, spec.key, &typed) {
+                    Ok(()) => {
+                        // The status names the key and never the value.
+                        self.settings_status = Some(format!(
+                            "saved {}.{}; restart the window to apply",
+                            spec.section, spec.key
+                        ));
+                        if let Some(slot) = self.settings_values.get_mut(row) {
+                            *slot = settings_view::RowValue::Masked(true);
+                        }
+                    }
+                    Err(e) => {
+                        self.settings_status = Some(format!("write failed: {e}"));
+                    }
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
     /// The modal owns every key while it is open (#2878), exactly the theme
     /// modal's rule: nothing under it may answer, the composer included.
     pub(crate) fn settings_modal_key(&mut self, ks: &gpui::Keystroke, cx: &mut Context<Self>) {
@@ -304,6 +435,41 @@ impl Dashboard {
                     if let Some(typed) = ks.key_char.as_deref()
                         && !typed.chars().any(|c| c.is_control())
                         && let Some((_, buffer)) = self.settings_secret.as_mut()
+                    {
+                        buffer.push_str(typed);
+                    }
+                }
+            }
+            cx.notify();
+            return;
+        }
+        // An armed typed-settings edit takes the keyboard the same way
+        // (#3428): text, port and origins buffers paint in the open, the
+        // masked-key buffer stays bullets, and the commit path is
+        // settings_commit_edit.
+        if self.settings_edit.is_some() {
+            match ks.key.as_str() {
+                "escape" => {
+                    self.settings_edit = None;
+                    self.settings_status = None;
+                }
+                "enter" => self.settings_commit_edit(cx),
+                "backspace" => {
+                    if let Some((_, buffer)) = self.settings_edit.as_mut() {
+                        buffer.pop();
+                    }
+                }
+                "v" if ks.modifiers.platform || ks.modifiers.control => {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
+                        && let Some((_, buffer)) = self.settings_edit.as_mut()
+                    {
+                        buffer.push_str(&sanitize_paste(&text));
+                    }
+                }
+                _ => {
+                    if let Some(typed) = ks.key_char.as_deref()
+                        && !typed.chars().any(|c| c.is_control())
+                        && let Some((_, buffer)) = self.settings_edit.as_mut()
                     {
                         buffer.push_str(typed);
                     }
@@ -373,9 +539,16 @@ impl Dashboard {
         self.settings_section = section;
         // An armed key edit owns the whole keyboard, so leaving its pane must
         // disarm it: otherwise typing into another section feeds a buffer the
-        // user can no longer see.
+        // user can no longer see. The typed rows (#3428) get the same rule,
+        // scoped to their own row's section.
         if section != settings_view::SettingsSection::Credentials {
             self.settings_secret = None;
+        }
+        if let Some((row, _)) = self.settings_edit.as_ref()
+            && let Some(spec) = settings_view::SPECS.get(*row)
+            && spec.group != section
+        {
+            self.settings_edit = None;
         }
         self.settings_cursor = self.settings_section_rows().first().copied().unwrap_or(0);
         self.settings_scroll.scroll_to_item(0);
@@ -449,7 +622,45 @@ impl Dashboard {
                 let Some(value) = self.settings_values.get(index).cloned() else {
                     continue;
                 };
-                let control = if matches!(spec.kind, settings_view::SettingKind::Number { .. }) {
+                let editable = settings_view::row_editable(spec, self.settings_crab.is_some());
+                let editing = self
+                    .settings_edit
+                    .as_ref()
+                    .is_some_and(|(armed, _)| *armed == index);
+                let control = if !editable {
+                    // A paired crab's Connect rows are a read-only mirror
+                    // (#3428): the row paints its value faint beside a chip
+                    // instead of a control, and the row gets no listener,
+                    // so a click has nothing to reach.
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(text(
+                            settings_view::value_label(&value),
+                            Size::Sm,
+                            shown.text_faint,
+                        ))
+                        .child(text("read only", Size::Xs, shown.text_faint))
+                } else if editing {
+                    // The armed editor: the masked-key buffer paints as
+                    // bullets, the typed rows paint in the open.
+                    let shown_buffer = match self.settings_edit.as_ref() {
+                        Some((_, buffer))
+                            if matches!(spec.kind, settings_view::SettingKind::MaskedKey) =>
+                        {
+                            "\u{2022}".repeat(buffer.chars().count().max(1))
+                        }
+                        Some((_, buffer)) => buffer.clone(),
+                        None => String::new(),
+                    };
+                    div().child(text(
+                        format!("{shown_buffer} (enter saves, esc cancels)"),
+                        Size::Sm,
+                        shown.accent,
+                    ))
+                } else if matches!(spec.kind, settings_view::SettingKind::Number { .. }) {
                     let minus = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
                         // The row's own click steps up; the buttons must not
                         // bubble into it or one press would step twice.
@@ -486,6 +697,39 @@ impl Dashboard {
                                 .on_click(plus)
                                 .child(text("+", Size::Sm, shown.text_muted)),
                         )
+                } else if matches!(spec.kind, settings_view::SettingKind::MaskedKey) {
+                    // The key itself is never in a row (#3428): configured
+                    // says yes, and a configured row offers clear, which is
+                    // the removal path through write_op -> Config::remove_key.
+                    let configured = matches!(value, settings_view::RowValue::Masked(true));
+                    let shell = div().flex().flex_row().items_center().gap_2().child(text(
+                        settings_view::value_label(&value),
+                        Size::Sm,
+                        if configured {
+                            shown.text_muted
+                        } else {
+                            shown.text_faint
+                        },
+                    ));
+                    if !configured {
+                        shell
+                    } else {
+                        let clear = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+                            // The row's own click arms the editor; the button
+                            // must not bubble into it or one press would do
+                            // both.
+                            cx.stop_propagation();
+                            this.settings_write(index, settings_view::RowValue::Masked(false), cx);
+                        });
+                        shell.child(
+                            div()
+                                .id(SharedString::from(format!("settings-clear-{index}")))
+                                .cursor_pointer()
+                                .px_1()
+                                .on_click(clear)
+                                .child(text("clear", Size::Sm, shown.amber)),
+                        )
+                    }
                 } else {
                     div().child(text(
                         settings_view::value_label(&value),
@@ -501,11 +745,15 @@ impl Dashboard {
                     spec.restart,
                     control,
                 );
-                let pick = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
-                    this.settings_cursor = index;
-                    this.settings_advance(index, cx);
-                });
-                body.push(row.on_click(pick).into_any_element());
+                if !editable {
+                    body.push(row.into_any_element());
+                } else {
+                    let pick = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+                        this.settings_cursor = index;
+                        this.settings_advance(index, cx);
+                    });
+                    body.push(row.on_click(pick).into_any_element());
+                }
                 continue;
             }
             let cred_row = index - setting_count;
@@ -568,7 +816,7 @@ impl Dashboard {
         settings_modal::modal(
             rail,
             body,
-            "tab sections · up/down move · enter changes · left/right adjust · keys stay masked",
+            "tab sections · up/down move · enter changes or edits · left/right adjust · keys stay masked",
             &self.settings_scroll,
             dismiss,
         )
