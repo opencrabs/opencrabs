@@ -531,7 +531,6 @@ impl Dashboard {
             .when_some(landing, |d, half| d.child(drop_indicator(half)));
         // The local pane's drop target, on the remote tree (#3416): the move
         // goes through `drop_pane` and is written to the remote layout file.
-        pane_drop_target(node, id, SplitTree::Remote, cx.entity().downgrade())
-            .into_any_element()
+        pane_drop_target(node, id, SplitTree::Remote, cx.entity().downgrade()).into_any_element()
     }
 }

@@ -289,11 +289,13 @@ pub(crate) fn pane_grip(
     session: Uuid,
     title: SharedString,
 ) -> gpui::Stateful<gpui::Div> {
-    grip.cursor(CursorStyle::OpenHand)
-        .on_drag(PaneDrag { session }, move |_drag, _offset, _window, cx| {
+    grip.cursor(CursorStyle::OpenHand).on_drag(
+        PaneDrag { session },
+        move |_drag, _offset, _window, cx| {
             let title = title.clone();
             cx.new(|_| PaneGhost { title })
-        })
+        },
+    )
 }
 
 /// One pane's header: the session's name and the × that closes that pane

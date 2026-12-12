@@ -23,7 +23,7 @@
 //! tests follow.
 
 use crate::remote::instance_client::{parse_running_tasks, parse_task_output};
-use crate::remote::scopes::{scope_for_method, SCOPE_READ};
+use crate::remote::scopes::{SCOPE_READ, scope_for_method};
 use crate::utils::sanitize::redact_command_always;
 
 /// The host side of the two methods.
