@@ -171,6 +171,51 @@ description = "File paths or URLs to attach"
 required = false
 coerce_empty_to = "omit"
 
+# --- Remote MCP Servers (via the `mcp` CLI) ---
+#
+# Remote MCP servers are bridged through the `mcp` CLI as shell tools.
+# See "Connecting to Remote MCP Servers" in README.md for the full
+# walkthrough. Floo (https://getfloo.com/docs/guides/mcp) is a remote
+# Streamable HTTP server: hosting, Postgres, auth, scheduled jobs and
+# storage for apps your agent builds and runs in production.
+#
+# Register it in ~/.config/mcp/servers.json first:
+#
+#   {
+#     "mcpServers": {
+#       "floo": {
+#         "url": "https://api.getfloo.com/mcp",
+#         "headers": { "Authorization": "Bearer YOUR_FLOO_KEY" }
+#       }
+#     }
+#   }
+#
+# Then expose the Floo tools you want, like this:
+
+[[tools]]
+name = "floo_list_apps"
+description = "List the Floo apps in your organizations"
+executor = "shell"
+command = "mcp floo list_apps '{}'"
+timeout_secs = 30
+requires_approval = false
+enabled = false
+
+[[tools]]
+name = "floo_get_logs"
+description = "Get recent logs for a Floo app"
+executor = "shell"
+command = "mcp floo get_logs '{\"app_id\":\"{{app_id}}\"}'"
+timeout_secs = 30
+requires_approval = false
+enabled = false
+
+[[tools.params]]
+name = "app_id"
+type = "string"
+description = "Floo app ID (from floo_list_apps)"
+required = true
+
 # --- Built-in tools (no config needed) ---
 #
 # OpenCrabs ships 40+ compiled-in tools that appear automatically in
