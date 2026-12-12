@@ -222,8 +222,10 @@ fn a_reaction_is_written_where_the_row_lives() {
 }
 
 /// Reply on a paired crab's row quotes it into the field that sends to that
-/// crab, and Forward, which writes into this machine's sessions, is not
-/// offered for a row that lives on another one.
+/// crab, and Forward is offered on it like on a local row (#3412): the picker
+/// lists that crab's own sessions, so one test of "somewhere to go" holds for
+/// both. It used to be gated off with `!remote_row`, because the picker only
+/// knew this machine's sessions.
 #[test]
 fn a_remote_quote_lands_in_the_remote_field() {
     let composer = flat(fn_body(MESSAGES, "fn composer_for("));
@@ -238,8 +240,12 @@ fn a_remote_quote_lands_in_the_remote_field() {
     );
     let items = flat(fn_body(MESSAGES, "pub(crate) fn msg_menu_items("));
     assert!(
-        items.contains("!remote_row&&!self.forward_destinations_from(row.session_id).is_empty()"),
-        "Forward stays a local row's action: {items}"
+        items.contains("if!self.forward_destinations_from(row.session_id).is_empty(){"),
+        "Forward is offered wherever the picker has somewhere to go: {items}"
+    );
+    assert!(
+        !items.contains("!remote_row&&"),
+        "and no remote gate stands in front of it: {items}"
     );
 }
 

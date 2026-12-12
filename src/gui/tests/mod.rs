@@ -27,6 +27,8 @@ mod pool_door_test;
 mod prompt_files_test;
 // Each crab is a collapsible session card in the rail (#3411).
 mod rail_groups_test;
+// Forward and Select on a paired crab's rows, between its sessions (#3412).
+mod remote_forward_test;
 mod remote_local_gate_test;
 mod remote_panel_test;
 // A paired crab's split panes are picked up and dropped like local ones (#3416).

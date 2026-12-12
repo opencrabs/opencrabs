@@ -220,7 +220,11 @@ fn live_menu_gates_stored_only_actions_and_copies_the_pressed_row() {
         .and_then(|rest| rest.split("/// Toggle one row").next())
         .expect("the row menu");
     assert!(menu.contains("if !self.msg_menu_live {"));
-    assert!(menu.contains("if !self.msg_menu_live && self.msg_menu_leaf.is_none()"));
+    // A paired crab's pane counts its own rows in select mode (#3412); a
+    // local split leaf still does not.
+    assert!(
+        menu.contains("if !self.msg_menu_live && (self.msg_menu_leaf.is_none() || remote_row)")
+    );
     for action in ["CopyMarkdown", "Reply", "Forward"] {
         assert!(menu.contains(&format!("MessageAction::{action}.label()")));
     }
