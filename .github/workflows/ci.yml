@@ -129,6 +129,37 @@ jobs:
           python3 scripts/check-crate-size.py --self-test
           python3 scripts/check-crate-size.py
 
+      - name: Ensure Forge (self-hosted macOS)
+        # Same provisioning as the build/test legs (#3438): verify the pinned
+        # Forge is present on the persistent self-hosted runner, install it from
+        # the sha256-verified release tarball if the runner was reprovisioned.
+        # `forge setup` only registers the codegen backend for the toolchain
+        # dtolnay already installed; it never administers rustup. Skipped on the
+        # fork-PR ubuntu leg, which keeps cargo.
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          FORGE_VERSION=v0.2.0
+          FORGE_BIN="$HOME/.forge/bin/forge"
+          if [ -x "$FORGE_BIN" ] && "$FORGE_BIN" --forge-version | grep -q "forge $FORGE_VERSION "; then
+            echo "Forge $FORGE_VERSION already provisioned."
+          else
+            echo "Installing Forge $FORGE_VERSION (sha256-verified release tarball)."
+            asset="forge-$FORGE_VERSION-aarch64-apple-darwin.tar.gz"
+            base="https://github.com/0xtlt/forge/releases/download/$FORGE_VERSION"
+            tmp="$(mktemp -d)"
+            curl -fsSL "$base/SHA256SUMS.txt" -o "$tmp/SHA256SUMS.txt"
+            curl -fsSL "$base/$asset" -o "$tmp/$asset"
+            (cd "$tmp" && grep " $asset\$" SHA256SUMS.txt | shasum -a 256 -c -)
+            mkdir -p "$HOME/.forge"
+            tar -xzf "$tmp/$asset" -C "$HOME/.forge"
+            rm -rf "$tmp"
+          fi
+          export PATH="$HOME/.forge/bin:$PATH"
+          forge setup
+          forge doctor
+
       - name: Clippy, with the byte-slice ratchet
         # One clippy run does both jobs. -D warnings is still the gate for every
         # other lint; clippy::string_slice is held at warn by --force-warn (a
@@ -140,8 +171,17 @@ jobs:
         # and clippy emits no diagnostics at all, which would let the ratchet
         # pass without checking anything. Forcing our own crate to recompile
         # keeps dependencies cached and keeps the check real.
+        #
+        # On the self-hosted macOS runner the clippy front-end is Forge (#3438):
+        # RATCHET_CLIPPY=forge swaps only argv[0] of the ratchet's invocation, so
+        # the lint leg compiles through the same store-backed Forge the build and
+        # test legs use. The fork-PR ubuntu leg leaves it cargo.
         run: |
           touch src/lib.rs
+          if [ "$RUNNER_ENVIRONMENT" = "self-hosted" ]; then
+            export PATH="$HOME/.forge/bin:$PATH"
+            export RATCHET_CLIPPY=forge
+          fi
           python3 scripts/check-byte-slice-ratchet.py
 
       # Fail fast from inside the job that failed (#2595): the fan-in `abort`
