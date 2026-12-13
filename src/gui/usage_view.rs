@@ -19,7 +19,7 @@
 use std::{cell::RefCell, collections::HashSet};
 
 use crate::palette;
-use gpui::{Context, Div, div, prelude::*, rems, rgb};
+use gpui::{Context, Div, Stateful, div, prelude::*, rems, rgb};
 
 use opencrabs::ui_core::usage::view_model::{
     DAILY_CHART_CAP, MODEL_CARD_CAP, PROJECT_CARD_CAP, TOOL_CARD_CAP, ActivityRow, DailyRow,
@@ -94,7 +94,7 @@ pub(crate) fn trend_strip(chart: &[DailyRow], metric: TrendMetric) -> [f64; 4] {
             TrendMetric::Calls => row.calls as f64,
         };
     }
-    let busiest = sums.iter().fold(0.0_f64, f64::max);
+    let busiest = sums.iter().copied().fold(0.0_f64, f64::max);
     if busiest <= 0.0 {
         return [0.0; 4];
     }
@@ -517,9 +517,15 @@ fn more_row(
     hidden: usize,
     remainder: Option<&RemainderRow>,
     cx: &mut Context<crate::Dashboard>,
-) -> Div {
+) -> Stateful<Div> {
     let shown = palette::current();
+    let id = match kind {
+        ExpandableCard::Projects => "usage-more-projects",
+        ExpandableCard::Models => "usage-more-models",
+        ExpandableCard::Tools => "usage-more-tools",
+    };
     div()
+        .id(id)
         .flex()
         .flex_row()
         .items_center()
