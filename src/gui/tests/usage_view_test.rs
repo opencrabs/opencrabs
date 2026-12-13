@@ -201,7 +201,9 @@ fn usage_render_omits_empty_cache_column_and_keeps_project_names() {
 #[test]
 fn renderer_pins_keep_focus_enter_warnings_and_numeric_alignment() {
     let source = include_str!("../usage_view.rs");
-    assert!(source.contains(".w(rems(6.0)).flex_shrink_0().text_right()"));
+    assert!(source.contains("flex_basis(rems(6.0))"));
+    assert!(source.contains(".text_right()"));
+    assert!(!source.contains(".flex_shrink_0().text_right()"));
     assert!(
         source.contains("focus_card(cache_card(&vm.cache).flex_basis(rems(20.0)), 5, focused)")
     );

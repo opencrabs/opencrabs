@@ -431,10 +431,18 @@ fn table_line(cells: &[String], faint: bool, estimated: bool, header: bool) -> D
         let cell = text(value.clone(), Size::Xs, color);
         line = line.child(if index == 0 {
             // No truncation: a long project or model name wraps in its own
-            // flexible column while every numeric column stays put.
+            // flexible column while the numeric columns shrink in step.
             cell.flex_1().min_w_0()
         } else {
-            cell.w(rems(6.0)).flex_shrink_0().text_right()
+            // Numeric columns share one basis and shrink together, so a
+            // narrow card ellipsizes a value inside its own column instead
+            // of painting it over the name. Right alignment keeps every row
+            // lined up at any width or zoom.
+            cell.flex_basis(rems(6.0))
+                .flex_shrink()
+                .min_w_0()
+                .text_right()
+                .truncate()
         });
     }
     line
@@ -556,7 +564,7 @@ fn projects_card(
     cx: &mut Context<crate::Dashboard>,
 ) -> Div {
     let expanded = card_is_expanded(ExpandableCard::Projects);
-    let mut body = card_shell("By project · cost, tokens, sessions");
+    let mut body = wide_card_shell("By project · cost, tokens, sessions");
     if rows.is_empty() {
         return body.child(empty_note("projects"));
     }
@@ -585,7 +593,7 @@ fn models_card(
     cx: &mut Context<crate::Dashboard>,
 ) -> Div {
     let expanded = card_is_expanded(ExpandableCard::Models);
-    let mut body = card_shell("By model · cost, tokens, cache, requests");
+    let mut body = wide_card_shell("By model · cost, tokens, cache, requests");
     if rows.is_empty() {
         return body.child(empty_note("models"));
     }
