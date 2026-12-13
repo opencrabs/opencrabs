@@ -896,13 +896,14 @@ jobs:
   # status context, so renaming it would leave the required check permanently
   # absent and unblock every PR.
   #
-  # The self-hosted macOS leg runs `forge test` (#3438); every Linux leg
-  # (test-linux, fork PRs on ubuntu) stays on `cargo test`. forge test uses the
-  # cargo harness, NOT nextest: the timing-sensitive rate_limiter pacing tests
-  # keep cargo test's threadpool semantics and passed green in the A/B suite.
-  # `forge test --fast` (nextest-style process-per-test isolation) is deliberately
-  # NOT used here: it breaks those tests. nextest migration remains a follow-up
-  # once they are made portable.
+  # Both self-hosted legs run `forge test` (#3438 brought macOS; the Linux leg
+  # moved to Forge on 2026-12-13). Hosted Linux (fork PRs on ubuntu) stays on
+  # `cargo test`: the VM is wiped after every job, so there is no store to
+  # reuse. forge test uses the cargo harness, NOT nextest: the timing-sensitive
+  # rate_limiter pacing tests keep cargo test's threadpool semantics and passed
+  # green in the A/B suite. `forge test --fast` (nextest-style process-per-test
+  # isolation) is deliberately NOT used anywhere: it breaks those tests.
+  # nextest migration remains a follow-up once they are made portable.
   test:
     name: Test
     needs: [lint, audit]
@@ -984,28 +985,39 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y mold clang libasound2-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
-      - name: Ensure Forge (self-hosted macOS)
-        # Same provisioning as the build job (#3438), gated to the self-hosted
-        # macOS leg. This step lives in the &test-steps anchor, so test-linux
-        # inherits it but skips it (github-hosted Linux). forge setup registers
-        # the backend for the toolchain dtolnay installed and never touches
-        # rustup; the #1162 host-rustup guard above still holds.
-        if: runner.environment == 'self-hosted' && runner.os == 'macOS'
+      - name: Ensure Forge (self-hosted)
+        # Same provisioning as the build job (#3438), now on both self-hosted
+        # legs: macOS (mac-studio) and Linux (neuradevnew, 2026-12-13). This
+        # step lives in the &test-steps anchor, so test-linux inherits it;
+        # hosted legs skip it. The tarball asset and checksum tool follow
+        # RUNNER_OS (shasum on macOS, sha256sum on Linux). A forge already on
+        # PATH at the pinned version satisfies the check, which is how the
+        # Linux runner image's baked /opt/forge/bin/forge is honoured instead
+        # of downloading a second copy. forge setup registers the backend for
+        # the toolchain dtolnay installed and never touches rustup; the #1162
+        # host-rustup guard above still holds.
+        if: runner.environment == 'self-hosted'
         shell: bash
         run: |
           set -euo pipefail
           FORGE_VERSION=v0.2.0
-          FORGE_BIN="$HOME/.forge/bin/forge"
-          if [ -x "$FORGE_BIN" ] && "$FORGE_BIN" --forge-version | grep -q "forge $FORGE_VERSION "; then
+          version_ok() { "$1" --forge-version 2>/dev/null | grep -q "forge $FORGE_VERSION "; }
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            asset="forge-$FORGE_VERSION-aarch64-apple-darwin.tar.gz"
+            checksum() { shasum -a 256 -c -; }
+          else
+            asset="forge-$FORGE_VERSION-x86_64-unknown-linux-gnu.tar.gz"
+            checksum() { sha256sum -c -; }
+          fi
+          if { [ -x "$HOME/.forge/bin/forge" ] && version_ok "$HOME/.forge/bin/forge"; } || { command -v forge >/dev/null 2>&1 && version_ok "$(command -v forge)"; }; then
             echo "Forge $FORGE_VERSION already provisioned."
           else
             echo "Installing Forge $FORGE_VERSION (sha256-verified release tarball)."
-            asset="forge-$FORGE_VERSION-aarch64-apple-darwin.tar.gz"
             base="https://github.com/0xtlt/forge/releases/download/$FORGE_VERSION"
             tmp="$(mktemp -d)"
             curl -fsSL "$base/SHA256SUMS.txt" -o "$tmp/SHA256SUMS.txt"
             curl -fsSL "$base/$asset" -o "$tmp/$asset"
-            (cd "$tmp" && grep " $asset\$" SHA256SUMS.txt | shasum -a 256 -c -)
+            (cd "$tmp" && grep " $asset\$" SHA256SUMS.txt | checksum)
             mkdir -p "$HOME/.forge"
             tar -xzf "$tmp/$asset" -C "$HOME/.forge"
             rm -rf "$tmp"
@@ -1054,19 +1066,34 @@ jobs:
         # `Compiling` lines, 17 minutes of cold deps on a warm cache) and was
         # still evicted, because the two units ran concurrently anyway.
         run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then
+          if [ "$RUNNER_ENVIRONMENT" = "self-hosted" ]; then
+            # Both self-hosted legs (mac-studio, neuradevnew): Forge compiles
+            # the test units from the persistent store (#3438; Linux leg moved
+            # 2026-12-13). forge test keeps the cargo harness (the same
+            # threadpool the rate_limiter pacing tests need);
+            # --no-llvm-fallback gates a silent LLVM borrow, which the A/B
+            # suite showed never triggers. NEVER --fast: nextest-style
+            # process-per-test isolation breaks the pacing tests.
+            if [ "$RUNNER_OS" = "Linux" ]; then
+              # The 8 GB box cannot host two concurrent rustc units (#2699),
+              # and a cold Forge store compiles exactly like cargo would, so
+              # the memory discipline carries over unchanged.
+              export CARGO_BUILD_JOBS=1
+              bash scripts/ci-resource-sampler.sh 10 &
+              sampler=$!
+              trap 'kill "$sampler" 2>/dev/null || true' EXIT
+            fi
+            export PATH="$HOME/.forge/bin:$PATH"
+            set -- forge test --no-llvm-fallback
+          else
+            # Hosted Linux (fork PRs): the VM is wiped after every job, so
+            # there is no store to reuse and cargo test stays the command.
+            # Same #2699 memory discipline as the self-hosted box.
             export CARGO_BUILD_JOBS=1
             bash scripts/ci-resource-sampler.sh 10 &
             sampler=$!
             trap 'kill "$sampler" 2>/dev/null || true' EXIT
             set -- cargo test
-          else
-            # Self-hosted macOS: Forge compiles the test units from the store
-            # (#3438). forge test keeps the cargo harness (the same threadpool
-            # the rate_limiter pacing tests need); --no-llvm-fallback gates a
-            # silent LLVM borrow, which the A/B suite showed never triggers here.
-            export PATH="$HOME/.forge/bin:$PATH"
-            set -- forge test --no-llvm-fallback
           fi
           bash scripts/test-stall-watchdog.sh "$@" --locked --profile "${TEST_PROFILE:-ci}" --all-features --verbose
 
