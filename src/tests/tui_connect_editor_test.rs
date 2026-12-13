@@ -64,7 +64,7 @@ fn toggles_write_the_config_file() {
             Ok("saved gui.instance_rail = true"),
             "the remote access switch saves and answers with the new value"
         );
-        assert_eq!(loaded().gui.instance_rail, true);
+        assert!(loaded().gui.instance_rail);
 
         let listener = row("enabled");
         let config = loaded();
@@ -73,7 +73,7 @@ fn toggles_write_the_config_file() {
             Ok("saved a2a.enabled = true; restart to apply"),
             "the listener switch carries the honest restart note"
         );
-        assert_eq!(loaded().a2a.enabled, true);
+        assert!(loaded().a2a.enabled);
     });
 }
 
