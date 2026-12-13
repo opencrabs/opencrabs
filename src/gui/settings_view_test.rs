@@ -101,10 +101,18 @@ fn connect_dependents_wait_for_remote_access() {
     let off = current_values(&Config::default());
     let on = rail_on_values();
 
-    // With remote access off the pane holds only the switch itself, and
-    // the dependent rows are invisible to paint and navigation alike.
+    // With remote access off the pane holds the switch and the two home
+    // identity rows, which are local display prefs with no dependency on
+    // remote access; every a2a row is invisible to paint and navigation.
     let hidden = section_rows(SettingsSection::Connect, &off, 0);
-    assert_eq!(hidden, vec![spec_index("instance_rail")]);
+    assert_eq!(
+        hidden,
+        vec![
+            spec_index("instance_rail"),
+            spec_index("home_name"),
+            spec_index("home_glyph"),
+        ]
+    );
 
     // With it on, the switch is the pane's first row and the a2a rows
     // follow in table order, with the home identity rows closing the pane.
