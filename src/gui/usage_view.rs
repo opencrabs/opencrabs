@@ -173,8 +173,8 @@ fn card_shell(title: &str) -> Div {
 }
 
 /// A `label … value` line. The row wraps, so a narrow card stacks the value
-/// under the label instead of clipping it; the label is the part that
-/// ellipsizes, because the numbers are what the card is for.
+/// under the label instead of clipping it. Both sides shrink, and the value
+/// group ellipsizes as a last resort so it never paints past the card edge.
 fn row(left: Div, right: Div) -> Div {
     div()
         .flex()
@@ -184,7 +184,7 @@ fn row(left: Div, right: Div) -> Div {
         .justify_between()
         .gap(rems(0.5))
         .child(left.flex_grow().flex_shrink().min_w(rems(4.0)))
-        .child(right.flex_shrink_0().truncate())
+        .child(right.flex_shrink().min_w_0().truncate())
 }
 
 fn empty_note(what: &str) -> Div {
