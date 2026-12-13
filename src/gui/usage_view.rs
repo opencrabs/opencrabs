@@ -43,12 +43,7 @@ const CHART_LABEL_EVERY: usize = 4;
 const CACHE_VISIBLE_MODELS: usize = 3;
 
 /// The four summary cards, in the pinned strip's left-to-right order.
-pub(crate) const KPI_TITLES: [&str; 4] = [
-    "Tokens",
-    "Cost (USD)",
-    "Sessions",
-    "Calls",
-];
+pub(crate) const KPI_TITLES: [&str; 4] = ["Tokens", "Cost (USD)", "Sessions", "Calls"];
 
 /// Decorative usage tones follow the live accent instead of inventing a
 /// second palette. These are the same 55% and 18% mixes used by `/theme` for
@@ -833,8 +828,16 @@ pub fn dashboard(
         1,
         focused,
     );
-    let models = focus_card(models_card(&vm.models, &vm.models_remainder, cx), 2, focused);
-    let tools = focus_card(tools_card(&vm.tools, &vm.tools_remainder, cx), 3, focused);
+    let models = focus_card(
+        models_card(&vm.models, &vm.models_remainder, cx),
+        2,
+        focused,
+    );
+    let tools = focus_card(
+        tools_card(&vm.tools, &vm.tools_remainder, cx),
+        3,
+        focused,
+    );
     let activities = focus_card(activities_card(&vm.activities), 4, focused);
 
     div()

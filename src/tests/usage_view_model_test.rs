@@ -178,7 +178,9 @@ fn hidden_rows_have_counts_and_summed_remainders() {
             sessions: 1,
         })
         .collect();
-    data.models = (0..12).map(|index| model(&format!("model-{index}"))).collect();
+    data.models = (0..12)
+        .map(|index| model(&format!("model-{index}")))
+        .collect();
     data.tools = (1..=10)
         .map(|calls| ToolStats {
             tool_name: format!("tool-{calls}"),
@@ -211,7 +213,9 @@ fn exact_card_caps_have_no_remainder() {
             sessions: 0,
         })
         .collect();
-    data.models = (0..MODEL_CARD_CAP).map(|index| model(&index.to_string())).collect();
+    data.models = (0..MODEL_CARD_CAP)
+        .map(|index| model(&index.to_string()))
+        .collect();
     data.tools = (0..TOOL_CARD_CAP)
         .map(|index| ToolStats {
             tool_name: index.to_string(),

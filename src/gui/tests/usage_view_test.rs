@@ -66,7 +66,12 @@ fn curated_chart_is_already_chronological_and_keeps_its_remainder() {
 
 #[test]
 fn legacy_daily_rows_are_reversed_and_capped_for_an_older_host() {
-    let mut vm = vm_with_daily((1..=16).rev().map(|n| day(n, n as i64, 0.0, 1)).collect());
+    let mut vm = vm_with_daily(
+        (1..=16)
+            .rev()
+            .map(|n| day(n, n as i64, 0.0, 1))
+            .collect(),
+    );
     let (rows, older) = chart_rows(&vm);
     assert_eq!(rows.len(), 14);
     assert_eq!(rows.first().unwrap().short_date, "12-01");
@@ -115,7 +120,9 @@ fn more_rows_report_hidden_count_and_aggregate_context() {
         more_label(false, 2, Some(&remainder)),
         "+2 more · cost $4.00 · 1K tokens · 8 calls"
     );
-    assert!(more_label(true, 2, Some(&remainder)).starts_with("collapse"));
+    assert!(
+        more_label(true, 2, Some(&remainder)).starts_with("collapse")
+    );
     assert_eq!(more_label(false, 2, None), "+2 more");
 }
 
@@ -156,7 +163,10 @@ fn usage_render_includes_cache_header_without_truncating_model_names() {
             calls_str: "10".into(),
         }],
     }]);
-    assert_eq!(table.headers, ["Model", "Cost", "Tokens", "Cache", "Requests"]);
+    assert_eq!(
+        table.headers,
+        ["Model", "Cost", "Tokens", "Cache", "Requests"]
+    );
     assert_eq!(table.rows[0].cells[0], long_name);
     assert_eq!(table.rows[0].cells[1], "~$1.23");
     assert!(table.rows[0].estimated);
@@ -193,7 +203,9 @@ fn usage_render_omits_empty_cache_column_and_keeps_project_names() {
 fn renderer_pins_keep_focus_enter_warnings_and_numeric_alignment() {
     let source = include_str!("../usage_view.rs");
     assert!(source.contains(".w(rems(6.0)).flex_shrink_0().text_right()"));
-    assert!(source.contains("focus_card(cache_card(&vm.cache).flex_basis(rems(20.0)), 5, focused)"));
+    assert!(source.contains(
+        "focus_card(cache_card(&vm.cache).flex_basis(rems(20.0)), 5, focused)"
+    ));
     assert!(source.contains("toggle_card(kind);"));
     assert!(source.contains("cx.notify();"));
     assert!(source.contains(".take(CACHE_VISIBLE_MODELS)"));
