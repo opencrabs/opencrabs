@@ -828,9 +828,7 @@ impl Render for Dashboard {
                 // pinned above the ledger. Cache detail keeps its existing
                 // behavior and hides the switcher until Esc returns.
                 let window_label = match &self.state {
-                    LoadState::Loaded(vm) if !vm.window_label.is_empty() => {
-                        vm.window_label.clone()
-                    }
+                    LoadState::Loaded(vm) if !vm.window_label.is_empty() => vm.window_label.clone(),
                     LoadState::Loaded(vm) => vm.period_label.clone(),
                     LoadState::Failed(_) => String::new(),
                 };
