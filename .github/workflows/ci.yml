@@ -248,11 +248,55 @@ jobs:
           key: ${{ hashFiles('Cargo.lock') }}-r2
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: Ensure Forge (self-hosted macOS)
+        # Forge is provisioned on the persistent self-hosted runner. Verify the
+        # pinned version is present; install it from the sha256-verified release
+        # tarball if the runner was ever reprovisioned. No rustup is administered:
+        # `forge setup` only registers the codegen backend for the toolchain
+        # dtolnay already installed, it never installs a toolchain (#3438).
+        # FORGE_HOME defaults to ~/.forge; the store and backend live there,
+        # outside the runner's isolated CARGO_HOME/RUSTUP_HOME.
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          FORGE_VERSION=v0.2.0
+          FORGE_BIN="$HOME/.forge/bin/forge"
+          if [ -x "$FORGE_BIN" ] && "$FORGE_BIN" --forge-version | grep -q "forge $FORGE_VERSION "; then
+            echo "Forge $FORGE_VERSION already provisioned."
+          else
+            echo "Installing Forge $FORGE_VERSION (sha256-verified release tarball)."
+            asset="forge-$FORGE_VERSION-aarch64-apple-darwin.tar.gz"
+            base="https://github.com/0xtlt/forge/releases/download/$FORGE_VERSION"
+            tmp="$(mktemp -d)"
+            curl -fsSL "$base/SHA256SUMS.txt" -o "$tmp/SHA256SUMS.txt"
+            curl -fsSL "$base/$asset" -o "$tmp/$asset"
+            (cd "$tmp" && grep " $asset\$" SHA256SUMS.txt | shasum -a 256 -c -)
+            mkdir -p "$HOME/.forge"
+            tar -xzf "$tmp/$asset" -C "$HOME/.forge"
+            rm -rf "$tmp"
+          fi
+          export PATH="$HOME/.forge/bin:$PATH"
+          forge setup
+          forge doctor
+
       - name: Build (macOS)
         env:
           CFLAGS: -march=armv8-a+crypto
           CXXFLAGS: -march=armv8-a+crypto
-        run: cargo build --locked --profile ci --target ${{ matrix.target }} ${{ matrix.features }}
+        # Self-hosted macOS compiles through Forge (#3438): the A/B measured
+        # 1.78x cold / 2.95x warm against LLVM on this box, and a full
+        # --all-features --profile ci build hit 1163/1181 units from the store
+        # with zero LLVM fallbacks. --no-llvm-fallback makes that a gate: a unit
+        # Forge cannot compile fails the job instead of silently borrowing LLVM.
+        # The matrix is self-hosted-only today; any hosted leg keeps cargo.
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" = "self-hosted" ]; then
+            export PATH="$HOME/.forge/bin:$PATH"
+            forge build --locked --profile ci --target ${{ matrix.target }} ${{ matrix.features }} --no-llvm-fallback
+          else
+            cargo build --locked --profile ci --target ${{ matrix.target }} ${{ matrix.features }}
+          fi
 
       # Fail fast from inside the job that failed (#2595): the fan-in `abort`
       # job cannot do it, because `needs` holds it until the run is over.
