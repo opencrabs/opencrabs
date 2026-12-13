@@ -265,14 +265,8 @@ fn daily_chart_card(rows: &[DailyRow], older_count: usize) -> Div {
             .gap(rems(0.25))
             .flex_basis(rems(CHART_COLUMN_REM))
             .flex_grow()
-            .flex_shrink();
-        if row.short_date == peak.short_date {
-            column = column.child(text(
-                format!("peak {}", peak.tokens_str),
-                Size::Xs,
-                palette::current().text_muted,
-            ));
-        }
+            .flex_shrink()
+            .min_w_0();
         column = column.child(
             div()
                 .w(rems(0.75))
@@ -281,11 +275,14 @@ fn daily_chart_card(rows: &[DailyRow], older_count: usize) -> Div {
                 .bg(rgb(chart_color(index, rows.len()))),
         );
         if index % CHART_LABEL_EVERY == 0 || index + 1 == rows.len() {
-            column = column.child(text(
-                row.short_date.clone(),
-                Size::Xs,
-                palette::current().text_faint,
-            ));
+            column = column.child(
+                text(
+                    row.short_date.clone(),
+                    Size::Xs,
+                    palette::current().text_faint,
+                )
+                .truncate(),
+            );
         }
         chart = chart.child(column);
     }
@@ -296,6 +293,14 @@ fn daily_chart_card(rows: &[DailyRow], older_count: usize) -> Div {
             .rounded_sm()
             .bg(rgb(palette::current().track)),
     );
+    // The peak annotation lives on its own caption line, not inside a 2rem
+    // column where it would force that column wider than its neighbours and
+    // clip the chart at narrow widths or high zoom.
+    body = body.child(text(
+        format!("peak {} · {}", peak.short_date, peak.tokens_str),
+        Size::Xs,
+        palette::current().text_muted,
+    ));
     if older_count > 0 {
         body = body.child(text(
             format!("{older_count} older days rolled into history"),
