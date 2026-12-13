@@ -1578,7 +1578,11 @@ impl Dashboard {
                         step_done = matches!(ob.advance(), onboard::Advance::Done);
                     }
                     if step_done {
-                        self.finish_onboard(cx);
+                        // The same review the Enter path opens (#3432): the
+                        // write waits for an explicit confirm even when the
+                        // brain event is what completed the wizard.
+                        self.save_confirm = self.onboard.as_ref().map(|ob| ob.save_summary());
+                        self.refocus_screen();
                     } else {
                         // The brain files are the system prompt, so the stack
                         // that just answered does not carry them yet: reload it

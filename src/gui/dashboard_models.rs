@@ -780,6 +780,25 @@ impl Dashboard {
         } else {
             None
         };
+        // The save review is modal: Enter confirms the write, Esc backs out,
+        // and every other key stops here so the wizard underneath cannot
+        // move while a save is pending (#3432). It sits ahead of the voice
+        // pick dialog because the review is what the final Enter opens.
+        if self.save_confirm.is_some() {
+            match key.as_str() {
+                "enter" => {
+                    self.save_confirm = None;
+                    self.finish_onboard(cx);
+                }
+                "escape" => {
+                    self.save_confirm = None;
+                    self.refocus_screen();
+                    cx.notify();
+                }
+                _ => {}
+            }
+            return;
+        }
         // The voice pick dialog is modal: it answers Enter and Esc, and every
         // other key stops here so the wizard underneath cannot move while a
         // pick is waiting to be confirmed (#3262).
@@ -934,7 +953,14 @@ impl Dashboard {
         if confirm {
             match self.onboard.as_mut().map(|ob| ob.advance()) {
                 Some(onboard::Advance::Done) => {
-                    self.finish_onboard(cx);
+                    // The final Enter opens the review instead of writing
+                    // right away: the voice sweep rewrites every engine's
+                    // flags from wizard state, so the write waits for an
+                    // explicit confirm (#3432). Nothing is consumed here; the
+                    // wizard stays exactly as it was, and Esc can back out.
+                    self.save_confirm = self.onboard.as_ref().map(|ob| ob.save_summary());
+                    self.refocus_screen();
+                    cx.notify();
                     return;
                 }
                 Some(onboard::Advance::GenerateBrain) => {

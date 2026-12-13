@@ -3279,6 +3279,21 @@ impl Render for Dashboard {
             });
             root = root.child(confirm_voice_pick_overlay(&label, confirm, cancel));
         }
+        // The save review (#3432): the final Enter arms it, the dialog's own
+        // button (or Enter) is what writes, and the scrim/Esc backs out to
+        // the wizard with nothing changed.
+        if let Some(summary) = self.save_confirm.clone() {
+            let confirm = cx.listener(move |this, _ev, _window, cx| {
+                this.save_confirm = None;
+                this.finish_onboard(cx);
+            });
+            let cancel = cx.listener(|this, _ev, _window, cx| {
+                this.save_confirm = None;
+                this.refocus_screen();
+                cx.notify();
+            });
+            root = root.child(confirm_save_overlay(&summary, confirm, cancel));
+        }
         // The Kokoro fetch dialog: names the size and what lands on disk,
         // and only its own button starts the download. Same shape as the
         // delete dialog so nothing new is learned.

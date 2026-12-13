@@ -1023,6 +1023,10 @@ pub(crate) struct Dashboard {
     /// because the greeting is a turn and needs both; whichever event supplies
     /// the missing half retries it.
     pub(crate) welcome_pending: Option<opencrabs::tui::onboarding::WizardMode>,
+    /// The save review (#3432): the lines the confirm dialog shows before
+    /// the last Enter is allowed to write. `None` when no review is pending;
+    /// while `Some`, the wizard is modal underneath the dialog.
+    pub(crate) save_confirm: Option<Vec<String>>,
     /// The exact STT/TTS routes read back after setup, plus the ledger write
     /// that keeps the receipt visible after the welcome turn (#3359).
     pub(crate) setup_confirmation: Option<SetupConfirmation>,

@@ -762,7 +762,21 @@ impl OnboardingWizard {
     /// In quick_jump mode, only writes settings relevant to the current step to avoid
     /// overwriting unrelated channel/provider settings loaded with defaults.
     pub fn apply_config(&self) -> Result<(), String> {
-        // Determine which sections to write based on quick_jump + current step
+        let (write_provider, write_channels, write_voice, write_image) = self.write_scope();
+        self.write_scoped_config(
+            write_provider,
+            write_channels,
+            write_voice,
+            write_image,
+            true,
+        )
+    }
+
+    /// Which sections `apply_config` would write if it ran right now:
+    /// (provider, channels, voice, image). The save-review dialog reads the
+    /// same flags, so the summary and the write cannot drift apart: a line
+    /// names a section only when the same flags will write it (#3432).
+    fn write_scope(&self) -> (bool, bool, bool, bool) {
         // Provider flags are disk truth the moment any writer lands them, on
         // the same reasoning as voice below. A quick-jump run that opened a
         // DIFFERENT page and walked to Complete used to count as a real
@@ -796,14 +810,184 @@ impl OnboardingWizard {
                 self.step,
                 OnboardingStep::ImageSetup | OnboardingStep::Complete
             );
+        (write_provider, write_channels, write_voice, write_image)
+    }
 
-        self.write_scoped_config(
-            write_provider,
-            write_channels,
-            write_voice,
-            write_image,
-            true,
-        )
+    /// What the save-review dialog shows before the final Enter writes
+    /// (#3432): the sections this save touches and, for voice, the engine
+    /// rows the sweep will write. One source of truth with the write: the
+    /// sections come from `write_scope` and the values from the same fields
+    /// `write_scoped_config` reads.
+    pub fn pending_save_summary(&self) -> Vec<String> {
+        let (write_provider, write_channels, write_voice, write_image) = self.write_scope();
+        let mut lines = Vec::new();
+        if write_provider {
+            lines.push(format!(
+                "provider: {} on {}, model {}",
+                self.ps.current_provider().id,
+                if self.ps.is_cli() { "CLI" } else { "API" },
+                self.ps.selected_model_name()
+            ));
+        }
+        if write_channels {
+            let on: Vec<String> = self
+                .channel_toggles
+                .iter()
+                .filter(|(_, enabled)| *enabled)
+                .map(|(name, _)| name.clone())
+                .collect();
+            lines.push(format!(
+                "channels: {}",
+                if on.is_empty() {
+                    "none enabled".to_string()
+                } else {
+                    on.join(", ")
+                }
+            ));
+        }
+        if write_voice {
+            lines.extend(self.pending_voice_summary());
+        }
+        if write_image {
+            let model = {
+                let trimmed = self.image_generation_model_input.trim();
+                if trimmed.is_empty() {
+                    "gemini-3.1-flash-image-preview"
+                } else {
+                    trimmed
+                }
+            };
+            lines.push(format!(
+                "image: generation {}, vision {}, model {model}",
+                if self.image_generation_enabled {
+                    "on"
+                } else {
+                    "off"
+                },
+                if self.image_vision_enabled {
+                    "on"
+                } else {
+                    "off"
+                },
+            ));
+        }
+        lines
+    }
+
+    /// Whether the next save writes the voice section (#3432). The terminal
+    /// Complete screen uses this to decide whether a sweep preview belongs
+    /// on it.
+    pub fn will_write_voice(&self) -> bool {
+        self.write_scope().2
+    }
+
+    /// The voice slice of the save review (#3432): which engines this save
+    /// turns on, the rows each selected engine writes, and the flag rewrite
+    /// every other engine takes. Also rendered on the terminal's Complete
+    /// screen, so both surfaces preview the same sweep.
+    pub fn pending_voice_summary(&self) -> Vec<String> {
+        use super::voice_chain::{SttReady, TtsReady, stt_chain, tts_chain};
+        let groq_key_exists = !self.groq_api_key_input.is_empty() || self.has_existing_groq_key();
+        let mut lines = vec![
+            format!("STT: {}", self.stt_save_line(groq_key_exists)),
+            format!("TTS: {}", self.tts_save_line()),
+            format!(
+                "STT fallback chain: {}",
+                match stt_chain(
+                    self.stt_provider,
+                    SttReady {
+                        groq_key: groq_key_exists,
+                        local: crate::channels::voice::local_stt_available(),
+                        openai_compatible: !self.stt_openai_compat_base_url.is_empty(),
+                        voicebox: !self.stt_voicebox_base_url.is_empty(),
+                    },
+                )
+                .join(" -> ")
+                {
+                    chain if chain.is_empty() => "(none)".to_string(),
+                    chain => chain,
+                }
+            ),
+            format!(
+                "TTS fallback chain: {}",
+                match tts_chain(
+                    self.tts_provider,
+                    TtsReady {
+                        openai_key: super::key_field::is_stored(&self.tts_api_key_input)
+                            || super::key_field::typed_secret(&self.tts_api_key_input).is_some(),
+                        local: crate::channels::voice::local_tts_available(),
+                        openai_compatible: !self.tts_openai_compat_base_url.is_empty(),
+                        voicebox: !self.tts_voicebox_base_url.is_empty(),
+                    },
+                )
+                .join(" -> ")
+                {
+                    chain if chain.is_empty() => "(none)".to_string(),
+                    chain => chain,
+                }
+            ),
+            "the sweep rewrites every engine's enabled flag from this selection".to_string(),
+        ];
+        if self.stt_provider == SttProvider::Groq && !groq_key_exists {
+            lines.push("groq is selected with no key: it saves disabled".to_string());
+        }
+        lines
+    }
+
+    /// The STT row the write will leave behind for the selected engine.
+    fn stt_save_line(&self, groq_key_exists: bool) -> String {
+        match self.stt_provider {
+            SttProvider::Off => "off".to_string(),
+            SttProvider::Groq => {
+                if groq_key_exists {
+                    format!("groq, {}", key_state_line(&self.groq_api_key_input))
+                } else {
+                    "groq, no key (saves disabled)".to_string()
+                }
+            }
+            SttProvider::Local => {
+                let model = cfg_feature_stt_model(self.selected_local_stt_model);
+                format!("local whisper, model {model}")
+            }
+            SttProvider::OpenAiCompatible => format!(
+                "openai-compatible {} ({}), {}",
+                self.stt_openai_compat_base_url,
+                self.stt_openai_compat_model,
+                key_state_line(&self.stt_openai_compat_key_input)
+            ),
+            SttProvider::Voicebox => format!("voicebox {}", self.stt_voicebox_base_url),
+        }
+    }
+
+    /// The TTS row the write will leave behind for the selected engine.
+    fn tts_save_line(&self) -> String {
+        match self.tts_provider {
+            TtsProvider::Off => "off".to_string(),
+            TtsProvider::OpenAi => format!(
+                "openai, voice {}, {}",
+                self.tts_api_voice,
+                key_state_line(&self.tts_api_key_input)
+            ),
+            TtsProvider::Kokoro => {
+                let voice = cfg_feature_tts_voice(self.selected_tts_voice, true);
+                format!("kokoro, voice {voice}")
+            }
+            TtsProvider::Local => {
+                let voice = cfg_feature_tts_voice(self.selected_tts_voice, false);
+                format!("piper, voice {voice}")
+            }
+            TtsProvider::OpenAiCompatible => format!(
+                "openai-compatible {} ({}), voice {}, {}",
+                self.tts_openai_compat_base_url,
+                self.tts_openai_compat_model,
+                self.tts_openai_compat_voice,
+                key_state_line(&self.tts_openai_compat_key_input)
+            ),
+            TtsProvider::Voicebox => format!(
+                "voicebox {}, profile {}, engine {}",
+                self.tts_voicebox_base_url, self.tts_voicebox_profile_id, self.tts_voicebox_engine
+            ),
+        }
     }
 
     /// Step-scoped save (#926): commit ONLY the config section owned by
@@ -1819,4 +2003,65 @@ impl OnboardingWizard {
 /// instance lock.
 pub fn install_daemon_service() -> Result<(), String> {
     crate::cli::commands::install_managed_service(true).map_err(|e| e.to_string())
+}
+
+/// The key column of a save-review row (#3432): what a confirm dialog can
+/// truthfully say about a secret field. New keys name the write, stored ones
+/// say so, and nothing is ever echoed.
+fn key_state_line(input: &str) -> &'static str {
+    use super::key_field::{is_stored, typed_secret};
+    if typed_secret(input).is_some() {
+        "new key will be saved"
+    } else if is_stored(input) {
+        "key saved"
+    } else {
+        "no key"
+    }
+}
+
+/// The local whisper model id a voice save would write, for the review row.
+/// `None` outside the local-stt build, where the write skips the field.
+#[cfg(feature = "local-stt")]
+fn cfg_feature_stt_model(index: usize) -> String {
+    use crate::channels::voice::local_whisper::LOCAL_MODEL_PRESETS;
+    // Mirror the write: an out-of-range index writes nothing, so the preview
+    // says "(unset)" rather than inventing a model.
+    LOCAL_MODEL_PRESETS
+        .get(index)
+        .map(|p| p.id.to_string())
+        .unwrap_or_else(|| "(unset)".to_string())
+}
+
+#[cfg(not(feature = "local-stt"))]
+fn cfg_feature_stt_model(_index: usize) -> String {
+    "(unset)".to_string()
+}
+
+/// The local voice id (Piper or Kokoro) a voice save would write, for the
+/// review row. Falls back to the raw index outside the local-tts build,
+/// where the write skips the field.
+#[cfg(feature = "local-tts")]
+fn cfg_feature_tts_voice(index: usize, kokoro: bool) -> String {
+    use crate::channels::voice::kokoro_tts::KOKORO_VOICES;
+    use crate::channels::voice::local_tts::PIPER_VOICES;
+    // Mirror the write: an out-of-range index writes nothing, so the preview
+    // says "(unset)" rather than inventing a voice.
+    if kokoro {
+        let base = PIPER_VOICES.len();
+        KOKORO_VOICES
+            .get(index.saturating_sub(base))
+            .filter(|_| index >= base)
+            .map(|v| v.id.to_string())
+            .unwrap_or_else(|| "(unset)".to_string())
+    } else {
+        PIPER_VOICES
+            .get(index)
+            .map(|v| v.id.to_string())
+            .unwrap_or_else(|| "(unset)".to_string())
+    }
+}
+
+#[cfg(not(feature = "local-tts"))]
+fn cfg_feature_tts_voice(_index: usize, _kokoro: bool) -> String {
+    "(unset)".to_string()
 }

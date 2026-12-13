@@ -1416,6 +1416,13 @@ impl Onboard {
             .map(|confirm| confirm.label.as_str())
     }
 
+    /// The save-review lines the confirm dialog shows before the final Enter
+    /// writes (#3432): what `apply_config` will put on disk, from the same
+    /// fields the write reads.
+    pub fn save_summary(&self) -> Vec<String> {
+        self.wizard.pending_save_summary()
+    }
+
     /// Apply the pick the dialog names, through the same setters a click used
     /// to call directly, and hand the pick back so the caller can follow it
     /// with the download or the preview. `None` when no dialog was open.

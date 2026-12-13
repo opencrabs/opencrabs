@@ -3427,6 +3427,19 @@ fn render_complete(lines: &mut Vec<Line<'static>>, wizard: &OnboardingWizard) {
         ),
     ]));
 
+    // The voice sweep this save will make, on the same terms the desktop
+    // dialog shows them (#3432): an Enter here writes, so it should do so
+    // with the rows on screen, not on faith.
+    if wizard.will_write_voice() {
+        lines.push(Line::from(""));
+        for line in wizard.pending_voice_summary() {
+            lines.push(Line::from(vec![
+                Span::styled("  ", Style::default()),
+                Span::styled(line, Style::default().fg(theme::role(Role::GrayMid))),
+            ]));
+        }
+    }
+
     lines.push(Line::from(""));
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(

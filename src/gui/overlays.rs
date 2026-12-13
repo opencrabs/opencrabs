@@ -1065,6 +1065,100 @@ pub(crate) fn confirm_voice_pick_overlay(
     )
 }
 
+/// The save review (#3432): the last Enter lands here before anything is
+/// written. It names every section the save touches and the engine rows the
+/// voice sweep will leave behind, so the write cannot happen sight-unseen.
+/// Same shared modal shell as the voice pick: a scrim click backs out, and
+/// only the confirm button (or Enter) writes.
+pub(crate) fn confirm_save_overlay(
+    summary: &[String],
+    confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cancel: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let shown = palette::current();
+    let cancel = Rc::new(cancel);
+    let cancel_button = {
+        let cancel = cancel.clone();
+        move |ev: &ClickEvent, window: &mut Window, app: &mut App| cancel(ev, window, app)
+    };
+    let dismiss =
+        move |ev: &ClickEvent, window: &mut Window, app: &mut App| cancel(ev, window, app);
+    let body = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .text_sm()
+        .text_color(rgb(shown.text_strong))
+        .children(summary.iter().map(|line| {
+            div()
+                .w_full()
+                .text_color(rgb(shown.text_strong))
+                .child(SharedString::from(line.clone()))
+        }));
+    let actions = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap_2()
+        .w_full()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_xs()
+                .text_color(rgb(shown.text_muted))
+                .child(SharedString::from(
+                    "enter saves it \u{b7} esc goes back to the wizard",
+                )),
+        )
+        .child(
+            div()
+                .id("save-confirm-cancel")
+                .flex_none()
+                .px_3()
+                .py_1()
+                .rounded(px(concentric_radius(8.0)))
+                .text_xs()
+                .text_color(rgb(shown.text_normal))
+                .cursor_pointer()
+                .hover(|d| d.bg(rgb(shown.panel_hi)))
+                .child(SharedString::from("back"))
+                .on_click(cancel_button),
+        )
+        .child(
+            div()
+                .id("save-confirm-yes")
+                .flex_none()
+                .px_3()
+                .py_1()
+                .rounded(px(concentric_radius(8.0)))
+                .text_xs()
+                .text_color(rgb(shown.accent))
+                .cursor_pointer()
+                .border_1()
+                .border_color(rgb(shown.accent))
+                .hover(|d| d.bg(rgb(shown.selection)))
+                .child(SharedString::from("save setup"))
+                .on_click(confirm),
+        );
+    crate::modal_shell::render(
+        crate::modal_shell::ModalView {
+            id: "save-confirm",
+            title: "save this setup?".to_string(),
+            subtitle: "review what will be written before it lands".to_string(),
+            actions: None,
+            header_close: false,
+            body: body.into_any_element(),
+            footer: Some(actions.into_any_element()),
+            width: 448.0,
+            max_height: 480.0,
+        },
+        dismiss,
+    )
+}
+
 /// The Piper voice download confirm: same shape, and it names the venv the
 /// first click builds.
 pub(crate) fn confirm_piper_download_overlay(
