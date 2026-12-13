@@ -22,8 +22,8 @@ use crate::palette;
 use gpui::{Context, Div, Stateful, div, prelude::*, rems, rgb};
 
 use opencrabs::ui_core::usage::view_model::{
-    DAILY_CHART_CAP, MODEL_CARD_CAP, PROJECT_CARD_CAP, TOOL_CARD_CAP, ActivityRow, DailyRow,
-    HitBand, ModelRow, ProjectRow, RemainderRow, ToolRow, UsageViewModel,
+    ActivityRow, DAILY_CHART_CAP, DailyRow, HitBand, MODEL_CARD_CAP, ModelRow, PROJECT_CARD_CAP,
+    ProjectRow, RemainderRow, TOOL_CARD_CAP, ToolRow, UsageViewModel,
 };
 
 use crate::theme::{self, Size};
@@ -89,7 +89,11 @@ pub(crate) fn trend_strip(chart: &[DailyRow], metric: TrendMetric) -> [f64; 4] {
             TrendMetric::Tokens => row.tokens as f64,
             TrendMetric::Cost => row.cost,
             TrendMetric::Sessions => {
-                if row.calls > 0 { 1.0 } else { 0.0 }
+                if row.calls > 0 {
+                    1.0
+                } else {
+                    0.0
+                }
             }
             TrendMetric::Calls => row.calls as f64,
         };
@@ -244,10 +248,7 @@ fn daily_chart_card(rows: &[DailyRow], older_count: usize) -> Div {
     if rows.is_empty() {
         return body.child(empty_note("days"));
     }
-    let peak = rows
-        .iter()
-        .max_by_key(|row| row.tokens)
-        .unwrap_or(&rows[0]);
+    let peak = rows.iter().max_by_key(|row| row.tokens).unwrap_or(&rows[0]);
     let mut chart = div()
         .flex()
         .flex_row()
@@ -496,11 +497,7 @@ pub(crate) fn more_label(
             .as_ref()
             .map(|calls| format!("{calls} calls")),
     ];
-    let totals = parts
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
+    let totals = parts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
     if !totals.is_empty() {
         label.push_str(" · ");
         label.push_str(&totals);
@@ -813,11 +810,7 @@ fn focus_card(card: Div, index: usize, focused: usize) -> Div {
 /// chart/cache pair, then the bounded secondary cards. Focus indices stay
 /// 0 daily, 1 projects, 2 models, 3 tools, 4 activity, 5 cache regardless of
 /// the visual grouping, so the key layer and its Enter contract do not move.
-pub fn dashboard(
-    vm: &UsageViewModel,
-    focused: usize,
-    cx: &mut Context<crate::Dashboard>,
-) -> Div {
+pub fn dashboard(vm: &UsageViewModel, focused: usize, cx: &mut Context<crate::Dashboard>) -> Div {
     let (chart, older_count) = chart_rows(vm);
     let token_trend = trend_strip(&chart, TrendMetric::Tokens);
     let cost_trend = trend_strip(&chart, TrendMetric::Cost);
@@ -839,11 +832,7 @@ pub fn dashboard(
         2,
         focused,
     );
-    let tools = focus_card(
-        tools_card(&vm.tools, &vm.tools_remainder, cx),
-        3,
-        focused,
-    );
+    let tools = focus_card(tools_card(&vm.tools, &vm.tools_remainder, cx), 3, focused);
     let activities = focus_card(activities_card(&vm.activities), 4, focused);
 
     div()
@@ -874,12 +863,7 @@ pub fn dashboard(
                     None,
                     session_trend,
                 ))
-                .child(cell(
-                    KPI_TITLES[3],
-                    &vm.summary.calls_str,
-                    None,
-                    call_trend,
-                )),
+                .child(cell(KPI_TITLES[3], &vm.summary.calls_str, None, call_trend)),
         )
         .child(
             div()

@@ -301,18 +301,11 @@ impl UsageViewModel {
 
     fn build_daily_chart(daily: &[DailyRow]) -> (Vec<DailyRow>, usize) {
         let older_count = daily.len().saturating_sub(DAILY_CHART_CAP);
-        let chart = daily
-            .iter()
-            .take(DAILY_CHART_CAP)
-            .rev()
-            .cloned()
-            .collect();
+        let chart = daily.iter().take(DAILY_CHART_CAP).rev().cloned().collect();
         (chart, older_count)
     }
 
-    fn build_projects_remainder(
-        projects: &[super::data::ProjectStats],
-    ) -> Option<RemainderRow> {
+    fn build_projects_remainder(projects: &[super::data::ProjectStats]) -> Option<RemainderRow> {
         if projects.len() <= PROJECT_CARD_CAP {
             return None;
         }
@@ -320,9 +313,11 @@ impl UsageViewModel {
         Some(RemainderRow {
             count: hidden.len(),
             cost_str: Some(fmt_cost(hidden.iter().map(|row| row.cost).sum())),
-            tokens_str: Some(fmt_tokens(hidden.iter().fold(0_i64, |total, row| {
-                total.saturating_add(row.tokens)
-            }))),
+            tokens_str: Some(fmt_tokens(
+                hidden
+                    .iter()
+                    .fold(0_i64, |total, row| total.saturating_add(row.tokens)),
+            )),
             calls_str: None,
         })
     }
@@ -336,9 +331,11 @@ impl UsageViewModel {
         Some(RemainderRow {
             count: hidden.len(),
             cost_str: Some(money(hidden.iter().map(|row| row.cost).sum(), estimated)),
-            tokens_str: Some(fmt_tokens(hidden.iter().fold(0_i64, |total, row| {
-                total.saturating_add(row.tokens)
-            }))),
+            tokens_str: Some(fmt_tokens(
+                hidden
+                    .iter()
+                    .fold(0_i64, |total, row| total.saturating_add(row.tokens)),
+            )),
             calls_str: None,
         })
     }

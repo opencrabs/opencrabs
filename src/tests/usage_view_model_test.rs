@@ -1,6 +1,6 @@
 use crate::ui_core::usage::data::{
-    ActivityStats, CacheStats, DailyStats, DashboardData, ModelCacheStat, ModelEntry,
-    ModelVariant, Period, ProjectStats, SummaryStats, ToolStats,
+    ActivityStats, CacheStats, DailyStats, DashboardData, ModelCacheStat, ModelEntry, ModelVariant,
+    Period, ProjectStats, SummaryStats, ToolStats,
 };
 use crate::ui_core::usage::pricing::CacheCost;
 use crate::ui_core::usage::view_model::{
@@ -163,7 +163,10 @@ fn all_periods_name_their_real_window() {
         (Period::AllTime, "All time"),
     ] {
         assert_eq!(window_label(period), label);
-        assert_eq!(UsageViewModel::build(&fixture(), period).window_label, label);
+        assert_eq!(
+            UsageViewModel::build(&fixture(), period).window_label,
+            label
+        );
     }
 }
 
