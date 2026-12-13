@@ -296,33 +296,31 @@ impl Dashboard {
             if !settings_view::row_editable(spec, self.settings_crab.is_some()) {
                 return;
             }
-            match spec.kind {
-                // Typed rows do not advance: enter arms the editor instead.
-                // Re-arming the row that is already being edited would
-                // silently drop the typed buffer, so a click there is a
-                // no-op, exactly like the credential rows.
-                kind @ (settings_view::SettingKind::Text
-                | settings_view::SettingKind::Port
-                | settings_view::SettingKind::List
-                | settings_view::SettingKind::MaskedKey) => {
-                    if self
-                        .settings_edit
-                        .as_ref()
-                        .is_some_and(|(armed, _)| *armed == index)
-                    {
-                        return;
-                    }
-                    self.settings_edit = Some((index, String::new()));
-                    self.settings_status =
-                        Some(if matches!(kind, settings_view::SettingKind::MaskedKey) {
-                            "type the key, enter saves, esc cancels; it stays masked".to_string()
-                        } else {
-                            "type the value, enter saves, esc cancels".to_string()
-                        });
-                    cx.notify();
+            // Typed rows do not advance: enter arms the editor instead.
+            // Re-arming the row that is already being edited would
+            // silently drop the typed buffer, so a click there is a
+            // no-op, exactly like the credential rows.
+            if let kind @ (settings_view::SettingKind::Text
+            | settings_view::SettingKind::Port
+            | settings_view::SettingKind::List
+            | settings_view::SettingKind::MaskedKey) = spec.kind
+            {
+                if self
+                    .settings_edit
+                    .as_ref()
+                    .is_some_and(|(armed, _)| *armed == index)
+                {
                     return;
                 }
-                _ => {}
+                self.settings_edit = Some((index, String::new()));
+                self.settings_status =
+                    Some(if matches!(kind, settings_view::SettingKind::MaskedKey) {
+                        "type the key, enter saves, esc cancels; it stays masked".to_string()
+                    } else {
+                        "type the value, enter saves, esc cancels".to_string()
+                    });
+                cx.notify();
+                return;
             }
             let Some(current) = self.settings_values.get(index).cloned() else {
                 return;
