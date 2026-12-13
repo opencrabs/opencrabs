@@ -639,6 +639,23 @@ pub(crate) fn resolve_primary_tts(cfg: &VoiceConfig) -> TtsProviderKind {
     }
 }
 
+/// The STT provider the runtime dispatches to right now, when one is actually
+/// configured. The default tail of [`resolve_primary_stt`] can name an
+/// unconfigured provider, so a caller that wants "the active pick" (the
+/// onboarding wizard, #3431) checks this instead of re-deriving its own
+/// ladder.
+pub(crate) fn active_primary_stt(cfg: &VoiceConfig) -> Option<SttProviderKind> {
+    let kind = resolve_primary_stt(cfg);
+    provider_is_configured(kind, cfg).then_some(kind)
+}
+
+/// The TTS twin of [`active_primary_stt`]: the configured primary, or nothing
+/// when no speech engine is wired up.
+pub(crate) fn active_primary_tts(cfg: &VoiceConfig) -> Option<TtsProviderKind> {
+    let kind = resolve_primary_tts(cfg);
+    tts_provider_is_configured(kind, cfg).then_some(kind)
+}
+
 /// Build the ordered list of TTS fallback providers after `primary`.
 /// Mirrors the STT helper's contract — user-configured chain wins,
 /// otherwise default priority with primary removed; unconfigured

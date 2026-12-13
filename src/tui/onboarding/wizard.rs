@@ -584,6 +584,64 @@ impl OnboardingWizard {
         }
     }
 
+    /// Copy every engine's saved field values into the wizard, enabled or not
+    /// (#3431). Which engine is ACTIVE follows the runtime resolver in
+    /// `from_config`; the values live on disk under every block regardless,
+    /// and selecting an engine in the step must show what config.toml holds,
+    /// not empty rows. A key sentinel is set only when a key actually
+    /// exists: a keyless block must not paint a "saved" placeholder.
+    pub fn seed_voice_fields(&mut self, config: &crate::config::Config) {
+        if let Some(stt) = config.providers.stt.as_ref() {
+            if let Some(vb) = stt.voicebox.as_ref() {
+                self.stt_voicebox_base_url = vb.base_url.clone();
+            }
+            if let Some(oc) = stt.openai_compatible.as_ref() {
+                self.stt_openai_compat_base_url = oc.base_url.clone().unwrap_or_default();
+                self.stt_openai_compat_model =
+                    oc.model.clone().unwrap_or_else(|| "whisper-1".to_string());
+                if oc.api_key.as_ref().is_some_and(|k| !k.is_empty()) {
+                    self.stt_openai_compat_key_input =
+                        super::types::EXISTING_KEY_SENTINEL.to_string();
+                }
+            }
+        }
+        if let Some(tts) = config.providers.tts.as_ref() {
+            if let Some(vb) = tts.voicebox.as_ref() {
+                self.tts_voicebox_base_url = vb.base_url.clone();
+                self.tts_voicebox_profile_id = vb.profile_id.clone();
+                self.tts_voicebox_engine = vb.engine.clone();
+            }
+            if let Some(oc) = tts.openai_compatible.as_ref() {
+                self.tts_openai_compat_base_url = oc.base_url.clone().unwrap_or_default();
+                self.tts_openai_compat_model =
+                    oc.model.clone().unwrap_or_else(|| "tts-1".to_string());
+                self.tts_openai_compat_voice =
+                    oc.voice.clone().unwrap_or_else(|| "alloy".to_string());
+                if oc.api_key.as_ref().is_some_and(|k| !k.is_empty()) {
+                    self.tts_openai_compat_key_input =
+                        super::types::EXISTING_KEY_SENTINEL.to_string();
+                }
+            }
+            // The OpenAI pick reads its voice from the legacy [voice] table
+            // and its key from providers.tts.openai or providers.openai.
+            self.tts_api_voice = config.voice_config().tts_voice.clone();
+            let has_tts_key = tts
+                .openai
+                .as_ref()
+                .and_then(|o| o.api_key.as_ref())
+                .is_some_and(|k| !k.is_empty());
+            let has_chat_key = config
+                .providers
+                .openai
+                .as_ref()
+                .and_then(|o| o.api_key.as_ref())
+                .is_some_and(|k| !k.is_empty());
+            if has_tts_key || has_chat_key {
+                self.tts_api_key_input = super::types::EXISTING_KEY_SENTINEL.to_string();
+            }
+        }
+    }
+
     /// Reopen the wizard where the user left it.
     ///
     /// Falls back to a fresh wizard when there is nothing to resume, when the
@@ -956,26 +1014,48 @@ impl OnboardingWizard {
             RespondTo::Auto => 3,
         };
 
-        // Load voice settings
+        // Load voice settings. Which engines are active is the runtime's own
+        // answer (channels::voice::service), not a private ladder here: the
+        // step and the dispatcher must agree or the step lies (#3431).
+        use crate::channels::voice::service::{
+            SttProviderKind, TtsProviderKind, active_primary_stt, active_primary_tts,
+        };
         let vc = config.voice_config();
-        // Initial mapping from legacy VoiceConfig (Groq/Local only)
-        wizard.stt_provider = if !vc.stt_enabled {
-            SttProvider::Off
-        } else {
-            match vc.stt_mode {
-                crate::config::SttMode::Api => SttProvider::Groq,
-                crate::config::SttMode::Local => SttProvider::Local,
-            }
+        wizard.stt_provider = match active_primary_stt(&vc) {
+            Some(kind) => match kind {
+                SttProviderKind::Voicebox => SttProvider::Voicebox,
+                SttProviderKind::OpenAiCompatible => SttProvider::OpenAiCompatible,
+                SttProviderKind::Groq => SttProvider::Groq,
+                SttProviderKind::Local => SttProvider::Local,
+            },
+            None => SttProvider::Off,
         };
-        wizard.tts_enabled = vc.tts_enabled;
-        wizard.tts_provider = if !vc.tts_enabled {
-            TtsProvider::Off
-        } else {
-            match vc.tts_mode {
-                crate::config::TtsMode::Api => TtsProvider::OpenAi,
-                crate::config::TtsMode::Local => TtsProvider::Local,
-            }
+        wizard.tts_provider = match active_primary_tts(&vc) {
+            Some(kind) => match kind {
+                TtsProviderKind::Voicebox => TtsProvider::Voicebox,
+                TtsProviderKind::OpenAiCompatible => TtsProvider::OpenAiCompatible,
+                TtsProviderKind::OpenAi => TtsProvider::OpenAi,
+                TtsProviderKind::Local => {
+                    // The engine field splits Local into Piper and Kokoro,
+                    // and the write side saves it, so the load must read it
+                    // back: enabled alone repainted Piper over a saved kokoro
+                    // on every reopen (#3283).
+                    if config
+                        .providers
+                        .tts
+                        .as_ref()
+                        .and_then(|t| t.local.as_ref())
+                        .is_some_and(|l| l.engine == "kokoro")
+                    {
+                        TtsProvider::Kokoro
+                    } else {
+                        TtsProvider::Local
+                    }
+                }
+            },
+            None => TtsProvider::Off,
         };
+        wizard.tts_enabled = wizard.tts_provider != TtsProvider::Off;
 
         // If Local was saved but the capability isn't available, reset to Off
         if wizard.stt_provider == SttProvider::Local
@@ -992,86 +1072,11 @@ impl OnboardingWizard {
 
         wizard.detect_existing_groq_key();
 
-        // Load STT provider from config
-        if let Some(stt) = config.providers.stt.as_ref() {
-            if stt.voicebox.as_ref().is_some_and(|v| v.enabled) {
-                wizard.stt_provider = SttProvider::Voicebox;
-                wizard.stt_voicebox_base_url = stt.voicebox.as_ref().unwrap().base_url.clone();
-            } else if stt.openai_compatible.as_ref().is_some_and(|v| v.enabled) {
-                wizard.stt_provider = SttProvider::OpenAiCompatible;
-                let oc = stt.openai_compatible.as_ref().unwrap();
-                wizard.stt_openai_compat_base_url = oc.base_url.clone().unwrap_or_default();
-                wizard.stt_openai_compat_model =
-                    oc.model.clone().unwrap_or_else(|| "whisper-1".to_string());
-                wizard.stt_openai_compat_key_input =
-                    super::types::EXISTING_KEY_SENTINEL.to_string();
-            } else if stt.local.as_ref().is_some_and(|l| l.enabled) {
-                wizard.stt_provider = SttProvider::Local;
-            } else if stt.groq.as_ref().is_some_and(|g| g.enabled) {
-                wizard.stt_provider = SttProvider::Groq;
-            } else {
-                wizard.stt_provider = SttProvider::Off;
-            }
-        }
-
-        // Load TTS provider from config
-        if let Some(tts) = config.providers.tts.as_ref() {
-            if tts.voicebox.as_ref().is_some_and(|v| v.enabled) {
-                wizard.tts_provider = TtsProvider::Voicebox;
-                wizard.tts_enabled = true;
-                let vb = tts.voicebox.as_ref().unwrap();
-                wizard.tts_voicebox_base_url = vb.base_url.clone();
-                wizard.tts_voicebox_profile_id = vb.profile_id.clone();
-                wizard.tts_voicebox_engine = vb.engine.clone();
-                wizard.tts_voicebox_engine = vb.engine.clone();
-            } else if tts.openai_compatible.as_ref().is_some_and(|v| v.enabled) {
-                wizard.tts_provider = TtsProvider::OpenAiCompatible;
-                wizard.tts_enabled = true;
-                let oc = tts.openai_compatible.as_ref().unwrap();
-                wizard.tts_openai_compat_base_url = oc.base_url.clone().unwrap_or_default();
-                wizard.tts_openai_compat_model =
-                    oc.model.clone().unwrap_or_else(|| "tts-1".to_string());
-                wizard.tts_openai_compat_voice =
-                    oc.voice.clone().unwrap_or_else(|| "alloy".to_string());
-                wizard.tts_openai_compat_key_input =
-                    super::types::EXISTING_KEY_SENTINEL.to_string();
-            } else if tts.local.as_ref().is_some_and(|l| l.enabled) {
-                let l = tts.local.as_ref().unwrap();
-                // The engine field splits Local into Piper and Kokoro, and the
-                // write side saves it, so the load must read it back: enabled
-                // alone repainted Piper over a saved kokoro on every reopen
-                // (#3283).
-                wizard.tts_provider = if l.engine == "kokoro" {
-                    TtsProvider::Kokoro
-                } else {
-                    TtsProvider::Local
-                };
-                wizard.tts_enabled = true;
-            } else if tts.openai.as_ref().is_some_and(|o| o.enabled) {
-                wizard.tts_provider = TtsProvider::OpenAi;
-                wizard.tts_enabled = true;
-                // Seed voice from [voice] tts_voice
-                wizard.tts_api_voice = vc.tts_voice.clone();
-                // Seed key sentinel if a key exists in providers.tts.openai or providers.openai
-                let has_tts_key = tts
-                    .openai
-                    .as_ref()
-                    .and_then(|o| o.api_key.as_ref())
-                    .is_some_and(|k| !k.is_empty());
-                let has_chat_key = config
-                    .providers
-                    .openai
-                    .as_ref()
-                    .and_then(|o| o.api_key.as_ref())
-                    .is_some_and(|k| !k.is_empty());
-                if has_tts_key || has_chat_key {
-                    wizard.tts_api_key_input = super::types::EXISTING_KEY_SENTINEL.to_string();
-                }
-            } else {
-                wizard.tts_provider = TtsProvider::Off;
-                wizard.tts_enabled = false;
-            }
-        }
+        // Every block's saved VALUES load regardless of enabled (#3431): a
+        // block that exists on disk but is not the active engine still holds
+        // the endpoint, profile and engine the user saved, and switching to
+        // it in the step must show those instead of empty rows.
+        wizard.seed_voice_fields(config);
 
         // Reset Local STT/TTS to Off if capability isn't available (after config loading)
         if wizard.stt_provider == SttProvider::Local
