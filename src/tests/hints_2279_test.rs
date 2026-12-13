@@ -137,7 +137,7 @@ fn the_ladder_is_ordered_by_how_much_it_matters() {
         .map(|hint| hint.command)
         .filter(|command| !command.is_empty())
         .collect();
-    assert_eq!(order, vec!["/clear", "/evolve"]);
+    assert_eq!(order, vec!["/clear", "/evolve", "/help"]);
 
     // With room left the clean-slate line comes back, still under the update:
     // a release waiting is news, a long session is only an option.
@@ -147,7 +147,7 @@ fn the_ladder_is_ordered_by_how_much_it_matters() {
         .map(|hint| hint.command)
         .filter(|command| !command.is_empty())
         .collect();
-    assert_eq!(order, vec!["/evolve", "/new"]);
+    assert_eq!(order, vec!["/evolve", "/new", "/help"]);
 }
 
 #[test]
@@ -173,7 +173,7 @@ fn a_surface_drops_a_hint_it_cannot_run_instead_of_printing_it() {
 fn every_command_the_ladder_names_runs_on_both_surfaces() {
     // A regression guard, not a restatement: drop one of these from the
     // frontend's support list and its hint vanishes with no error anywhere.
-    for command in ["/clear", "/evolve", "/new"] {
+    for command in ["/clear", "/evolve", "/new", "/help"] {
         assert!(
             lookup(command).is_some(),
             "{command} is in the hint ladder, so the terminal must know it"

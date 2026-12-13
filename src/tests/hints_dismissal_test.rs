@@ -52,6 +52,14 @@ fn dismissing_a_tip_reveals_the_next_one() {
     let later = candidates(&state);
     assert_eq!(
         later.first().map(|hint| hint.id),
+        Some("help-door"),
+        "the manual rides behind the first map"
+    );
+
+    state.dismissed.push("help-door".to_string());
+    let after_manual = candidates(&state);
+    assert_eq!(
+        after_manual.first().map(|hint| hint.id),
         Some("isolated-sessions"),
         "and the one behind that"
     );
@@ -66,6 +74,7 @@ fn dismissing_a_tip_reveals_the_next_one() {
     assert!(
         last.iter().all(|hint| hint.id != "fresh-start"
             && hint.id != "sidebar"
+            && hint.id != "help-door"
             && hint.id != "isolated-sessions"),
         "a dismissed line does not come back inside its window"
     );
@@ -82,6 +91,7 @@ fn a_functional_line_cannot_be_dismissed() {
     for id in [
         "seeker",
         "sidebar",
+        "help-door",
         "usage",
         "compaction",
         "fresh-start",

@@ -323,6 +323,22 @@ pub fn candidates(state: &HintState) -> Vec<Hint> {
         });
     }
 
+    // The manual is a rung of its own (#3437). The rungs above teach one door
+    // at a time, and /help is the map of all of them, so it rides the same
+    // gate as the sidebar: both are map advice, and the dismissal store lets
+    // it through exactly when the reader hid the first map. The neutral line
+    // names only the slash door, which both surfaces answer; the window's
+    // copy prefixes its chord through gui_line, because ctrl+h is a word
+    // delete in the terminal and a line that names it there bounces.
+    if state.turns >= SIDEBAR_TIP_TURNS {
+        hints.push(Hint {
+            id: "help-door",
+            text: "/help opens the manual · every chord and command, written down for once"
+                .to_string(),
+            command: "/help",
+        });
+    }
+
     // The old line named this app's own split, a frontend and a backend, which
     // is a fact about our build rather than about the reader's work: nobody
     // could act on it, and it read as trivia about our architecture (#3124).
@@ -390,10 +406,31 @@ pub fn hint(state: &HintState, supported: impl Fn(&str) -> bool) -> Option<Hint>
         .find(|hint| hint.command.is_empty() || supported(hint.command))
 }
 
+/// The desktop rewrite of a rung line (#3437): the window's chord prefixed,
+/// the sentence kept.
+///
+/// The neutral text is written for the terminal on purpose. There ctrl+h is a
+/// word delete and ctrl+u deletes to the line start, so the terminal's honest
+/// doors for these rungs are the slash commands, and help_keys.rs pins that.
+/// The window answers both doors for exactly these two rungs (help_keys.rs
+/// declares ctrl-shift-u and ctrl-h beside the slash commands), so its copy
+/// names the chord too. The rewrite lives in one function that both callers
+/// route through, so the two copies cannot drift.
+pub fn gui_line(hint: &Hint) -> String {
+    match hint.id {
+        "usage" => format!("ctrl-shift-u or {}", hint.text),
+        "help-door" => format!("ctrl-h or {}", hint.text),
+        _ => hint.text.clone(),
+    }
+}
+
 /// The same line for the desktop app, which answers the commands in its own
 /// support list (#2878).
 pub fn gui_hint(state: &HintState) -> Option<Hint> {
-    hint(state, |command| support_gui(command) == Support::Runs)
+    hint(state, |command| support_gui(command) == Support::Runs).map(|hint| Hint {
+        text: gui_line(&hint),
+        ..hint
+    })
 }
 
 /// The task-related line the card above the composer paints right now (#3102).

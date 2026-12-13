@@ -16,7 +16,7 @@ use gpui::{AnyElement, Div, IntoElement, SharedString, div, prelude::*, px, rgb,
 use opencrabs::brain::tools::suggest_options::{SuggestionItem, SuggestionStyle};
 use opencrabs::ui_core::card::{CARD_RADIUS, glass_fill, session_edge};
 use opencrabs::ui_core::commands as slash;
-use opencrabs::ui_core::hints::{Hint, HintState, task_line_hint};
+use opencrabs::ui_core::hints::{Hint, HintState, gui_line, task_line_hint};
 
 use std::ops::Range;
 
@@ -246,8 +246,15 @@ pub(crate) fn composer_hint_for(busy: bool, queued: usize, voice: bool) -> Share
 /// support gate is the window's own, so a card never names a command this
 /// surface cannot run.
 pub(crate) fn task_hint_for(state: &HintState) -> Option<Hint> {
+    // The window's rungs carry their own chord where the window answers one
+    // (#3437): the sentence is derived here, so the card above the composer,
+    // the strip and the tests all read the same rewritten line.
     task_line_hint(state, |command| {
         slash::support_gui(command) == slash::Support::Runs
+    })
+    .map(|hint| Hint {
+        text: gui_line(&hint),
+        ..hint
     })
 }
 
