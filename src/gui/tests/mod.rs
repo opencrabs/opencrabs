@@ -18,6 +18,8 @@ mod instances_test;
 mod instances_wiring_test;
 mod layout_guard_test;
 mod main_test;
+// Header and footer pinned, only the body shrinks (#3432).
+mod modal_shell_test;
 mod onboard_voice_flow_test;
 mod onboard_voice_test;
 mod plan_strip_test;

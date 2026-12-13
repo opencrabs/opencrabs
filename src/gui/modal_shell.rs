@@ -169,29 +169,3 @@ pub fn footer(text_value: String) -> Div {
         .text_color(rgb(shown.text_faint))
         .child(SharedString::from(text_value))
 }
-
-#[cfg(test)]
-mod tests {
-    /// The body is the only shrinking row and the header and footer are
-    /// pinned. Read off the source because layout can only be dispatched in
-    /// a live window; each of these is a line a later edit could drop, and
-    /// dropping them lets a long body squeeze the command footer out of the
-    /// card, which is what the #3432 save review did.
-    #[test]
-    fn body_shrinks_and_header_footer_are_pinned() {
-        let src = include_str!("modal_shell.rs");
-        assert!(
-            src.contains(".flex_1()\n                .min_h_0()"),
-            "only the body shrinks"
-        );
-        assert!(
-            src.contains(".overflow_hidden()"),
-            "a long body clips instead of overflowing"
-        );
-        let pinned = src.matches(".flex_none()").count();
-        assert!(
-            pinned >= 2,
-            "header and footer must be flex_none, found {pinned}"
-        );
-    }
-}
