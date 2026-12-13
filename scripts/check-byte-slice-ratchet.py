@@ -51,6 +51,7 @@ import collections
 import contextlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -65,8 +66,14 @@ WARN_SUMMARY = re.compile(r"^\d+ warnings? emitted$")
 # The single clippy invocation. Both halves matter: -D warnings is the gate
 # every other lint already lives under, --force-warn is what lets this lint
 # exist as a warning next to it (see the module docstring).
+#
+# argv[0] is the clippy front-end, cargo by default. The CI lint leg on the
+# self-hosted macOS runner sets RATCHET_CLIPPY=forge so the ratchet reads the
+# same Forge clippy run that leg compiles with; the Linux/fork legs leave it
+# cargo. Only the front-end swaps, the lint selection below is unchanged.
+CLIPPY_CMD = os.environ.get("RATCHET_CLIPPY", "cargo")
 CLIPPY_ARGS = [
-    "cargo",
+    CLIPPY_CMD,
     "clippy",
     "--locked",
     "--lib",
