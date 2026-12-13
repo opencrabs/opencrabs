@@ -134,6 +134,15 @@ impl OnboardingState {
         Self::load().gui_welcomed
     }
 
+    /// Whether finishing setup right now should also greet. A real first run
+    /// only: a quick jump is a settings save on a finished install, and an
+    /// install the GUI already welcomed never greets twice. The boot gate
+    /// (`gui/app.rs`) reads the same two facts from the same file, so both
+    /// halves agree on what counts as first run (#3433).
+    pub fn should_greet_on_finish(quick_jump: bool) -> bool {
+        !quick_jump && !Self::gui_welcomed()
+    }
+
     /// Make sure a progress file exists, so an install the desktop app has
     /// just provisioned is not mistaken for one that predates the file
     /// (#3268).

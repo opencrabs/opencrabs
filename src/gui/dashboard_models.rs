@@ -1008,17 +1008,21 @@ impl Dashboard {
             // The flow the user actually finished decides which prompt greets
             // them, and it has to be read here for the same reason (#3270).
             let mode = ob.mode();
-            (ob.finish(), ob.workspace(), pair, mode)
+            // A quick jump is a settings save on a finished install, not a
+            // first run, so the greeting decision needs it before `finish`
+            // consumes the step (#3433).
+            let quick_jump = ob.wizard.quick_jump;
+            (ob.finish(), ob.workspace(), pair, mode, quick_jump)
         });
         match finished {
-            Some((onboard::Finish::Failed(e), _, _, _)) => {
+            Some((onboard::Finish::Failed(e), _, _, _, _)) => {
                 logging::error(&format!("onboarding save: {e}"));
                 self.turn
                     .live
                     .notices
                     .push(format!("setup did not save: {e}"));
             }
-            Some((onboard::Finish::Saved { brain_prompt }, workspace, pair, mode)) => {
+            Some((onboard::Finish::Saved { brain_prompt }, workspace, pair, mode, quick_jump)) => {
                 self.onboard = None;
                 self.screen = Screen::Chat;
                 self.refocus_screen();
@@ -1031,8 +1035,15 @@ impl Dashboard {
                 // itself instead of leaving an empty chat (#3270). The reload
                 // above has already dropped `agent_ready`, so this waits for
                 // the bridge to come back on the settings just written, and
-                // names the pair it landed on rather than the old one.
-                self.welcome_pending = Some(mode);
+                // names the pair it landed on rather than the old one. A
+                // quick jump on an already-welcomed install is not a first
+                // run: the voice receipt below is the only thing its save
+                // adds to the chat (#3433).
+                if opencrabs::tui::onboarding::state::OnboardingState::should_greet_on_finish(
+                    quick_jump,
+                ) {
+                    self.welcome_pending = Some(mode);
+                }
                 self.setup_confirmation = Some(
                     match opencrabs::config::Config::load_with_status() {
                         Ok((config, status)) if !status.autofixed && !status.recovered => {

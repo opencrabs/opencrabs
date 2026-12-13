@@ -19,11 +19,11 @@ impl Dashboard {
     /// conversation for the row to belong to. `Ready` and `SessionCreated`
     /// both retry this, because either one can be the last to arrive.
     pub(crate) fn send_gui_welcome(&mut self, cx: &mut Context<Self>) {
-        let Some(mode) = self.welcome_pending else {
-            return;
-        };
         // A clean setup writes its voice receipt first. The saved event calls
-        // this again, so the welcome cannot clear the only visible copy.
+        // this again, so the welcome cannot clear the only visible copy. The
+        // receipt runs with or without a pending welcome: a quick-jump save
+        // posts the receipt and nothing else, because it never set
+        // `welcome_pending` (#3433).
         if let Some(mut confirmation) = self.setup_confirmation.clone()
             && confirmation.error.is_none()
         {
@@ -51,6 +51,12 @@ impl Dashboard {
             );
             return;
         }
+        // The agent turn is the first-run half only. A quick jump leaves
+        // `welcome_pending` unset, so this guard is what keeps a settings
+        // save from starting a conversation (#3433).
+        let Some(mode) = self.welcome_pending else {
+            return;
+        };
         if !self.agent_ready {
             return;
         }

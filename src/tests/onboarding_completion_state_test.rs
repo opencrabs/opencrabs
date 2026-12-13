@@ -214,3 +214,51 @@ fn the_window_welcome_does_not_finish_the_terminal_onboarding() {
         assert!(is_first_time(), "the terminal still has its own first run");
     });
 }
+
+// ─── The finish gate (#3433) ────────────────────────────────────────────────
+//
+// Finishing setup used to greet on every save, so a quick jump (a voice
+// settings change on an install that finished onboarding long ago) put a full
+// welcome prompt into the chat as an agent turn. The gate is a real first run
+// only, and both halves of it are recorded facts on disk.
+
+#[test]
+fn a_quick_jump_finish_never_greets() {
+    let (_temp, home) = temp_home(Some(ENABLED_CLI_WITH_MODEL));
+    with_home_override(home, || {
+        OnboardingState::ensure_progress_file();
+        assert!(
+            !OnboardingState::should_greet_on_finish(true),
+            "a quick jump is a settings save, not a first run"
+        );
+    });
+}
+
+#[test]
+fn a_full_finish_greets_exactly_once() {
+    let (_temp, home) = temp_home(Some(ENABLED_CLI_WITH_MODEL));
+    with_home_override(home, || {
+        OnboardingState::ensure_progress_file();
+        assert!(
+            OnboardingState::should_greet_on_finish(false),
+            "an unwelcomed install greets on a full finish"
+        );
+        OnboardingState::mark_gui_welcomed();
+        assert!(
+            !OnboardingState::should_greet_on_finish(false),
+            "a welcomed install never greets twice"
+        );
+    });
+}
+
+#[test]
+fn a_welcomed_install_never_greets_even_with_a_full_finish() {
+    let (_temp, home) = temp_home(Some(ENABLED_CLI_ONLY));
+    with_home_override(home, || {
+        OnboardingState::mark_gui_welcomed();
+        assert!(
+            !OnboardingState::should_greet_on_finish(false),
+            "the marker is the decision, not the wizard's flow"
+        );
+    });
+}
