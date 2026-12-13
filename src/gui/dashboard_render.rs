@@ -4519,33 +4519,38 @@ fn hint_line(hint: &Hint, cx: &mut Context<Dashboard>) -> impl IntoElement {
                         .child(SharedString::from(hint.text.clone())),
                 ),
         );
-    // Only a hint the reader may hide gets the control, and only while the
-    // pointer is on the line: a permanent × on every line would be a button
-    // asking to be pressed by accident. The class comes from the engine, which
-    // keeps the warnings (a context about to overflow) undismissable: hiding
-    // the one line that says the conversation is running out of room is not a
-    // preference, it is a way to lose work.
-    if over && dismissible(hint.id) {
+    // Only a hint the reader may hide gets the control. The control is always
+    // present for a dismissible line and only visible while the pointer is on
+    // the line: a permanent × would be a button asking to be pressed by
+    // accident, but an × that appears on hover takes its width from the row,
+    // and a wrapping sentence (#3162) re-wraps every time the pointer crosses
+    // (#3436). Painted at zero opacity while idle, the control keeps its box,
+    // so the sentence has one width and one wrap in both states. The class
+    // comes from the engine, which keeps the warnings (a context about to
+    // overflow) undismissable: hiding the one line that says the conversation
+    // is running out of room is not a preference, it is a way to lose work.
+    if dismissible(hint.id) {
         let id = hint.id;
-        line = line.child(
-            div()
-                .id("hint-dismiss")
-                .flex_none()
-                .px_1()
-                .rounded(px(4.0))
-                .text_xs()
-                .text_color(rgb(shown.text_muted))
-                .cursor_pointer()
-                .hover(|d| d.bg(rgb(shown.track)).text_color(rgb(shown.text_normal)))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this: &mut Dashboard, _ev, _window, cx| {
-                        cx.stop_propagation();
-                        this.dismiss_hint(id, cx);
-                    }),
-                )
-                .child(SharedString::from("×")),
-        );
+        let dismiss = div()
+            .id("hint-dismiss")
+            .flex_none()
+            .px_1()
+            .rounded(px(4.0))
+            .text_xs()
+            .text_color(rgb(shown.text_muted))
+            .cursor_pointer()
+            .hover(|d| d.bg(rgb(shown.track)).text_color(rgb(shown.text_normal)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this: &mut Dashboard, _ev, _window, cx| {
+                    cx.stop_propagation();
+                    this.dismiss_hint(id, cx);
+                }),
+            )
+            .child(SharedString::from("×"));
+        // Idle, the control keeps its box at zero ink instead of leaving the
+        // row: presence decides the wrap, hover decides visibility.
+        line = line.child(dismiss.when(!over, |d| d.opacity(0.0)));
     }
     line
 }

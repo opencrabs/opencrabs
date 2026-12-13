@@ -4200,6 +4200,33 @@ fn the_hint_line_wraps_instead_of_truncating() {
     );
 }
 
+/// #3436: the × used to be created only while the pointer was on the line,
+/// so its width left and returned with the pointer and the wrapping sentence
+/// re-wrapped on every crossing.
+#[test]
+fn the_hint_line_keeps_its_width_when_the_pointer_arrives() {
+    let render = include_str!("../dashboard_render.rs");
+    let line = fn_body(render, "hint_line");
+    assert!(
+        line.contains("if dismissible(hint.id) {"),
+        "every dismissible line reserves the control, hovered or not: {line}"
+    );
+    assert!(
+        !line.contains("if over && dismissible"),
+        "hover decides visibility, never presence: {line}"
+    );
+    // Idle, the control keeps its box at zero ink instead of leaving the row:
+    // dropping it would hand its width back to the sentence, which re-wraps.
+    assert!(
+        line.contains("opacity(0.0)"),
+        "the idle control reserves its width invisibly: {line}"
+    );
+    assert!(
+        line.contains("hint-dismiss"),
+        "the control itself stays: {line}"
+    );
+}
+
 /// #3190: the prose a turn is still sending paints INSIDE the live card.
 ///
 /// Reported: the narration streamed in a bubble under the tool block and only
