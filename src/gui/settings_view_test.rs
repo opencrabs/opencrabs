@@ -5,7 +5,8 @@ use opencrabs::config::{Config, ProviderConfig};
 use crate::settings_view::{
     RowValue, SPECS, SettingKind, SettingSpec, SettingsSection, WriteOp, advance, bind_guard_note,
     bind_warning, credential_rows, current_values, home_display_name, pane_index, parse_port,
-    row_editable, section_rows, step_number, value_from_json, value_label, write_op,
+    row_editable, section_rows, step_number, value_from_json, value_label, values_from_json,
+    write_op,
 };
 
 fn spec_of(key: &str) -> &'static SettingSpec {
