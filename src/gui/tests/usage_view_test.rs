@@ -1,0 +1,203 @@
+//! Desktop Usage cards stay a summary, not an uncapped database dump (#3435).
+//! Pure curation and table tests live here; GPUI element behavior is pinned by
+//! the shared dashboard key tests rather than a second input path.
+
+use crate::usage_view::{
+    KPI_TITLES, TrendMetric, chart_rows, chart_tones, model_table, more_label, project_table,
+    trend_strip, visible_rows,
+};
+use opencrabs::ui_core::usage::view_model::{
+    DailyRow, ModelRow, ModelVariantRow, ProjectRow, RemainderRow, SummaryView, UsageViewModel,
+};
+
+fn day(day: usize, tokens: i64, cost: f64, calls: i64) -> DailyRow {
+    DailyRow {
+        short_date: format!("12-{day:02}"),
+        tokens_str: tokens.to_string(),
+        bar_ratio: tokens as f64 / 1_000.0,
+        tokens,
+        cost,
+        calls,
+    }
+}
+
+fn vm_with_daily(daily: Vec<DailyRow>) -> UsageViewModel {
+    UsageViewModel {
+        period_label: "Week".into(),
+        version: "test".into(),
+        summary: SummaryView {
+            tokens_str: "0".into(),
+            cost_str: "$0.00".into(),
+            sessions_str: "0".into(),
+            calls_str: "0".into(),
+            unpriced_marker: None,
+        },
+        daily,
+        projects: Vec::new(),
+        models: Vec::new(),
+        tools: Vec::new(),
+        activities: Vec::new(),
+        cache: None,
+        window_label: String::new(),
+        daily_chart: Vec::new(),
+        daily_older_count: 0,
+        projects_remainder: None,
+        models_remainder: None,
+        tools_remainder: None,
+    }
+}
+
+#[test]
+fn curated_chart_is_already_chronological_and_keeps_its_remainder() {
+    let mut vm = vm_with_daily(vec![
+        day(3, 300, 3.0, 3),
+        day(2, 200, 2.0, 2),
+        day(1, 100, 1.0, 1),
+    ]);
+    vm.daily_chart = vec![day(1, 100, 1.0, 1), day(2, 200, 2.0, 2)];
+    vm.daily_older_count = 5;
+
+    let (rows, older) = chart_rows(&vm);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].short_date, "12-01");
+    assert_eq!(rows[1].short_date, "12-02");
+    assert_eq!(older, 5);
+}
+
+#[test]
+fn legacy_daily_rows_are_reversed_and_capped_for_an_older_host() {
+    let mut vm = vm_with_daily((1..=16).rev().map(|n| day(n, n as i64, 0.0, 1)).collect());
+    let (rows, older) = chart_rows(&vm);
+    assert_eq!(rows.len(), 14);
+    assert_eq!(rows.first().unwrap().short_date, "12-01");
+    assert_eq!(rows.last().unwrap().short_date, "12-14");
+    assert_eq!(older, 2);
+
+    vm.daily.clear();
+    let (empty, older) = chart_rows(&vm);
+    assert!(empty.is_empty());
+    assert_eq!(older, 0);
+}
+
+#[test]
+fn kpi_trends_split_the_period_into_four_normalized_buckets() {
+    let rows = vec![
+        day(1, 100, 0.0, 0),
+        day(2, 200, 1.0, 2),
+        day(3, 300, 1.0, 0),
+        day(4, 400, 2.0, 4),
+    ];
+    assert_eq!(trend_strip(&rows, TrendMetric::Tokens), [0.25, 0.5, 0.75, 1.0]);
+    assert_eq!(trend_strip(&rows, TrendMetric::Cost), [0.0, 0.5, 0.5, 1.0]);
+    assert_eq!(trend_strip(&rows, TrendMetric::Sessions), [0.0, 1.0, 0.0, 1.0]);
+    assert_eq!(trend_strip(&rows, TrendMetric::Calls), [0.0, 0.5, 0.0, 1.0]);
+    assert_eq!(trend_strip(&[], TrendMetric::Tokens), [0.0; 4]);
+}
+
+#[test]
+fn secondary_cards_cap_and_expand_without_mutating_their_source() {
+    let rows = (0..12).collect::<Vec<_>>();
+    assert_eq!(visible_rows(&rows, 10, false), &rows[..10]);
+    assert_eq!(visible_rows(&rows, 10, true), &rows[..]);
+    assert_eq!(visible_rows(&rows[..10], 10, false), &rows[..10]);
+    assert_eq!(rows.len(), 12);
+}
+
+#[test]
+fn more_rows_report_hidden_count_and_aggregate_context() {
+    let remainder = RemainderRow {
+        count: 2,
+        cost_str: Some("$4.00".into()),
+        tokens_str: Some("1K".into()),
+        calls_str: Some("8".into()),
+    };
+    assert_eq!(
+        more_label(false, 2, Some(&remainder)),
+        "+2 more · cost $4.00 · 1K tokens · 8 calls"
+    );
+    assert!(more_label(true, 2, Some(&remainder)).starts_with("collapse"));
+    assert_eq!(more_label(false, 2, None), "+2 more");
+}
+
+#[test]
+fn summary_labels_name_their_units() {
+    assert_eq!(KPI_TITLES, ["Tokens", "Cost (USD)", "Sessions", "Calls"]);
+}
+
+#[test]
+fn decorative_tones_come_from_the_active_accent() {
+    let shown = crate::palette::current();
+    let tones = chart_tones();
+    assert_eq!(tones.strong, shown.accent);
+    assert_eq!(
+        tones.mid,
+        opencrabs::config::gui_theme::mix(shown.bg, shown.accent, 55, 100)
+    );
+    assert_eq!(
+        tones.soft,
+        opencrabs::config::gui_theme::mix(shown.bg, shown.accent, 18, 100)
+    );
+}
+
+#[test]
+fn usage_render_includes_cache_header_without_truncating_model_names() {
+    let long_name = "development/qwen3.7-max-20260520-preview".to_string();
+    let table = model_table(&[ModelRow {
+        name: long_name.clone(),
+        cost_str: "~$1.23".into(),
+        estimated: true,
+        tokens_str: "45.6K".into(),
+        calls_str: "12".into(),
+        cache_cell: Some("87% cache".into()),
+        variants: vec![ModelVariantRow {
+            name: "qwen3.7-max-20260520".into(),
+            cost_str: "$1.00".into(),
+            tokens_str: "40.0K".into(),
+            calls_str: "10".into(),
+        }],
+    }]);
+    assert_eq!(table.headers, ["Model", "Cost", "Tokens", "Cache", "Requests"]);
+    assert_eq!(table.rows[0].cells[0], long_name);
+    assert_eq!(table.rows[0].cells[1], "~$1.23");
+    assert!(table.rows[0].estimated);
+    assert_eq!(table.rows[0].cells[3], "87%");
+    assert_eq!(table.rows[1].cells[3], "");
+    assert!(!table.rows[0].cells[0].contains('…'));
+}
+
+#[test]
+fn usage_render_omits_empty_cache_column_and_keeps_project_names() {
+    let table = model_table(&[ModelRow {
+        name: "model-without-cache-data".into(),
+        cost_str: "$0.00".into(),
+        estimated: false,
+        tokens_str: "0".into(),
+        calls_str: "0".into(),
+        cache_cell: None,
+        variants: Vec::new(),
+    }]);
+    assert_eq!(table.headers, ["Model", "Cost", "Tokens", "Requests"]);
+
+    let project = "Development / truelens regulatory compliance".to_string();
+    let projects = project_table(&[ProjectRow {
+        name: project.clone(),
+        cost_str: "$2.34".into(),
+        tokens_str: "67.8K".into(),
+        sessions_str: "3".into(),
+    }]);
+    assert_eq!(projects.rows[0].cells[0], project);
+    assert!(!projects.rows[0].cells[0].contains("..."));
+}
+
+#[test]
+fn renderer_pins_keep_focus_enter_warnings_and_numeric_alignment() {
+    let source = include_str!("../usage_view.rs");
+    assert!(source.contains(".w(rems(6.0)).flex_shrink_0().text_right()"));
+    assert!(source.contains("focus_card(cache_card(&vm.cache).flex_basis(rems(20.0)), 5, focused)"));
+    assert!(source.contains("toggle_card(kind);"));
+    assert!(source.contains("cx.notify();"));
+    assert!(source.contains(".take(CACHE_VISIBLE_MODELS)"));
+    assert!(source.contains("Enter: full cache-price breakdown"));
+    assert!(source.contains("vm.summary.unpriced_marker.as_deref()"));
+    assert!(!source.contains("#[cfg(test)]"));
+}

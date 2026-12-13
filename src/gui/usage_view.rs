@@ -16,11 +16,14 @@
 //! - Names keep their full text and wrap when necessary. Project and model
 //!   ledgers use real columns instead of one clipped label/value string.
 
+use std::{cell::RefCell, collections::HashSet};
+
 use crate::palette;
-use gpui::{Div, div, prelude::*, rems, rgb};
+use gpui::{Context, Div, div, prelude::*, rems, rgb};
 
 use opencrabs::ui_core::usage::view_model::{
-    ActivityRow, DailyRow, HitBand, ModelRow, ProjectRow, ToolRow, UsageViewModel,
+    DAILY_CHART_CAP, MODEL_CARD_CAP, PROJECT_CARD_CAP, TOOL_CARD_CAP, ActivityRow, DailyRow,
+    HitBand, ModelRow, ProjectRow, RemainderRow, ToolRow, UsageViewModel,
 };
 
 use crate::theme::{self, Size};
@@ -30,6 +33,22 @@ use crate::theme::{self, Size};
 const CARD_BASIS_REM: f32 = 24.0;
 /// The track a bar draws inside. Fixed so ratios are comparable across rows.
 const BAR_REM: f32 = 7.0;
+/// The daily chart's box and column width. Rem-sized so window zoom keeps the
+/// same proportions the rest of the screen has.
+const CHART_HEIGHT_REM: f32 = 10.0;
+const CHART_COLUMN_REM: f32 = 2.0;
+/// How many date labels a fourteen-day chart shows between its edges.
+const CHART_LABEL_EVERY: usize = 4;
+/// Compact cache lines before the Enter breakdown takes over.
+const CACHE_VISIBLE_MODELS: usize = 3;
+
+/// The four summary cards, in the pinned strip's left-to-right order.
+pub(crate) const KPI_TITLES: [&str; 4] = [
+    "Tokens",
+    "Cost (USD)",
+    "Sessions",
+    "Calls",
+];
 
 /// Decorative usage tones follow the live accent instead of inventing a
 /// second palette. These are the same 55% and 18% mixes used by `/theme` for
@@ -48,6 +67,71 @@ pub(crate) fn chart_tones() -> ChartTones {
         mid: opencrabs::config::gui_theme::mix(shown.bg, shown.accent, 55, 100),
         soft: opencrabs::config::gui_theme::mix(shown.bg, shown.accent, 18, 100),
     }
+}
+
+/// Which daily series feeds a KPI's four-segment strip. Sessions has no
+/// per-day count in the ledger, so its strip reads active-day cadence from
+/// call presence rather than inventing a session number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TrendMetric {
+    Tokens,
+    Cost,
+    Sessions,
+    Calls,
+}
+
+/// Four equal time buckets over the chronological chart rows. Each segment is
+/// its bucket's share of the busiest bucket, so a strip is a shape, not an
+/// absolute value.
+pub(crate) fn trend_strip(chart: &[DailyRow], metric: TrendMetric) -> [f64; 4] {
+    if chart.is_empty() {
+        return [0.0; 4];
+    }
+    let mut sums = [0.0_f64; 4];
+    for (index, row) in chart.iter().enumerate() {
+        let bucket = index * 4 / chart.len();
+        sums[bucket] += match metric {
+            TrendMetric::Tokens => row.tokens as f64,
+            TrendMetric::Cost => row.cost,
+            TrendMetric::Sessions => {
+                if row.calls > 0 { 1.0 } else { 0.0 }
+            }
+            TrendMetric::Calls => row.calls as f64,
+        };
+    }
+    let busiest = sums.iter().fold(0.0_f64, f64::max);
+    if busiest <= 0.0 {
+        return [0.0; 4];
+    }
+    sums.map(|sum| sum / busiest)
+}
+
+/// Which cards a desktop-local expansion can widen. The shared card grid and
+/// its focus contract never see this state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ExpandableCard {
+    Projects,
+    Models,
+    Tools,
+}
+
+thread_local! {
+    /// Collapsed is the default every launch, so nothing here is persisted.
+    static EXPANDED_CARDS: RefCell<HashSet<ExpandableCard>> = RefCell::new(HashSet::new());
+}
+
+fn card_is_expanded(kind: ExpandableCard) -> bool {
+    EXPANDED_CARDS.with(|set| set.borrow().contains(&kind))
+}
+
+fn toggle_card(kind: ExpandableCard) {
+    EXPANDED_CARDS.with(|set| {
+        if set.borrow().contains(&kind) {
+            set.borrow_mut().remove(&kind);
+        } else {
+            set.borrow_mut().insert(kind);
+        }
+    });
 }
 
 fn text(s: impl Into<gpui::SharedString>, size: Size, color: u32) -> Div {
@@ -112,31 +196,115 @@ fn empty_note(what: &str) -> Div {
     )
 }
 
-/// Daily Activity: date, tokens, bar. Most recent day first (view model
-/// guarantees the order; this renders it).
-fn daily_card(rows: &[DailyRow]) -> Div {
-    let mut body = card_shell("Daily activity");
+/// A four-segment strip on a summary card. These shapes are intentionally
+/// secondary to the value above them: they show where the period concentrated,
+/// not four extra numbers to read.
+fn trend_strip_view(values: [f64; 4]) -> Div {
+    let tones = chart_tones();
+    let mut strip = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(rems(0.2))
+        .pt(rems(0.45));
+    for ratio in values {
+        let height = (0.2 + ratio as f32 * 0.55).clamp(0.2, 0.75);
+        let color = if ratio >= 0.75 {
+            tones.strong
+        } else if ratio >= 0.4 {
+            tones.mid
+        } else {
+            tones.soft
+        };
+        strip = strip.child(
+            div()
+                .w(rems(1.35))
+                .h(rems(height))
+                .rounded_sm()
+                .bg(rgb(color)),
+        );
+    }
+    strip
+}
+
+/// Which accent tone a chronological column gets. The latest days carry the
+/// strongest tone, while the shape still comes from relative token height.
+fn chart_color(index: usize, len: usize) -> u32 {
+    let position = (index + 1) as f32 / len.max(1) as f32;
+    let tones = chart_tones();
+    if position >= 0.75 {
+        tones.strong
+    } else if position >= 0.4 {
+        tones.mid
+    } else {
+        tones.soft
+    }
+}
+
+/// Daily Activity: oldest to newest, capped before painting. The busy chart
+/// is a chart, not the fourteen-row ledger the old window repeated under the
+/// summary.
+fn daily_chart_card(rows: &[DailyRow], older_count: usize) -> Div {
+    let mut body = card_shell("Daily activity · tokens");
     if rows.is_empty() {
         return body.child(empty_note("days"));
     }
-    for d in rows {
-        body = body.child(row(
-            text(
-                d.short_date.clone(),
+    let peak = rows
+        .iter()
+        .max_by_key(|row| row.tokens)
+        .unwrap_or(&rows[0]);
+    let mut chart = div()
+        .flex()
+        .flex_row()
+        .items_end()
+        .gap(rems(0.35))
+        .h(rems(CHART_HEIGHT_REM));
+    for (index, row) in rows.iter().enumerate() {
+        let height = (row.bar_ratio as f32 * CHART_HEIGHT_REM).max(0.2);
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_end()
+            .gap(rems(0.25))
+            .flex_basis(rems(CHART_COLUMN_REM))
+            .flex_grow()
+            .flex_shrink();
+        if row.short_date == peak.short_date {
+            column = column.child(text(
+                format!("peak {}", peak.tokens_str),
                 Size::Xs,
                 palette::current().text_muted,
-            ),
+            ));
+        }
+        column = column.child(
             div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(rems(0.5))
-                .child(bar(d.bar_ratio, chart_tones().strong))
-                .child(text(
-                    d.tokens_str.clone(),
-                    Size::Xs,
-                    palette::current().text_normal,
-                )),
+                .w(rems(0.75))
+                .h(rems(height))
+                .rounded_sm()
+                .bg(rgb(chart_color(index, rows.len()))),
+        );
+        if index % CHART_LABEL_EVERY == 0 || index + 1 == rows.len() {
+            column = column.child(text(
+                row.short_date.clone(),
+                Size::Xs,
+                palette::current().text_faint,
+            ));
+        }
+        chart = chart.child(column);
+    }
+    body = body.child(chart).child(
+        div()
+            .w_full()
+            .h(rems(0.1))
+            .rounded_sm()
+            .bg(rgb(palette::current().track)),
+    );
+    if older_count > 0 {
+        body = body.child(text(
+            format!("{older_count} older days rolled into history"),
+            Size::Xs,
+            palette::current().text_faint,
         ));
     }
     body
@@ -167,7 +335,7 @@ impl TableRow {
     }
 }
 
-fn project_table(rows: &[ProjectRow]) -> Table {
+pub(crate) fn project_table(rows: &[ProjectRow]) -> Table {
     Table {
         headers: ["Project", "Cost", "Tokens", "Sessions"]
             .into_iter()
@@ -187,7 +355,7 @@ fn project_table(rows: &[ProjectRow]) -> Table {
     }
 }
 
-fn model_table(rows: &[ModelRow]) -> Table {
+pub(crate) fn model_table(rows: &[ModelRow]) -> Table {
     // Match the terminal: an entirely unmeasured cache column is omitted,
     // while a row without its own split stays blank rather than claiming 0%.
     let show_cache = rows.iter().any(|model| model.cache_cell.is_some());
@@ -294,32 +462,164 @@ fn wide_card_shell(title: &str) -> Div {
     card_shell(title).flex_basis(rems(46.0))
 }
 
+/// The collapsed card shows its top rows; expanding is a local paint choice,
+/// never a view-model mutation. All variants stay attached to their model.
+pub(crate) fn visible_rows<T>(rows: &[T], cap: usize, expanded: bool) -> &[T] {
+    if expanded || rows.len() <= cap {
+        rows
+    } else {
+        &rows[..cap]
+    }
+}
+
+/// A collapsed card reports how much it is hiding, with rolled-up totals when
+/// the view model has them. An expanded card offers the way back.
+pub(crate) fn more_label(
+    expanded: bool,
+    hidden: usize,
+    remainder: Option<&RemainderRow>,
+) -> String {
+    let mut label = if expanded {
+        "collapse".to_string()
+    } else {
+        format!("+{hidden} more")
+    };
+    let Some(remainder) = remainder else {
+        return label;
+    };
+    let parts = [
+        remainder
+            .cost_str
+            .as_ref()
+            .map(|cost| format!("cost {cost}")),
+        remainder
+            .tokens_str
+            .as_ref()
+            .map(|tokens| format!("{tokens} tokens")),
+        remainder
+            .calls_str
+            .as_ref()
+            .map(|calls| format!("{calls} calls")),
+    ];
+    let totals = parts
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    if !totals.is_empty() {
+        label.push_str(" · ");
+        label.push_str(&totals);
+    }
+    label
+}
+
+/// Expand or collapse without changing the shared card index ring. Plain
+/// clickable rows are the established dashboard idiom, so this adds no state
+/// machine or keyboard binding of its own.
+fn more_row(
+    kind: ExpandableCard,
+    expanded: bool,
+    hidden: usize,
+    remainder: Option<&RemainderRow>,
+    cx: &mut Context<crate::Dashboard>,
+) -> Div {
+    let shown = palette::current();
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .mt(rems(0.35))
+        .px(rems(0.6))
+        .py(rems(0.35))
+        .rounded_sm()
+        .cursor_pointer()
+        .hover(|row| row.bg(rgb(shown.panel_hi)))
+        .on_click(cx.listener(move |_this, _event, _window, cx| {
+            toggle_card(kind);
+            cx.notify();
+        }))
+        .child(text(
+            more_label(expanded, hidden, remainder),
+            Size::Xs,
+            shown.accent,
+        ))
+        .child(text(
+            if expanded { "show top rows" } else { "expand" },
+            Size::Xs,
+            shown.text_faint,
+        ))
+}
+
 /// By Project: full name, cost, tokens and sessions in separate columns.
-fn projects_card(rows: &[ProjectRow]) -> Div {
-    let body = wide_card_shell("By project");
+fn projects_card(
+    rows: &[ProjectRow],
+    remainder: &Option<RemainderRow>,
+    cx: &mut Context<crate::Dashboard>,
+) -> Div {
+    let expanded = card_is_expanded(ExpandableCard::Projects);
+    let mut body = card_shell("By project · cost, tokens, sessions");
     if rows.is_empty() {
         return body.child(empty_note("projects"));
     }
-    body.child(table(&project_table(rows)))
+    body = body.child(table(&project_table(visible_rows(
+        rows,
+        PROJECT_CARD_CAP,
+        expanded,
+    ))));
+    if rows.len() > PROJECT_CARD_CAP {
+        body = body.child(more_row(
+            ExpandableCard::Projects,
+            expanded,
+            rows.len() - PROJECT_CARD_CAP,
+            remainder.as_ref(),
+            cx,
+        ));
+    }
+    body
 }
 
 /// By Model: parent and variant rows share aligned columns, including the
 /// measured cache percentage when the ledger has one.
-fn models_card(rows: &[ModelRow]) -> Div {
-    let body = wide_card_shell("By model");
+fn models_card(
+    rows: &[ModelRow],
+    remainder: &Option<RemainderRow>,
+    cx: &mut Context<crate::Dashboard>,
+) -> Div {
+    let expanded = card_is_expanded(ExpandableCard::Models);
+    let mut body = card_shell("By model · cost, tokens, cache, requests");
     if rows.is_empty() {
         return body.child(empty_note("models"));
     }
-    body.child(table(&model_table(rows)))
+    body = body.child(table(&model_table(visible_rows(
+        rows,
+        MODEL_CARD_CAP,
+        expanded,
+    ))));
+    if rows.len() > MODEL_CARD_CAP {
+        body = body.child(more_row(
+            ExpandableCard::Models,
+            expanded,
+            rows.len() - MODEL_CARD_CAP,
+            remainder.as_ref(),
+            cx,
+        ));
+    }
+    body
 }
 
 /// Core Tools: name, calls, bar against the top tool.
-fn tools_card(rows: &[ToolRow]) -> Div {
-    let mut body = card_shell("Core tools");
+fn tools_card(
+    rows: &[ToolRow],
+    remainder: &Option<RemainderRow>,
+    cx: &mut Context<crate::Dashboard>,
+) -> Div {
+    let expanded = card_is_expanded(ExpandableCard::Tools);
+    let mut body = card_shell("Core tools · calls");
     if rows.is_empty() {
         return body.child(empty_note("tool calls"));
     }
-    for t in rows {
+    for t in visible_rows(rows, TOOL_CARD_CAP, expanded) {
         body = body.child(row(
             text(t.name.clone(), Size::Xs, palette::current().text_normal),
             div()
@@ -335,13 +635,22 @@ fn tools_card(rows: &[ToolRow]) -> Div {
                 )),
         ));
     }
+    if rows.len() > TOOL_CARD_CAP {
+        body = body.child(more_row(
+            ExpandableCard::Tools,
+            expanded,
+            rows.len() - TOOL_CARD_CAP,
+            remainder.as_ref(),
+            cx,
+        ));
+    }
     body
 }
 
 /// By Activity: category, cost, turns, one-shot share, bar against the
-/// costliest category.
+/// costliest category. The eight-row cap lives in the shared view model.
 fn activities_card(rows: &[ActivityRow]) -> Div {
-    let mut body = card_shell("By activity");
+    let mut body = card_shell("By activity · cost, turns, one-shot");
     if rows.is_empty() {
         return body.child(empty_note("activity"));
     }
@@ -375,10 +684,11 @@ fn band_color(b: HitBand) -> u32 {
     }
 }
 
-/// Cache Efficiency: overall hit rate in its traffic-light colour, per-model
-/// lines, or the fallback `X / Y cached` line for ledgers without splits.
+/// Cache Efficiency sits beside the chart instead of competing with the
+/// project table. Three model lines and savings answer the useful question;
+/// the existing Enter breakdown owns the full price arithmetic.
 fn cache_card(cache: &Option<opencrabs::ui_core::usage::view_model::CacheView>) -> Div {
-    let mut body = card_shell("Cache efficiency");
+    let mut body = card_shell("Cache efficiency · read hits");
     let Some(c) = cache else {
         return body.child(empty_note("cache splits"));
     };
@@ -399,7 +709,7 @@ fn cache_card(cache: &Option<opencrabs::ui_core::usage::view_model::CacheView>) 
             body = body.child(text(line.clone(), Size::Xs, palette::current().text_muted));
         }
     } else {
-        for m in &c.models {
+        for m in c.models.iter().take(CACHE_VISIBLE_MODELS) {
             body = body.child(row(
                 text(m.model.clone(), Size::Xs, palette::current().text_normal),
                 text(
@@ -412,9 +722,29 @@ fn cache_card(cache: &Option<opencrabs::ui_core::usage::view_model::CacheView>) 
                 ),
             ));
         }
+        if c.models.len() > CACHE_VISIBLE_MODELS {
+            body = body.child(text(
+                format!(
+                    "+{} more models in the price breakdown",
+                    c.models.len() - CACHE_VISIBLE_MODELS
+                ),
+                Size::Xs,
+                palette::current().text_faint,
+            ));
+        }
     }
-    body.child(text(
+    body = body.child(text(
+        format!("{} saved against full input rates", c.total.saved_str),
+        Size::Xs,
+        palette::current().text_muted,
+    ));
+    body = body.child(text(
         c.footnote1.clone(),
+        Size::Xs,
+        palette::current().text_faint,
+    ));
+    body.child(text(
+        "Enter: full cache-price breakdown",
         Size::Xs,
         palette::current().text_faint,
     ))
@@ -449,30 +779,64 @@ pub fn period_tab(label: &str, active: bool) -> Div {
         ))
 }
 
-/// The whole dashboard body: the four pinned summary cells, then the six
-/// wrapping cards. The screen's name, period and version live in the window
-/// chrome above as one line, so nothing here repeats them: the second logo
-/// and the second "Usage" were the duplication the owner called out.
-/// `focused` is the grid index the key layer moved to, ringed so Tab/BackTab
-/// are visible.
-pub fn dashboard(vm: &UsageViewModel, focused: usize) -> Div {
-    let cards = [
-        daily_card(&vm.daily),
-        projects_card(&vm.projects),
-        models_card(&vm.models),
-        tools_card(&vm.tools),
-        activities_card(&vm.activities),
-        cache_card(&vm.cache),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(i, card)| {
-        if i == focused {
-            card.border_1().border_color(rgb(palette::current().focus))
-        } else {
-            card.border_1().border_color(rgb(palette::current().panel))
-        }
-    });
+/// Curated chart data, with a compatibility path for a newer window paired
+/// with an older host: legacy daily rows were newest-first, so reverse them
+/// locally and cap them before painting.
+pub(crate) fn chart_rows(vm: &UsageViewModel) -> (Vec<DailyRow>, usize) {
+    let legacy = vm.daily_chart.is_empty() && !vm.daily.is_empty();
+    let mut rows = if legacy {
+        vm.daily.iter().rev().cloned().collect::<Vec<_>>()
+    } else {
+        vm.daily_chart.clone()
+    };
+    rows.truncate(DAILY_CHART_CAP);
+    let older = if legacy {
+        vm.daily_older_count
+            .max(vm.daily.len().saturating_sub(DAILY_CHART_CAP))
+    } else {
+        vm.daily_older_count
+    };
+    (rows, older)
+}
+
+fn focus_card(card: Div, index: usize, focused: usize) -> Div {
+    let color = if index == focused {
+        palette::current().focus
+    } else {
+        palette::current().panel
+    };
+    card.border_1().border_color(rgb(color))
+}
+
+/// The whole dashboard body: four pinned summary cells with mini-trends, a
+/// chart/cache pair, then the bounded secondary cards. Focus indices stay
+/// 0 daily, 1 projects, 2 models, 3 tools, 4 activity, 5 cache regardless of
+/// the visual grouping, so the key layer and its Enter contract do not move.
+pub fn dashboard(
+    vm: &UsageViewModel,
+    focused: usize,
+    cx: &mut Context<crate::Dashboard>,
+) -> Div {
+    let (chart, older_count) = chart_rows(vm);
+    let token_trend = trend_strip(&chart, TrendMetric::Tokens);
+    let cost_trend = trend_strip(&chart, TrendMetric::Cost);
+    let session_trend = trend_strip(&chart, TrendMetric::Sessions);
+    let call_trend = trend_strip(&chart, TrendMetric::Calls);
+    let daily = focus_card(
+        daily_chart_card(&chart, older_count).flex_basis(rems(30.0)),
+        0,
+        focused,
+    );
+    let cache = focus_card(cache_card(&vm.cache).flex_basis(rems(20.0)), 5, focused);
+    let projects = focus_card(
+        projects_card(&vm.projects, &vm.projects_remainder, cx),
+        1,
+        focused,
+    );
+    let models = focus_card(models_card(&vm.models, &vm.models_remainder, cx), 2, focused);
+    let tools = focus_card(tools_card(&vm.tools, &vm.tools_remainder, cx), 3, focused);
+    let activities = focus_card(activities_card(&vm.activities), 4, focused);
+
     div()
         .flex()
         .flex_col()
@@ -483,14 +847,30 @@ pub fn dashboard(vm: &UsageViewModel, focused: usize) -> Div {
                 .flex_row()
                 .flex_wrap()
                 .gap(rems(0.75))
-                .child(cell("Tokens", &vm.summary.tokens_str, None))
                 .child(cell(
-                    "Cost",
+                    KPI_TITLES[0],
+                    &vm.summary.tokens_str,
+                    None,
+                    token_trend,
+                ))
+                .child(cell(
+                    KPI_TITLES[1],
                     &vm.summary.cost_str,
                     vm.summary.unpriced_marker.as_deref(),
+                    cost_trend,
                 ))
-                .child(cell("Sessions", &vm.summary.sessions_str, None))
-                .child(cell("Calls", &vm.summary.calls_str, None)),
+                .child(cell(
+                    KPI_TITLES[2],
+                    &vm.summary.sessions_str,
+                    None,
+                    session_trend,
+                ))
+                .child(cell(
+                    KPI_TITLES[3],
+                    &vm.summary.calls_str,
+                    None,
+                    call_trend,
+                )),
         )
         .child(
             div()
@@ -499,13 +879,26 @@ pub fn dashboard(vm: &UsageViewModel, focused: usize) -> Div {
                 .flex_wrap()
                 .items_start()
                 .gap(rems(0.75))
-                .children(cards),
+                .child(daily)
+                .child(cache),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_start()
+                .gap(rems(0.75))
+                .child(projects)
+                .child(models)
+                .child(tools)
+                .child(activities),
         )
 }
 
-/// One pinned summary cell: muted label over the view model's formatted
-/// value; the optional footnote (the unpriced marker) rides under the cost.
-fn cell(label: &str, value: &str, footnote: Option<&str>) -> Div {
+/// One pinned summary cell: unit-bearing label, formatted value, mini-trend,
+/// and the existing unpriced warning. No new summary arithmetic lives here.
+fn cell(label: &str, value: &str, footnote: Option<&str>, trend: [f64; 4]) -> Div {
     let mut c = div()
         .flex()
         .flex_col()
@@ -526,66 +919,10 @@ fn cell(label: &str, value: &str, footnote: Option<&str>) -> Div {
             div()
                 .truncate()
                 .child(text(value.to_string(), Size::Xl, palette::current().text)),
-        );
+        )
+        .child(trend_strip_view(trend));
     if let Some(note) = footnote {
         c = c.child(text(note.to_string(), Size::Xs, palette::current().warn));
     }
     c
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use opencrabs::ui_core::usage::view_model::ModelVariantRow;
-
-    #[test]
-    fn usage_render_includes_cache_header_without_truncating_model_names() {
-        let long_name = "development/qwen3.7-max-20260520-preview".to_string();
-        let table = model_table(&[ModelRow {
-            name: long_name.clone(),
-            cost_str: "$1.23".into(),
-            estimated: false,
-            tokens_str: "45.6K".into(),
-            calls_str: "12".into(),
-            cache_cell: Some("87% cache".into()),
-            variants: vec![ModelVariantRow {
-                name: "qwen3.7-max-20260520".into(),
-                cost_str: "$1.00".into(),
-                tokens_str: "40.0K".into(),
-                calls_str: "10".into(),
-            }],
-        }]);
-        assert_eq!(
-            table.headers,
-            ["Model", "Cost", "Tokens", "Cache", "Requests"]
-        );
-        assert_eq!(table.rows[0].cells[0], long_name);
-        assert_eq!(table.rows[0].cells[3], "87%");
-        assert_eq!(table.rows[1].cells[3], "");
-        assert!(!table.rows[0].cells[0].contains('…'));
-    }
-
-    #[test]
-    fn usage_render_omits_empty_cache_column_and_keeps_project_names() {
-        let table = model_table(&[ModelRow {
-            name: "model-without-cache-data".into(),
-            cost_str: "$0.00".into(),
-            estimated: false,
-            tokens_str: "0".into(),
-            calls_str: "0".into(),
-            cache_cell: None,
-            variants: Vec::new(),
-        }]);
-        assert_eq!(table.headers, ["Model", "Cost", "Tokens", "Requests"]);
-
-        let project = "Development / truelens regulatory compliance".to_string();
-        let projects = project_table(&[ProjectRow {
-            name: project.clone(),
-            cost_str: "$2.34".into(),
-            tokens_str: "67.8K".into(),
-            sessions_str: "3".into(),
-        }]);
-        assert_eq!(projects.rows[0].cells[0], project);
-        assert!(!projects.rows[0].cells[0].contains("..."));
-    }
 }

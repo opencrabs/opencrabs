@@ -803,7 +803,9 @@ impl Render for Dashboard {
                     breakdown::panel(cache)
                 } else {
                     let content = match &self.state {
-                        LoadState::Loaded(vm) => usage_view::dashboard(vm, self.dash.focused_card),
+                        LoadState::Loaded(vm) => {
+                            usage_view::dashboard(vm, self.dash.focused_card, cx)
+                        }
                         LoadState::Failed(err) => div()
                             .flex()
                             .flex_col()

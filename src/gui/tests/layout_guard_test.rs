@@ -63,7 +63,6 @@ const FROZEN_INLINE_TESTS: &[&str] = &[
     "topic_icons.rs:tests",
     "topic_tabs.rs:tests",
     "transcript.rs:tests",
-    "usage_view.rs:tests",
     "voice_input.rs:tests",
 ];
 

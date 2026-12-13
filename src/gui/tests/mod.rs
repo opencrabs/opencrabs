@@ -53,6 +53,7 @@ mod topic_create_test;
 // The topic prompt holds one submit and shows its refusal (#3380).
 mod topic_prompt_submit_test;
 mod transcript_stop_flush_test;
+mod usage_view_test;
 mod voice_confirmation_test;
 mod voice_note_row_test;
 mod window_geometry_test;
