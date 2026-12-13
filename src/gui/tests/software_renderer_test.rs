@@ -28,7 +28,9 @@ fn the_default_is_applied_before_gpui_starts() {
     let cap = app
         .find("software_renderer::cap_software_workers();")
         .expect("software rasterizer setup");
-    let gpui = app.find("Application::new().run").expect("GPUI startup");
+    // #3427 split the builder: new(), then on_open_urls, then run. The
+    // construction call is the GPUI bootstrap marker this ordering pins on.
+    let gpui = app.find("Application::new()").expect("GPUI startup");
     let bootstrap = app.find("boot_config()").expect("agent bootstrap");
     assert!(cap < gpui && cap < bootstrap);
     let source = include_str!("../software_renderer.rs");
