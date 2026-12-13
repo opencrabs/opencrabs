@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🧹 Miscellaneous
+
+- `fc3868d62` `ed85ed74a` `a59f61129` **Forge compiles the self-hosted macOS CI legs (#3438)**: build, test and lint (clippy plus the byte-slice ratchet) run through the pinned Forge v0.2.0 backend, provisioned by a sha256-verified install step. Hosted Linux, Windows and `release.yml` stay on cargo.
+- `722e68a63` **The byte-slice ratchet takes a `RATCHET_CLIPPY` front-end knob**: cargo by default, forge on the self-hosted macOS lint leg, lint selection and vacuity guard unchanged.
+- `6abd90f82` **Two `find()`-derived slice sites are baselined**: `hints_dismissal_test.rs` and `tui_connect_editor_test.rs` slice at `str::find()` offsets, which are always char boundaries. The ratchet was cancelling CI runs over them.
+
 ## [0.6.2] - 2026-12-06
 
 226 commits since v0.6.1, 6 contributors. 219 files changed, +22,937 / -3,028 lines.

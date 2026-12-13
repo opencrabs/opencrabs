@@ -5431,6 +5431,28 @@ cargo fmt
 cargo clippy -- -D warnings
 ```
 
+### Faster builds with Forge (optional)
+
+[Forge](https://github.com/0xtlt/forge) is a cargo front-end with its own codegen backend and a shared, content-addressed build store in `~/.forge/store`. It runs the real Cargo, so `Cargo.toml`, `Cargo.lock`, workspaces and the test harness stay as they are, and a crate compiled once is reused by every checkout that needs the same build.
+
+```bash
+# Pinned release, SHA-256 verified. Also installs Rust 1.100.1 if it is missing.
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/0xtlt/forge/main/install.sh | sh -s -- --version v0.2.0
+forge doctor
+
+# Same gates, store-backed
+forge clippy --locked --lib --bins --tests --examples --all-features -- -D warnings
+forge test --locked --profile ci --all-features --verbose
+forge worktree seed    # clone another worktree's deps into a fresh target
+```
+
+Measured on this tree (v0.6.2, rustc 1.100.1, Forge v0.2.0, `--locked --profile ci --all-features`, quiet machine): cold build 12m59s to 7m18s (1.78x), warm one-line edit 10m59s to 3m43s (2.95x), full suite plus doctests 2m11s and green, zero LLVM fallbacks.
+
+- `forge test` keeps cargo's harness. Do not run the suite with `forge test --fast`: the rate_limiter pacing tests need cargo's threadpool semantics.
+- `cargo fmt` stays cargo. Formatting is a parser pass with nothing to cache.
+- Release builds stay cargo. Forge's release profile uses whole-program LTO, which is different machine code, and the shipped binaries are not verified against it.
+- CI: the self-hosted macOS build, test and lint legs compile through Forge (#3438). Hosted Linux, Windows and `release.yml` stay on cargo. Hosted runners are ephemeral, so a Forge store there is cold on every run; the optional S3-compatible L2 cache (`[store.s3]` / `FORGE_STORE_S3_*`) is the fix and is not enabled yet.
+
 ### Feature Flags
 
 | Feature | Description |

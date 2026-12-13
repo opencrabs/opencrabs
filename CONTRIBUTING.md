@@ -219,6 +219,8 @@ cargo test --locked --profile ci --all-features --verbose
 
 `cargo clippy` is the lint pass we trust — `cargo check` only type-checks and misses the lint rules CI enforces. Iterate with clippy locally so you don't burn a CI run discovering a `-D warnings` failure.
 
+**Optional: Forge.** The self-hosted macOS CI legs compile through [Forge](https://github.com/0xtlt/forge) v0.2.0 (#3438), a cargo front-end with a shared build store. The same gates run locally as `forge clippy` / `forge test` with identical flags, and `forge test` keeps cargo's harness, so the timing-sensitive tests behave the same. Never run the suite with `forge test --fast`. `cargo fmt` and release builds stay cargo. See [Faster builds with Forge](README.md#faster-builds-with-forge-optional).
+
 #### Why clippy, not `cargo check`
 
 Most Rust users learned `check` before they met clippy, so the habit dies hard. The distinction is not style policing: clippy runs rustc itself (so it reports everything `cargo check` does) plus ~700 lints, and the [`clippy::correctness` group](https://doc.rust-lang.org/clippy/lints.html) is deny-by-default and aborts compilation: "if you see a correctness lint, it means that your code is outright wrong or useless". Those lints are deliberately low-FP, and `#[allow]`-ing them is discouraged. A clean `cargo check` still passes code like:
