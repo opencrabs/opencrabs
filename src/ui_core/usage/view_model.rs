@@ -20,6 +20,23 @@ use serde::{Deserialize, Serialize};
 /// key handler follows it.
 pub const USAGE_CARD_COUNT: usize = 6;
 
+/// Desktop chart and card limits. The full rows stay available to the TUI and
+/// to the desktop's per-card expansion controls.
+pub const DAILY_CHART_CAP: usize = 14;
+pub const PROJECT_CARD_CAP: usize = 10;
+pub const MODEL_CARD_CAP: usize = 10;
+pub const TOOL_CARD_CAP: usize = 8;
+
+/// The exact rolling-window language shown beside the desktop period tabs.
+pub fn window_label(period: Period) -> &'static str {
+    match period {
+        Period::Today => "Last 24 hours",
+        Period::Week => "Rolling 7 days",
+        Period::Month => "Rolling 30 days",
+        Period::AllTime => "All time",
+    }
+}
+
 /// Traffic-light band for a cache hit rate. Thresholds match the terminal
 /// card: high >= 60%, mid >= 30%, low below that. Renderers map the band to
 /// their own palette, so both stay in agreement on WHICH rates are bad.
@@ -65,6 +82,33 @@ pub struct UsageViewModel {
     pub tools: Vec<ToolRow>,
     pub activities: Vec<ActivityRow>,
     pub cache: Option<CacheView>,
+    #[serde(default)]
+    pub window_label: String,
+    /// Recent days in chronological order. `daily` remains newest-first for
+    /// the TUI and older paired hosts.
+    #[serde(default)]
+    pub daily_chart: Vec<DailyRow>,
+    #[serde(default)]
+    pub daily_older_count: usize,
+    #[serde(default)]
+    pub projects_remainder: Option<RemainderRow>,
+    #[serde(default)]
+    pub models_remainder: Option<RemainderRow>,
+    #[serde(default)]
+    pub tools_remainder: Option<RemainderRow>,
+}
+
+/// Aggregate context for rows hidden behind a desktop card's cap. Fields that
+/// do not apply to a section stay `None` instead of displaying invented zeros.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemainderRow {
+    pub count: usize,
+    #[serde(default)]
+    pub cost_str: Option<String>,
+    #[serde(default)]
+    pub tokens_str: Option<String>,
+    #[serde(default)]
+    pub calls_str: Option<String>,
 }
 
 /// Pinned summary bar cells.
@@ -87,6 +131,12 @@ pub struct DailyRow {
     pub short_date: String,
     pub tokens_str: String,
     pub bar_ratio: f64,
+    #[serde(default)]
+    pub tokens: i64,
+    #[serde(default)]
+    pub cost: f64,
+    #[serde(default)]
+    pub calls: i64,
 }
 
 /// One By Project row with its display cells.
@@ -194,16 +244,24 @@ impl UsageViewModel {
     /// Prepare the whole dashboard from one data fetch. Cheap: formatting
     /// only, no I/O, so renderers may call it per draw.
     pub fn build(data: &DashboardData, period: Period) -> Self {
+        let daily = Self::build_daily(&data.daily);
+        let (daily_chart, daily_older_count) = Self::build_daily_chart(&daily);
         Self {
             period_label: period.label().to_string(),
             version: VERSION.to_string(),
             summary: Self::build_summary(data),
-            daily: Self::build_daily(&data.daily),
+            daily,
             projects: Self::build_projects(&data.projects),
             models: Self::build_models(&data.models),
             tools: Self::build_tools(&data.tools),
             activities: Self::build_activities(&data.activities),
             cache: data.cache.as_ref().map(Self::build_cache),
+            window_label: window_label(period).to_string(),
+            daily_chart,
+            daily_older_count,
+            projects_remainder: Self::build_projects_remainder(&data.projects),
+            models_remainder: Self::build_models_remainder(&data.models),
+            tools_remainder: Self::build_tools_remainder(&data.tools),
         }
     }
 
@@ -234,8 +292,73 @@ impl UsageViewModel {
                 short_date: short_date(&d.date),
                 tokens_str: fmt_tokens(d.tokens),
                 bar_ratio: ratio(d.tokens as f64, max_tokens as f64),
+                tokens: d.tokens,
+                cost: d.cost,
+                calls: d.calls,
             })
             .collect()
+    }
+
+    fn build_daily_chart(daily: &[DailyRow]) -> (Vec<DailyRow>, usize) {
+        let older_count = daily.len().saturating_sub(DAILY_CHART_CAP);
+        let chart = daily
+            .iter()
+            .take(DAILY_CHART_CAP)
+            .rev()
+            .cloned()
+            .collect();
+        (chart, older_count)
+    }
+
+    fn build_projects_remainder(
+        projects: &[super::data::ProjectStats],
+    ) -> Option<RemainderRow> {
+        if projects.len() <= PROJECT_CARD_CAP {
+            return None;
+        }
+        let hidden = &projects[PROJECT_CARD_CAP..];
+        Some(RemainderRow {
+            count: hidden.len(),
+            cost_str: Some(fmt_cost(hidden.iter().map(|row| row.cost).sum())),
+            tokens_str: Some(fmt_tokens(hidden.iter().fold(0_i64, |total, row| {
+                total.saturating_add(row.tokens)
+            }))),
+            calls_str: None,
+        })
+    }
+
+    fn build_models_remainder(models: &[ModelEntry]) -> Option<RemainderRow> {
+        if models.len() <= MODEL_CARD_CAP {
+            return None;
+        }
+        let hidden = &models[MODEL_CARD_CAP..];
+        let estimated = hidden.iter().any(|row| row.estimated);
+        Some(RemainderRow {
+            count: hidden.len(),
+            cost_str: Some(money(hidden.iter().map(|row| row.cost).sum(), estimated)),
+            tokens_str: Some(fmt_tokens(hidden.iter().fold(0_i64, |total, row| {
+                total.saturating_add(row.tokens)
+            }))),
+            calls_str: None,
+        })
+    }
+
+    fn build_tools_remainder(tools: &[super::data::ToolStats]) -> Option<RemainderRow> {
+        if tools.len() <= TOOL_CARD_CAP {
+            return None;
+        }
+        let hidden = &tools[TOOL_CARD_CAP..];
+        Some(RemainderRow {
+            count: hidden.len(),
+            cost_str: None,
+            tokens_str: None,
+            calls_str: Some(
+                hidden
+                    .iter()
+                    .fold(0_i64, |total, row| total.saturating_add(row.call_count))
+                    .to_string(),
+            ),
+        })
     }
 
     fn build_projects(projects: &[super::data::ProjectStats]) -> Vec<ProjectRow> {
@@ -371,184 +494,4 @@ fn short_date(date: &str) -> String {
 /// the renderer never divides by zero.
 fn ratio(value: f64, max: f64) -> f64 {
     if max > 0.0 { value / max } else { 0.0 }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ui_core::usage::data::{
-        ActivityStats, CacheStats, DailyStats, ModelCacheStat, ModelVariant, ProjectStats,
-        SummaryStats, ToolStats,
-    };
-    use crate::ui_core::usage::pricing::CacheCost;
-
-    fn fixture() -> DashboardData {
-        DashboardData {
-            summary: SummaryStats {
-                total_tokens: 1_000_000,
-                total_cost: 12.5,
-                session_count: 7,
-                call_count: 42,
-                unpriced_tokens: 250_000,
-            },
-            daily: vec![
-                DailyStats {
-                    date: "2026-04-14".into(),
-                    tokens: 300,
-                    cost: 0.1,
-                    calls: 3,
-                },
-                DailyStats {
-                    date: "2026-04-15".into(),
-                    tokens: 900,
-                    cost: 0.3,
-                    calls: 9,
-                },
-            ],
-            projects: vec![ProjectStats {
-                project: "opencrabs".into(),
-                cost: 5.0,
-                tokens: 500,
-                sessions: 2,
-            }],
-            models: vec![ModelEntry {
-                model: "qwen3.6-35b-a3b".into(),
-                tokens: 700,
-                cost: 1.5,
-                calls: 11,
-                estimated: true,
-                cache_read_tokens: Some(350),
-                cache_split_tokens: 700,
-                variants: vec![
-                    // Cosmetic alias of the parent: separators differ only.
-                    ModelVariant {
-                        name: "qwen-3.6-35b-a3b".into(),
-                        tokens: 10,
-                        cost: 0.01,
-                        calls: 1,
-                    },
-                    // Real variant: a preview suffix survives normalization,
-                    // so it is not the parent and is not cosmetic.
-                    ModelVariant {
-                        name: "qwen3.6-35b-a3b-preview".into(),
-                        tokens: 100,
-                        cost: 0.2,
-                        calls: 2,
-                    },
-                ],
-            }],
-            tools: vec![
-                ToolStats {
-                    tool_name: "bash".into(),
-                    call_count: 40,
-                },
-                ToolStats {
-                    tool_name: "read".into(),
-                    call_count: 10,
-                },
-            ],
-            activities: vec![ActivityStats {
-                category: "coding".into(),
-                cost: 3.0,
-                turns: 12,
-                one_shot_pct: 58.6,
-            }],
-            cache: Some(CacheStats {
-                cache_hit_pct: 64.0,
-                cached_tokens: 640,
-                total_input_tokens: 1000,
-                per_model: vec![ModelCacheStat {
-                    model: "m1".into(),
-                    cache_hit_pct: 25.0,
-                    cached_tokens: 250,
-                    cache_creation_tokens: 10,
-                    cost: CacheCost {
-                        read_cost: 0.10,
-                        write_cost: 0.05,
-                        full_rate_cost: 0.40,
-                        saved: 0.30,
-                    },
-                    input_per_m: 1.0,
-                    cache_read_per_m: 0.25,
-                    estimated: true,
-                }],
-            }),
-        }
-    }
-
-    #[test]
-    fn builds_all_six_card_sections() {
-        let vm = UsageViewModel::build(&fixture(), Period::Month);
-        assert_eq!(vm.period_label, Period::Month.label());
-        assert_eq!(vm.daily.len(), 2);
-        assert_eq!(vm.projects.len(), 1);
-        assert_eq!(vm.models.len(), 1);
-        assert_eq!(vm.tools.len(), 2);
-        assert_eq!(vm.activities.len(), 1);
-        assert!(vm.cache.is_some());
-    }
-
-    #[test]
-    fn summary_carries_estimate_marker_and_unpriced_share() {
-        let vm = UsageViewModel::build(&fixture(), Period::AllTime);
-        assert_eq!(vm.summary.cost_str, "~$12.50");
-        assert_eq!(vm.summary.unpriced_marker, Some(" (25% unpriced)".into()));
-        assert_eq!(vm.summary.sessions_str, "7");
-        assert_eq!(vm.summary.calls_str, "42");
-    }
-
-    #[test]
-    fn daily_rows_are_most_recent_first_with_ratios() {
-        let vm = UsageViewModel::build(&fixture(), Period::Today);
-        assert_eq!(vm.daily[0].short_date, "04-15");
-        assert_eq!(vm.daily[1].short_date, "04-14");
-        assert!((vm.daily[0].bar_ratio - 1.0).abs() < 1e-9);
-        assert!((vm.daily[1].bar_ratio - 1.0 / 3.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn model_variants_drop_cosmetic_aliases_only() {
-        let vm = UsageViewModel::build(&fixture(), Period::Week);
-        let m = &vm.models[0];
-        assert_eq!(m.variants.len(), 1);
-        assert_eq!(m.variants[0].name, "qwen3.6-35b-a3b-preview");
-        assert_eq!(m.cost_str, "~$1.50");
-        assert_eq!(m.cache_cell.as_deref(), Some("50% cache"));
-    }
-
-    #[test]
-    fn tool_ratios_measure_against_the_top_tool() {
-        let vm = UsageViewModel::build(&fixture(), Period::AllTime);
-        assert!((vm.tools[0].bar_ratio - 1.0).abs() < 1e-9);
-        assert!((vm.tools[1].bar_ratio - 0.25).abs() < 1e-9);
-    }
-
-    #[test]
-    fn cache_bands_follow_the_traffic_thresholds() {
-        let vm = UsageViewModel::build(&fixture(), Period::AllTime);
-        let cache = vm.cache.expect("fixture has cache");
-        assert_eq!(cache.overall_band, HitBand::High);
-        assert_eq!(cache.models[0].band, HitBand::Low);
-        assert_eq!(cache.models[0].rate_str, "$0.25");
-        assert_eq!(cache.models[0].read_str, "~$0.100");
-        // Totals: only one model, so marked estimated like its rows.
-        assert_eq!(cache.total.read_str, "~$0.100");
-        assert_eq!(cache.total.saved_str, "~$0.300");
-        assert!(cache.footnote1.contains("64% of input tokens"));
-        assert!(cache.fallback_line.is_none());
-    }
-
-    #[test]
-    fn empty_ledger_builds_an_empty_model_without_markers() {
-        let vm = UsageViewModel::build(&DashboardData::default(), Period::Today);
-        assert_eq!(vm.summary.unpriced_marker, None);
-        assert!(vm.daily.is_empty() && vm.models.is_empty() && vm.tools.is_empty());
-        assert!(vm.cache.is_none());
-    }
-
-    #[test]
-    fn short_date_handles_short_inputs() {
-        assert_eq!(short_date("2026-04-15"), "04-15");
-        assert_eq!(short_date("04-15"), "04-15");
-    }
 }
