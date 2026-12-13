@@ -802,7 +802,7 @@ impl Render for Dashboard {
                     };
                     breakdown::panel(cache)
                 } else {
-                    let content = match &self.state {
+                    match &self.state {
                         LoadState::Loaded(vm) => {
                             usage_view::dashboard(vm, self.dash.focused_card, cx)
                         }
@@ -822,24 +822,53 @@ impl Render for Dashboard {
                                     .text_color(rgb(palette::current().text_muted))
                                     .child(err.clone()),
                             ),
-                    };
+                    }
+                };
+                // The period controls and their exact rolling-window label are
+                // pinned above the ledger. Cache detail keeps its existing
+                // behavior and hides the switcher until Esc returns.
+                let window_label = match &self.state {
+                    LoadState::Loaded(vm) if !vm.window_label.is_empty() => {
+                        vm.window_label.clone()
+                    }
+                    LoadState::Loaded(vm) => vm.period_label.clone(),
+                    LoadState::Failed(_) => String::new(),
+                };
+                let header = if self.dash.cache_detail_open {
+                    div()
+                } else {
                     div()
                         .flex()
-                        .flex_col()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
                         .gap_3()
                         .child(self.usage_period_switcher(cx))
-                        .child(content)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(palette::current().text_muted))
+                                .child(window_label),
+                        )
                 };
-                // The scrollable middle: an overflow-scroll element's minimum size
-                // is zero, so `flex_1` bounds it to the space left over and the
-                // content inside scrolls. The footer sits outside it, so the key
-                // hints never scroll away.
+                // An overflow-scroll element's minimum size is zero, so
+                // `flex_1` bounds it to the space left by the pinned header.
+                // Only dashboard content scrolls; the footer stays outside too.
                 let scroller = div()
                     .id("usage-body")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(body);
+                let primary = div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_2()
+                    .child(header)
+                    .child(scroller);
                 let footer = div()
                     .flex()
                     .flex_row()
@@ -853,7 +882,7 @@ impl Render for Dashboard {
                             .child("alt+space · seek help")
                             .child("ctrl+s · sidebar"),
                     );
-                (scroller.into_any_element(), footer.into_any_element())
+                (primary.into_any_element(), footer.into_any_element())
             }
             Screen::Files => {
                 // One row per tracked file, the same door the TUI opens with
