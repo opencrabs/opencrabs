@@ -5452,7 +5452,7 @@ Measured on this tree (v0.6.2, rustc 1.100.1, Forge v0.2.0, `--locked --profile 
 - `forge test` keeps cargo's harness. Do not run the suite with `forge test --fast`: the rate_limiter pacing tests need cargo's threadpool semantics.
 - `cargo fmt` stays cargo. Formatting is a parser pass with nothing to cache.
 - Release builds stay cargo. Forge's release profile uses whole-program LTO, which is different machine code, and the shipped binaries are not verified against it.
-- CI: the self-hosted macOS build, test and lint legs compile through Forge (#3438). Hosted Linux, Windows and `release.yml` stay on cargo. Hosted runners are ephemeral, so a Forge store there is cold on every run; the optional S3-compatible L2 cache (`[store.s3]` / `FORGE_STORE_S3_*`) is the fix and is not enabled yet.
+- CI: the self-hosted macOS build, test and lint legs compile through Forge (#3438), and the Linux test leg runs through Forge on its own self-hosted runner (2026-12-13): a persistent runner container (actions-runner base pinned to Ubuntu 24.04, Forge v0.2.0 and Rust 1.100.1 baked into the image, no docker socket, no published ports), whose Forge store stays warm across runs where a hosted VM is wiped after every job. Hosted Linux (fork PRs), Windows and `release.yml` stay on cargo, and the optional S3-compatible L2 cache (`[store.s3]` / `FORGE_STORE_S3_*`) is still not enabled. Every job that must not land on the Linux machine (lint, build, the macOS test leg, audit, windows-footguns, coverage, ci-gate) pins `[self-hosted, macOS]` instead of bare `self-hosted`, because a bare label now matches both runners.
 
 ### Feature Flags
 
