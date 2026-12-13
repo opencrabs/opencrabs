@@ -19,7 +19,7 @@
 use std::{cell::RefCell, collections::HashSet};
 
 use crate::palette;
-use gpui::{Context, Div, Stateful, div, prelude::*, rems, rgb};
+use gpui::{Context, Div, Stateful, div, prelude::*, relative, rems, rgb};
 
 use opencrabs::ui_core::usage::view_model::{
     ActivityRow, DAILY_CHART_CAP, DailyRow, HitBand, MODEL_CARD_CAP, ModelRow, PROJECT_CARD_CAP,
@@ -140,14 +140,20 @@ fn text(s: impl Into<gpui::SharedString>, size: Size, color: u32) -> Div {
 /// A horizontal ratio bar: muted track, filled portion scaled by `ratio`
 /// (already computed by the view model's own ratio() helper).
 fn bar(ratio: f64, color: u32) -> Div {
-    let filled = rems(BAR_REM * ratio.clamp(0.0, 1.0) as f32);
     div()
-        .w(rems(BAR_REM))
+        .flex_basis(rems(BAR_REM))
+        .flex_grow()
+        .flex_shrink_0()
         .h(rems(0.32))
         .rounded_sm()
         .bg(rgb(palette::current().track))
-        .flex_shrink_0()
-        .child(div().w(filled).h_full().rounded_sm().bg(rgb(color)))
+        .child(
+            div()
+                .h_full()
+                .rounded_sm()
+                .bg(rgb(color))
+                .w(relative(ratio.clamp(0.0, 1.0) as f32)),
+        )
 }
 
 /// Card shell: dark panel, muted title, content stacked under it. The card
@@ -666,23 +672,44 @@ fn activities_card(rows: &[ActivityRow]) -> Div {
         return body.child(empty_note("activity"));
     }
     for a in rows {
-        body = body.child(row(
-            text(a.category.clone(), Size::Xs, palette::current().text_normal),
+        body = body.child(
             div()
                 .flex()
-                .flex_row()
-                .items_center()
-                .gap(rems(0.5))
-                .child(bar(a.bar_ratio, chart_tones().soft))
-                .child(text(
-                    format!(
-                        "{} · {} turns · {} one-shot",
-                        a.cost_str, a.turns, a.one_shot_str
-                    ),
-                    Size::Xs,
-                    palette::current().text_muted,
-                )),
-        ));
+                .flex_col()
+                .gap(rems(0.2))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(rems(0.5))
+                        .child(text(
+                            a.category.clone(),
+                            Size::Xs,
+                            palette::current().text_normal,
+                        ))
+                        .child(
+                            text(
+                                format!(
+                                    "{} · {} turns · {} one-shot",
+                                    a.cost_str, a.turns, a.one_shot_str
+                                ),
+                                Size::Xs,
+                                palette::current().text_muted,
+                            )
+                            .truncate(),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .w_full()
+                        .child(bar(a.bar_ratio, chart_tones().soft)),
+                ),
+        );
     }
     body
 }
