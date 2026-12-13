@@ -544,7 +544,7 @@ pub(crate) fn view(
                     .text_size(rems(0.625))
                     .text_color(rgb(p.text_faint))
                     .hover(|d| d.text_color(rgb(p.red)))
-                    .child(SharedString::from("parar"))
+                    .child(SharedString::from("stop"))
                     .on_click(on_stop),
             )
         })
