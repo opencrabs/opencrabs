@@ -539,6 +539,7 @@
 1	src/tests/hashline_test.rs	valid[..HASH_LEN - 1]
 1	src/tests/help_mode_entry_test.rs	messaging[arm..arm + 400]
 1	src/tests/help_mode_entry_test.rs	state[branch..branch + 600]
+1	src/tests/hints_dismissal_test.rs	card[card
 2	src/tests/hints_dismissal_test.rs	render[render
 3	src/tests/long_command_test.rs	cmd[ranges[0].clone()]
 1	src/tests/long_command_test.rs	cmd[ranges[1].clone()]
@@ -685,6 +686,7 @@
 1	src/tests/tui_clickable_test.rs	src[start..]
 1	src/tests/tui_clickable_test.rs	src[up..]
 1	src/tests/tui_clickable_test.rs	src[up..body_end]
+1	src/tests/tui_connect_editor_test.rs	SETTINGS_VIEW_SOURCE[search_from..]
 1	src/tests/tui_dropped_path_test.rs	msg[start..end]
 1	src/tests/tui_no_raw_ansi_colors_test.rs	line[end..]
 1	src/tests/tui_no_raw_ansi_colors_test.rs	line[from..]
