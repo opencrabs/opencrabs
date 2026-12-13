@@ -66,6 +66,7 @@ pub fn render(
     let prefix = view.id;
     let mut header = div()
         .flex()
+        .flex_none()
         .flex_row()
         .items_center()
         .justify_between()
@@ -123,10 +124,22 @@ pub fn render(
         .border_color(ring())
         .bg(glass_fill(shown.panel))
         .child(header)
-        .child(view.body);
+        // The body is the only row allowed to shrink. Without this a long
+        // body pushes past `max_h` and flex-shrink eats the header and the
+        // footer: the #3432 save review outgrew the card and its command
+        // footer vanished underneath the summary.
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_hidden()
+                .child(view.body),
+        );
     if let Some(footer) = view.footer {
         card = card.child(
             div()
+                .flex_none()
                 .w_full()
                 .pt_3()
                 .border_t_1()
@@ -155,4 +168,30 @@ pub fn footer(text_value: String) -> Div {
         .text_xs()
         .text_color(rgb(shown.text_faint))
         .child(SharedString::from(text_value))
+}
+
+#[cfg(test)]
+mod tests {
+    /// The body is the only shrinking row and the header and footer are
+    /// pinned. Read off the source because layout can only be dispatched in
+    /// a live window; each of these is a line a later edit could drop, and
+    /// dropping them lets a long body squeeze the command footer out of the
+    /// card, which is what the #3432 save review did.
+    #[test]
+    fn body_shrinks_and_header_footer_are_pinned() {
+        let src = include_str!("modal_shell.rs");
+        assert!(
+            src.contains(".flex_1()\n                .min_h_0()"),
+            "only the body shrinks"
+        );
+        assert!(
+            src.contains(".overflow_hidden()"),
+            "a long body clips instead of overflowing"
+        );
+        let pinned = src.matches(".flex_none()").count();
+        assert!(
+            pinned >= 2,
+            "header and footer must be flex_none, found {pinned}"
+        );
+    }
 }
