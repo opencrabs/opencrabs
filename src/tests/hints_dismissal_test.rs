@@ -277,10 +277,12 @@ fn the_terminal_names_the_chord_and_hides_the_line_it_names() {
 
 /// The window hides the card by hovering it, and the card is not the composer's.
 ///
-/// Same reason for the scan: the control only exists after a pointer event. The
-/// rules that matter are structural: the composer's shell holds the field and
-/// the footer alone, the card is a row of the stack above it, and the cross
-/// appears only for a hint the engine says may be dismissed.
+/// Same reason for the scan: the control's box is always there for a dismissible
+/// line so the wrapping sentence keeps one width (#3436), but its interactive
+/// half only wakes on hover. The rules that matter are structural: the composer's
+/// shell holds the field and the footer alone, the card is a row of the stack
+/// above it, the cross appears only for a hint the engine says may be dismissed,
+/// and an idle cross is invisible AND inert, never a hidden button.
 #[test]
 fn the_window_hides_the_card_on_hover_and_not_inside_the_composer() {
     let render = include_str!("../gui/dashboard_render.rs");
@@ -303,8 +305,24 @@ fn the_window_hides_the_card_on_hover_and_not_inside_the_composer() {
         "a resting pointer must not repaint the window"
     );
     assert!(
-        card.contains("if over && dismissible(hint.id)"),
-        "a permanent cross on every line is a button asking to be pressed by accident"
+        card.contains("if dismissible(hint.id)"),
+        "only a line the engine says may be hidden gets a control at all"
+    );
+    // The box stays at zero ink while idle so the wrapping sentence keeps one
+    // width (#3436), but an invisible button is still a button: the cursor, the
+    // wash and the click handler must live inside the hover gate, so a resting
+    // cross cannot be pressed by accident.
+    assert!(
+        card.contains(".when(!over, |d| d.opacity(0.0))"),
+        "idle reserves the width invisibly instead of dropping the control"
+    );
+    let awake = &card[card
+        .find(".when(over, |d|")
+        .expect("the cross only wakes while the pointer is on the line")..];
+    assert!(
+        awake.contains("cursor_pointer") && awake.contains("on_mouse_down"),
+        "the pointer cursor and the dismissal handler live inside the hover gate, \
+         so an idle cross is inert: no button asking to be pressed by accident"
     );
     assert!(
         card.contains("this.dismiss_hint(id, cx)"),

@@ -4549,15 +4549,19 @@ fn hint_line(hint: &Hint, cx: &mut Context<Dashboard>) -> impl IntoElement {
                 ),
         );
     // Only a hint the reader may hide gets the control. The control is always
-    // present for a dismissible line and only visible while the pointer is on
+    // present for a dismissible line, but only awake while the pointer is on
     // the line: a permanent × would be a button asking to be pressed by
-    // accident, but an × that appears on hover takes its width from the row,
-    // and a wrapping sentence (#3162) re-wraps every time the pointer crosses
-    // (#3436). Painted at zero opacity while idle, the control keeps its box,
-    // so the sentence has one width and one wrap in both states. The class
-    // comes from the engine, which keeps the warnings (a context about to
-    // overflow) undismissable: hiding the one line that says the conversation
-    // is running out of room is not a preference, it is a way to lose work.
+    // accident, and an × that appears on hover takes its width from the row,
+    // so a wrapping sentence (#3162) re-wraps every time the pointer crosses
+    // (#3436). The fix splits the two jobs. Presence decides the wrap: the box
+    // stays at zero ink while idle, so the sentence has one width and one wrap
+    // in both states. Hover decides everything else: the pointer cursor, the
+    // wash and the click handler live inside the hover gate, so an idle cross
+    // is invisible AND inert, never a hidden button waiting for a stray click.
+    // The class comes from the engine, which keeps the warnings (a context
+    // about to overflow) undismissable: hiding the one line that says the
+    // conversation is running out of room is not a preference, it is a way to
+    // lose work.
     if dismissible(hint.id) {
         let id = hint.id;
         let dismiss = div()
@@ -4567,19 +4571,25 @@ fn hint_line(hint: &Hint, cx: &mut Context<Dashboard>) -> impl IntoElement {
             .rounded(px(4.0))
             .text_xs()
             .text_color(rgb(shown.text_muted))
-            .cursor_pointer()
-            .hover(|d| d.bg(rgb(shown.track)).text_color(rgb(shown.text_normal)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this: &mut Dashboard, _ev, _window, cx| {
-                    cx.stop_propagation();
-                    this.dismiss_hint(id, cx);
-                }),
-            )
-            .child(SharedString::from("×"));
-        // Idle, the control keeps its box at zero ink instead of leaving the
-        // row: presence decides the wrap, hover decides visibility.
-        line = line.child(dismiss.when(!over, |d| d.opacity(0.0)));
+            .child(SharedString::from("×"))
+            // Idle keeps the box at zero ink instead of leaving the row, so
+            // the wrapping sentence never re-wraps on a pointer crossing.
+            .when(!over, |d| d.opacity(0.0))
+            // The interactive half only exists on hover: an invisible button
+            // is still a button, so the cursor, the wash and the dismissal
+            // handler stay out of the idle cross entirely.
+            .when(over, |d| {
+                d.cursor_pointer()
+                    .hover(|d| d.bg(rgb(shown.track)).text_color(rgb(shown.text_normal)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this: &mut Dashboard, _ev, _window, cx| {
+                            cx.stop_propagation();
+                            this.dismiss_hint(id, cx);
+                        }),
+                    )
+            });
+        line = line.child(dismiss);
     }
     line
 }
