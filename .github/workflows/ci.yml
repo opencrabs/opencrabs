@@ -51,7 +51,13 @@ jobs:
   # cross-platform build/test matrix for a PR that won't lint anyway.
   lint:
     name: Lint
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || 'self-hosted' }}
+    # The self-hosted legs pin [self-hosted, macOS], never bare `self-hosted`:
+    # since the neuradevnew Linux runner joined the pool (2026-12-13), a bare
+    # label would let GitHub schedule any of these jobs onto either machine.
+    # These jobs are macOS-provisioned (Forge in ~/.forge, darwin asset in the
+    # Ensure Forge gate), so the Linux runner must not poach them. Fork PRs
+    # cannot use self-hosted runners at all, hence the hosted branch.
+    runs-on: "${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || fromJSON('[\"self-hosted\", \"macOS\"]') }}"
     # 25: hosted Lint ran 13:43 of its 15 cap on a fork PR (run
     # 36069934718); one noisy neighbor on the hosted fleet is a false red.
     timeout-minutes: 25
@@ -232,7 +238,7 @@ jobs:
       needs.audit.result == 'success' &&
       needs.test.result == 'success' &&
       (needs.test-linux.result == 'success' || needs.test-linux.result == 'skipped')
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ fromJSON(matrix.os) }}
     timeout-minutes: 40
     strategy:
       # One failed target cancels the rest. The fail-fast philosophy of this
@@ -240,7 +246,10 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - os: self-hosted
+          # fromJSON, not a bare `self-hosted`: the pool also has a Linux
+          # self-hosted runner now, and this matrix entry is macOS-provisioned.
+          # Same pinning rule as the ternary jobs above.
+          - os: '["self-hosted", "macOS"]'
             target: aarch64-apple-darwin
             features: --all-features
     steps:
@@ -852,7 +861,7 @@ jobs:
   windows-footguns:
     name: Windows footguns
     timeout-minutes: 10
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || 'self-hosted' }}
+    runs-on: "${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || fromJSON('[\"self-hosted\", \"macOS\"]') }}"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
@@ -897,7 +906,7 @@ jobs:
   test:
     name: Test
     needs: [lint, audit]
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || 'self-hosted' }}
+    runs-on: "${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || fromJSON('[\"self-hosted\", \"macOS\"]') }}"
     # This leg is the release-mode correctness check, so it runs
     # `--profile ci` (release, thin LTO). Every test leg runs the same
     # profile: a cheaper test-only profile was tried, measured slower, and
@@ -1294,7 +1303,7 @@ jobs:
 
   audit:
     name: Cargo Audit
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || 'self-hosted' }}
+    runs-on: "${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || fromJSON('[\"self-hosted\", \"macOS\"]') }}"
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -1454,7 +1463,7 @@ jobs:
     # On the Mac, where tarpaulin finishes the whole suite in ~15 min. A
     # hosted runner needed well over 30 for the same work and cost minutes
     # for it, which is not a trade worth making for a metric job.
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || 'self-hosted' }}
+    runs-on: "${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || fromJSON('[\"self-hosted\", \"macOS\"]') }}"
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -1548,7 +1557,7 @@ jobs:
     # the paragraph above: same class of finding (Windows-specific) at a
     # python-pass cost, so blocking on it buys certainty for seconds.
     needs: [lint, build, test, test-linux, audit, windows-footguns]
-    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || 'self-hosted' }}
+    runs-on: "${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || fromJSON('[\"self-hosted\", \"macOS\"]') }}"
     steps:
       - name: Check results
         run: |
