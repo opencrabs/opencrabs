@@ -96,21 +96,19 @@ impl Dashboard {
                             // the wire carries, and the table paints them
                             // through the same disabled rows the home
                             // identity uses.
-                            if let Some(host_id) = crab.host_id() {
-                                if let Some(entry) = this.instances.get(host_id) {
-                                    let identity = [
-                                        ("home_name", entry.label().to_string()),
-                                        ("home_glyph", entry.glyph()),
-                                    ];
-                                    for (key, value) in identity {
-                                        if let Some(index) = settings_view::SPECS
-                                            .iter()
-                                            .position(|spec| spec.key == key)
-                                        {
-                                            if let Some(row) = this.settings_values.get_mut(index) {
-                                                *row = settings_view::RowValue::Text(value);
-                                            }
-                                        }
+                            if let Some(host_id) = crab.host_id()
+                                && let Some(entry) = this.instances.get(host_id)
+                            {
+                                let identity = [
+                                    ("home_name", entry.label().to_string()),
+                                    ("home_glyph", entry.glyph()),
+                                ];
+                                for (key, value) in identity {
+                                    if let Some(index) =
+                                        settings_view::SPECS.iter().position(|spec| spec.key == key)
+                                        && let Some(row) = this.settings_values.get_mut(index)
+                                    {
+                                        *row = settings_view::RowValue::Text(value);
                                     }
                                 }
                             }
