@@ -31,6 +31,25 @@ const CARD_BASIS_REM: f32 = 24.0;
 /// The track a bar draws inside. Fixed so ratios are comparable across rows.
 const BAR_REM: f32 = 7.0;
 
+/// Decorative usage tones follow the live accent instead of inventing a
+/// second palette. These are the same 55% and 18% mixes used by `/theme` for
+/// focus and selection, derived per paint so an accent change is immediate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChartTones {
+    pub strong: u32,
+    pub mid: u32,
+    pub soft: u32,
+}
+
+pub(crate) fn chart_tones() -> ChartTones {
+    let shown = palette::current();
+    ChartTones {
+        strong: shown.accent,
+        mid: opencrabs::config::gui_theme::mix(shown.bg, shown.accent, 55, 100),
+        soft: opencrabs::config::gui_theme::mix(shown.bg, shown.accent, 18, 100),
+    }
+}
+
 fn text(s: impl Into<gpui::SharedString>, size: Size, color: u32) -> Div {
     theme::text(s, size, color)
 }
@@ -112,7 +131,7 @@ fn daily_card(rows: &[DailyRow]) -> Div {
                 .flex_row()
                 .items_center()
                 .gap(rems(0.5))
-                .child(bar(d.bar_ratio, palette::current().green))
+                .child(bar(d.bar_ratio, chart_tones().strong))
                 .child(text(
                     d.tokens_str.clone(),
                     Size::Xs,
@@ -308,7 +327,7 @@ fn tools_card(rows: &[ToolRow]) -> Div {
                 .flex_row()
                 .items_center()
                 .gap(rems(0.5))
-                .child(bar(t.bar_ratio, palette::current().blue))
+                .child(bar(t.bar_ratio, chart_tones().mid))
                 .child(text(
                     t.call_count.to_string(),
                     Size::Xs,
@@ -334,7 +353,7 @@ fn activities_card(rows: &[ActivityRow]) -> Div {
                 .flex_row()
                 .items_center()
                 .gap(rems(0.5))
-                .child(bar(a.bar_ratio, palette::current().amber))
+                .child(bar(a.bar_ratio, chart_tones().soft))
                 .child(text(
                     format!(
                         "{} · {} turns · {} one-shot",
