@@ -1297,6 +1297,13 @@ impl Dashboard {
                     // itself has nothing new to show.
                     cx.notify();
                 }
+                agent_bridge::TurnEvent::SessionHydrated => {
+                    // The opened conversation's saved cwd and provider/model
+                    // pair landed (#3441): the footer and the pickers read
+                    // the handles now. Repaint; the transcript loads on its
+                    // own door.
+                    cx.notify();
+                }
                 agent_bridge::TurnEvent::UpdateAvailable(version) => {
                     self.update_available = Some(version);
                     cx.notify();

@@ -547,6 +547,15 @@ impl Dashboard {
         self.begin_conversation(id, cx);
         self.mark_rail_seen(id);
         self.screen = Screen::Chat;
+        // The conversation's saved `/cd` and provider/model pair have a say
+        // before its first turn (#3441): the open used to load only the
+        // transcript, so every display fell back to the launch directory and
+        // the global default model, and a picker or a new session could bake
+        // those wrong values into rows. Both restores are guarded no-ops for
+        // a session this run already moved.
+        if let Some(bridge) = agent_bridge::bridge() {
+            agent_bridge::spawn_hydrate_session(bridge.service.clone(), id, self.sink.clone());
+        }
         let db_path = self.db_path.clone();
         cx.spawn(async move |this, cx| {
             let result = transcript::load_recent(db_path, id).await;

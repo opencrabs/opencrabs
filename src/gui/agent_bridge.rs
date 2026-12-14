@@ -70,6 +70,12 @@ pub enum TurnEvent {
     /// pickers fell back to the process launch directory. The handles are
     /// set now; the window repaints so they show it.
     CwdRestored,
+    /// One conversation's saved `/cd` and provider/model pair landed in the
+    /// per-session handles (#3441). The open path used to load only the
+    /// transcript, so the footer and the pickers showed the launch directory
+    /// and the global default model until the first turn. The handles are
+    /// set now; the window repaints so they show it.
+    SessionHydrated,
     /// ctrl+k cleared this session's messages; the transcript empties (#2430).
     MessagesCleared(Uuid),
     /// ctrl+k could not clear the session: the reason, for the notices.
@@ -2344,17 +2350,74 @@ pub fn spawn_apply_operator_cd(
 /// again), so it rides the same worker shape as the operator cd; the apply
 /// itself is guarded by `session_working_dir_unset`, so a pane this run has
 /// already moved keeps its move and a pane restored twice pays one extra
-/// row read.
+/// row read. The saved provider/model pair rides along (#3441): a restored
+/// pane shows its own pick, not the global default model.
 pub fn spawn_restore_boot_cwd(service: Arc<AgentService>, sessions: Vec<Uuid>, sink: EventSink) {
     let done_sink = sink;
     let spawned = spawn_worker("gui-restore-boot-cwd", move |runtime| {
         for session_id in &sessions {
-            runtime.block_on(service.restore_persisted_working_directory(*session_id));
+            let sid = *session_id;
+            runtime.block_on(async {
+                service.restore_persisted_working_directory(sid).await;
+                hydrate_session_pair(&service, sid).await;
+            });
         }
         let _ = done_sink.send(TurnEvent::CwdRestored);
     });
     if let Err(e) = spawned {
         crate::logging::error(&format!("boot cwd restore thread: {e}"));
+    }
+}
+
+/// Read one session's saved provider/model row and install the pair (#3441).
+///
+/// `ensure_session_provider_restored` is a guarded no-op when the session
+/// already has a provider entry, so a live `/models` pick this run made is
+/// never clobbered by a stale row. A missing row is nothing saved; a read
+/// failure is logged and the session keeps the handles it has.
+async fn hydrate_session_pair(service: &AgentService, session_id: Uuid) {
+    let row = opencrabs::services::SessionService::new(service.context().clone())
+        .get_session(session_id)
+        .await;
+    match row {
+        Ok(Some(session)) => {
+            service
+                .ensure_session_provider_restored(
+                    session_id,
+                    session.provider_name.as_deref(),
+                    session.model.as_deref(),
+                )
+                .await;
+        }
+        Ok(None) => {}
+        Err(e) => {
+            crate::logging::error(&format!("session {session_id} pair hydration: {e}"));
+        }
+    }
+}
+
+/// Hydrate one conversation's saved `/cd` and provider/model pair the moment
+/// the window opens it (#3441).
+///
+/// Every door (rail click, launch, ctrl+u return, created topic) goes through
+/// `open_session_handing_back`, which used to load only the transcript. The
+/// cwd row was read at boot (#3305) and at turn start, the pair only at turn
+/// start or an explicit switch, so between the open and the first turn every
+/// display reader fell back to the GLOBAL handles: the launch directory and
+/// the default model. The cd picker and a new session could then bake those
+/// wrong values into rows. Both restores are guarded no-ops for a session
+/// this run already moved, so a live pick is never clobbered. The row reads
+/// need a reactor, so they ride the worker lane.
+pub fn spawn_hydrate_session(service: Arc<AgentService>, session_id: Uuid, sink: EventSink) {
+    let spawned = spawn_worker("gui-hydrate-session", move |runtime| {
+        runtime.block_on(async {
+            service.restore_persisted_working_directory(session_id).await;
+            hydrate_session_pair(&service, session_id).await;
+        });
+        let _ = sink.send(TurnEvent::SessionHydrated);
+    });
+    if let Err(e) = spawned {
+        crate::logging::error(&format!("session hydration thread: {e}"));
     }
 }
 
