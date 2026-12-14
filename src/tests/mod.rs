@@ -417,6 +417,7 @@ pub mod gui_projects_screen_test;
 pub mod gui_rail_last_activity_test;
 pub mod gui_rail_letters_test;
 pub mod gui_reply_quote_2827_test;
+pub mod gui_session_hydration_3441_test;
 pub mod gui_session_project_assignment_test;
 pub mod gui_sessions_rail_test;
 pub mod gui_settings_modal_test;
