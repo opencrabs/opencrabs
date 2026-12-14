@@ -1,12 +1,16 @@
-//! Guard tests for #704: `ensure_session_provider_restored` must restore a
-//! session's saved provider before a turn, but must be a strict no-op when
-//! there is nothing to restore — it must never switch a session that already
-//! has a provider, has none saved, or is already on the global default.
+//! Guard tests for #704 and #3441: `ensure_session_provider_restored` must
+//! restore a session's saved provider AND model before a turn, but must never
+//! touch a session that already has a provider entry or has nothing saved.
 //!
-//! The "actually creates and registers the saved provider" path needs a real
-//! config with a named provider and is exercised manually / by integration;
-//! these lock the guards that protect an isolated session from an unwanted
-//! switch (the whole point of #704).
+//! #3441: the old contract treated "saved provider equals the global default"
+//! as a full no-op, which left `session_models` empty. Every display getter
+//! then fell back to the provider's DEFAULT model, so a same-provider session
+//! never showed its own saved pick. The match path must pin the provider and
+//! install the saved model.
+//!
+//! The "actually creates and registers a DIFFERENT saved provider" path needs
+//! a real config with a named provider and is exercised manually / by
+//! integration; these lock the guards and the same-provider model install.
 
 use crate::brain::agent::service::AgentService;
 use crate::brain::provider::Provider;
@@ -34,12 +38,26 @@ async fn no_saved_provider_is_a_noop() {
     assert_eq!(svc.provider_name_for_session(sid), "mock");
 }
 
-/// Saved provider equals the global default → nothing to restore.
+/// Saved provider equals the global default but the saved MODEL differs:
+/// the model must be installed, not skipped (#3441). The old no-op left
+/// `session_models` empty and the display showed "mock-model" forever.
 #[tokio::test]
-async fn saved_equals_global_default_is_a_noop() {
+async fn saved_provider_matching_global_installs_the_saved_model() {
     let svc = make_service().await;
     let sid = Uuid::new_v4();
-    svc.ensure_session_provider_restored(sid, Some("mock"), Some("mock-model"))
+    svc.ensure_session_provider_restored(sid, Some("mock"), Some("other-model"))
+        .await;
+    assert_eq!(svc.provider_name_for_session(sid), "mock");
+    assert_eq!(svc.provider_model_for_session(sid), "other-model");
+}
+
+/// Saved provider equals the global default with no saved model: the
+/// provider's own default is the honest answer, installed as the pick.
+#[tokio::test]
+async fn saved_provider_matching_global_without_model_uses_the_default() {
+    let svc = make_service().await;
+    let sid = Uuid::new_v4();
+    svc.ensure_session_provider_restored(sid, Some("mock"), None)
         .await;
     assert_eq!(svc.provider_name_for_session(sid), "mock");
     assert_eq!(svc.provider_model_for_session(sid), "mock-model");
