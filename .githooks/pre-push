@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# pre-push backstop for the byte-slice ratchet.
+#
+# scripts/clippy-gate.sh is the primary place the ratchet runs (the local
+# clippy gate). This hook is the safety net for a push that skipped it: when
+# the pushed commits touch Rust source or the ratchet's own inputs, it runs
+# the same gate and blocks the push on a NEW clippy::string_slice site, so the
+# finding lands here instead of only on CI. Bypass in an emergency with
+# `git push --no-verify`.
+set -euo pipefail
+
+REPO="$(git rev-parse --show-toplevel)"
+cd "$REPO"
+
+# A checkout that predates the gate script has nothing to run.
+[ -x scripts/clippy-gate.sh ] || exit 0
+
+zero="0000000000000000000000000000000000000000"
+files="$(mktemp)"
+trap 'rm -f "$files"' EXIT
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  # Deleting a ref pushes nothing to lint.
+  if [ "$local_sha" = "$zero" ]; then
+    continue
+  fi
+  if [ "$remote_sha" = "$zero" ]; then
+    # New branch: the commits not already on some remote.
+    git rev-list "$local_sha" --not --remotes 2>/dev/null |
+      while read -r c; do
+        git diff-tree --no-commit-id --name-only -r "$c" || true
+      done >>"$files"
+  else
+    git diff --name-only "$remote_sha" "$local_sha" >>"$files" 2>/dev/null || true
+  fi
+done
+
+# Only Rust source or the ratchet's own inputs can change the slice-site
+# count; a docs-only push skips the compile.
+if ! grep -Eq '\.rs$|(^|/)Cargo\.(toml|lock)$|(^|/)rust-toolchain|(^|/)clippy\.toml$|(^|/)\.cargo/config|byte-slice-baseline\.txt$|check-byte-slice-ratchet\.py$|clippy-gate\.sh$' "$files"; then
+  exit 0
+fi
+
+echo "pre-push: running the clippy gate (byte-slice ratchet)..." >&2
+exec bash scripts/clippy-gate.sh

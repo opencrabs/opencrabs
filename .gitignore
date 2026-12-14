@@ -6,6 +6,10 @@
 # Committed lockfile guarantees reproducible builds across machines and CI,
 # and lets `cargo audit` / `--locked` flags work without a generate step.
 
+# Python bytecode from running scripts/*.py locally (e.g. the byte-slice ratchet)
+__pycache__/
+*.pyc
+
 # Debug files
 *.dSYM/
 *.pdb

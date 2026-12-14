@@ -5448,6 +5448,7 @@ forge worktree seed    # clone another worktree's deps into a fresh target
 
 Measured on this tree (v0.6.2, rustc 1.100.1, Forge v0.2.0, `--locked --profile ci --all-features`, quiet machine): cold build 12m59s to 7m18s (1.78x), warm one-line edit 10m59s to 3m43s (2.95x), full suite plus doctests 2m11s and green, zero LLVM fallbacks.
 
+- The byte-slice ratchet rides the same clippy compile: `scripts/clippy-gate.sh` runs `-D warnings` plus the ratchet in one pass (Forge when installed, cargo otherwise), so a new slice site fails locally, not only on CI. `scripts/install-hooks.sh` (once per clone) adds the pre-push backstop.
 - `forge test` keeps cargo's harness. Do not run the suite with `forge test --fast`: the rate_limiter pacing tests need cargo's threadpool semantics.
 - `cargo fmt` stays cargo. Formatting is a parser pass with nothing to cache.
 - Release builds stay cargo. Forge's release profile uses whole-program LTO, which is different machine code, and the shipped binaries are not verified against it.

@@ -211,13 +211,15 @@ cargo fmt --all                      # auto-format before committing
 
 # Run the EXACT CI checks before submitting a PR
 cargo fmt --all -- --check                # soft-fail in CI today, still expected on your diff
-cargo clippy --locked --lib --bins --tests --examples --all-features -- -D warnings
+scripts/clippy-gate.sh                    # clippy -D warnings + the byte-slice ratchet, one compile
 cargo test --locked --profile ci --all-features --verbose
 ```
 
 **`cargo clippy` and `cargo test` are hard CI gates: they must pass.** PRs with failing CI will not be merged. We'll comment on the PR explaining what's failing and how to fix it. Push the fix, wait for CI to go green, and the PR will be reviewed. The `cargo fmt --check` step is a soft-fail in CI today (`continue-on-error: true` in `ci.yml`): legacy unformatted code would otherwise block every PR until a fmt sweep lands on main, after which it becomes a hard gate. Format the code you touch anyway; an unformatted diff gets bounced in review.
 
 `cargo clippy` is the lint pass we trust — `cargo check` only type-checks and misses the lint rules CI enforces. Iterate with clippy locally so you don't burn a CI run discovering a `-D warnings` failure.
+
+**The clippy gate includes the byte-slice ratchet.** `scripts/clippy-gate.sh` runs the same single compile CI's lint leg does: `-D warnings` for every lint, plus `clippy::string_slice` held at warn so new byte-slice sites are diffed against `scripts/byte-slice-baseline.txt`. A new slice site fails locally, not only on CI. It uses Forge when installed and cargo otherwise. Run `scripts/install-hooks.sh` once per clone to also get the pre-push backstop (`git push --no-verify` bypasses it in an emergency).
 
 **Optional: Forge.** The self-hosted macOS CI legs compile through [Forge](https://github.com/0xtlt/forge) v0.2.0 (#3438), a cargo front-end with a shared build store. The same gates run locally as `forge clippy` / `forge test` with identical flags, and `forge test` keeps cargo's harness, so the timing-sensitive tests behave the same. Never run the suite with `forge test --fast`. `cargo fmt` and release builds stay cargo. See [Faster builds with Forge](README.md#faster-builds-with-forge-optional).
 

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🧹 Miscellaneous
 
+- **The byte-slice ratchet runs in the local clippy gate, not only CI**: `scripts/clippy-gate.sh` is the lint pass to run before pushing (the same single compile as CI's lint leg, `-D warnings` plus the ratchet; Forge when installed, cargo otherwise), and `scripts/install-hooks.sh` wires a pre-push backstop that blocks a push introducing a new slice site.
 - `fc3868d62` `ed85ed74a` `a59f61129` **Forge compiles the self-hosted macOS CI legs (#3438)**: build, test and lint (clippy plus the byte-slice ratchet) run through the pinned Forge v0.2.0 backend, provisioned by a sha256-verified install step. Hosted Linux, Windows and `release.yml` stay on cargo.
 - `722e68a63` **The byte-slice ratchet takes a `RATCHET_CLIPPY` front-end knob**: cargo by default, forge on the self-hosted macOS lint leg, lint selection and vacuity guard unchanged.
 - `6abd90f82` **Two `find()`-derived slice sites are baselined**: `hints_dismissal_test.rs` and `tui_connect_editor_test.rs` slice at `str::find()` offsets, which are always char boundaries. The ratchet was cancelling CI runs over them.
