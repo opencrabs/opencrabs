@@ -1,0 +1,31 @@
+# Ralph verification gate for THIS repo (#947: a ralph_loop.toml at the
+# session working dir wins over ~/.opencrabs/safety/ralph_loop.toml).
+#
+# WHY this file exists: with no per-type entry, the gate falls back to the
+# manifest runner, which verifies a Rust `build` task with
+# `cargo clippy --all-features -- -D warnings`. This repo deliberately
+# carries 986 accepted clippy::string_slice sites (842 baseline entries
+# in scripts/byte-slice-baseline.txt), so plain -D warnings exits 101 on
+# a clean tree and rejects every Build completion. CI's real lint gate is
+# scripts/check-byte-slice-ratchet.py: string_slice is held at warn via
+# --force-warn and only NEW sites fail.
+#
+# scripts/clippy-gate.sh runs that exact gate locally: the same single
+# clippy compile as CI's lint leg, forge front-end with cargo fallback,
+# ratchet diff against the baseline, vacuity guard included. Pointing the
+# Ralph build command at it makes the plan gate agree with CI instead of
+# fighting the accepted baseline. Do NOT "fix" this by refactoring the
+# baseline sites; the ratchet is the policy.
+#
+# The `test` type is deliberately not listed: it keeps the manifest
+# fallback (cargo test), unchanged.
+
+[verification]
+enabled = true
+require_all_pass = true
+criteria_policy = "downgrade"
+scope = "final"
+
+[[verification.task_type_commands]]
+task_type = "build"
+commands = ["bash scripts/clippy-gate.sh"]
