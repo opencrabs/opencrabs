@@ -1537,19 +1537,6 @@ impl AgentService {
             .unwrap_or(false)
     }
 
-    /// Restore a session's saved provider into `session_providers` before a
-    /// turn runs, so the turn never falls back to the GLOBAL default (#704).
-    ///
-    /// After a restart the in-memory `session_providers` map is empty, so
-    /// `provider_for_session` returns the global default for every session that
-    /// hasn't been explicitly restored yet (resume path, channel turns, and any
-    /// session not yet switched-to in the TUI). A turn on the wrong provider
-    /// then trips `guard_cross_provider_model_leak`, which silently remaps the
-    /// saved model to the wrong provider's default — a switch the user never
-    /// made. Creating and registering the saved provider up front closes that
-    /// gap for ALL entry points. No-op when the session already has an entry,
-    /// has no saved provider, or its saved provider is already the global
-    /// default (nothing to restore).
     /// Route this turn onto the provider/model its plan state calls for, and
     /// put the session back once the plan ends (#792).
     ///
@@ -1739,6 +1726,27 @@ impl AgentService {
         }
     }
 
+    /// Restore a session's saved provider AND model into the per-session maps
+    /// before a turn runs, so the turn and every display getter answer with
+    /// the session's own pair, never the GLOBAL default (#704, #3441).
+    ///
+    /// After a restart the in-memory `session_providers` map is empty, so
+    /// `provider_for_session` returns the global default for every session
+    /// that hasn't been explicitly restored yet. A turn on the wrong provider
+    /// then trips `guard_cross_provider_model_leak`, which silently remaps the
+    /// saved model to the wrong provider's default, a switch the user never
+    /// made.
+    ///
+    /// When the saved provider IS the global configured provider, pin a clone
+    /// of the global provider and install the saved model (#3441). The old
+    /// early return skipped the model install, so same-provider sessions
+    /// showed the provider's default model in every footer and picker forever.
+    /// Pinning the existing Arc keeps the chain's cooldown record and costs no
+    /// rebuild and no network. The name match reads the CONFIGURED global
+    /// name, not the live one: a sticky fallback promotes a sub-provider whose
+    /// name can equal the saved name while the chain's primary is someone else.
+    ///
+    /// No-op when the session already has an entry or has no saved provider.
     pub async fn ensure_session_provider_restored(
         &self,
         session_id: Uuid,
@@ -1756,7 +1764,12 @@ impl AgentService {
         {
             return;
         }
-        if saved == self.provider_name() {
+        let global = self.provider.read().expect("provider lock poisoned").clone();
+        if global.name() == saved {
+            let model = saved_model
+                .map(str::to_string)
+                .unwrap_or_else(|| global.default_model().to_string());
+            self.swap_provider_for_session(session_id, global, model);
             return;
         }
         let config = match load_config_off_stack().await {
