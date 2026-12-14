@@ -1009,8 +1009,15 @@ jobs:
             asset="forge-$FORGE_VERSION-x86_64-unknown-linux-gnu.tar.gz"
             checksum() { sha256sum -c -; }
           fi
-          if { [ -x "$HOME/.forge/bin/forge" ] && version_ok "$HOME/.forge/bin/forge"; } || { command -v forge >/dev/null 2>&1 && version_ok "$(command -v forge)"; }; then
-            echo "Forge $FORGE_VERSION already provisioned."
+          if [ -x "$HOME/.forge/bin/forge" ] && version_ok "$HOME/.forge/bin/forge"; then
+            export PATH="$HOME/.forge/bin:$PATH"
+            echo "Forge $FORGE_VERSION already provisioned (home install)."
+          elif command -v forge >/dev/null 2>&1 && version_ok "$(command -v forge)"; then
+            # The verified forge is already on PATH (the Linux runner image's
+            # baked /opt/forge/bin/forge). Do NOT prepend ~/.forge/bin here: a
+            # stale or wrong-OS binary in that directory would shadow the good
+            # one and die with "Exec format error" (run 49215258827, exit 126).
+            echo "Forge $FORGE_VERSION already provisioned (PATH: $(command -v forge))."
           else
             echo "Installing Forge $FORGE_VERSION (sha256-verified release tarball)."
             base="https://github.com/0xtlt/forge/releases/download/$FORGE_VERSION"
@@ -1021,8 +1028,8 @@ jobs:
             mkdir -p "$HOME/.forge"
             tar -xzf "$tmp/$asset" -C "$HOME/.forge"
             rm -rf "$tmp"
+            export PATH="$HOME/.forge/bin:$PATH"
           fi
-          export PATH="$HOME/.forge/bin:$PATH"
           forge setup
           forge doctor
 
