@@ -305,26 +305,43 @@ impl Dashboard {
 
     /// Stop the turn the focused split leaf is running, if there is one.
     ///
-    /// `/stop` and Esc share this so the two cannot drift about which turn
-    /// they stop or what they leave behind (#2614, #2657). The window's turn
-    /// is a separate question: a leaf runs with `pane.busy` set while the
-    /// window's own flag stays clear, so a stop that looked only at that flag
-    /// walked straight past a running pane and reported nothing to do.
+    /// `/stop`, Esc and Ctrl+C share this so the three cannot drift about
+    /// which turn they stop or what they leave behind (#2614, #2657). The
+    /// window's turn is a separate question: a leaf runs with `pane.busy` set
+    /// while the window's own flag stays clear, so a stop that looked only at
+    /// that flag walked straight past a running pane and reported nothing to do.
     ///
     /// Returns true when a pane turn was actually cancelled. `why` is the name
     /// in the log line, so a stop can still be traced to the key that did it.
+    ///
+    /// `hand_back` is Esc's alone (#3444). A stop that beats the first token
+    /// takes the question back to the pane's own field, the way the window's
+    /// Esc does (#2635): the turn never reached the conversation, so the text
+    /// belongs where it can be corrected and sent again. `/stop` and Ctrl+C
+    /// pass false: a plain stop is what those keys were pressed for.
     ///
     /// The leaf is resolved through the tree, not read off `pane_focus`: that
     /// id is a cache, and a closed pane or a layout pruned at boot leaves it
     /// naming a session the window no longer draws (#2620). Read raw, the stop
     /// either missed the pane the user was on or reached one that was gone.
-    pub(crate) fn cancel_focused_pane_turn(&mut self, why: &str, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn cancel_focused_pane_turn(
+        &mut self,
+        why: &str,
+        hand_back: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(id) = self.split_focus() else {
             return false;
         };
         let Some(pane) = self.pane_states.get(&id).cloned() else {
             return false;
         };
+        // The pane's own field decides whether the question can come back, and
+        // it is read before the card is touched: anything typed since the send
+        // is the user's, and taking the question back must never cost it.
+        let editor = pane.read(cx).editor.clone();
+        let field_empty = editor.read(cx).content.trim().is_empty();
+        let mut returned: Option<String> = None;
         // The stop has to reach the leaf's own card, so the pane is asked to
         // clear itself rather than the window reaching into it (#2805).
         let cancelled = pane.update(cx, |pane, cx| {
@@ -334,6 +351,20 @@ impl Dashboard {
             cancel.cancel();
             pane.busy = false;
             pane.live.thinking = false;
+            // The window's rule, on the pane's card (#2635, #3444): a turn the
+            // model has not touched is handed back instead of stopped. The card
+            // is cleared here, so no stop glyph is drawn over a question that
+            // is already back in its field.
+            if hand_back
+                && field_empty
+                && pane.live.untouched()
+                && let Some(text) = pane.live.user.take()
+            {
+                pane.live.clear();
+                returned = Some(text);
+                cx.notify();
+                return true;
+            }
             // The card ends here, not when the service's event lands (#2811): the
             // user asked for the stop and the pane must stop claiming a turn is
             // running before the cancellation unwinds.
@@ -344,6 +375,32 @@ impl Dashboard {
         });
         if !cancelled {
             return false;
+        }
+        if let Some(text) = returned {
+            editor.update(cx, |editor, cx| {
+                editor.restore_draft(text, cx);
+                editor.show_returned(cx);
+            });
+            // The turn opened its question row and an empty answer row before
+            // the provider was asked. Cut the pair, or the next read redraws
+            // the bubble the user just took back (#2635).
+            if let Some(bridge) = agent_bridge::bridge() {
+                agent_bridge::spawn_undo_last_turn(bridge.service.clone(), id, self.sink.clone());
+            }
+            logging::info(&format!("pane question handed back by {why}: session {id}"));
+            // Same wording as the window's (#2631). The field already says the
+            // question came back, so only the queue is news here.
+            let waiting = agent_bridge::queue_snapshot(id).len();
+            if waiting > 0 {
+                pane.update(cx, |pane, cx| {
+                    pane.live.notices.push(format!(
+                        "Operation cancelled. Sending the {waiting} queued."
+                    ));
+                    cx.notify();
+                });
+            }
+            cx.notify();
+            return true;
         }
         // The stop names its session and what is still waiting, so the flush
         // that lands with the cancellation event can be paired to it (#2695).
@@ -356,7 +413,8 @@ impl Dashboard {
     }
 
     /// `/stop`: abort the turn in flight, the same effect as Esc and the
-    /// same wording. The pane stops claiming a turn is running the moment the
+    /// same wording, short of one thing: Esc alone hands an untouched question
+    /// back (#3444). The pane stops claiming a turn is running the moment the
     /// user asks, and the service's own failure event lands afterwards.
     pub(crate) fn stop_turn(&mut self, cx: &mut Context<Self>) {
         // A stop ends the offer too (#2708): the turn that made the buttons is
@@ -371,7 +429,7 @@ impl Dashboard {
         self.options_focus = None;
         // A split leaf runs its own turn, so `/stop` reaches the pane the
         // keyboard is on before it reports nothing to stop (#2614).
-        if self.cancel_focused_pane_turn("/stop", cx) {
+        if self.cancel_focused_pane_turn("/stop", false, cx) {
             return;
         }
         // The window's turn is the chat leaf's, so a caret on a pane leaves it

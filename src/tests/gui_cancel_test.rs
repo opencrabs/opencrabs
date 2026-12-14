@@ -354,3 +354,144 @@ fn gui_cancel_settle_waits_for_all_three_rows() {
          uses, so the two paths cannot disagree (#3216)"
     );
 }
+
+/// `cancel_focused_pane_turn`, from its signature to the `/stop` handler that
+/// follows it in the same module.
+fn cancel_focused_pane_turn_body() -> &'static str {
+    let start = DASHBOARD_COMMANDS
+        .find("    pub(crate) fn cancel_focused_pane_turn(")
+        .expect("the window stops a pane's turn through one helper");
+    DASHBOARD_COMMANDS
+        .get(start..)
+        .expect("the helper starts on a char boundary")
+        .split("    /// `/stop`")
+        .next()
+        .expect("the helper ends where the /stop handler begins")
+}
+
+/// The arm that settles a reverted turn, up to the resume arm after it.
+fn reverted_arm() -> &'static str {
+    let start = DASHBOARD_TURNS
+        .find("agent_bridge::TurnEvent::TurnReverted { session } => {")
+        .expect("the window settles a reverted turn");
+    DASHBOARD_TURNS
+        .get(start..)
+        .expect("the revert arm starts on a char boundary")
+        .split("agent_bridge::TurnEvent::TurnResumed")
+        .next()
+        .expect("the revert arm ends before the resume arm")
+}
+
+/// #3444: a pane hands an early Esc's question back, and only Esc's.
+///
+/// The window's Esc has taken the question back since #2635. The pane's stop
+/// had one path for every key, so an Esc that beat the first token left the
+/// question in the ledger with nobody to answer it and nothing in the field
+/// to correct. The hand-back is keyed on the call: `/stop` and Ctrl+C keep
+/// the plain stop, because a draft is not what those keys were pressed for.
+#[test]
+fn gui_cancel_pane_hand_back_is_esc_alone() {
+    assert!(
+        esc_stop_block().contains("cancel_focused_pane_turn(\"Esc\", true, cx)"),
+        "Esc asks the pane's stop for the question back (#3444)"
+    );
+    assert!(
+        ctrl_c_press_body().contains("cancel_focused_pane_turn(\"Ctrl+C\", false, cx)"),
+        "Ctrl+C keeps the plain stop"
+    );
+    assert!(
+        stop_turn_body().contains("cancel_focused_pane_turn(\"/stop\", false, cx)"),
+        "/stop keeps the plain stop"
+    );
+}
+
+/// The hand-back keeps the window's two guards (#2635) and runs before the
+/// stop. A card marked stopped and then cleared is a stop glyph drawn for a
+/// question that is already back in its field.
+#[test]
+fn gui_cancel_pane_hand_back_keeps_the_windows_guards() {
+    let body = cancel_focused_pane_turn_body();
+    let gate = body
+        .find("if hand_back")
+        .expect("the hand-back is the caller's choice");
+    let taken = body
+        .find("pane.live.user.take()")
+        .expect("the question comes off the card");
+    let stop = body
+        .find("pane.live.stop();")
+        .expect("a plain stop still marks its card");
+    assert!(
+        gate < taken && taken < stop,
+        "the hand-back returns before the stop: the card is cleared, never \
+         marked stopped over a question that already left it"
+    );
+    assert!(
+        body.contains("pane.live.untouched()"),
+        "the model said nothing yet, so there is no answer to lose (#2635)"
+    );
+    assert!(
+        body.contains("editor.read(cx).content.trim().is_empty()"),
+        "anything typed since the send is the user's and stays (#2635)"
+    );
+}
+
+/// The question goes back to the pane's own field, and the turn's rows are cut
+/// (#3444). `composer_entity` resolves the caret, and the caret belongs to
+/// whichever leaf it moved to: the stopped leaf's own editor is the field that
+/// owns the session.
+#[test]
+fn gui_cancel_pane_hand_back_returns_to_the_panes_own_field() {
+    let body = cancel_focused_pane_turn_body();
+    assert!(
+        body.contains("let editor = pane.read(cx).editor.clone();"),
+        "the question returns to the field of the pane that was stopped"
+    );
+    assert!(
+        !body.contains("composer_entity(cx)"),
+        "the caret's field can be another pane's one key later (#2885)"
+    );
+    assert!(
+        body.contains("agent_bridge::spawn_undo_last_turn("),
+        "the turn opened its rows before the provider was asked: cut them, or \
+         the next read redraws the bubble the user took back (#2635)"
+    );
+    let handed = body
+        .find("pane question handed back by {why}")
+        .expect("a hand-back logs its own line");
+    let plain = body
+        .find("pane turn cancelled by {why}")
+        .expect("a plain stop still logs its line");
+    assert!(
+        handed < plain,
+        "the hand-back returns first, so one stop is one line in the log"
+    );
+    assert!(
+        body.contains("Operation cancelled. Sending the {waiting} queued."),
+        "a handed-back stop with a queue still says what it is sending (#2631)"
+    );
+}
+
+/// #3444: a reverted turn reloads the leaf it was taken back from.
+///
+/// The undo deletes the turn's rows and says so with `TurnReverted`. The
+/// window re-reads its rows on that event. A split leaf draws from its own
+/// copy of the conversation, so without its own read the bubble the user just
+/// took back stayed on the pane until some later reload.
+#[test]
+fn gui_cancel_pane_revert_reloads_the_panes_rows() {
+    let arm = reverted_arm();
+    let window = arm
+        .find("if self.chat_state.session() == Some(session) {")
+        .expect("the chat leaf's rows are still re-read (#2635)");
+    let pane = arm
+        .find("else if self.pane_view(session).is_some() {")
+        .expect("a split leaf's rows are re-read too (#3444)");
+    assert!(
+        window < pane,
+        "the leaf's read is the other branch, not a replacement for the window's"
+    );
+    assert!(
+        arm.contains("self.reload_pane(session, cx);"),
+        "the leaf reads its own rows, not the window's"
+    );
+}

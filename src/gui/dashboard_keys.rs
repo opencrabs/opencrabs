@@ -803,8 +803,10 @@ impl Dashboard {
             // `self.turn.busy` stays clear, so the idle path below would hand the
             // keyboard back and leave that turn streaming (#2657). The stop
             // reaches the pane the keyboard is on first, the same order
-            // `/stop` uses (#2614).
-            if self.cancel_focused_pane_turn("Esc", cx) {
+            // `/stop` uses (#2614). Esc alone asks that stop for the question
+            // back when the model has said nothing yet (#3444); the helper owns
+            // the rule and the guards.
+            if self.cancel_focused_pane_turn("Esc", true, cx) {
                 return;
             }
             // The window's own turn is the chat leaf's, so a caret on another

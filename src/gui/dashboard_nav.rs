@@ -301,7 +301,7 @@ impl Dashboard {
                 // The stop reaches the pane the keyboard is on first, then the
                 // window's own turn, the same order Esc uses. That turn is the
                 // chat leaf's, so a caret on a pane leaves it alone (#2885).
-                self.cancel_focused_pane_turn("Ctrl+C", cx);
+                self.cancel_focused_pane_turn("Ctrl+C", false, cx);
                 if self.split_focus().is_none() {
                     if let Some(cancel) = self.turn.cancel.take() {
                         cancel.cancel();

@@ -2341,6 +2341,12 @@ impl Dashboard {
                     // the bubble the user just took back (#2635).
                     if self.chat_state.session() == Some(session) {
                         reload = Some(session);
+                    } else if self.pane_view(session).is_some() {
+                        // A split leaf hands its question back the same way
+                        // (#3444), so its own rows are read: a leaf draws from
+                        // its own copy of the conversation, and a read of the
+                        // window's never reached it.
+                        self.reload_pane(session, cx);
                     }
                 }
                 agent_bridge::TurnEvent::TurnResumed {
