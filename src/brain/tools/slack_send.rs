@@ -659,8 +659,13 @@ impl Tool for SlackSendTool {
                                 title: Some(fname.clone()),
                             }],
                             channel_id: Some(SlackChannelId::new(channel_id)),
+                            channels: None,
                             initial_comment: caption,
+                            blocks: None,
                             thread_ts: None,
+                            username: None,
+                            icon_url: None,
+                            icon_emoji: None,
                         };
                         match session.files_complete_upload_external(&complete).await {
                             Ok(_) => Ok(ToolResult::success(format!(

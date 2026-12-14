@@ -41,8 +41,13 @@ pub(crate) async fn upload_external<'a>(
                 title: Some(filename.to_string()),
             }],
             channel_id: Some(channel),
+            channels: None,
             initial_comment: None,
+            blocks: None,
             thread_ts,
+            username: None,
+            icon_url: None,
+            icon_emoji: None,
         })
         .await
         .map_err(|e| format!("complete upload: {e}"))?;
