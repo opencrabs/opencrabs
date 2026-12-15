@@ -813,16 +813,19 @@ impl Dashboard {
             // pane must not reach it either. Same branch as idle, because from
             // where the caret is that turn is already out of sight (#2616).
             if !self.turn.busy || self.split_focus().is_some() {
-                // Idle Esc hands the keyboard back. The rail's mode is the
-                // only thing Esc owns here, and Tab is what arms it. The old
-                // blur bridge existed only because focus never moved off the
-                // composer (#2351, #2454). A turn running in another
+                // Idle Esc hands the keyboard back and reads the surface the
+                // caret is on again (#3444). Beyond that read, the rail's mode
+                // is the only thing Esc owns here, and Tab is what arms it.
+                // The old blur bridge existed only because focus never moved
+                // off the composer (#2351, #2454). A turn running in another
                 // conversation counts as idle here: Esc must never cancel work
-                // the user cannot see (#2616).
+                // the user cannot see (#2616). The refresh owns its own rule
+                // and its guards, the way the pane stop above does.
                 if self.rail_focused {
                     self.rail_focused = false;
                     self.refocus_screen();
                 }
+                self.refresh_focused_surface(cx);
                 cx.notify();
                 return;
             }

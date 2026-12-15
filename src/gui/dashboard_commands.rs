@@ -303,6 +303,69 @@ impl Dashboard {
         }
     }
 
+    /// An idle Esc asks for the surface the caret is on to be read again
+    /// (#3444).
+    ///
+    /// The settle is bounded (#3216). When its budget runs out the chat leaf
+    /// keeps its stopped card and nothing in the settle reads the ledger
+    /// again, so rows that land after it stay off the screen until something
+    /// else reads the session. A read that failed is the same story: its
+    /// error line stands in place of the conversation until a later read
+    /// works (#2981). Esc is the key that says "show me this surface as it
+    /// is", so an idle one asks for that one read and changes nothing else.
+    ///
+    /// Each card is read for what it is before anything is asked for. A
+    /// running turn owns its card and a settle already waiting owns its
+    /// reads, so both are left alone. A stopped card arms the stop's wait
+    /// again and then reads, and the wait keeps the card up until its rows
+    /// land. An empty card reads. A notice or a finished answer is nothing a
+    /// read improves on, so it stays as it is.
+    ///
+    /// The leaf is resolved through the tree the way the pane stop is, and
+    /// `None` is the chat leaf, so the window's own turn is only asked about
+    /// while the caret is on it (#2616).
+    pub(crate) fn refresh_focused_surface(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.split_focus() else {
+            if self.turn.busy || self.turn.settle.expect.is_some() {
+                return;
+            }
+            let Some(sid) = self.chat_session else {
+                return;
+            };
+            if self.turn.live.stopped {
+                self.turn
+                    .settle
+                    .begin_after_stop(self.chat_state.row_total());
+            } else if !self.turn.live.is_empty() {
+                return;
+            }
+            self.reload_transcript(sid, cx);
+            return;
+        };
+        let Some(pane) = self.pane_view(id) else {
+            return;
+        };
+        // The card is read into owned values first: both asks below hand `cx`
+        // on, and a borrow held across them would not compile.
+        let (running, waiting, stopped, empty) = {
+            let pane = pane.read(cx);
+            (
+                pane.busy,
+                pane.stop_settle.is_some(),
+                pane.live.stopped,
+                pane.live.is_empty(),
+            )
+        };
+        if running || waiting {
+            return;
+        }
+        if stopped {
+            self.settle_stopped_pane(id, cx);
+        } else if empty {
+            self.reload_pane(id, cx);
+        }
+    }
+
     /// Stop the turn the focused split leaf is running, if there is one.
     ///
     /// `/stop`, Esc and Ctrl+C share this so the three cannot drift about

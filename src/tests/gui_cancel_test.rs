@@ -101,6 +101,20 @@ fn ctrl_c_interceptor_block() -> &'static str {
         .expect("the block ends where the press is answered")
 }
 
+/// `refresh_focused_surface`, from its signature to the pane stop's doc
+/// comment that follows it in the same module.
+fn refresh_focused_surface_body() -> &'static str {
+    let start = DASHBOARD_COMMANDS
+        .find("    pub(crate) fn refresh_focused_surface(")
+        .expect("an idle Esc reads the focused surface through one helper");
+    DASHBOARD_COMMANDS
+        .get(start..)
+        .expect("the helper starts on a char boundary")
+        .split("    /// Stop the turn the focused split leaf is running")
+        .next()
+        .expect("the helper ends where the pane stop's doc begins")
+}
+
 #[test]
 fn gui_cancel_esc_reaches_the_pane_before_the_window_gate() {
     let branch = esc_stop_block();
@@ -764,5 +778,116 @@ fn gui_cancel_a_stopped_pane_holds_its_read_until_the_marker_lands() {
     assert!(
         TURN_SWAP.contains("pub(crate) const STOP_SETTLE_TICK: std::time::Duration ="),
         "the tick is defined beside the settle budget"
+    );
+}
+
+/// #3444: an idle Esc reads the surface the caret is on again.
+///
+/// A settle that ran out of its budget left a stopped card on the screen for
+/// good, and a read that failed left its error line in place of the
+/// conversation, and no key asked for either again. The idle branch of Esc
+/// makes that one request now. It comes after the rail blur, so the leaf
+/// being read is the one just handed the keyboard, and before the repaint,
+/// so the frame is drawn from what the read brought back. The branch makes
+/// no read of its own: which card is worth reading is the helper's rule, the
+/// way the pane stop's is.
+#[test]
+fn gui_cancel_an_idle_esc_reads_the_focused_surface_again() {
+    let branch = esc_stop_block();
+    let gate = branch
+        .find("if !self.turn.busy || self.split_focus().is_some() {")
+        .expect("the window still gates its own turn, now on the caret too");
+    let idle = branch
+        .get(gate..)
+        .expect("the idle branch starts on a char boundary");
+    let tight = layout_free(&code_only(idle));
+    let blur = tight
+        .find(&layout_free("self.rail_focused = false;"))
+        .expect("the idle branch still hands the keyboard back");
+    let refresh = tight
+        .find(&layout_free("self.refresh_focused_surface(cx);"))
+        .expect("the idle branch asks the helper for the read");
+    let repaint = layout_free("self.refresh_focused_surface(cx); cx.notify(); return;");
+    assert!(
+        blur < refresh,
+        "the rail gives up the keyboard first, then the caret's surface is read"
+    );
+    assert!(
+        tight.contains(&repaint),
+        "the read is asked for before the branch repaints and returns"
+    );
+    assert_eq!(
+        branch.matches("self.refresh_focused_surface(cx);").count(),
+        1,
+        "the branch asks once and the helper decides what the ask is worth"
+    );
+    for own_read in [
+        "self.reload_pane(",
+        "self.reload_transcript(",
+        "self.settle_stopped_pane(",
+        "self.turn.settle.begin_after_stop(",
+    ] {
+        assert!(
+            !branch.contains(own_read),
+            "the branch delegates its read: {own_read} belongs to the helper alone"
+        );
+    }
+}
+
+/// #3444: the refresh reads each card for what it is before it asks.
+///
+/// The caret picks the leaf, and only that leaf's card is read, so the
+/// window's own turn is never asked about from a pane (#2616). On both
+/// leaves a running turn and a wait already armed end the request, so a
+/// press never stacks a second read on one in flight. A stopped chat card
+/// arms the stop's wait before it reads: read without the count, rows short
+/// of the marker would drop the card and draw the turn as finished. An empty
+/// card reads, and anything else stays on screen as it is.
+#[test]
+fn gui_cancel_the_refresh_reads_each_card_before_it_asks() {
+    let tight = layout_free(&code_only(refresh_focused_surface_body()));
+    let chat_leaf = tight
+        .find(&layout_free("let Some(id) = self.split_focus() else {"))
+        .expect("the caret's leaf is resolved first, None being the chat leaf");
+    let chat_gate = tight
+        .find(&layout_free(
+            "if self.turn.busy || self.turn.settle.expect.is_some() { return; }",
+        ))
+        .expect("a running window turn or a wait already armed ends the request");
+    let rearm = layout_free("self.turn.settle.begin_after_stop(self.chat_state.row_total());");
+    let chat_rearm = tight
+        .find(&rearm)
+        .expect("a stopped chat card arms the stop's wait again");
+    let chat_read = tight
+        .find(&layout_free("self.reload_transcript(sid, cx);"))
+        .expect("the chat leaf's rows are read again");
+    let pane_leaf = tight
+        .find(&layout_free("let Some(pane) = self.pane_view(id) else {"))
+        .expect("a pane is resolved through the tree, on screen or parked");
+    assert!(
+        chat_leaf < chat_gate
+            && chat_gate < chat_rearm
+            && chat_rearm < chat_read
+            && chat_read < pane_leaf,
+        "the chat leaf comes first and whole: gated, then the wait is armed, \
+         then the read, and only then the pane, so the window's own turn is \
+         never asked about from a pane (#2616)"
+    );
+    let card = tight
+        .find(&layout_free(
+            "pane.busy, pane.stop_settle.is_some(), pane.live.stopped, \
+             pane.live.is_empty()",
+        ))
+        .expect("the pane's card is read for what it is");
+    let asks = tight
+        .find(&layout_free(
+            "if running || waiting { return; } if stopped { \
+             self.settle_stopped_pane(id, cx); } else if empty { \
+             self.reload_pane(id, cx); }",
+        ))
+        .expect("a stopped card settles, an empty card reads, the rest is left");
+    assert!(
+        pane_leaf < card && card < asks,
+        "the pane is resolved and its card read before anything is asked for"
     );
 }
