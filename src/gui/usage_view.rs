@@ -43,7 +43,7 @@ const CHART_LABEL_SPACE_REM: f32 = 2.0;
 /// Compact cache lines before the Enter breakdown takes over.
 const CACHE_VISIBLE_MODELS: usize = 3;
 
-/// The four summary cards, in the pinned strip's left-to-right order.
+/// The four summary cards, left to right.
 pub(crate) const KPI_TITLES: [&str; 4] = ["Tokens", "Cost (USD)", "Sessions", "Calls"];
 
 /// Decorative usage tones follow the live accent instead of inventing a
