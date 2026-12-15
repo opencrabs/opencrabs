@@ -2256,6 +2256,7 @@ Reach this machine's agent from anywhere without an open gate. Three pieces, bui
 ```bash
 opencrabs connect                     # tunnel + one-time pairing code
 opencrabs connect --ttl 1h            # guest link: the token dies after an hour
+opencrabs connect --scopes cowork --sessions <id,id>   # co-work code: read-only over the sessions you pick
 opencrabs connect --status            # the current tunnel
 opencrabs connect --stop
 opencrabs connect --list-sessions     # paired clients (no secrets)
@@ -2280,6 +2281,7 @@ curl -s https://<tunnel>.trycloudflare.com/a2a/pair \
 - `a2a:read` — `tasks/get`, `tasks/list`, `tasks/running`, `tasks/output`, `session/list`, `session/transcript`, `session/facts`, `session/plan`, `session/topics`, `session/previews`, `channel/status`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list`
 - `a2a:send` — `message/send`, `message/stream`, `tasks/cancel`, `session/notify`, `session/create` (a send without a context already opens a session, so naming it first grants nothing new)
 - `a2a:manage`: `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/approval-answer`, `blob/upload`, `blob/fetch`, `voice/transcribe`, `voice/speak`. Elevated: `connect` mints it only when named (`--scopes read,send,manage`), the default stays `read,send`, and a keyless loopback gateway never grants it.
+- `a2a:cowork`: the `a2a:read` verb set narrowed to the sessions picked at mint. Elevated the same way: `connect` mints it only when named (`--scopes cowork`), the default stays `read,send`. `--sessions <id,id,…>` carries the pick: comma-separated session UUIDs, each validated at mint so a mangled paste fails before the code exists, and an empty list refuses to mint. The pick rides the token: `session/list` and `session/topics` filter to the picked ids, a per-session read of an unpicked id is refused, and send methods are refused outright (co-work is read-only). Omit `--sessions` and a co-work code sees every session, now and future. The default pairing code (no cowork scope) is never session-scoped; nothing about it changed. The desktop share card mints the same grant from the rail's mark menu ("co-work code (pick sessions)"), and its fresh button re-mints the same grant instead of widening to full access.
 - The config `api_key` keeps full access; pairing codes carry a subset and can only narrow, never widen.
 - Codes and tokens are stored as SHA-256 only (`state/remote/pairing.json`, mode 0600). Codes are single-use; 10 consecutive misses lock pairing for 15 minutes; `/a2a/pair` is additionally rate-limited to 10 attempts/min per client IP.
 - Insufficient scope → JSON-RPC `-32004`.
