@@ -5123,7 +5123,7 @@ pub(crate) struct CoworkPick {
 /// code" button re-mints the same one: regenerating a co-work card must
 /// never silently widen it to full access, and regenerating a full card
 /// must never narrow it.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ShareMint {
     /// The default pairing: read and send, every session.
     Full,
