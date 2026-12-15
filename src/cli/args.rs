@@ -857,6 +857,7 @@ pub async fn run() -> Result<()> {
         Some(Commands::Connect {
             port,
             scopes,
+            sessions,
             ttl,
             label,
             status,
