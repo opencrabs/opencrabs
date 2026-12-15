@@ -64,7 +64,7 @@ fn a_voice_message_travels_as_words_plus_one_marker() {
         "only an audio marker splits, so an image still rides with its text"
     );
     assert!(
-        split.contains("if words.is_empty()"),
+        split.contains("if strip_markers(&words).trim().is_empty()"),
         "a silent take has nothing to answer and keeps its marker"
     );
     assert!(

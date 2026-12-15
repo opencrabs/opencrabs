@@ -231,6 +231,10 @@ pub(crate) use opencrabs::ui_core::attachments::{attachment_spans, marker_paths}
 /// every message.
 pub fn split_audio_marker(text: &str) -> Option<(String, String)> {
     let mut rest = text;
+    // How much of `text` the scan has stepped past. A marker that is not the
+    // clip, an image for one, belongs to the words, so the head is measured
+    // from the start of the whole message and not from behind it (#3449).
+    let mut skipped = 0usize;
     while let Some(start) = rest.find("<<") {
         let after = rest.get(start + 2..)?;
         let end = after.find(">>")?;
@@ -239,7 +243,7 @@ pub fn split_audio_marker(text: &str) -> Option<(String, String)> {
             && kind == "AUD"
             && !path.is_empty()
         {
-            let head = rest.get(..start).unwrap_or_default();
+            let head = text.get(..skipped + start).unwrap_or_default();
             let tail = after.get(end + 2..).unwrap_or_default();
             // Collapsed through `split_whitespace`, because the marker's own
             // space is left behind when it leaves the middle of a sentence.
@@ -248,12 +252,15 @@ pub fn split_audio_marker(text: &str) -> Option<(String, String)> {
                 .collect::<Vec<_>>()
                 .join(" ");
             // A recording with no words has nothing for the agent to answer,
-            // so the message keeps the marker and goes out as it was.
-            if words.is_empty() {
+            // so the message keeps the marker and goes out as it was. The
+            // count ignores the markers still inside the words, so a silent
+            // take beside a picture is not read as a spoken one.
+            if strip_markers(&words).trim().is_empty() {
                 return None;
             }
             return Some((words, format!("<<{marker}>>")));
         }
+        skipped += start + end + 4;
         rest = after.get(end + 2..).unwrap_or_default();
     }
     None
@@ -4261,7 +4268,7 @@ mod tests {
         Attachment, CLIPBOARD_IMAGE_HINT, COPIED_NOTICE, NOTICE_TTL, caret_in_row,
         dictation_insertion, image_format_extension, line_col, line_count, line_len, line_start,
         marker_paths, message_with_markers, next_word_end, notice_expired, previous_word_start,
-        strip_markers, vertical_row_target, write_clipboard_image,
+        split_audio_marker, strip_markers, vertical_row_target, write_clipboard_image,
     };
     use gpui::{ImageFormat, px};
     use std::path::PathBuf;
@@ -4965,6 +4972,67 @@ mod tests {
 
         // Plain prose and unknown markers are not attachments.
         assert!(marker_paths("just words, <<FILE:/tmp/x>> and <<IMG:>>").is_empty());
+    }
+
+    /// A take sent beside a picture keeps it (#3449). The composer writes the
+    /// transcript after the attachment markers, so the picture is the first
+    /// marker the scan meets, and the head used to be measured from behind
+    /// it: the picture and every word typed ahead of it were dropped.
+    #[test]
+    fn a_take_keeps_the_picture_and_the_words_ahead_of_its_clip() {
+        let sent = "fix this <<IMG:/fixtures/a b.png>> the knob came off <<AUD:/voice/take.wav>>";
+        let (words, clip) = split_audio_marker(sent).expect("the clip makes it a voice note");
+        assert_eq!(words, "fix this <<IMG:/fixtures/a b.png>> the knob came off");
+        assert_eq!(clip, "<<AUD:/voice/take.wav>>");
+    }
+
+    /// The shape one send builds (#3449): the take's words ride with the
+    /// typed ones, ahead of the attachment markers, and the clip closes the
+    /// line. Both markers then end the line, so the picture and the clip are
+    /// the row's own files and the bubble prints the words once.
+    #[test]
+    fn a_taken_send_leaves_the_attachments_on_the_row() {
+        let picture = Attachment {
+            name: "a b.png".into(),
+            path: PathBuf::from("/fixtures/a b.png"),
+            is_video: false,
+        };
+        let sent = format!(
+            "{} <<AUD:/voice/take.wav>>",
+            message_with_markers("fix this the knob came off", std::slice::from_ref(&picture))
+        );
+        let (words, clip) = split_audio_marker(&sent).expect("the clip makes it a voice note");
+        assert_eq!(words, "fix this the knob came off <<IMG:/fixtures/a b.png>>");
+        assert_eq!(clip, "<<AUD:/voice/take.wav>>");
+
+        // The send doors build the row as the words plus the clip.
+        let row = format!("{words} {clip}");
+        let mut files = marker_paths(&row);
+        files.sort();
+        assert_eq!(
+            files,
+            vec![
+                PathBuf::from("/fixtures/a b.png"),
+                PathBuf::from("/voice/take.wav")
+            ]
+        );
+        assert_eq!(strip_markers(&row), "fix this the knob came off");
+    }
+
+    /// A silent take beside a picture is not a voice note (#3449). Nothing
+    /// was said, so the message keeps its clip and goes out as it was, the
+    /// picture still on it. The count of the words leaves the picture's
+    /// marker out, because a file is not speech.
+    #[test]
+    fn a_silent_take_beside_a_picture_is_not_a_voice_note() {
+        let silent = "<<IMG:/fixtures/a b.png>> <<AUD:/voice/take.wav>>";
+        assert_eq!(split_audio_marker(silent), None);
+        assert_eq!(split_audio_marker("<<IMG:/fixtures/a b.png>>"), None);
+
+        // Words typed beside a silent take are speech all the same.
+        let (words, _) = split_audio_marker(&format!("fix this {silent}"))
+            .expect("the typed words are the voice note");
+        assert_eq!(words, "fix this <<IMG:/fixtures/a b.png>>");
     }
 
     #[test]
