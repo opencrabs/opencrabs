@@ -172,11 +172,19 @@ pub enum Commands {
         #[arg(long)]
         port: Option<u16>,
 
-        /// Scopes for the pairing code: "read", "send", "manage", comma
-        /// separated. "manage" (create, rename, delete sessions and shape
-        /// topics) is elevated and never on by default.
+        /// Scopes for the pairing code: "read", "send", "manage", "cowork",
+        /// comma separated. "manage" (create, rename, delete sessions and
+        /// shape topics) is elevated and never on by default. "cowork" mints
+        /// a read-only code the guest can see sessions with.
         #[arg(long, default_value = "read,send")]
         scopes: String,
+
+        /// Session ids a co-work code may see: comma separated UUIDs, in the
+        /// order the guest should see them. Only means something with
+        /// `--scopes cowork`; omit it and a co-work code sees every session,
+        /// now and future.
+        #[arg(long, value_name = "IDS")]
+        sessions: Option<String>,
 
         /// Lifetime of the session the code redeems into: `900`, `30m`, `1h`,
         /// `7d`. Defaults to 30 days; pass `1h` to let a guest in for one
@@ -860,6 +868,7 @@ pub async fn run() -> Result<()> {
             &config,
             port,
             &scopes,
+            sessions.as_deref(),
             ttl.as_deref(),
             &label,
             status,

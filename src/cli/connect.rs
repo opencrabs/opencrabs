@@ -44,11 +44,42 @@ fn push_unique(v: &mut Vec<String>, s: &str) {
     }
 }
 
+/// The session pick a co-work code carries. `--sessions` lists ids in the
+/// order the guest should see them; each must parse as a UUID so a mangled
+/// paste fails at mint instead of silently showing the guest nothing (the
+/// host gate refuses ids this machine has never seen, so a well-formed id
+/// is safe to carry verbatim). No flag and cowork means "every session,
+/// now and future"; no flag and no cowork is the default pairing code,
+/// which was never scoped by session.
+pub(crate) fn parse_selection(raw: Option<&str>, scopes: &[String]) -> Result<Selection> {
+    let Some(raw) = raw else {
+        return Ok(Selection::All);
+    };
+    if !scopes.iter().any(|s| s == SCOPE_COWORK) {
+        anyhow::bail!("--sessions only narrows a co-work code; add --scopes cowork");
+    }
+    let ids: Vec<String> = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
+    if ids.is_empty() {
+        anyhow::bail!("--sessions with no ids mints nothing; list at least one session id");
+    }
+    for id in &ids {
+        uuid::Uuid::parse_str(id)
+            .map_err(|_| anyhow::anyhow!("--sessions entry {id:?} is not a UUID"))?;
+    }
+    Ok(Selection::Sessions(ids))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn cmd_connect(
     config: &Config,
     port: Option<u16>,
     scopes: &str,
+    sessions: Option<&str>,
     ttl: Option<&str>,
     label: &str,
     status: bool,
@@ -140,6 +171,7 @@ pub fn cmd_connect(
     tunnel::gateway_gate(&config.a2a)?;
     let port = port.unwrap_or(config.a2a.port);
     let scope_list = parse_scopes(scopes)?;
+    let selection = parse_selection(sessions, &scope_list)?;
     // Session lifetime for whatever this code redeems into. Absent means the
     // 30-day default the CLI has always issued; `--ttl 1h` is the guest case
     // (#2873). Resolved before the tunnel so a bad duration fails fast.
@@ -164,7 +196,7 @@ pub fn cmd_connect(
             );
         }
         let code = store
-            .mint_code_with_ttl(&scope_list, session_ttl, Selection::All)
+            .mint_code_with_ttl(&scope_list, session_ttl, selection)
             .context("mint pairing code")?;
         println!("Pair at a fixed address (no tunnel started):");
         print_direct(&direct);
@@ -182,7 +214,7 @@ pub fn cmd_connect(
     // Mint BEFORE the tunnel so the code's 5-minute TTL covers the
     // (up to 60 s) URL wait, not just the moment it's printed.
     let code = store
-        .mint_code_with_ttl(&scope_list, session_ttl, Selection::All)
+        .mint_code_with_ttl(&scope_list, session_ttl, selection)
         .context("mint pairing code")?;
 
     let spec = TunnelSpec::on(port, &config.a2a.bind);
@@ -325,6 +357,46 @@ mod tests {
         assert!(parse_scopes("admin").is_err());
         assert!(parse_scopes("").is_err());
         assert!(parse_scopes("read,delete-everything").is_err());
+    }
+
+    #[test]
+    fn parse_selection_needs_cowork_scope() {
+        let scopes = parse_scopes("read,send").unwrap();
+        let err = parse_selection(Some("00000000-0000-0000-0000-000000000001"), &scopes)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("--scopes cowork"), "{err}");
+    }
+
+    #[test]
+    fn parse_selection_rejects_empty_and_non_uuid() {
+        let scopes = parse_scopes("cowork").unwrap();
+        assert!(parse_selection(Some("  "), &scopes).is_err());
+        let err = parse_selection(Some("truelens-notes"), &scopes)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("not a UUID"), "{err}");
+    }
+
+    #[test]
+    fn parse_selection_carries_ids_verbatim_in_order() {
+        let scopes = parse_scopes("cowork").unwrap();
+        let a = "00000000-0000-0000-0000-000000000001";
+        let b = "00000000-0000-0000-0000-000000000002";
+        let picked = parse_selection(Some(&format!(" {a} , {b} ")), &scopes).unwrap();
+        assert_eq!(
+            picked,
+            Selection::Sessions(vec![a.to_string(), b.to_string()])
+        );
+    }
+
+    #[test]
+    fn parse_selection_without_flag_is_every_session() {
+        let scopes = parse_scopes("cowork").unwrap();
+        assert_eq!(parse_selection(None, &scopes).unwrap(), Selection::All);
+        // and the default pairing code is never session-scoped
+        let plain = parse_scopes("read,send").unwrap();
+        assert_eq!(parse_selection(None, &plain).unwrap(), Selection::All);
     }
 
     #[test]
