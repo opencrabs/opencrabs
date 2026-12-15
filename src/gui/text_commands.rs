@@ -149,28 +149,6 @@ pub fn whisper_failed(reason: &str) -> String {
     format!("WhisperCrabs setup failed: {reason}")
 }
 
-/// The turn `/cowork` asks for.
-///
-/// Cowork is a Telegram group feature with no screen of its own in either
-/// frontend: the agent calls `cowork_connect`, which builds the deep link and
-/// registers the session. A named workspace is created straight away; a bare
-/// `/cowork` asks for the name first, exactly as the terminal does.
-pub fn cowork_prompt(arg: &str) -> String {
-    let name = arg.trim();
-    if name.is_empty() {
-        "[SYSTEM: The user wants to create a Telegram cowork workspace. Ask them \
-         for a workspace name, then call the cowork_connect tool with it and show \
-         them the deep link it returns.]"
-            .to_string()
-    } else {
-        format!(
-            "[SYSTEM: Create a Telegram cowork workspace named '{name}': call the \
-             cowork_connect tool with workspace_name='{name}', then show the user \
-             the deep link it returns so they can tap it to create the group.]"
-        )
-    }
-}
-
 /// The policy a bare `/approve` reports.
 pub fn approval_reply(policy: &str) -> String {
     let meaning = match policy {
@@ -320,19 +298,6 @@ mod tests {
         assert!(rtk_reply(false, "", "rtk: not found").contains("rtk: not found"));
         assert!(rtk_reply(true, "", "").contains("(no output)"));
         assert!(rtk_reply(true, "saved 42%", "").contains("saved 42%"));
-    }
-
-    /// `/cowork` never invents a workspace name and never sends the bare word
-    /// to the model: a named run carries the name into the tool call, a bare
-    /// one asks for it first.
-    #[test]
-    fn text_command_cowork_composes_the_tool_turn() {
-        let named = cowork_prompt("  sprint-42 ");
-        assert!(named.contains("cowork_connect"), "{named}");
-        assert!(named.contains("workspace_name='sprint-42'"), "{named}");
-        let bare = cowork_prompt("   ");
-        assert!(bare.contains("Ask them"), "{bare}");
-        assert!(!bare.contains("workspace_name="), "{bare}");
     }
 
     /// A failed `/whisper` keeps the reason; a good one says what appeared on

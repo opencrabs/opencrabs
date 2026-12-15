@@ -4763,12 +4763,14 @@ impl Dashboard {
         )
         .into_any_element());
         if pick.rows.is_empty() {
-            body.push(line(
-                "no sessions on this crab yet: nothing to pick".to_string(),
-                0.75,
-                shown.warn,
-            )
-            .into_any_element());
+            body.push(
+                line(
+                    "no sessions on this crab yet: nothing to pick".to_string(),
+                    0.75,
+                    shown.warn,
+                )
+                .into_any_element(),
+            );
         }
         body.push(
             div()

@@ -200,15 +200,11 @@ impl Dashboard {
                 cx.notify();
             }
             C::Cowork => {
-                // No screen in either frontend: the agent calls the tool that
-                // builds the deep link, exactly as the terminal asks it to.
-                let shown = format!("/cowork {arg}");
-                self.send_command_turn(
-                    session,
-                    text_commands::cowork_prompt(&arg),
-                    Some(shown.trim_end().to_string()),
-                    cx,
-                );
+                // The scoped invite flow (#3450): the same picker the mark
+                // menu opens, over this crab's sessions. The Telegram group
+                // flow stays reachable by asking the agent for a workspace
+                // in plain words.
+                self.instance_cowork_begin(cx);
             }
             C::Goal => {
                 if opencrabs::brain::goal::is_bare(&arg) {
