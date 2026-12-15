@@ -682,3 +682,87 @@ fn gui_cancel_a_handed_back_stop_still_drops_the_ticket() {
         "the plain stop still writes its verdict and drops its ticket (#2811, #2850)"
     );
 }
+
+/// #3444: a stopped split leaf waits for its own marker before the rows
+/// replace its card.
+///
+/// The pane branch cleared the card and read the rows in the same frame, so
+/// the read could run before the marker thread wrote its row, and the turn
+/// came back Finished with the stop gone from the screen. The settle now
+/// parks the exchange, arms the wait and reads again. It runs after the
+/// queue drain, because a flush wipes the card and only what is left of it
+/// can be kept, and before the rail lets the turn go.
+#[test]
+fn gui_cancel_a_stopped_pane_waits_for_its_marker() {
+    let arm = code_only(cancelled_arm());
+    let (before, after) = arm
+        .split_once("self.drain_pane_pending(session, cx);")
+        .expect("the leaf's queue still becomes the next turn (#2695)");
+    let (_, settled) = after
+        .split_once("self.settle_stopped_pane(session, cx);")
+        .expect("the settle follows the drain, which wipes the card it keeps");
+    let rail = "self.rail.clear(session)";
+    assert!(
+        !before.contains(rail) && settled.contains(rail),
+        "the settle runs before the rail lets the stopped turn go"
+    );
+}
+
+/// #3444: a read that lands before the marker applies nothing.
+///
+/// The wait's gate sits in front of the claim and the apply: no numbers are
+/// taken and no row is drawn while the marker is missing. The read comes
+/// back one tick later, and only for a leaf whose wait is still armed.
+#[test]
+fn gui_cancel_a_stopped_pane_holds_its_read_until_the_marker_lands() {
+    const TURN_SWAP: &str = include_str!("../gui/turn_swap.rs");
+    let production = DASHBOARD_TURNS
+        .split_once("    pub(crate) fn reload_pane(")
+        .expect("the pane reload exists")
+        .1
+        .split_once("    /// Send one turn to the session it belongs to")
+        .expect("the next method follows")
+        .0;
+    let tight = layout_free(&code_only(production));
+    let gate = tight
+        .find(&layout_free(
+            "transcript::stop_marker_landed(&turns, armed)",
+        ))
+        .expect("the read asks the rows for the marker");
+    let hold = tight
+        .find(&layout_free(
+            "this.reread_stopped_pane(session, cx); return;",
+        ))
+        .expect("a short read comes back a tick later instead of applying");
+    let claim = tight
+        .find(&layout_free(
+            "let mut turns = this.claim_pane_metrics(session, turns);",
+        ))
+        .expect("the landed turn takes the numbers it showed in flight (#2632)");
+    let apply = tight
+        .find(&layout_free("pane.transcript.turns = turns;"))
+        .expect("the read applies the rows");
+    assert!(
+        gate < hold && hold < claim && claim < apply,
+        "the gate, then the hold, and only then the claim and the rows"
+    );
+    let reread = production
+        .split_once("fn reread_stopped_pane(")
+        .expect("the stopped leaf reads its rows again")
+        .1;
+    assert!(
+        layout_free(reread).contains(&layout_free(
+            "if this.pane_view(session).is_some_and(|pane| pane.read(cx).stop_settle.is_some()) { \
+             this.reload_pane(session, cx); }"
+        )),
+        "a tick reads again only for a leaf whose wait is still armed"
+    );
+    assert!(
+        reread.contains("cx.background_executor().timer(STOP_SETTLE_TICK).await;"),
+        "the read comes back one settle tick later"
+    );
+    assert!(
+        TURN_SWAP.contains("pub(crate) const STOP_SETTLE_TICK: std::time::Duration ="),
+        "the tick is defined beside the settle budget"
+    );
+}

@@ -1759,6 +1759,21 @@ pub fn newest_live_turn_matches(turn: &Turn, live: &LiveTurn) -> bool {
     let Some(question) = live.user.as_deref() else {
         return false;
     };
+    turn_asks(turn, question, live.sent_at, live.landed)
+}
+
+/// Whether a built turn is the exchange a card asked with: the question plus
+/// the second it was sent, the identity half of [`newest_live_turn_matches`].
+///
+/// Two readers share it, so they cannot disagree about which turn a question
+/// belongs to: the live card's own reload, and the wait a stopped pane hangs
+/// on its stop marker ([`StoppedWait`], #3444).
+fn turn_asks(
+    turn: &Turn,
+    question: &str,
+    sent: Option<chrono::DateTime<chrono::Local>>,
+    landed: bool,
+) -> bool {
     let question = question.trim();
     if question.is_empty() {
         return false;
@@ -1775,14 +1790,14 @@ pub fn newest_live_turn_matches(turn: &Turn, live: &LiveTurn) -> bool {
     if role != "user" || spoken::without_prefix(content).trim() != question {
         return false;
     }
-    let Some(sent) = live.sent_at else {
+    let Some(sent) = sent else {
         return true;
     };
     // A reload already read this question back out of the rows, so the turn
     // whose question it is has been identified once and the seconds no longer
     // have to agree: a write that landed late must not hand the same exchange
     // back to the persisted copy while the card is still drawing it.
-    if live.landed {
+    if landed {
         return true;
     }
     // The row is stamped when the write landed, which can cross a second
@@ -1950,6 +1965,46 @@ pub fn stopped_exchange_landed(rows: &[Message], question: &str, answer: &str) -
     }
     rows.iter()
         .any(|m| m.role == "assistant" && m.content.contains(answer))
+}
+
+/// The wait a stopped split leaf hangs on until the ledger holds its stop
+/// marker (#3444).
+///
+/// A pane's card was cleared the moment the Cancelled arm settled it, and the
+/// read that followed ran in the same frame, before the marker thread had
+/// written its row. The turn then built without `summary.stopped`, its header
+/// said Finished, and the stop was gone from the screen. The window has owned
+/// a settle handshake since #3216; this is the pane's. It is keyed the way the
+/// live card is, the question plus the second it was sent
+/// ([`newest_live_turn_matches`]), so the marker is looked for under the
+/// right turn and not just anywhere in the newest rows.
+pub struct StoppedWait {
+    /// The question the stopped turn asked, the identity key.
+    pub question: String,
+    /// When the card sent that question, the identity's second key.
+    pub sent_at: Option<chrono::DateTime<chrono::Local>>,
+    /// Whether a read already matched this question to its rows, which makes
+    /// the seconds optional, exactly as for the live card.
+    pub landed: bool,
+    /// When the wait gives up and the rows are applied as they are.
+    pub deadline: std::time::Instant,
+}
+
+/// Whether the ledger now carries the stop marker of the turn a stopped pane
+/// is waiting on (#3444).
+///
+/// Only the newest turn whose question row is the waited one counts. The
+/// marker row sits at the end of its own turn, so one found under any other
+/// turn (the same text asked earlier, a turn sent after the stop) says
+/// nothing about this exchange. No matching turn in the rows is not a landing
+/// either: the question has not been written yet, and the marker is still
+/// behind it.
+pub fn stop_marker_landed(turns: &[Turn], wait: &StoppedWait) -> bool {
+    turns
+        .iter()
+        .rev()
+        .find(|turn| turn_asks(turn, &wait.question, wait.sent_at, wait.landed))
+        .is_some_and(|turn| turn.summary.stopped)
 }
 
 /// Whether a built turn is the rows' own copy of the parked exchange: the

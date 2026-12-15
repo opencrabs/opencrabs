@@ -198,7 +198,8 @@ use crate::pane_focus::resolve_split_focus;
 use crate::rail_activity::busy_repaint_due;
 use crate::task_strip::{StripTap, TaskTail, task_strip};
 use crate::turn_swap::{
-    SETTLE_BUDGET, SETTLE_RECHECK, SETTLE_RECHECKS, settle_landed, swap_visible_turn,
+    SETTLE_BUDGET, SETTLE_RECHECK, SETTLE_RECHECKS, STOP_SETTLE_TICK, settle_landed,
+    swap_visible_turn,
 };
 use crate::usage_load::{load_view, period_word};
 use crate::window_input::{

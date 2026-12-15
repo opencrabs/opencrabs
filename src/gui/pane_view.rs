@@ -83,6 +83,10 @@ pub(crate) struct PaneView {
     /// The token that cancels THIS pane's turn, so `/stop` in one leaf leaves
     /// the other running.
     pub(crate) cancel: Option<tokio_util::sync::CancellationToken>,
+    /// The wait a stopped turn's leaf hangs on until the ledger holds its stop
+    /// marker (#3444). Armed when the stop settles, cleared when a read sees
+    /// the marker or the budget runs out. `None` while nothing is waiting.
+    pub(crate) stop_settle: Option<transcript::StoppedWait>,
     /// The prompt size the provider last reported for this conversation, and
     /// the window it runs against (#2854).
     ///
@@ -153,6 +157,7 @@ impl PaneView {
             live: transcript::LiveTurn::default(),
             busy: false,
             cancel: None,
+            stop_settle: None,
             ctx_used: None,
             ctx_max,
             copy_drag,

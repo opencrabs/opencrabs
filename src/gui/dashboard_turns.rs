@@ -518,6 +518,37 @@ impl Dashboard {
                         &this.metrics.by_anchor,
                         &loaded.origins,
                     );
+                    // A stopped leaf's wait comes first (#3444). The marker
+                    // row is written on its own thread, so this read can run
+                    // before it exists, and a turn built without it says
+                    // Finished. While the marker is missing the read is held:
+                    // nothing is applied, no numbers are claimed, and the
+                    // card keeps drawing the stopped exchange. One tick later
+                    // the rows are read again, inside the budget.
+                    let waited = this.pane_view(session).and_then(|pane| {
+                        let pane = pane.read(cx);
+                        pane.stop_settle.as_ref().map(|armed| {
+                            (
+                                transcript::stop_marker_landed(&turns, armed),
+                                armed.deadline,
+                            )
+                        })
+                    });
+                    if let Some((landed, deadline)) = waited {
+                        if landed {
+                            logging::info(&format!("pane stop landed in {session}"));
+                        } else if std::time::Instant::now() < deadline {
+                            this.reread_stopped_pane(session, cx);
+                            return;
+                        } else {
+                            logging::info(&format!(
+                                "pane stop never landed in {session}; drawing the rows as they are"
+                            ));
+                        }
+                        if let Some(pane) = this.pane_view(session) {
+                            pane.update(cx, |pane, _| pane.stop_settle = None);
+                        }
+                    }
                     // The turn this leaf's card was watching has landed, so it
                     // takes the numbers it showed in flight before the rows are
                     // drawn (#2632).
@@ -567,6 +598,63 @@ impl Dashboard {
                         });
                     }
                     cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Park a stopped leaf's exchange and wait for its stop marker (#3444).
+    ///
+    /// The pane branch of the settle used to clear the card and read the rows
+    /// in the same frame, and the marker is written on its own thread: a read
+    /// that ran first built the turn without its verdict, the header said
+    /// Finished and the stop was gone from the screen. The card now moves
+    /// into the transcript first, the same stopgap the queue flush parks
+    /// (#3334), so the exchange is on screen whatever the reads bring. The
+    /// card itself stays until a read sees the marker: the stopgap draws the
+    /// same question, so nothing changes on screen while it waits.
+    pub(crate) fn settle_stopped_pane(&mut self, session: Uuid, cx: &mut Context<Self>) {
+        let Some(pane) = self.pane_view(session) else {
+            return;
+        };
+        pane.update(cx, |pane, _| {
+            // A hand-back writes no marker (#3444), and a card without its
+            // question has nothing to wait for.
+            if !pane.live.stopped || pane.live.user.as_deref().is_none_or(str::is_empty) {
+                return;
+            }
+            let snapshot =
+                transcript::stopped_snapshot(&pane.live, pane.live.notices.clone(), session);
+            transcript::strip_pending_turn(&mut pane.transcript.turns, &snapshot.question);
+            pane.stop_settle = Some(transcript::StoppedWait {
+                question: snapshot.question.clone(),
+                sent_at: pane.live.sent_at,
+                landed: pane.live.landed,
+                deadline: std::time::Instant::now() + SETTLE_BUDGET,
+            });
+            pane.transcript.pending_stopped = Some(snapshot);
+        });
+        self.reload_pane(session, cx);
+    }
+
+    /// Read a stopped leaf's rows again one tick from now (#3444).
+    ///
+    /// Only a leaf still waiting keeps the chain alive: the marker landed,
+    /// the budget ran out or the leaf was closed, and the next tick stops
+    /// here. Each tick is a whole `reload_pane`, so the wait's gate runs again
+    /// against the same deadline.
+    fn reread_stopped_pane(&mut self, session: Uuid, cx: &mut Context<Self>) {
+        let view = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(STOP_SETTLE_TICK).await;
+            view.update(cx, |this, cx| {
+                if this
+                    .pane_view(session)
+                    .is_some_and(|pane| pane.read(cx).stop_settle.is_some())
+                {
+                    this.reload_pane(session, cx);
                 }
             })
             .ok();
@@ -2365,6 +2453,11 @@ impl Dashboard {
                         // the next turn now, never while the cancel unwinds
                         // (#2695, the #2631 ordering the window keeps).
                         self.drain_pane_pending(session, cx);
+                        // The stop is not in the ledger yet: park the exchange
+                        // and wait for its marker (#3444). After the drain,
+                        // because a flush wipes the card and only what is left
+                        // of it can be kept.
+                        self.settle_stopped_pane(session, cx);
                     }
                     // The turn is gone, so its rail spinner goes with it.
                     self.rail.clear(session);

@@ -25,6 +25,14 @@ pub(crate) const SETTLE_RECHECK: std::time::Duration = std::time::Duration::from
 /// read; past that, the log line is the honest answer.
 pub(crate) const SETTLE_RECHECKS: u8 = 2;
 
+/// How long a stopped pane waits between two reads of its rows while its stop
+/// marker is still being written (#3444).
+///
+/// The marker is one small row on its own thread, so this is a poll and not
+/// the window's row-count retry: a tick short enough that the card clears in
+/// the frame the row lands, with the whole wait inside [`SETTLE_BUDGET`].
+pub(crate) const STOP_SETTLE_TICK: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// Park the turn on screen under `from` and bring back the one `to` owns.
 ///
 /// The window paints one conversation at a time, but every session may be
