@@ -40,8 +40,6 @@ const CHART_COLUMN_REM: f32 = 2.0;
 /// Date labels and their gap get their own vertical room instead of shrinking
 /// the plot inside the fixed-height chart.
 const CHART_LABEL_SPACE_REM: f32 = 2.0;
-/// How many date labels a fourteen-day chart shows between its edges.
-const CHART_LABEL_EVERY: usize = 4;
 /// Compact cache lines before the Enter breakdown takes over.
 const CACHE_VISIBLE_MODELS: usize = 3;
 
@@ -249,6 +247,24 @@ fn chart_color(index: usize, len: usize) -> u32 {
     }
 }
 
+/// Bar heights in rem for the charted days, the charted busiest day at
+/// `plot_height`. Ratios arrive against the whole period's busiest day, which
+/// can sit outside the chart, so they are rescaled to the window. A day with
+/// no tokens keeps a sliver so its column still reads as present.
+pub(crate) fn chart_heights(rows: &[DailyRow], plot_height: f32) -> Vec<f32> {
+    let chart_peak = rows.iter().map(|row| row.bar_ratio).fold(0.0, f64::max);
+    rows.iter()
+        .map(|row| {
+            let scaled = if chart_peak > 0.0 {
+                row.bar_ratio / chart_peak
+            } else {
+                0.0
+            };
+            (scaled as f32 * plot_height).max(0.2)
+        })
+        .collect()
+}
+
 /// Daily Activity: oldest to newest, capped before painting. The busy chart
 /// is a chart, not the fourteen-row ledger the old window repeated under the
 /// summary.
@@ -259,15 +275,15 @@ fn daily_chart_card(rows: &[DailyRow], older_count: usize) -> Div {
     }
     let peak = rows.iter().max_by_key(|row| row.tokens).unwrap_or(&rows[0]);
     let plot_height = CHART_HEIGHT_REM - CHART_LABEL_SPACE_REM;
+    let heights = chart_heights(rows, plot_height);
     let mut chart = div()
         .flex()
         .flex_row()
         .items_end()
         .gap(rems(0.35))
         .h(rems(CHART_HEIGHT_REM));
-    for (index, row) in rows.iter().enumerate() {
-        let height = (row.bar_ratio as f32 * plot_height).max(0.2);
-        let mut column = div()
+    for ((index, row), height) in rows.iter().enumerate().zip(heights) {
+        let column = div()
             .flex()
             .flex_col()
             .items_center()
@@ -276,17 +292,16 @@ fn daily_chart_card(rows: &[DailyRow], older_count: usize) -> Div {
             .flex_basis(rems(CHART_COLUMN_REM))
             .flex_grow()
             .flex_shrink()
-            .min_w_0();
-        column = column.child(
-            div()
-                .w(rems(1.25))
-                .h(rems(height))
-                .flex_shrink_0()
-                .rounded_sm()
-                .bg(rgb(chart_color(index, rows.len()))),
-        );
-        if index % CHART_LABEL_EVERY == 0 || index + 1 == rows.len() {
-            column = column.child(
+            .min_w_0()
+            .child(
+                div()
+                    .w_full()
+                    .h(rems(height))
+                    .flex_shrink_0()
+                    .rounded_sm()
+                    .bg(rgb(chart_color(index, rows.len()))),
+            )
+            .child(
                 text(
                     row.short_date.clone(),
                     Size::Xs,
@@ -294,7 +309,6 @@ fn daily_chart_card(rows: &[DailyRow], older_count: usize) -> Div {
                 )
                 .truncate(),
             );
-        }
         chart = chart.child(column);
     }
     body = body.child(chart).child(

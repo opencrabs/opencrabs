@@ -3,8 +3,8 @@
 //! the shared dashboard key tests rather than a second input path.
 
 use crate::usage_view::{
-    KPI_TITLES, TrendMetric, chart_rows, chart_tones, model_table, more_label, project_table,
-    trend_strip, visible_rows,
+    KPI_TITLES, TrendMetric, chart_heights, chart_rows, chart_tones, model_table, more_label,
+    project_table, trend_strip, visible_rows,
 };
 use opencrabs::ui_core::usage::view_model::{
     DailyRow, ModelRow, ModelVariantRow, ProjectRow, RemainderRow, SummaryView, UsageViewModel,
@@ -77,6 +77,27 @@ fn legacy_daily_rows_are_reversed_and_capped_for_an_older_host() {
     let (empty, older) = chart_rows(&vm);
     assert!(empty.is_empty());
     assert_eq!(older, 0);
+}
+
+#[test]
+fn chart_heights_fill_the_plot_at_the_charted_peak() {
+    // Ratios come from a longer period whose busiest day sits outside the
+    // chart, so the charted peak must still reach the full plot height.
+    let rows = vec![
+        day(1, 100, 1.0, 1),
+        day(2, 200, 2.0, 2),
+        day(3, 400, 4.0, 4),
+    ];
+    let heights = chart_heights(&rows, 12.0);
+    for (actual, expected) in heights.iter().zip([3.0_f32, 6.0, 12.0]) {
+        assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
+    }
+}
+
+#[test]
+fn chart_heights_keep_a_sliver_for_days_without_tokens() {
+    let rows = vec![day(1, 0, 0.0, 0), day(2, 0, 0.0, 0)];
+    assert_eq!(chart_heights(&rows, 12.0), vec![0.2, 0.2]);
 }
 
 #[test]
