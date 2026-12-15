@@ -2008,16 +2008,15 @@ impl Editor {
         if text.is_empty() && attachments.is_empty() && voice.is_none() {
             return;
         }
-        let mut payload = self.payload_with_reply(&text, &attachments);
+        // The take's words travel with the typed ones, ahead of every marker,
+        // so the clip is the last marker on the line and the attachments
+        // ahead of it still count as attachments of the row (#3449).
+        let spoken = voice.as_ref().map(|draft| draft.text.trim());
+        let mut payload = self.payload_with_reply(&text, &attachments, spoken);
         if let Some(draft) = voice {
-            // The clip goes out as the same marker a recorded take always has,
-            // so the sent row draws the card and the agent gets the words plus
-            // the note that they were spoken (#3044).
             if !payload.is_empty() {
                 payload.push(' ');
             }
-            payload.push_str(&draft.text);
-            payload.push(' ');
             // A take heard by a paired crab names the host's copy (#3322):
             // the clip in this machine's `voice/` folder is the preview's,
             // and the marker has to be a path the crab can open.
@@ -2038,8 +2037,24 @@ impl Editor {
     /// the user's own words with their attachment markers. The quote is taken
     /// here, so a send spends the reply and the chip leaves with the message
     /// it belonged to.
-    fn payload_with_reply(&mut self, text: &str, attachments: &[Attachment]) -> String {
-        let body = message_with_markers(text, attachments);
+    fn payload_with_reply(
+        &mut self,
+        text: &str,
+        attachments: &[Attachment],
+        spoken: Option<&str>,
+    ) -> String {
+        let words = match spoken {
+            Some(spoken) if !spoken.is_empty() => {
+                let mut words = text.trim().to_string();
+                if !words.is_empty() {
+                    words.push(' ');
+                }
+                words.push_str(spoken);
+                words
+            }
+            _ => text.trim().to_string(),
+        };
+        let body = message_with_markers(&words, attachments);
         match self.reply.take() {
             Some(reply) => format!("{}\n{}", reply.quote.trim_end(), body),
             None => body,
@@ -5674,8 +5689,24 @@ mod tests {
             "the quote goes ahead of the user's own text"
         );
         assert!(
-            payload.contains("message_with_markers(text, attachments)"),
+            payload.contains("message_with_markers(&words, attachments)"),
             "ordinary attachment markers still ride in the same payload"
+        );
+        // A take's words join the typed ones ahead of every marker (#3449),
+        // so the attachments still end the line behind them and the split
+        // keeps them. Appended after the markers, they hid the files.
+        assert!(
+            payload.contains("words.push_str(spoken)"),
+            "the take's words ride with the typed text"
+        );
+        let submit = src
+            .split("fn submit(")
+            .nth(1)
+            .and_then(|rest| rest.split("/// The payload one send puts on the wire").next())
+            .expect("send");
+        assert!(
+            !submit.contains("payload.push_str(&draft.text)"),
+            "the transcript is no longer appended behind the markers"
         );
         let render = src
             .split("impl Render for Editor")
