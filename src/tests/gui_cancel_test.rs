@@ -495,3 +495,190 @@ fn gui_cancel_pane_revert_reloads_the_panes_rows() {
         "the leaf reads its own rows, not the window's"
     );
 }
+
+/// The same source with its comment lines dropped, so a pin can read the
+/// statements of a block in a row without copying the prose between them.
+fn code_only(src: &str) -> String {
+    src.lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// #3444: a handed-back question is never recorded as a stopped turn.
+///
+/// The undo cuts the question and its placeholder, so a stop marker written
+/// for that turn has no turn to sit under. It glued onto the finished turn
+/// before it, whose header then said Stopped, and a marker that landed before
+/// the undo read made the undo bail and leave the bubble. The settle arm
+/// reads the hand-back off the first card that owns the turn, in the order
+/// the streamed answer is read, and skips the record. The recovery ticket
+/// still goes (#2850): the future that would have dropped it is gone.
+#[test]
+fn gui_cancel_a_handed_back_stop_writes_no_marker() {
+    let arm = cancelled_arm();
+    let read = arm
+        .find("let handed_back = ")
+        .expect("the settle arm asks whether the question was handed back");
+    let parked = arm
+        .find("self.stashed.remove(&session)")
+        .expect("the parked copy of a switched-away turn still retires");
+    assert!(
+        read < parked,
+        "the parked card is read before it is dropped, or a switched-away \
+         hand-back settles as a stop"
+    );
+    assert_eq!(
+        arm.matches(".live.handed_back()").count(),
+        3,
+        "three cards can own a turn: the pane, the parked copy, the window"
+    );
+    let record = arm
+        .find("agent_bridge::spawn_record_turn_stopped(")
+        .expect("a plain stop is still recorded (#2811)");
+    let before = arm
+        .get(..record)
+        .expect("the record call starts on a char boundary");
+    let gate = before
+        .rfind("if handed_back {")
+        .expect("the record is gated on the hand-back");
+    assert!(
+        before
+            .get(gate..)
+            .expect("the gate starts on a char boundary")
+            .contains("agent_bridge::spawn_drop_turn_ticket("),
+        "the hand-back branch drops the ticket (#2850) and the else branch \
+         records the stop"
+    );
+}
+
+/// #3444: a handed-back stop in the window skips the wait, the read and the
+/// verdict.
+///
+/// The handshake waits for rows a hand-back never writes, and the stop glyph
+/// is a verdict for a card that is already empty. The rest of the settle
+/// still runs: the rate, the busy flag and the token.
+#[test]
+fn gui_cancel_a_handed_back_window_stop_skips_the_settle_and_the_verdict() {
+    let arm = code_only(cancelled_arm());
+    let window = arm
+        .find("if self.chat_state.session() == Some(session) {")
+        .expect("the window's own turn settles in its own branch");
+    let branch = arm
+        .get(window..)
+        .expect("the window branch starts on a char boundary")
+        .split("self.turn.cancel = None;")
+        .next()
+        .expect("the window branch ends where it lets go of the token");
+    let tight = layout_free(branch);
+    assert!(
+        tight.contains(&layout_free(
+            "if !handed_back { \
+             self.turn.settle.begin_after_stop(self.chat_state.row_total()); \
+             self.reload_transcript(session, cx); \
+             } \
+             self.turn.live.finalize(None);"
+        )),
+        "the handshake and its read sit inside the gate, and the rate still \
+         finishes outside it (#3216)"
+    );
+    assert!(
+        tight.contains(&layout_free(
+            "self.turn.busy = false; \
+             self.turn.live.thinking = false; \
+             if !handed_back { self.turn.live.stop(); }"
+        )),
+        "the window reports itself idle whatever the stop was, and only a \
+         plain stop takes the verdict (#2811)"
+    );
+}
+
+/// #3444: a split leaf's handed-back card takes no verdict either. Its rate,
+/// its busy flag and its token settle the same way as for a plain stop.
+#[test]
+fn gui_cancel_a_handed_back_pane_stop_skips_the_verdict() {
+    let arm = code_only(cancelled_arm());
+    let leaf = arm
+        .find("pane.update(cx, |pane, cx| {")
+        .expect("the split leaf settles inside its own card");
+    let body = arm
+        .get(leaf..)
+        .expect("the leaf's settle starts on a char boundary")
+        .split("self.drain_pane_pending(session, cx);")
+        .next()
+        .expect("the leaf's queue still becomes the next turn (#2695)");
+    assert!(
+        layout_free(body).contains(&layout_free(
+            "pane.live.finalize(None); \
+             pane.live.thinking = false; \
+             if !handed_back { pane.live.stop(); } \
+             pane.busy = false; \
+             pane.cancel = None;"
+        )),
+        "only a plain stop marks the leaf's card, and everything else about \
+         its settle still runs (#2811)"
+    );
+}
+
+/// #3444: what a hand-back leaves on the card, and what keeps it apart from
+/// a hidden prompt.
+///
+/// A hidden prompt paints no question either (#3269), but its card is a
+/// running turn. Without the start time in the predicate, a hidden-prompt
+/// turn stopped by Ctrl+C read as a hand-back: no verdict, no answer row, a
+/// stop that vanished on the next read (#2811, #2851).
+#[test]
+fn gui_cancel_a_hand_back_is_told_apart_from_a_hidden_prompt() {
+    const CARD: &str = include_str!("../gui/transcript.rs");
+    let predicate = CARD
+        .split_once("pub fn handed_back(&self) -> bool {")
+        .expect("the card says whether its question was handed back")
+        .1
+        .split_once("/// Start a fresh turn:")
+        .expect("the predicate ends where the next card method begins")
+        .0;
+    assert!(
+        layout_free(predicate)
+            .contains("self.user.is_none()&&self.started.is_none()&&!self.stopped"),
+        "a hand-back takes the question off the card and marks nothing \
+         stopped, and the start time is what tells it from a running turn"
+    );
+}
+
+/// #3444: the ticket of a handed-back turn still goes, and nothing else is
+/// written for it.
+#[test]
+fn gui_cancel_a_handed_back_stop_still_drops_the_ticket() {
+    let shipped = AGENT_BRIDGE
+        .split("#[cfg(test)]")
+        .next()
+        .expect("the bridge ships its source");
+    let body = shipped
+        .split_once("pub fn spawn_drop_turn_ticket(")
+        .expect("the hand-back has its own thread")
+        .1
+        .split_once("/// Delete the rows a turn wrote before it was stopped")
+        .expect("the undo follows the ticket")
+        .0;
+    assert!(
+        body.contains("pending.delete_session(session_id)"),
+        "the turn is over because the user took it back, so no later boot may \
+         replay it (#2850)"
+    );
+    assert!(
+        !body.contains("record_stopped_turn"),
+        "a handed-back turn is never recorded: its rows are the undo's to cut (#2635)"
+    );
+    let record = shipped
+        .split_once("pub fn spawn_record_turn_stopped(")
+        .expect("the plain stop is still recorded in one place")
+        .1
+        .split_once("/// Generate the personalized brain files")
+        .expect("the brain generator follows the stop")
+        .0;
+    assert!(
+        record.contains("messages.record_stopped_turn(session_id, answer)")
+            && record.contains("pending.delete_session(session_id)"),
+        "the plain stop still writes its verdict and drops its ticket (#2811, #2850)"
+    );
+}

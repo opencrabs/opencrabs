@@ -2114,6 +2114,29 @@ pub fn spawn_scope_count(
     }
 }
 
+/// Drop the recovery ticket of a turn whose question was handed back (#3444).
+///
+/// A stop records its verdict and drops its ticket in one call
+/// (`spawn_record_turn_stopped`, #2850). A question taken back before the
+/// model touched it is not recorded: the undo cuts the turn's rows, so a
+/// stop marker would be left with no turn to sit under. The ticket is still
+/// the turn's own, and the future that would have deleted it is gone with
+/// the cancel, so it is dropped here. A stop is not a crash: only a process
+/// dying under a running turn keeps its row (#1462).
+pub fn spawn_drop_turn_ticket(service: Arc<AgentService>, session_id: Uuid) {
+    let spawned = spawn_worker("gui-turn-ticket", move |runtime| {
+        runtime.block_on(async move {
+            let pending = opencrabs::db::PendingRequestRepository::new(service.context().pool());
+            if let Err(e) = pending.delete_session(session_id).await {
+                crate::logging::error(&format!("handed back turn recovery row: {e}"));
+            }
+        });
+    });
+    if let Err(e) = spawned {
+        crate::logging::error(&format!("handed back turn ticket thread: {e}"));
+    }
+}
+
 /// Delete the rows a turn wrote before it was stopped (#2635).
 ///
 /// A turn persists its `user` row and an empty `assistant` placeholder at the

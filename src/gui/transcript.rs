@@ -583,6 +583,15 @@ impl LiveTurn {
             && self.settled.is_none()
     }
 
+    /// The card a hand-back leaves behind (#3444). The question went back to
+    /// its field and the card was cleared, so it holds no question, no start
+    /// and no verdict. A hidden prompt leaves the question off too (#3269),
+    /// but that card is a running turn with its start set, so a plain stop of
+    /// one is still a stop, never a hand-back.
+    pub fn handed_back(&self) -> bool {
+        self.user.is_none() && self.started.is_none() && !self.stopped
+    }
+
     /// Start a fresh turn: the previous one is gone, so only the question
     /// carries over. Notices go with it, or a stale "agent offline" would
     /// outlive the failure it described.

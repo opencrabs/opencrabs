@@ -2217,6 +2217,31 @@ impl Dashboard {
                         };
                         pane_answer.or(parked_answer).or(live_answer)
                     };
+                    // The other early stop is a hand-back (#3444): the
+                    // question went back to its field and the undo cuts the
+                    // turn's rows. Nothing is left to record, and a marker
+                    // written anyway had no turn to sit under: it glued onto
+                    // the finished turn before it, whose header then said
+                    // Stopped, and a marker that landed first made the undo
+                    // bail and leave the bubble. Read off the first card that
+                    // owns the turn, in the order above, and before the parked
+                    // copy is dropped below.
+                    let handed_back = {
+                        let pane_card = self
+                            .pane_states
+                            .get(&session)
+                            .map(|pane| pane.read(cx).live.handed_back());
+                        let parked_card = self
+                            .stashed
+                            .get(&session)
+                            .map(|parked| parked.live.handed_back());
+                        let window_card = if self.chat_state.session() == Some(session) {
+                            Some(self.turn.live.handed_back())
+                        } else {
+                            None
+                        };
+                        pane_card.or(parked_card).or(window_card).unwrap_or(false)
+                    };
                     // A stop ends the turn, so the card's live line does too
                     // (#2718).
                     self.rail_live.remove(&session);
@@ -2236,11 +2261,18 @@ impl Dashboard {
                     // the only thing that can put it in the ledger, and the
                     // reload after the stop reads nothing else.
                     if let Some(bridge) = agent_bridge::bridge() {
-                        agent_bridge::spawn_record_turn_stopped(
-                            bridge.service.clone(),
-                            session,
-                            stopped_answer,
-                        );
+                        if handed_back {
+                            // Nothing is recorded, but the ticket still goes
+                            // (#2850): the turn is over because the user took
+                            // it back, so no later boot may replay it.
+                            agent_bridge::spawn_drop_turn_ticket(bridge.service.clone(), session);
+                        } else {
+                            agent_bridge::spawn_record_turn_stopped(
+                                bridge.service.clone(),
+                                session,
+                                stopped_answer,
+                            );
+                        }
                     }
                     if self.chat_state.session() == Some(session) {
                         // Reload on purpose now (#3216). The write above runs
@@ -2259,18 +2291,26 @@ impl Dashboard {
                         // clears the card and the persisted turn draws. The
                         // card keeps its stream and its frozen clock until
                         // that read lands, so the stop still never draws a
-                        // turn without its rows.
-                        self.turn
-                            .settle
-                            .begin_after_stop(self.chat_state.row_total());
-                        self.reload_transcript(session, cx);
+                        // turn without its rows. A hand-back waits for
+                        // nothing (#3444): the undo cuts its rows and the
+                        // revert event reads them again once they are gone.
+                        if !handed_back {
+                            self.turn
+                                .settle
+                                .begin_after_stop(self.chat_state.row_total());
+                            self.reload_transcript(session, cx);
+                        }
                         self.turn.live.finalize(None);
                         self.turn.busy = false;
                         self.turn.live.thinking = false;
                         // The stop is the settle (#2811): the card keeps its
                         // stream and now says it was stopped, instead of
                         // waiting on a spinner that will never turn again.
-                        self.turn.live.stop();
+                        // Not on a hand-back (#3444): that card is empty, and
+                        // a verdict on it draws a stop with no turn.
+                        if !handed_back {
+                            self.turn.live.stop();
+                        }
                         // A stop is still a turn that ran, so it keeps the
                         // numbers it measured (#2953). The record was removed
                         // above and never written back, so the card showed ctx
@@ -2297,7 +2337,10 @@ impl Dashboard {
                             let measured = pane.update(cx, |pane, cx| {
                                 pane.live.finalize(None);
                                 pane.live.thinking = false;
-                                pane.live.stop();
+                                // A handed-back card is empty: no verdict on it (#3444).
+                                if !handed_back {
+                                    pane.live.stop();
+                                }
                                 pane.busy = false;
                                 pane.cancel = None;
                                 cx.notify();
