@@ -12,6 +12,7 @@ mod command_palette;
 mod dialogs;
 mod frame;
 
+pub(crate) mod cowork_picker;
 mod help;
 pub(crate) mod hints;
 mod input;

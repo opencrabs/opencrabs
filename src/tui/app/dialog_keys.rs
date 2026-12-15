@@ -31,6 +31,9 @@ pub enum DialogScope {
     PlanOverlay,
     /// The `/tasks` overlay: running background tasks and their output.
     TasksOverlay,
+    /// The `/cowork` picker: pick the sessions a co-work code may read
+    /// (#3450).
+    CoworkPicker,
     Help,
     Settings,
     UsageDashboard,
@@ -69,6 +72,7 @@ impl DialogScope {
             DialogScope::ThemePicker => "Theme picker",
             DialogScope::PlanOverlay => "Plan",
             DialogScope::TasksOverlay => "Tasks",
+            DialogScope::CoworkPicker => "Co-work picker",
             DialogScope::Help => "Help",
             DialogScope::Settings => "Settings",
             DialogScope::UsageDashboard => "Usage",
@@ -743,6 +747,32 @@ const TABLE_20: &[DialogKey] = &[
     },
 ];
 
+/// The co-work picker (`/cowork`): mark the sessions the other crab may
+/// read, mint the scoped code into the chat. Enter with nothing picked
+/// closes, the same thing the desktop modal's empty pick does.
+const TABLE_21: &[DialogKey] = &[
+    DialogKey {
+        events: &[k(KeyCode::Up), k(KeyCode::Down)],
+        label: "↑↓",
+        verb: "move the cursor",
+    },
+    DialogKey {
+        events: &[k(KeyCode::Char(' '))],
+        label: "Space",
+        verb: "toggle the session under the cursor",
+    },
+    DialogKey {
+        events: &[k(KeyCode::Enter)],
+        label: "Enter",
+        verb: "mint the code into the chat (nothing picked closes)",
+    },
+    DialogKey {
+        events: &[k(KeyCode::Esc)],
+        label: "Esc",
+        verb: "close",
+    },
+];
+
 pub fn dialog_keys(scope: DialogScope) -> &'static [DialogKey] {
     match scope {
         DialogScope::FilePicker => TABLE_1,
@@ -768,6 +798,7 @@ pub fn dialog_keys(scope: DialogScope) -> &'static [DialogKey] {
         DialogScope::SshPassword => TABLE_17,
         DialogScope::Sessions => TABLE_19,
         DialogScope::TasksOverlay => TABLE_20,
+        DialogScope::CoworkPicker => TABLE_21,
     }
 }
 
@@ -822,6 +853,7 @@ mod tests {
             DialogScope::SshPassword,
             DialogScope::Sessions,
             DialogScope::TasksOverlay,
+            DialogScope::CoworkPicker,
         ]
     }
 
@@ -848,6 +880,40 @@ mod tests {
                     "footer advertises {:?} ({}) but decide() does not consume it",
                     code,
                     key.label
+                );
+            }
+        }
+    }
+
+    /// DRIFT TEST — the co-work picker's footer against its real decision
+    /// fn (#3450). Every key the footer advertises must do exactly what the
+    /// verb says when replayed into `cowork_picker::decide`, on a pick with
+    /// two rows and the second one ticked.
+    #[test]
+    fn cowork_picker_footer_keys_do_what_the_footer_says() {
+        use crate::tui::app::cowork_picker::{CoworkOutcome, CoworkPick, decide};
+        use std::collections::HashSet;
+        let id_a = uuid::Uuid::from_u128(101);
+        let id_b = uuid::Uuid::from_u128(102);
+        for key in dialog_keys(DialogScope::CoworkPicker) {
+            for (code, mods) in key.events {
+                let mut pick = CoworkPick {
+                    rows: vec![(id_a, "one".to_string()), (id_b, "two".to_string())],
+                    picked: HashSet::from([id_b]),
+                    cursor: 0,
+                };
+                let outcome = decide(&mut pick, &crossterm::event::KeyEvent::new(*code, *mods));
+                let want = match *code {
+                    KeyCode::Up | KeyCode::Down => CoworkOutcome::Move,
+                    KeyCode::Char(' ') => CoworkOutcome::Toggle,
+                    KeyCode::Enter => CoworkOutcome::Mint(vec![id_b]),
+                    KeyCode::Esc => CoworkOutcome::Close,
+                    other => panic!("unexpected key in the table: {other:?}"),
+                };
+                assert_eq!(
+                    outcome, want,
+                    "footer advertises {:?} ({})",
+                    code, key.label
                 );
             }
         }

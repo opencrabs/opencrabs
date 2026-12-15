@@ -29,7 +29,10 @@ use super::sessions::render_sessions;
 use super::theme;
 use super::tips;
 use super::title::{render_app_title, split_title_area};
-use super::{mission_control, panes, plan_overlay, profiles_dialog, skills_dialog, tasks_overlay};
+use super::{
+    cowork_picker, mission_control, panes, plan_overlay, profiles_dialog, skills_dialog,
+    tasks_overlay,
+};
 
 /// Paint the canvas the rest of the frame draws on, when the active theme
 /// declares one (#1634).
@@ -291,6 +294,14 @@ pub fn render(f: &mut Frame, app: &mut App) {
             let (title_area, content_area) = split_title_area(full_content_area);
             render_app_title(f, title_area);
             tasks_overlay::render_tasks_overlay(f, app, content_area);
+        }
+        AppMode::CoworkPicker => {
+            // Full-screen overlay (like /tasks). Paints the whole body so
+            // the chat behind the picker is never half-rendered.
+            f.render_widget(Clear, full_content_area);
+            let (title_area, content_area) = split_title_area(full_content_area);
+            render_app_title(f, title_area);
+            cowork_picker::render_cowork_picker(f, app, content_area);
         }
         AppMode::MissionControl => {
             // Full-screen overlay (like /sessions and /help). Clears the

@@ -1508,24 +1508,24 @@ impl App {
                 true
             }
             "/cowork" => {
-                // Cowork is a Telegram-group feature but launchable from here:
-                // hand it to the agent so it calls the cowork_connect tool,
-                // which builds the deep link + QR and registers the session.
-                let name = input.strip_prefix("/cowork").unwrap_or("").trim();
-                let prompt = if name.is_empty() {
-                    "[SYSTEM: The user wants to create a Telegram cowork workspace. Ask them \
-                     for a workspace name, then call the cowork_connect tool with it and show \
-                     them the deep link it returns.]"
-                        .to_string()
+                // The scoped invite flow (#3450): pick the sessions the
+                // other crab may read and mint the code here. The Telegram
+                // group flow stays reachable by asking the agent for a
+                // workspace in plain words. Nothing to pick says so in the
+                // chat instead of flashing an empty overlay, the same call
+                // /tasks makes.
+                if self.sessions.is_empty() {
+                    self.push_system_message(
+                        "No sessions on this crab yet: nothing to co-work.".to_string(),
+                    );
                 } else {
-                    format!(
-                        "[SYSTEM: Create a Telegram cowork workspace named '{name}': call the \
-                         cowork_connect tool with workspace_name='{name}', then show the user \
-                         the deep link it returns so they can tap it to create the group.]"
-                    )
-                };
-                let sender = self.event_sender();
-                let _ = sender.send(TuiEvent::CommandSubmitted(prompt));
+                    self.cowork_pick = Some(
+                        crate::tui::app::cowork_picker::CoworkPick::from_sessions(&self.sessions),
+                    );
+                    if let Err(e) = self.switch_mode(AppMode::CoworkPicker).await {
+                        tracing::warn!("Failed to open cowork picker: {e}");
+                    }
+                }
                 true
             }
             // `/models <provider/model>`: direct switch for the current session,
@@ -3680,6 +3680,43 @@ impl App {
             }
         }
         result.trim().to_string()
+    }
+
+    /// Mint the scoped co-work code for the picked sessions and land the
+    /// invite in the chat (#3450).
+    ///
+    /// The desktop card mints through the same store with the same single
+    /// `a2a:cowork` scope; the address facts come from the library's share
+    /// module, so both surfaces hand out the same link. A ticked pick that
+    /// covers every row mints `Selection::All`, exactly like the desktop
+    /// modal does.
+    pub(crate) async fn mint_cowork_code(
+        &mut self,
+        ids: Vec<uuid::Uuid>,
+        all_picked: bool,
+    ) -> Result<()> {
+        let selection = if all_picked && !ids.is_empty() {
+            crate::remote::pairing::Selection::All
+        } else {
+            crate::remote::pairing::Selection::Sessions(
+                ids.iter().map(|id| id.to_string()).collect(),
+            )
+        };
+        let store = crate::remote::pairing::PairingStore::new(
+            crate::remote::pairing::PairingStore::default_path(),
+        );
+        let sessions = ids.len();
+        let sent = match store.mint_code_with_ttl(
+            &[crate::remote::scopes::SCOPE_COWORK.to_string()],
+            crate::remote::pairing::TOKEN_TTL_SECS,
+            selection,
+        ) {
+            Ok(code) => crate::tui::app::cowork_picker::mint_message(&code, sessions),
+            Err(e) => format!("co-work mint failed: {e:#}"),
+        };
+        self.push_system_message(sent);
+        self.switch_mode(AppMode::Chat).await?;
+        Ok(())
     }
 
     /// Push a system message into the chat display

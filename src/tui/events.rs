@@ -450,6 +450,9 @@ pub enum AppMode {
     /// Tasks overlay: the session's running background tasks and the
     /// live output of the selected one (triggered by /tasks)
     TasksOverlay,
+    /// Co-work picker: mark the sessions a co-work code may read, mint
+    /// the scoped invite into the chat (triggered by /cowork, #3450)
+    CoworkPicker,
     /// Settings
     Settings,
     /// File picker dialog (triggered by @)

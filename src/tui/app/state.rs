@@ -598,6 +598,9 @@ pub struct App {
     /// Selected row in the Tasks overlay. Clamped at render time, because
     /// the roster shrinks under it as tasks finish.
     pub tasks_overlay_selected: usize,
+    /// The `/cowork` picker's open state: the rows snapshot taken at open,
+    /// the picked ids and the cursor. `None` is closed (#3450).
+    pub(crate) cowork_pick: Option<crate::tui::app::cowork_picker::CoworkPick>,
     /// The task opened into its full view from the Tasks overlay. It
     /// outlives the task, so the last output stays readable once it ends.
     pub(crate) tasks_detail: Option<crate::tui::render::tasks_overlay::TaskDetail>,
@@ -1238,6 +1241,7 @@ impl App {
             settings_status: None,
             plan_overlay_scroll: 0,
             tasks_overlay_selected: 0,
+            cowork_pick: None,
             tasks_detail: None,
             approval_auto_session,
             approval_auto_always,
@@ -5207,6 +5211,36 @@ impl App {
             }
             AppMode::MissionControl => {
                 crate::tui::app::mission_control::input::handle_key(self, event).await;
+            }
+            AppMode::CoworkPicker => {
+                // The /cowork picker (#3450): arrows and space shape the
+                // pick, Enter mints the scoped code into the chat, Esc
+                // closes. The decision is pure (`cowork_picker::decide`),
+                // so the footer's drift test replays these keys into it.
+                let outcome = match self.cowork_pick.as_mut() {
+                    Some(pick) => {
+                        let all_picked = pick.picked.len() == pick.rows.len();
+                        let outcome = crate::tui::app::cowork_picker::decide(pick, &event);
+                        (outcome, all_picked)
+                    }
+                    None => (crate::tui::app::cowork_picker::CoworkOutcome::Close, false),
+                };
+                match outcome {
+                    (
+                        crate::tui::app::cowork_picker::CoworkOutcome::Move
+                        | crate::tui::app::cowork_picker::CoworkOutcome::Toggle
+                        | crate::tui::app::cowork_picker::CoworkOutcome::Ignored,
+                        _,
+                    ) => {}
+                    (crate::tui::app::cowork_picker::CoworkOutcome::Mint(ids), all_picked) => {
+                        self.cowork_pick = None;
+                        self.mint_cowork_code(ids, all_picked).await?;
+                    }
+                    (crate::tui::app::cowork_picker::CoworkOutcome::Close, _) => {
+                        self.cowork_pick = None;
+                        self.switch_mode(AppMode::Chat).await?;
+                    }
+                }
             }
             AppMode::SkillsList => {
                 crate::tui::app::skills_dialog::input::handle_key(self, event).await;

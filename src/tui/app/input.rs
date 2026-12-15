@@ -1348,6 +1348,7 @@ impl App {
             AppMode::UpdatePrompt => Some(DialogScope::UpdatePrompt),
             AppMode::PlanOverlay => Some(DialogScope::PlanOverlay),
             AppMode::TasksOverlay => Some(DialogScope::TasksOverlay),
+            AppMode::CoworkPicker => Some(DialogScope::CoworkPicker),
             AppMode::SkillsList => Some(DialogScope::SkillsDialog),
             AppMode::Profiles => Some(DialogScope::ProfilesDialog),
             AppMode::MissionControl => Some(if self.mc.log_viewer.is_some() {
