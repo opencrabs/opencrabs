@@ -129,6 +129,17 @@ pub enum Selection {
     Sessions(Vec<String>),
 }
 
+impl Selection {
+    /// May the caller see `session_id`? One string comparison for the
+    /// narrowed form, always true for [`Selection::All`].
+    pub fn allows(&self, session_id: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Sessions(ids) => ids.iter().any(|id| id == session_id),
+        }
+    }
+}
+
 /// A minted, not-yet-redeemed pairing code. Only the hash is stored.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PendingCode {

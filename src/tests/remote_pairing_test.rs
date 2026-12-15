@@ -373,6 +373,23 @@ fn cowork_code_redeems_the_session_selection_verbatim() {
     );
 }
 
+/// The selection is the WHERE of a co-work pairing (#3447): `All` sees
+/// everything, `Sessions` sees exactly the picked ids, and an empty pick
+/// sees nothing. Matching is whole-id, never a prefix, so a hand-edited
+/// store cannot widen the answer by trimming a uuid.
+#[test]
+fn selection_allows_is_exact_membership() {
+    assert!(Selection::All.allows("any-id"), "All sees every session");
+    assert!(Selection::All.allows(""), "All has no deny list");
+    let empty = Selection::Sessions(vec![]);
+    assert!(!empty.allows("a"), "an empty pick denies everything");
+    let picked = Selection::Sessions(vec!["a".to_string(), "b".to_string()]);
+    assert!(picked.allows("a"));
+    assert!(picked.allows("b"));
+    assert!(!picked.allows("ab"), "ids match whole, not by prefix");
+    assert!(!picked.allows("c"));
+}
+
 #[test]
 fn parse_ttl_reads_units_and_refuses_nonsense() {
     assert_eq!(parse_ttl("900").unwrap(), 900);

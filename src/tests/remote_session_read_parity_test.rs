@@ -42,6 +42,7 @@ async fn call(ctx: &ServiceContext, method: &str, params: serde_json::Value) -> 
         agent,
         ctx.clone(),
         true,
+        crate::remote::pairing::Selection::All,
     )
     .await;
     assert!(resp.error.is_none(), "{method} failed: {:?}", resp.error);

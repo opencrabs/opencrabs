@@ -15,6 +15,9 @@ use std::sync::Arc;
 ///
 /// `is_owner` is the caller's standing for owner-only slash commands on
 /// `message/send` (#3366), derived from its credential by the server.
+/// `selection` is where the caller may look (#3447), passed only to the
+/// handlers that serve whole collections: the targeted methods are refused
+/// by the server's selection gate before dispatch runs.
 pub async fn dispatch(
     req: JsonRpcRequest,
     store: TaskStore,
@@ -22,6 +25,7 @@ pub async fn dispatch(
     agent_service: Arc<AgentService>,
     service_context: ServiceContext,
     is_owner: bool,
+    selection: crate::remote::pairing::Selection,
 ) -> JsonRpcResponse {
     match req.method.as_str() {
         "message/send" => {
@@ -45,7 +49,9 @@ pub async fn dispatch(
             notify::handle_session_notify(req.id, req.params, service_context, enabled).await
         }
         "session/notify-status" => notify::handle_notify_status(req.id, req.params),
-        "session/list" => sessions::handle_list_sessions(req.id, req.params, service_context).await,
+        "session/list" => {
+            sessions::handle_list_sessions(req.id, req.params, service_context, selection).await
+        }
         "session/transcript" => {
             sessions::handle_transcript(req.id, req.params, service_context).await
         }
@@ -58,8 +64,9 @@ pub async fn dispatch(
         "session/plan" => sessions::handle_session_plan(req.id, req.params, service_context).await,
         // Topic grouping for a paired peer's rail (#3315): topics, parents,
         // the closed set, icons and their image bytes, one `a2a:read` call.
+        // Filtered to the caller's co-work selection (#3447).
         "session/topics" => {
-            sessions::handle_session_topics(req.id, req.params, service_context).await
+            sessions::handle_session_topics(req.id, req.params, service_context, selection).await
         }
         // The rail's one-line previews for a paired peer (#3335): the newest
         // message per session, flattened by the host's own preview builder.

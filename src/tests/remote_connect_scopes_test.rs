@@ -36,7 +36,7 @@ fn every_mintable_scope_has_a_cli_name() {
 fn every_scope_the_cli_names_can_be_minted() {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = PairingStore::new(dir.path().join("pairing.json"));
-    let every = parse_scopes("read,send,manage").expect("all three");
+    let every = parse_scopes("read,send,manage,cowork").expect("all four");
     assert_eq!(every.len(), ALL_SCOPES.len());
     store
         .mint_code(&every)

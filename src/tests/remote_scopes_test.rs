@@ -254,6 +254,7 @@ fn known_scopes_validate() {
     assert!(is_known_scope(SCOPE_READ));
     assert!(is_known_scope(SCOPE_SEND));
     assert!(is_known_scope(SCOPE_MANAGE));
+    assert!(is_known_scope(SCOPE_COWORK));
     assert!(!is_known_scope("a2a:admin"));
     assert!(!is_known_scope("a2a:*"));
     assert!(!is_known_scope(""));
@@ -280,20 +281,28 @@ fn every_known_method_maps_to_a_known_scope() {
 }
 
 #[test]
-fn base_and_elevated_partition_the_known_scopes() {
+fn base_and_elevated_stay_disjoint_and_known() {
     for s in ALL_SCOPES {
-        assert_ne!(
-            BASE_SCOPES.contains(s),
-            ELEVATED_SCOPES.contains(s),
-            "{s} must be exactly one of base or elevated"
+        assert!(is_known_scope(s), "{s} is not mintable");
+    }
+    // Base and elevated never overlap: a scope is either the default
+    // posture or an explicit grant, never both. Co-work (#3447) sits in
+    // neither list: it is minted only by name, and it grants no writes,
+    // so the old "every scope is exactly one of base or elevated" claim
+    // is retired alongside it.
+    for s in BASE_SCOPES {
+        assert!(
+            !ELEVATED_SCOPES.contains(s),
+            "{s} is both base and elevated"
         );
     }
-    for s in BASE_SCOPES.iter().chain(ELEVATED_SCOPES) {
-        assert!(is_known_scope(s), "{s} is not mintable");
+    for s in ELEVATED_SCOPES {
+        assert!(!BASE_SCOPES.contains(s), "{s} is both elevated and base");
     }
     assert!(is_elevated(SCOPE_MANAGE));
     assert!(!is_elevated(SCOPE_READ));
     assert!(!is_elevated(SCOPE_SEND));
+    assert!(!is_elevated(SCOPE_COWORK));
     assert!(!is_elevated("a2a:root"));
 }
 
@@ -315,4 +324,35 @@ fn holding_manage_does_not_imply_read_or_send() {
     assert!(allows(&manage_only, SCOPE_MANAGE));
     assert!(!allows(&manage_only, SCOPE_READ));
     assert!(!allows(&manage_only, SCOPE_SEND));
+}
+
+/// Co-work (#3447): a cowork credential is a read credential with a WHERE.
+/// It may call every look method, it never writes, and it is not elevated.
+/// WHERE it may look is the selection gate in `a2a::server`, on top of this.
+#[test]
+fn a_cowork_scope_reads_but_never_writes() {
+    let cowork = vec![SCOPE_COWORK.to_string()];
+    for m in [
+        "session/list",
+        "session/transcript",
+        "session/topics",
+        "session/previews",
+        "session/files",
+        "session/plan",
+        "tasks/running",
+        "tasks/output",
+    ] {
+        assert!(method_allowed(&cowork, m), "cowork may read {m}");
+    }
+    for m in [
+        "message/send",
+        "session/create",
+        "session/delete",
+        "session/rename",
+        "config/set",
+        "models/switch",
+    ] {
+        assert!(!method_allowed(&cowork, m), "cowork may not {m}");
+    }
+    assert!(!is_elevated(SCOPE_COWORK), "co-work is a base scope");
 }

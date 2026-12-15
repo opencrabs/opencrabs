@@ -11,7 +11,7 @@
 use crate::a2a::{agent_card, handler, pairing_http, routes_http, types::*};
 use crate::brain::agent::service::AgentService;
 use crate::config::A2aConfig;
-use crate::remote::pairing::PairingStore;
+use crate::remote::pairing::{PairingStore, Selection};
 use crate::remote::scopes::{ALL_SCOPES, BASE_SCOPES, allows, method_allowed, scope_for_method};
 use crate::services::ServiceContext;
 use axum::{
@@ -46,10 +46,16 @@ pub struct A2aState {
     pub remote_state_dir: std::path::PathBuf,
 }
 
-/// The scopes a request's credential carries, attached by `require_bearer`
-/// and enforced per method in `handle_jsonrpc`.
+/// What a request's credential carries, attached by `require_bearer` and
+/// enforced per method in `handle_jsonrpc`: the scopes for the per-method
+/// check, and the session selection for the co-work narrowing (#3447).
 #[derive(Clone, Debug)]
-pub struct GrantedScopes(pub Vec<String>);
+pub struct GrantedScopes {
+    pub scopes: Vec<String>,
+    /// Every session, or the ids a co-work pairing picked. `All` for every
+    /// credential that predates co-work.
+    pub selection: Selection,
+}
 
 fn all_scopes() -> Vec<String> {
     ALL_SCOPES.iter().map(|s| s.to_string()).collect()
@@ -93,10 +99,11 @@ async fn require_bearer(
     next: middleware::Next,
 ) -> axum::response::Response {
     let presented = bearer_from_headers(req.headers());
-    let Some(scopes) = credential_scopes(&state, presented) else {
+    let Some((scopes, selection)) = credential_grant(&state, presented) else {
         return unauthorized_response();
     };
-    req.extensions_mut().insert(GrantedScopes(scopes));
+    req.extensions_mut()
+        .insert(GrantedScopes { scopes, selection });
     next.run(req).await
 }
 
@@ -108,28 +115,45 @@ pub(crate) fn bearer_from_headers(headers: &axum::http::HeaderMap) -> Option<&st
         .and_then(|v| v.strip_prefix("Bearer "))
 }
 
-/// Resolve a presented credential to the scopes it grants, or `None` when
-/// it authenticates nothing. Shared by `require_bearer` (the gate) and
-/// `health_check` (the auth-gated routes block).
+/// Resolve a presented credential to what it grants, or `None` when
+/// it authenticates nothing: the scopes AND the session selection. Shared
+/// by `require_bearer` (the gate) and `health_check` (the auth-gated
+/// routes block).
 ///
 /// - No api_key configured → legacy loopback-open posture: everyone gets
 ///   [`BASE_SCOPES`] and nothing elevated, since no credential was presented
 ///   to earn more (`check_gate_authenticated` keeps that posture
-///   loopback-only).
+///   loopback-only). Selection `All`: the open posture sees everything, as
+///   it always has.
 /// - The api_key itself → all scopes, elevated included: it is the owner's
-///   credential (backward compatible).
-/// - An `ocpair_` session token → the scopes its pairing code carried.
-pub(crate) fn credential_scopes(state: &A2aState, presented: Option<&str>) -> Option<Vec<String>> {
+///   credential (backward compatible). Selection `All` for the same reason.
+/// - An `ocpair_` session token → the scopes and the selection its pairing
+///   code carried.
+pub(crate) fn credential_grant(
+    state: &A2aState,
+    presented: Option<&str>,
+) -> Option<(Vec<String>, Selection)> {
     match (&state.api_key, presented) {
-        (None, _) => Some(base_scopes()),
-        (Some(expected), Some(token)) if tokens_match(token, expected) => Some(all_scopes()),
+        (None, _) => Some((base_scopes(), Selection::All)),
+        (Some(expected), Some(token)) if tokens_match(token, expected) => {
+            Some((all_scopes(), Selection::All))
+        }
         (Some(_), Some(token)) if token.starts_with(crate::remote::pairing::TOKEN_PREFIX) => {
             // Paired session. Small blocking JSON read per request: fine at
             // A2A rates, and the writer's atomic rename means never partial.
-            state.pairing.verify_token(token).map(|s| s.scopes)
+            state
+                .pairing
+                .verify_token(token)
+                .map(|s| (s.scopes, s.selection))
         }
         _ => None,
     }
+}
+
+/// The scopes half of [`credential_grant`], for callers that only gate
+/// methods and never need the selection (health_check).
+pub(crate) fn credential_scopes(state: &A2aState, presented: Option<&str>) -> Option<Vec<String>> {
+    credential_grant(state, presented).map(|(scopes, _)| scopes)
 }
 
 fn unauthorized_response() -> axum::response::Response {
@@ -344,6 +368,70 @@ async fn get_agent_card(State(state): State<A2aState>) -> Json<AgentCard> {
     Json(card)
 }
 
+/// The per-session reads a narrowed credential targets by id: the wire
+/// methods whose params carry a `sessionId`. `session/list` and
+/// `session/topics` target nothing (a whole column / the whole grouping),
+/// so their handlers filter by the selection instead. The send verbs
+/// resolve a context to its bound session; a co-work credential cannot
+/// reach them in v1 (cowork grants no send, the scope gate refuses first),
+/// and this arm is the second wall for a credential that ever holds both
+/// (#3447).
+const SESSION_TARGETED: &[&str] = &[
+    "session/transcript",
+    "session/facts",
+    "session/plan",
+    "session/topic-info",
+    "session/previews",
+    "session/files",
+];
+
+/// The co-work selection gate (#3447): why a narrowed credential may not
+/// run `method` with `params`, or `None` to pass. `All` passes everything
+/// in one match, so the pre-cowork surface pays one extra enum test.
+/// Refusals reuse the scope error code: from the caller's side, "this
+/// credential does not cover that session" is the same shape as "this
+/// credential does not cover that method".
+async fn selection_refusal(
+    selection: &Selection,
+    method: &str,
+    params: &serde_json::Value,
+    service_context: &ServiceContext,
+) -> Option<String> {
+    if matches!(selection, Selection::All) {
+        return None;
+    }
+    let narrowed = |sid: &str| {
+        (!selection.allows(sid))
+            .then(|| format!("session {sid} is outside this pairing's selection"))
+    };
+    match method {
+        m if SESSION_TARGETED.contains(&m) => {
+            let sid = params.get("sessionId")?.as_str()?;
+            narrowed(sid)
+        }
+        // A send targets the session its context is bound to; the named
+        // bind (`opencrabs.sessionId` metadata) targets one directly. An
+        // unbound context opens a fresh session: nothing selected to
+        // protect, the scope gate already decided whether the peer may
+        // write at all.
+        "message/send" | "message/stream" => {
+            let named = params
+                .get("message")
+                .and_then(|m| m.get("metadata"))
+                .and_then(|m| m.get(crate::a2a::types::SESSION_ID_METADATA_KEY))
+                .and_then(|v| v.as_str());
+            if let Some(sid) = named {
+                return narrowed(sid.trim());
+            }
+            let cid = params.get("contextId")?.as_str()?;
+            crate::a2a::persistence::lookup_session_for_context(&service_context.pool(), cid)
+                .await
+                .and_then(|sid| narrowed(&sid.to_string()))
+        }
+        _ => None,
+    }
+}
+
 /// POST /a2a/v1 -- JSON-RPC 2.0 endpoint.
 /// Returns JSON for most methods, SSE stream for `message/stream`.
 async fn handle_jsonrpc(
@@ -372,7 +460,7 @@ async fn handle_jsonrpc(
     // message/stream is covered). Unknown methods fall through to the
     // dispatcher's MethodNotFound — credentials don't change that.
     if let Some(required) = scope_for_method(&req.method)
-        && !method_allowed(&granted.0, &req.method)
+        && !method_allowed(&granted.scopes, &req.method)
     {
         return (
             StatusCode::OK,
@@ -385,6 +473,28 @@ async fn handle_jsonrpc(
             .into_response();
     }
 
+    // Co-work selection gate (#3447), on top of the scope gate: a narrowed
+    // credential may target only the sessions its pairing picked. Before
+    // the stream branch, so message/stream is covered the same way.
+    if let Some(reason) = selection_refusal(
+        &granted.selection,
+        &req.method,
+        &req.params,
+        &state.service_context,
+    )
+    .await
+    {
+        return (
+            StatusCode::OK,
+            Json(JsonRpcResponse::error(
+                req.id,
+                error_codes::INSUFFICIENT_SCOPE,
+                reason,
+            )),
+        )
+            .into_response();
+    }
+
     // message/stream returns SSE instead of JSON
     if req.method == "message/stream" {
         return handle_stream(state, req).await;
@@ -392,7 +502,7 @@ async fn handle_jsonrpc(
 
     // Owner-only slash commands on `message/send` follow the credential
     // (#3366): see `slash::owner_from_scopes` for why the bar is `a2a:manage`.
-    let is_owner = handler::slash::owner_from_scopes(&granted.0);
+    let is_owner = handler::slash::owner_from_scopes(&granted.scopes);
     let response = handler::dispatch(
         req,
         state.task_store,
@@ -400,6 +510,7 @@ async fn handle_jsonrpc(
         state.agent_service,
         state.service_context.clone(),
         is_owner,
+        granted.selection,
     )
     .await;
     (StatusCode::OK, Json(response)).into_response()

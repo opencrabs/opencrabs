@@ -29,7 +29,16 @@ async fn test_unknown_method() {
         params: serde_json::json!({}),
         id: serde_json::json!(99),
     };
-    let resp = dispatch(req, store, cancel_store, agent, ctx, false).await;
+    let resp = dispatch(
+        req,
+        store,
+        cancel_store,
+        agent,
+        ctx,
+        false,
+        crate::remote::pairing::Selection::All,
+    )
+    .await;
     assert!(resp.error.is_some());
     assert_eq!(resp.error.as_ref().expect("err").code, -32601);
 }

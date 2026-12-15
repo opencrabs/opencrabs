@@ -15,6 +15,7 @@ use crate::a2a::persistence;
 use crate::a2a::types::*;
 use crate::brain::agent::service::AgentService;
 use crate::db::repository::SessionListOptions;
+use crate::remote::pairing::Selection;
 use crate::services::{MessageService, ServiceContext, SessionService};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -72,6 +73,7 @@ pub async fn handle_list_sessions(
     id: serde_json::Value,
     params: serde_json::Value,
     service_context: ServiceContext,
+    selection: Selection,
 ) -> JsonRpcResponse {
     let p: ListSessionsParams = match serde_json::from_value(params) {
         Ok(p) => p,
@@ -128,6 +130,12 @@ pub async fn handle_list_sessions(
 
     match sessions {
         Ok(rows) => {
+            // Co-work (#3447): a narrowed caller sees only the sessions its
+            // pairing picked. `All` passes every row through one match.
+            let rows: Vec<_> = rows
+                .into_iter()
+                .filter(|s| selection.allows(&s.id.to_string()))
+                .collect();
             let items: Vec<serde_json::Value> = rows
                 .iter()
                 .map(|s| {
@@ -521,6 +529,7 @@ pub async fn handle_session_topics(
     id: serde_json::Value,
     params: serde_json::Value,
     service_context: ServiceContext,
+    selection: Selection,
 ) -> JsonRpcResponse {
     let _ = params;
     let repo = crate::db::repository::SessionRepository::new(service_context.pool());
@@ -548,6 +557,18 @@ pub async fn handle_session_topics(
             );
         }
     };
+    // Co-work (#3447): a narrowed caller sees the grouping of only the
+    // sessions its pairing picked. A topic hangs off its parent, so a
+    // selected topic keeps its parent row even when the parent itself was
+    // not picked: the rail needs it to draw the grouping.
+    let visible = |id: &uuid::Uuid| selection.allows(&id.to_string());
+    let topics: Vec<_> = topics.into_iter().filter(|id| visible(id)).collect();
+    let closed: Vec<_> = closed.into_iter().filter(|id| visible(id)).collect();
+    let icons: Vec<_> = icons.into_iter().filter(|(id, _)| visible(id)).collect();
+    let parents: Vec<_> = parents
+        .into_iter()
+        .filter(|(topic, _)| visible(topic))
+        .collect();
     let images = icon_image_payload(&icons);
     JsonRpcResponse::success(
         id,

@@ -234,7 +234,10 @@ async fn a_caller_without_read_is_refused_and_subscribes_nothing() {
     let session = Uuid::new_v4();
     let resp = handle_events(
         State(state),
-        Extension(GrantedScopes(vec![SCOPE_SEND.to_string()])),
+        Extension(GrantedScopes {
+            scopes: vec![SCOPE_SEND.to_string()],
+            selection: crate::remote::pairing::Selection::All,
+        }),
         HeaderMap::new(),
         Query(EventsQuery { session }),
     )
@@ -395,7 +398,10 @@ async fn a_socket_from_a_browser_page_is_refused() {
     );
     let resp = handle_events_ws(
         State(state),
-        Extension(GrantedScopes(vec![SCOPE_READ.to_string()])),
+        Extension(GrantedScopes {
+            scopes: vec![SCOPE_READ.to_string()],
+            selection: crate::remote::pairing::Selection::All,
+        }),
         headers,
         Query(EventsQuery { session }),
         upgrade_of_plain_request().await,
@@ -434,7 +440,10 @@ async fn a_socket_caller_without_read_is_refused_and_subscribes_nothing() {
     let session = Uuid::new_v4();
     let resp = handle_events_ws(
         State(state),
-        Extension(GrantedScopes(vec![SCOPE_SEND.to_string()])),
+        Extension(GrantedScopes {
+            scopes: vec![SCOPE_SEND.to_string()],
+            selection: crate::remote::pairing::Selection::All,
+        }),
         HeaderMap::new(),
         Query(EventsQuery { session }),
         upgrade_of_plain_request().await,

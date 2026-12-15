@@ -1,6 +1,6 @@
 //! Capability scopes for remote A2A access.
 //!
-//! Three scopes, plain wire strings, stored verbatim on pairing codes and
+//! Four scopes, plain wire strings, stored verbatim on pairing codes and
 //! session tokens:
 //!
 //! | Scope        | Grants                                                  |
@@ -8,6 +8,7 @@
 //! | `a2a:read`   | `tasks/get`, `tasks/list`, `tasks/running`, `tasks/output`, `session/list`, `session/transcript`, `session/facts`, `session/plan`, `session/topics`, `session/previews`, `session/files`, `session/topic-info`, `channel/status`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list` |
 //! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify`, `session/create`, `message/react` |
 //! | `a2a:manage` | `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/move`, `session/icon`, `session/pin`, `session/close`, `session/truncate-after`, `session/approval-answer`, `blob/upload`, `blob/fetch`, `voice/transcribe`, `voice/speak`, `config/set`, `config/remove`, `models/switch`, `cwd/set` |
+//! | `a2a:cowork` | the `a2a:read` verb set, narrowed to the session selection the pairing code carries (#3447): `session/list` and `session/topics` filter to the picked ids, the per-session reads refuse an unpicked id |
 //!
 //! Rules:
 //! - Scopes only ever narrow: a pairing exchange picks a subset of
@@ -38,10 +39,16 @@ pub const SCOPE_SEND: &str = "a2a:send";
 /// remote turn's tool approval request. Creating a session is `send` (#3396).
 /// Elevated: held only when the operator asked for it by name.
 pub const SCOPE_MANAGE: &str = "a2a:manage";
+/// Co-work scope (#3447): the read verb set, narrowed to the session
+/// selection the pairing code carries. The operator picked WHICH sessions a
+/// peer may see; this scope says the peer may look, the selection says where.
+/// Held only by a minted co-work code, never by the loopback posture (not in
+/// [`BASE_SCOPES`]) and never implying writes (not in [`ELEVATED_SCOPES`]).
+pub const SCOPE_COWORK: &str = "a2a:cowork";
 
 /// Every scope the system knows. Mint-time validation rejects anything
 /// else so stored state never contains typos that silently grant nothing.
-pub const ALL_SCOPES: &[&str] = &[SCOPE_READ, SCOPE_SEND, SCOPE_MANAGE];
+pub const ALL_SCOPES: &[&str] = &[SCOPE_READ, SCOPE_SEND, SCOPE_MANAGE, SCOPE_COWORK];
 
 /// The non-elevated scopes: what a credential holds when nobody named
 /// anything more. `opencrabs connect` defaults to exactly these.
@@ -186,6 +193,10 @@ pub fn method_allowed(granted: &[String], method: &str) -> bool {
     match scope_for_method(method) {
         None => true,
         Some(_) if method == "session/create" && allows(granted, SCOPE_MANAGE) => true,
+        // Co-work (#3447): a cowork credential reads what `a2a:read` reads.
+        // It grants nothing else, and WHERE it may look is enforced by the
+        // selection gate in `a2a::server`, on top of this answer.
+        Some(required) if required == SCOPE_READ && allows(granted, SCOPE_COWORK) => true,
         Some(required) => allows(granted, required),
     }
 }

@@ -251,7 +251,7 @@ pub async fn handle_events(
     Query(query): Query<EventsQuery>,
 ) -> Response {
     crate::remote::tunnel::note_traffic(&state.remote_state_dir);
-    if !allows(&granted.0, SCOPE_READ) {
+    if !allows(&granted.scopes, SCOPE_READ) {
         return forbidden();
     }
     let token = bearer_from_headers(&headers).map(str::to_string);
@@ -277,7 +277,7 @@ pub async fn handle_events_ws(
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
     crate::remote::tunnel::note_traffic(&state.remote_state_dir);
-    if !allows(&granted.0, SCOPE_READ) {
+    if !allows(&granted.scopes, SCOPE_READ) {
         return forbidden();
     }
     // A browser sends `Origin` on every WebSocket handshake, and unlike a

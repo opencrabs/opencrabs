@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use crate::config::Config;
 use crate::remote::pairing::{GUEST_TTL_SECS, PairingStore, TOKEN_TTL_SECS, parse_ttl};
 use crate::remote::routes::{AnnouncedRoute, RouteKind, collect_interfaces, direct_routes};
-use crate::remote::scopes::{SCOPE_MANAGE, SCOPE_READ, SCOPE_SEND};
+use crate::remote::scopes::{SCOPE_COWORK, SCOPE_MANAGE, SCOPE_READ, SCOPE_SEND};
 use crate::remote::tunnel::{self, TunnelSpec};
 
 /// Parse the `--scopes` flag: "read", "send", "manage" in any combination
@@ -26,11 +26,14 @@ pub(crate) fn parse_scopes(raw: &str) -> Result<Vec<String>> {
             "read" | "a2a:read" => push_unique(&mut scopes, SCOPE_READ),
             "send" | "a2a:send" => push_unique(&mut scopes, SCOPE_SEND),
             "manage" | "a2a:manage" => push_unique(&mut scopes, SCOPE_MANAGE),
-            other => anyhow::bail!("unknown scope {other:?} (expected: read, send, manage)"),
+            "cowork" | "a2a:cowork" => push_unique(&mut scopes, SCOPE_COWORK),
+            other => {
+                anyhow::bail!("unknown scope {other:?} (expected: read, send, manage, cowork)")
+            }
         }
     }
     if scopes.is_empty() {
-        anyhow::bail!("--scopes needs at least one of: read, send, manage");
+        anyhow::bail!("--scopes needs at least one of: read, send, manage, cowork");
     }
     Ok(scopes)
 }
@@ -307,6 +310,7 @@ mod tests {
     fn parse_scopes_accepts_short_and_full_names() {
         assert_eq!(parse_scopes("read").unwrap(), vec![SCOPE_READ]);
         assert_eq!(parse_scopes("send").unwrap(), vec![SCOPE_SEND]);
+        assert_eq!(parse_scopes("cowork").unwrap(), vec![SCOPE_COWORK]);
         let both = parse_scopes("read,send").unwrap();
         assert_eq!(both.len(), 2);
         assert!(both.contains(&SCOPE_READ.to_string()));

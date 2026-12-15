@@ -81,6 +81,7 @@ async fn dispatch_with(
         Arc::clone(agent),
         ctx.clone(),
         true,
+        crate::remote::pairing::Selection::All,
     )
     .await
 }

@@ -51,7 +51,7 @@ pub async fn handle_routes(
         }))
         .into_response();
     }
-    if !allows(&granted.0, SCOPE_READ) {
+    if !allows(&granted.scopes, SCOPE_READ) {
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({
