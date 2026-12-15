@@ -28,7 +28,7 @@ use crate::brain::agent::service::AgentService;
 use crate::brain::provider::Provider;
 use crate::brain::tools::ToolRegistry;
 use crate::remote::events::Event;
-use crate::remote::pairing::PairingStore;
+use crate::remote::pairing::{PairingStore, Selection};
 use crate::remote::scopes::{SCOPE_MANAGE, SCOPE_READ, SCOPE_SEND};
 use crate::services::remote_approval::{self, AnswerError, Decision};
 use crate::services::{ServiceContext, SessionService, remote_turn};
@@ -520,7 +520,7 @@ async fn dispatch_answer(params: serde_json::Value) -> JsonRpcResponse {
         params,
         id: serde_json::json!(1),
     };
-    dispatch(req, new_task_store(), new_cancel_store(), agent, ctx, false).await
+    dispatch(req, new_task_store(), new_cancel_store(), agent, ctx, false, Selection::All).await
 }
 
 #[tokio::test]
