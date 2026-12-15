@@ -317,6 +317,7 @@ fn card_on_loopback() -> ShareView {
         tunnel: ShareTunnel::Idle,
         tunnel_blocked: None,
         ttl_secs: 300,
+        mint: ShareMint::Full,
     }
 }
 
