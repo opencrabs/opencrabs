@@ -112,6 +112,23 @@ pub fn parse_ttl(raw: &str) -> Result<u64> {
     Ok(secs)
 }
 
+/// Where a paired crab may look on this machine (#3447): every session,
+/// or only the ones the operator picked at mint time. The default pairing
+/// keeps [`Selection::All`]; co-work pairing narrows it at mint and the
+/// narrowed list rides verbatim onto the redeemed session.
+///
+/// The list is stored verbatim, never sorted or deduped: the operator
+/// picked those ids, and the enforcement side must see exactly that list.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Selection {
+    /// Every session on this machine. The pre-co-work behavior.
+    #[default]
+    All,
+    /// Only the listed session ids, chosen at mint time.
+    Sessions(Vec<String>),
+}
+
 /// A minted, not-yet-redeemed pairing code. Only the hash is stored.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PendingCode {
@@ -124,6 +141,12 @@ pub struct PendingCode {
     /// full 30-day session they were minted under.
     #[serde(default = "default_session_ttl")]
     pub session_ttl_secs: u64,
+    /// Session visibility chosen at mint time (#3447): every session, or
+    /// only the listed ids. A code written before co-work has no such
+    /// field on disk; those redeem into [`Selection::All`], exactly the
+    /// visibility they were minted under.
+    #[serde(default)]
+    pub selection: Selection,
 }
 
 fn default_session_ttl() -> u64 {
@@ -141,6 +164,9 @@ pub struct Session {
     pub created_at: u64,
     pub expires_at: u64,
     pub revoked_at: Option<u64>,
+    /// Visibility carried verbatim from the redeemed code (#3447).
+    #[serde(default)]
+    pub selection: Selection,
 }
 
 impl Session {
@@ -297,6 +323,9 @@ impl PairingStore {
                 created_at: now,
                 expires_at: now + CODE_TTL_SECS,
                 session_ttl_secs,
+                // Co-work minting picks a narrower selection with the
+                // picker; until then every code sees everything (#3447).
+                selection: Selection::All,
             });
             Ok(())
         })?;
@@ -358,6 +387,7 @@ impl PairingStore {
                     token_hash,
                     label,
                     scopes: pending.scopes,
+                    selection: pending.selection,
                     created_at: now,
                     expires_at: now + grant_ttl,
                     revoked_at: None,

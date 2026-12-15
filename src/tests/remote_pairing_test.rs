@@ -2,8 +2,8 @@
 //! hashed-at-rest tokens, revocation, permissions, sweep, corruption.
 
 use crate::remote::pairing::{
-    CODE_ALPHABET, CODE_LEN, GUEST_TTL_SECS, MAX_FAIL_STREAK, PairingStore, TOKEN_PREFIX,
-    TOKEN_TTL_SECS, VerifyError, parse_ttl, sha_b64,
+    CODE_ALPHABET, CODE_LEN, GUEST_TTL_SECS, MAX_FAIL_STREAK, PairingStore, Selection,
+    TOKEN_PREFIX, TOKEN_TTL_SECS, VerifyError, parse_ttl, sha_b64,
 };
 use crate::remote::scopes::{SCOPE_READ, SCOPE_SEND};
 #[cfg(unix)]
@@ -333,6 +333,43 @@ fn code_written_before_the_ttl_field_keeps_its_full_session() {
         session.expires_at - session.created_at,
         TOKEN_TTL_SECS,
         "a pre-#2873 code on disk must keep the 30-day session it was minted under"
+    );
+}
+
+#[test]
+fn code_without_selection_field_redeems_to_all() {
+    let (_d, st) = store();
+    let code = st.mint_code(&full_scopes()).unwrap();
+    let mut raw = read_raw(&st);
+    assert!(
+        raw["codes"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("selection")
+            .is_some(),
+        "the minted code must carry the field this test removes"
+    );
+    write_raw(&st, &raw);
+    let (_t, session) = st.verify_code(&code, "legacy").expect("verify");
+    assert_eq!(
+        session.selection,
+        Selection::All,
+        "a pre-co-work code on disk must keep the every-session visibility it was minted under"
+    );
+}
+
+#[test]
+fn cowork_code_redeems_the_session_selection_verbatim() {
+    let (_d, st) = store();
+    let code = st.mint_code(&full_scopes()).unwrap();
+    let mut raw = read_raw(&st);
+    raw["codes"][0]["selection"] = serde_json::json!({ "sessions": ["top-a", "top-b"] });
+    write_raw(&st, &raw);
+    let (_t, session) = st.verify_code(&code, "cowork").expect("verify");
+    assert_eq!(
+        session.selection,
+        Selection::Sessions(vec!["top-a".to_string(), "top-b".to_string()]),
+        "the picked ids ride verbatim: no sort, no dedup, no rewriting"
     );
 }
 
