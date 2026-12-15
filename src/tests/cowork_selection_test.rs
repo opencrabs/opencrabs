@@ -211,7 +211,7 @@ async fn send_into_an_unpicked_session_refuses_named_and_bound() {
         other,
     )
     .await;
-    let app = build_router(state, &[]);
+    let app = build_router(state.clone(), &[]);
 
     let named = serde_json::json!({
         "message": { "metadata": { "opencrabs.sessionId": other.to_string() } }

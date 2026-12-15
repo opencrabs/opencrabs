@@ -5,8 +5,9 @@
 //! client and the store carry their own tests next to the code that parses.
 
 use crate::dashboard_instances::{
-    PairingForm, RemoteState, RemoteView, ShareTunnel, ShareView, apply_tunnel, follow_reads_tail,
-    pair_link, parse_pair_link, release_chat_leaf, remote_stream_repaint_due, swap_return_session,
+    PairingForm, RemoteState, RemoteView, ShareMint, ShareTunnel, ShareView, apply_tunnel,
+    follow_reads_tail, pair_link, parse_pair_link, release_chat_leaf, remote_stream_repaint_due,
+    swap_return_session,
 };
 use opencrabs::config::A2aConfig;
 use opencrabs::ui_core::pane_tree::PaneTree;
