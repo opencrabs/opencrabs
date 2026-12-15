@@ -30,9 +30,8 @@ use opencrabs::db::models::Session;
 use opencrabs::remote::events::Event as RemoteEvent;
 use opencrabs::remote::instance_client::{self, Target};
 use opencrabs::remote::instance_store::{InstanceStore, KnownInstance, now};
-use opencrabs::remote::pairing::{
-    CODE_TTL_SECS, PairingStore, SCOPE_COWORK, Selection, TOKEN_TTL_SECS,
-};
+use opencrabs::remote::pairing::{CODE_TTL_SECS, PairingStore, Selection, TOKEN_TTL_SECS};
+use opencrabs::remote::scopes::SCOPE_COWORK;
 use opencrabs::remote::tunnel;
 use opencrabs::ui_core::crab_source::{CrabSource, NEW_SESSION_TITLE};
 use opencrabs::ui_core::palette::CrabPick;
@@ -4761,13 +4760,15 @@ impl Dashboard {
                 .to_string(),
             0.75,
             shown.text_faint,
-        ));
+        )
+        .into_any_element());
         if pick.rows.is_empty() {
             body.push(line(
                 "no sessions on this crab yet: nothing to pick".to_string(),
                 0.75,
                 shown.warn,
-            ));
+            )
+            .into_any_element());
         }
         body.push(
             div()
@@ -5101,10 +5102,6 @@ pub(crate) fn tunnel_blocked(a2a: &opencrabs::config::A2aConfig) -> Option<&'sta
     )
 }
 
-/// The sharing card's model: everything the paint reads, built once when the
-/// code is minted. The code exists in plaintext only here and in the store's
-/// hash, which is why the card is rebuilt rather than re-read.
-#[derive(Clone, Debug, PartialEq)]
 /// The co-work picker's snapshot: home's visible sessions at open time,
 /// in rail order, and the picked set. A session created after the picker
 /// opened is not in the rows and so cannot be picked; a minted code sees
@@ -5136,6 +5133,10 @@ pub(crate) enum ShareMint {
     Cowork(Selection),
 }
 
+/// The sharing card's model: everything the paint reads, built once when the
+/// code is minted. The code exists in plaintext only here and in the store's
+/// hash, which is why the card is rebuilt rather than re-read.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ShareView {
     /// What this code grants: the card's title and note come from it, and
     /// the "new code" button re-mints it.
