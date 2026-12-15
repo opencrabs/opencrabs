@@ -15,6 +15,7 @@ pub mod route_client;
 pub mod route_store;
 pub mod routes;
 pub mod scopes;
+pub mod share;
 pub mod state_lock;
 pub mod tunnel;
 

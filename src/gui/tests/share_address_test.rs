@@ -109,9 +109,9 @@ fn an_advertised_address_over_a_loopback_bind_is_still_a_lie() {
 // ── #3251: the wide card, the tailnet first, the tunnel behind the key ──────
 
 use crate::dashboard_instances::{
-    HostAddrs, ShareTunnel, share_card_box, share_config_snippet_on, share_target_on,
-    tunnel_blocked,
+    ShareTunnel, share_card_box, share_config_snippet_on, tunnel_blocked,
 };
+use opencrabs::remote::share::{HostAddrs, share_target_on};
 
 fn on_tailnet() -> HostAddrs {
     HostAddrs {

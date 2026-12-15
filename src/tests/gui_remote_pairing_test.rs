@@ -184,11 +184,13 @@ fn the_config_block_suggests_the_tailnet_address() {
     let snippet = fn_body(INSTANCES, "pub(crate) fn share_config_snippet_on(");
     assert!(snippet.contains("addrs.tailnet"));
     assert!(INSTANCES.contains("opencrabs::remote::routes::tailnet_ipv4("));
-    let preferred = fn_body(INSTANCES, "pub(crate) fn preferred(");
-    assert!(
-        at(preferred, "self.tailnet") < at(preferred, "self.lan"),
-        "tailnet first"
-    );
+    // `preferred` moved to the library with the share facts (#3450), so the
+    // tailnet-first rule is asserted on the behavior, not on the file text.
+    let addrs = opencrabs::remote::share::HostAddrs {
+        tailnet: Some("100.64.0.1".to_string()),
+        lan: Some("192.168.1.5".to_string()),
+    };
+    assert_eq!(addrs.preferred(), Some("100.64.0.1"), "tailnet first");
 }
 
 /// Every variant the crab can send has an arm in the window's pump, with no

@@ -6,10 +6,11 @@
 
 use crate::dashboard_instances::{
     PairingForm, RemoteState, RemoteView, ShareMint, ShareTunnel, ShareView, apply_tunnel,
-    follow_reads_tail, pair_link, parse_pair_link, release_chat_leaf, remote_stream_repaint_due,
+    follow_reads_tail, parse_pair_link, release_chat_leaf, remote_stream_repaint_due,
     swap_return_session,
 };
 use opencrabs::config::A2aConfig;
+use opencrabs::remote::share::pair_link;
 use opencrabs::ui_core::pane_tree::PaneTree;
 use opencrabs::ui_core::split::Layout;
 use opencrabs::ui_core::text_field::TextField;
@@ -48,7 +49,8 @@ fn a_pair_link_survives_the_round_trip() {
     // read there, so the only thing worth asserting is that what goes in comes
     // back out. The address carries a scheme, a port and a host, all of which
     // need escaping, and the label is the owner's own words.
-    use crate::dashboard_instances::{parse_pair_link, percent_encode};
+    use crate::dashboard_instances::parse_pair_link;
+    use opencrabs::remote::share::percent_encode;
     let url = "http://192.168.1.114:18790";
     let code = "K7F2MQ9P";
     let label = "portátil do norte";
@@ -158,7 +160,8 @@ fn a_loopback_crab_gets_the_block_that_opens_it() {
     // `100.x` address instead of every interface (#3251), so reading the host
     // this test runs on made the expected bind depend on the machine. The
     // tailnet case is pinned in share_address_test.
-    use crate::dashboard_instances::{HostAddrs, share_config_snippet_on};
+    use crate::dashboard_instances::share_config_snippet_on;
+    use opencrabs::remote::share::HostAddrs;
     let a2a = A2aConfig {
         enabled: false,
         bind: "127.0.0.1".to_string(),

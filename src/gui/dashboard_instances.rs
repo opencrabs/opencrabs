@@ -32,6 +32,11 @@ use opencrabs::remote::instance_client::{self, Target};
 use opencrabs::remote::instance_store::{InstanceStore, KnownInstance, now};
 use opencrabs::remote::pairing::{CODE_TTL_SECS, PairingStore, Selection, TOKEN_TTL_SECS};
 use opencrabs::remote::scopes::SCOPE_COWORK;
+// The share facts moved to the library (#3450): the terminal picker mints
+// invites from the same fns the card renders.
+use opencrabs::remote::share::{
+    HostAddrs, is_loopback_bind, pair_link, share_target, this_host_label,
+};
 use opencrabs::remote::tunnel;
 use opencrabs::ui_core::crab_source::{CrabSource, NEW_SESSION_TITLE};
 use opencrabs::ui_core::palette::CrabPick;
@@ -5183,108 +5188,6 @@ pub(crate) fn share_address(
     (url, warning, share_config_snippet(a2a))
 }
 
-/// The address to hand out, and the reason it may be useless.
-///
-/// `advertise_url` wins because it is the owner's explicit answer to "how do I
-/// reach this box". Without it the bind decides: a loopback gateway cannot be
-/// reached from anywhere else, and saying "here is a code" while the listener
-/// is bound to 127.0.0.1 is how an hour disappears into a pairing that could
-/// never have worked.
-pub(crate) fn share_target(a2a: &opencrabs::config::A2aConfig) -> (String, Option<String>) {
-    share_target_on(a2a, &HostAddrs::detect())
-}
-
-/// The addresses this machine can be reached at from another one. The
-/// tailnet address comes first wherever both exist: it does not change when
-/// the machine moves network, and a gateway bound to it is seen only by the
-/// owner's own machines.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct HostAddrs {
-    pub(crate) tailnet: Option<String>,
-    pub(crate) lan: Option<String>,
-}
-
-impl HostAddrs {
-    fn detect() -> Self {
-        Self {
-            // The window is its own crate: the library's route table is
-            // reached as `opencrabs::`, never `crate::`.
-            tailnet: opencrabs::remote::routes::tailnet_ipv4(
-                &opencrabs::remote::routes::collect_interfaces(),
-            )
-            .map(|ip| ip.to_string()),
-            lan: lan_ip(),
-        }
-    }
-
-    /// The address to suggest to the owner, tailnet first.
-    pub(crate) fn preferred(&self) -> Option<&str> {
-        self.tailnet.as_deref().or(self.lan.as_deref())
-    }
-}
-
-/// [`share_target`] over a known set of addresses.
-pub(crate) fn share_target_on(
-    a2a: &opencrabs::config::A2aConfig,
-    addrs: &HostAddrs,
-) -> (String, Option<String>) {
-    if !a2a.enabled {
-        return (
-            format!("http://127.0.0.1:{}", a2a.port),
-            Some(
-                "the A2A gateway is off on this machine: set [a2a] enabled = true and open the desktop app again."
-                    .to_string(),
-            ),
-        );
-    }
-    if let Some(url) = a2a
-        .advertise_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|u| !u.is_empty())
-    {
-        return (url.trim_end_matches('/').to_string(), None);
-    }
-    if is_loopback_bind(&a2a.bind) {
-        return (
-            format!("http://127.0.0.1:{}", a2a.port),
-            Some(match addrs.tailnet.as_deref() {
-                Some(ip) => format!(
-                    "this machine only accepts local connections, so another crab cannot reach it. To open it only to your machines on the tailnet: [a2a] bind = \"{ip}\" and advertise_url = \"http://{ip}:{}\" (with api_key), then close and reopen the desktop app.",
-                    a2a.port
-                ),
-                None => format!(
-                    "this machine only accepts local connections, so another crab cannot reach it. To open it to the network: [a2a] bind = \"0.0.0.0\" and advertise_url = \"http://{}:{}\", then close and reopen the desktop app.",
-                    addrs.lan.as_deref().unwrap_or("this-machines-ip"),
-                    a2a.port
-                ),
-            }),
-        );
-    }
-    // A gateway bound to one concrete address is reachable only there; an
-    // unspecified bind listens everywhere, so the steadier address wins.
-    let host = match a2a.bind.trim().parse::<std::net::IpAddr>() {
-        Ok(ip) if !ip.is_unspecified() => ip.to_string(),
-        _ => addrs.preferred().unwrap_or("0.0.0.0").to_string(),
-    };
-    let no_key = a2a
-        .api_key
-        .as_deref()
-        .map(str::trim)
-        .unwrap_or("")
-        .is_empty();
-    let warning = no_key.then(|| {
-        "without api_key, any crab on your network can call /a2a/v1. set one in [a2a] api_key."
-            .to_string()
-    });
-    (format!("http://{host}:{}", a2a.port), warning)
-}
-
-/// Whether `bind` only answers this machine.
-fn is_loopback_bind(bind: &str) -> bool {
-    matches!(bind.trim(), "127.0.0.1" | "localhost" | "::1")
-}
-
 /// The `[a2a]` block this machine needs before another crab can reach it, as
 /// text the owner can paste into `config.toml`.
 ///
@@ -5339,33 +5242,6 @@ pub(crate) fn share_config_snippet_on(
         lines.push("api_key = \"<a-long-key-that-only-you-know>\"".to_string());
     }
     Some(lines.join("\n"))
-}
-
-/// This machine's address on the LAN.
-///
-/// A UDP socket that never sends a packet: `connect` only picks the route, and
-/// the local address it reports is the interface the kernel would use. Reading
-/// it this way needs no crate and no DNS.
-fn lan_ip() -> Option<String> {
-    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-    socket.connect("8.8.8.8:80").ok()?;
-    Some(socket.local_addr().ok()?.ip().to_string())
-}
-
-/// What this crab calls itself in a pairing link, so the other side's strip
-/// shows a name rather than a URL.
-fn this_host_label() -> String {
-    std::env::var("HOSTNAME")
-        .ok()
-        .map(|h| h.trim().to_string())
-        .filter(|h| !h.is_empty())
-        .or_else(|| {
-            std::fs::read_to_string("/etc/hostname")
-                .ok()
-                .map(|h| h.trim().to_string())
-                .filter(|h| !h.is_empty())
-        })
-        .unwrap_or_else(|| "this crab".to_string())
 }
 
 /// The link as QR modules, row-major, and the side length.
@@ -5648,23 +5524,6 @@ fn percent_decode(value: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Percent-encode everything outside the unreserved set. A URL carries `:`,
-/// `/` and `.`, a code is base32, and a label is whatever the owner typed:
-/// only the last one can surprise us, and this keeps it from breaking the
-/// query.
-pub(crate) fn percent_encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.as_bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(*byte as char)
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
-}
-
 /// Point the card at a public tunnel URL.
 ///
 /// Everything downstream follows from the address: the link, the QR, and the
@@ -5680,20 +5539,6 @@ pub(crate) fn apply_tunnel(share: &mut ShareView, url: String, label: &str) {
     let (qr, width) = qr_modules(&share.link);
     share.qr = qr;
     share.width = width;
-}
-
-/// Build the `opencrabs://pair?…` link the card hands out and the QR carries.
-///
-/// One function so the link the card shows and the link the parser accepts
-/// cannot drift: [`parse_pair_link`] is its inverse, and a test walks the round
-/// trip.
-pub(crate) fn pair_link(url: &str, code: &str, label: &str) -> String {
-    format!(
-        "opencrabs://pair?url={}&code={}&label={}",
-        percent_encode(url),
-        percent_encode(code),
-        percent_encode(label),
-    )
 }
 
 /// A paired crab's sessions as rail rows (#3393).
