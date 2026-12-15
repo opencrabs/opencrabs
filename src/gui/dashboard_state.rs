@@ -983,6 +983,10 @@ pub(crate) struct Dashboard {
     /// Closing the card drops it, and the drop stops cloudflared; a tunnel
     /// that was already running when the card asked is not held here.
     pub(crate) instance_share_owned: Option<opencrabs::remote::tunnel::OwnedTunnel>,
+    /// The co-work picker (#3447): home's sessions with the picked set, open
+    /// while a co-work code is being shaped. `None` is the normal state.
+    /// Minting moves the grant into the share card and closes this.
+    pub(crate) instance_cowork: Option<dashboard_instances::CoworkPick>,
     /// The badge's mark editor: which crab, and the one field. `None` is the
     /// normal state. Kept beside the pairing form because it is the same kind
     /// of surface (a modal that owns the keyboard) for a one-character job.

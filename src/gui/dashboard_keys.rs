@@ -93,6 +93,13 @@ impl Dashboard {
             self.instance_share_close(cx);
             return;
         }
+        // The co-work picker owns every key while it is up (#3447): arrows
+        // move the pick, space toggles, enter mints, escape closes, and a
+        // typed character must not leak into the composer underneath.
+        if self.instance_cowork.is_some() {
+            self.cowork_key(&ev.keystroke, cx);
+            return;
+        }
         // The settings modal owns every key while it is open, on every screen
         // (#2878): an armed credential edit must not leak a typed character
         // into the composer, and the rows' arrows belong to the modal alone.

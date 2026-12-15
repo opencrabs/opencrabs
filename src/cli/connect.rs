@@ -9,7 +9,7 @@
 use anyhow::{Context, Result};
 
 use crate::config::Config;
-use crate::remote::pairing::{GUEST_TTL_SECS, PairingStore, TOKEN_TTL_SECS, parse_ttl};
+use crate::remote::pairing::{GUEST_TTL_SECS, PairingStore, Selection, TOKEN_TTL_SECS, parse_ttl};
 use crate::remote::routes::{AnnouncedRoute, RouteKind, collect_interfaces, direct_routes};
 use crate::remote::scopes::{SCOPE_COWORK, SCOPE_MANAGE, SCOPE_READ, SCOPE_SEND};
 use crate::remote::tunnel::{self, TunnelSpec};
@@ -164,7 +164,7 @@ pub fn cmd_connect(
             );
         }
         let code = store
-            .mint_code_with_ttl(&scope_list, session_ttl)
+            .mint_code_with_ttl(&scope_list, session_ttl, Selection::All)
             .context("mint pairing code")?;
         println!("Pair at a fixed address (no tunnel started):");
         print_direct(&direct);
@@ -182,7 +182,7 @@ pub fn cmd_connect(
     // Mint BEFORE the tunnel so the code's 5-minute TTL covers the
     // (up to 60 s) URL wait, not just the moment it's printed.
     let code = store
-        .mint_code_with_ttl(&scope_list, session_ttl)
+        .mint_code_with_ttl(&scope_list, session_ttl, Selection::All)
         .context("mint pairing code")?;
 
     let spec = TunnelSpec::on(port, &config.a2a.bind);

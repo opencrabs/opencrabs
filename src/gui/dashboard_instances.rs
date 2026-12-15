@@ -30,7 +30,9 @@ use opencrabs::db::models::Session;
 use opencrabs::remote::events::Event as RemoteEvent;
 use opencrabs::remote::instance_client::{self, Target};
 use opencrabs::remote::instance_store::{InstanceStore, KnownInstance, now};
-use opencrabs::remote::pairing::{CODE_TTL_SECS, PairingStore};
+use opencrabs::remote::pairing::{
+    CODE_TTL_SECS, PairingStore, SCOPE_COWORK, Selection, TOKEN_TTL_SECS,
+};
 use opencrabs::remote::tunnel;
 use opencrabs::ui_core::crab_source::{CrabSource, NEW_SESSION_TITLE};
 use opencrabs::ui_core::palette::CrabPick;
@@ -3858,6 +3860,9 @@ impl Dashboard {
         let share = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
             this.instance_share_begin(cx);
         });
+        let cowork = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+            this.instance_cowork_begin(cx);
+        });
         let pair = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
             this.instance_menu_at = None;
             this.instance_add_clicked(cx);
@@ -3868,6 +3873,7 @@ impl Dashboard {
         });
         vec![
             menu::menu_item("generate remote access code").on_click(share),
+            menu::menu_item("co-work code (pick sessions)").on_click(cowork),
             menu::menu_item("pair a crab").on_click(pair),
             menu::menu_item("settings for this machine").on_click(settings),
         ]
@@ -3996,6 +4002,7 @@ impl Dashboard {
         let link = pair_link(&url, &code, &label);
         let (qr, width) = qr_modules(&link);
         self.instance_share = Some(ShareView {
+            mint: ShareMint::Full,
             url,
             code,
             link,
@@ -4111,6 +4118,215 @@ impl Dashboard {
         cx.notify();
     }
 
+    /// Open the co-work picker: snapshot home's sessions and wait for picks.
+    ///
+    /// Drawn only behind `[gui] instance_rail`, like every other door out of
+    /// the strip: checked here so a path added later cannot mint a scoped
+    /// code with the gate off.
+    pub(crate) fn instance_cowork_begin(&mut self, cx: &mut Context<Self>) {
+        self.instance_menu_at = None;
+        self.instance_menu_for = None;
+        self.instance_error = None;
+        if !self.instance_rail {
+            return;
+        }
+        let rows = self
+            .sessions
+            .visible()
+            .map(|s| {
+                (
+                    s.id,
+                    s.title
+                        .clone()
+                        .unwrap_or_else(|| "untitled session".to_string()),
+                )
+            })
+            .collect();
+        self.instance_cowork = Some(CoworkPick {
+            rows,
+            picked: HashSet::new(),
+            cursor: 0,
+        });
+        cx.notify();
+    }
+
+    /// Move the picker's keyboard cursor, clamped to the rows.
+    pub(crate) fn instance_cowork_pick(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some(pick) = self.instance_cowork.as_mut() else {
+            return;
+        };
+        let len = pick.rows.len();
+        if len == 0 {
+            return;
+        }
+        let next = pick.cursor as isize + delta;
+        pick.cursor = next.clamp(0, len as isize - 1) as usize;
+        cx.notify();
+    }
+
+    /// Toggle the row under the picker's cursor.
+    pub(crate) fn instance_cowork_toggle(&mut self, cx: &mut Context<Self>) {
+        let Some(pick) = self.instance_cowork.as_mut() else {
+            return;
+        };
+        if let Some((id, _)) = pick.rows.get(pick.cursor) {
+            let id = *id;
+            if !pick.picked.remove(&id) {
+                pick.picked.insert(id);
+            }
+        }
+        cx.notify();
+    }
+
+    /// A click on a row: the cursor follows the pointer and the row toggles,
+    /// so keyboard and pointer stay one state, not two.
+    pub(crate) fn instance_cowork_toggle_at(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(pick) = self.instance_cowork.as_mut() else {
+            return;
+        };
+        pick.cursor = index;
+        if let Some((id, _)) = pick.rows.get(index) {
+            let id = *id;
+            if !pick.picked.remove(&id) {
+                pick.picked.insert(id);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Close the picker without minting.
+    pub(crate) fn instance_cowork_close(&mut self, cx: &mut Context<Self>) {
+        self.instance_cowork = None;
+        cx.notify();
+    }
+
+    /// Mint the co-work code from what the picker holds: every row ticked
+    /// mints "every session", a subset mints exactly the picked ids in rail
+    /// order. An empty pick never reaches here: the mint button is disabled
+    /// and the picker says why.
+    pub(crate) fn instance_cowork_mint(&mut self, cx: &mut Context<Self>) {
+        let Some(pick) = self.instance_cowork.as_ref() else {
+            return;
+        };
+        // The disabled mint button's click arrives too: nothing picked mints
+        // nothing, so the guard lives here and not only in the paint.
+        if pick.picked.is_empty() {
+            return;
+        }
+        let selection = if pick.picked.len() == pick.rows.len() && !pick.rows.is_empty() {
+            Selection::All
+        } else {
+            Selection::Sessions(
+                pick.rows
+                    .iter()
+                    .filter(|(id, _)| pick.picked.contains(id))
+                    .map(|(id, _)| id.to_string())
+                    .collect(),
+            )
+        };
+        self.instance_cowork_remint(selection, cx);
+        self.instance_cowork = None;
+    }
+
+    /// Mint a co-work code for `selection` and show its card. Shared by the
+    /// picker's mint button and the card's "new code" button, so both mint
+    /// the same grant the same way.
+    pub(crate) fn instance_cowork_remint(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        if !self.instance_rail {
+            return;
+        }
+        let store = PairingStore::new(PairingStore::default_path());
+        let code = match store.mint_code_with_ttl(
+            &[SCOPE_COWORK.to_string()],
+            TOKEN_TTL_SECS,
+            selection.clone(),
+        ) {
+            Ok(code) => code,
+            Err(e) => {
+                self.instance_error = Some(SharedString::from(format!("code: {e:#}")));
+                cx.notify();
+                return;
+            }
+        };
+        // The address, tunnel state and warning are the card's own facts and
+        // are read fresh at mint time, the same way the full-access card
+        // reads them: a tunnel that came up between two mints is on the new
+        // card, not the old one.
+        let mut live = ShareTunnel::Idle;
+        let mut blocked = None;
+        let (url, warning, snippet) = match Config::load() {
+            Ok(config) => {
+                let running = tunnel::status(&tunnel::default_state_dir()).ok().flatten();
+                if let Some(state) = running.as_ref() {
+                    live = ShareTunnel::Up(state.url.clone());
+                }
+                blocked = tunnel_blocked(&config.a2a);
+                share_address(&config.a2a, running.as_ref())
+            }
+            Err(e) => (
+                "http://127.0.0.1:18790".to_string(),
+                Some(format!("could not read the config: {e}")),
+                None,
+            ),
+        };
+        let label = this_host_label();
+        let link = pair_link(&url, &code, &label);
+        let (qr, width) = qr_modules(&link);
+        self.instance_share = Some(ShareView {
+            mint: ShareMint::Cowork(selection),
+            url,
+            code,
+            link,
+            qr,
+            width,
+            warning,
+            snippet,
+            tunnel: live,
+            tunnel_blocked: blocked,
+            ttl_secs: CODE_TTL_SECS,
+        });
+        cx.notify();
+    }
+
+    /// The co-work picker owns every key while it is up: arrows move the
+    /// cursor, space toggles the row under it, enter mints, escape closes.
+    /// Nothing it does not use reaches the composer underneath.
+    pub(crate) fn cowork_key(&mut self, ks: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
+        match ks.key.as_str() {
+            "escape" => {
+                self.instance_cowork_close(cx);
+                true
+            }
+            "up" => {
+                self.instance_cowork_pick(-1, cx);
+                true
+            }
+            "down" => {
+                self.instance_cowork_pick(1, cx);
+                true
+            }
+            "space" => {
+                self.instance_cowork_toggle(cx);
+                true
+            }
+            "enter" => {
+                // Enter on an empty pick closes without minting: the mint
+                // button is disabled and enter honours it.
+                let has_pick = self
+                    .instance_cowork
+                    .as_ref()
+                    .is_some_and(|pick| !pick.picked.is_empty());
+                if has_pick {
+                    self.instance_cowork_mint(cx);
+                } else {
+                    self.instance_cowork_close(cx);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The sharing card: what to hand the other crab, and what it cannot do.
     ///
     /// Up to 40rem wide and never wider than the window, with the QR on the
@@ -4146,7 +4362,16 @@ impl Dashboard {
             }
         });
         let fresh = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
-            this.instance_share_begin(cx);
+            // "New code" re-mints the grant the card already carries: a
+            // co-work card never regenerates into a full-access code, and a
+            // full card never narrows.
+            let mint = this.instance_share.as_ref().map(|s| s.mint.clone());
+            match mint {
+                Some(ShareMint::Cowork(selection)) => {
+                    this.instance_cowork_remint(selection, cx);
+                }
+                _ => this.instance_share_begin(cx),
+            }
         });
 
         let button = |id: &'static str, label: &'static str, accent: bool| {
@@ -4241,7 +4466,36 @@ impl Dashboard {
                 shown.text_faint,
             ));
 
+        // The grant names the card: a co-work mint says so up front, with
+        // the reach of the pick, so the owner can never mistake a scoped
+        // code for a full one (and the peer knows what it holds too).
+        let (title, note) = match &share.mint {
+            ShareMint::Full => ("Remote access to this crab".to_string(), None),
+            ShareMint::Cowork(Selection::All) => (
+                "Co-work access to this crab".to_string(),
+                Some("read-only: the other crab sees every session".to_string()),
+            ),
+            ShareMint::Cowork(Selection::Sessions(ids)) => {
+                let noun = if ids.len() == 1 {
+                    "session"
+                } else {
+                    "sessions"
+                };
+                (
+                    "Co-work access to this crab".to_string(),
+                    Some(format!(
+                        "read-only: the other crab sees {} {} you picked",
+                        ids.len(),
+                        noun
+                    )),
+                )
+            }
+        };
+
         let mut body: Vec<AnyElement> = Vec::new();
+        if let Some(note) = note {
+            body.push(line(note, 0.75, shown.text).into_any_element());
+        }
         body.push(
             div()
                 .flex()
@@ -4354,7 +4608,7 @@ impl Dashboard {
         modal_shell::render(
             modal_shell::ModalView {
                 id: "instance-share-modal",
-                title: "Remote access to this crab".to_string(),
+                title,
                 subtitle: "the other crab reads the QR code or pastes the link".to_string(),
                 actions: None,
                 header_close: true,
@@ -4383,6 +4637,204 @@ impl Dashboard {
                     modal_shell::footer(
                         "esc closes · closing does not revoke the code, it closes the tunnel the card opened"
                             .to_string(),
+                    )
+                    .into_any_element(),
+                ),
+                width,
+                max_height,
+            },
+            close,
+        )
+        .into_any_element()
+    }
+
+    /// The co-work picker: pick the sessions a co-work code may see, then
+    /// mint, or leave without one. The modal owns the keyboard, the same law
+    /// the pairing and settings modals answer to: arrows move, space
+    /// toggles, enter mints (an empty pick closes instead), escape closes.
+    /// A click toggles a row and moves the cursor with it, so keyboard and
+    /// pointer stay one state.
+    pub(crate) fn instance_cowork_modal(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(pick) = self.instance_cowork.clone() else {
+            return div().into_any_element();
+        };
+        let shown = palette::current();
+        let viewport = window.viewport_size();
+        let (width, max_height) = share_card_box(
+            self.rem,
+            f32::from(viewport.width),
+            f32::from(viewport.height),
+        );
+        let line = |text: String, size: f32, color: u32| {
+            div()
+                .w_full()
+                .min_w_0()
+                .text_size(rems(size))
+                .text_color(rgb(color))
+                .child(SharedString::from(text))
+        };
+        let button = |id: &'static str, label: &'static str, accent: bool| {
+            div()
+                .id(id)
+                .flex_none()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .bg(rgb(if accent { shown.accent } else { shown.panel_hi }))
+                .text_size(rems(0.75))
+                .text_color(rgb(if accent { shown.bg } else { shown.text }))
+                .child(SharedString::from(label))
+        };
+
+        let rows: Vec<AnyElement> = pick
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, (id, title))| {
+                let ticked = pick.picked.contains(id);
+                let cursor_row = i == pick.cursor;
+                let toggle = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+                    this.instance_cowork_toggle_at(i, cx);
+                });
+                let row = div()
+                    .id(SharedString::from(format!("cowork-row-{i}")))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .on_click(toggle);
+                let row = if cursor_row {
+                    row.bg(rgb(shown.panel_hi))
+                } else {
+                    row
+                };
+                row.child(
+                    div()
+                        .flex_none()
+                        .text_size(rems(0.75))
+                        .text_color(rgb(if ticked {
+                            shown.accent
+                        } else {
+                            shown.text_faint
+                        }))
+                        .child(SharedString::from(if ticked { "[x]" } else { "[ ]" })),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(rems(0.75))
+                        .text_color(rgb(shown.text))
+                        .child(SharedString::from(title.clone())),
+                )
+                .into_any_element()
+            })
+            .collect();
+
+        let mint = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+            this.instance_cowork_mint(cx);
+        });
+        let cancel = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+            this.instance_cowork_close(cx);
+        });
+        let close = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+            this.instance_cowork_close(cx);
+        });
+
+        // Nothing picked, no mint: the button paints dimmed, the hint says
+        // why, and the keyboard's enter closes instead of minting.
+        let empty = pick.picked.is_empty();
+
+        let mut body: Vec<AnyElement> = Vec::new();
+        body.push(line(
+            "a co-work code is read-only: the other crab can look at the sessions you pick, and nothing else"
+                .to_string(),
+            0.75,
+            shown.text_faint,
+        ));
+        if pick.rows.is_empty() {
+            body.push(line(
+                "no sessions on this crab yet: nothing to pick".to_string(),
+                0.75,
+                shown.warn,
+            ));
+        }
+        body.push(
+            div()
+                .id("instance-cowork-body")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .w_full()
+                        .min_w_0()
+                        .children(rows),
+                )
+                .into_any_element(),
+        );
+        body.push(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .w_full()
+                .pt_1()
+                .child(
+                    if empty {
+                        button("instance-cowork-mint", "mint co-work code", false)
+                    } else {
+                        button("instance-cowork-mint", "mint co-work code", true)
+                    }
+                    .on_click(mint),
+                )
+                .child(button("instance-cowork-cancel", "cancel", false).on_click(cancel))
+                .child(line(
+                    if empty {
+                        "pick at least one session".to_string()
+                    } else {
+                        format!("{} of {} picked", pick.picked.len(), pick.rows.len())
+                    },
+                    0.6875,
+                    shown.text_faint,
+                ))
+                .into_any_element(),
+        );
+
+        modal_shell::render(
+            modal_shell::ModalView {
+                id: "instance-cowork-modal",
+                title: "Co-work: pick the sessions the other crab sees".to_string(),
+                subtitle: "read-only, enforced on this machine".to_string(),
+                actions: None,
+                header_close: true,
+                body: div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .gap_2()
+                    .children(body)
+                    .into_any_element(),
+                footer: Some(
+                    modal_shell::footer(
+                        "arrows move · space toggles · enter mints · esc closes".to_string(),
                     )
                     .into_any_element(),
                 ),
@@ -4653,7 +5105,41 @@ pub(crate) fn tunnel_blocked(a2a: &opencrabs::config::A2aConfig) -> Option<&'sta
 /// code is minted. The code exists in plaintext only here and in the store's
 /// hash, which is why the card is rebuilt rather than re-read.
 #[derive(Clone, Debug, PartialEq)]
+/// The co-work picker's snapshot: home's visible sessions at open time,
+/// in rail order, and the picked set. A session created after the picker
+/// opened is not in the rows and so cannot be picked; a minted code sees
+/// exactly the ids it was minted with, never a live query.
+#[derive(Clone)]
+pub(crate) struct CoworkPick {
+    /// Rail-order rows at open time: the id and its title (or a
+    /// fallback), so the picker paints what the owner recognises.
+    pub(crate) rows: Vec<(uuid::Uuid, String)>,
+    /// The picked ids. A mint picks every row or a subset: everything
+    /// ticked mints [`Selection::All`], a subset mints
+    /// [`Selection::Sessions`] in rail order.
+    pub(crate) picked: HashSet<uuid::Uuid>,
+    /// The keyboard cursor, for the modal that owns the keyboard.
+    pub(crate) cursor: usize,
+}
+
+/// What the card's code grants. The card remembers its grant so the "new
+/// code" button re-mints the same one: regenerating a co-work card must
+/// never silently widen it to full access, and regenerating a full card
+/// must never narrow it.
+#[derive(Clone)]
+pub(crate) enum ShareMint {
+    /// The default pairing: read and send, every session.
+    Full,
+    /// A co-work grant (#3447): read-only, narrowed to the picked sessions.
+    /// `Selection::All` here is an explicit "every session" pick, not the
+    /// default.
+    Cowork(Selection),
+}
+
 pub(crate) struct ShareView {
+    /// What this code grants: the card's title and note come from it, and
+    /// the "new code" button re-mints it.
+    pub(crate) mint: ShareMint,
     /// The address another crab should dial.
     pub(crate) url: String,
     /// The single-use code.

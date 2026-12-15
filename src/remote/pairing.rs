@@ -28,7 +28,7 @@ use rand::RngCore as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{now_secs, scopes::is_known_scope};
+use super::{now_secs, scopes::SCOPE_COWORK, scopes::is_known_scope};
 
 /// Crockford-flavoured 32-char alphabet: no I, L, O, U. Codes get read
 /// aloud from a terminal and typed on a phone.
@@ -287,7 +287,7 @@ impl PairingStore {
     /// redeems into a full-lifetime session.
     /// Returns the plaintext code — the only moment it exists.
     pub fn mint_code(&self, scopes: &[String]) -> Result<String> {
-        self.mint_code_with_ttl(scopes, TOKEN_TTL_SECS)
+        self.mint_code_with_ttl(scopes, TOKEN_TTL_SECS, Selection::All)
     }
 
     /// Mint a single-use code whose redeemed session lives `session_ttl_secs`
@@ -299,7 +299,18 @@ impl PairingStore {
     /// [`TOKEN_TTL_SECS`] because a grant must never outlive the session
     /// shape it is issued into, and zero is refused rather than minting a
     /// code that redeems into an already-dead token.
-    pub fn mint_code_with_ttl(&self, scopes: &[String], session_ttl_secs: u64) -> Result<String> {
+    ///
+    /// `selection` is what the redeemed peer may see (#3447): [`Selection::All`]
+    /// for every pairing that does not name a narrower pick, a
+    /// [`Selection::Sessions`] list for a co-work code. A co-work code with an
+    /// empty pick is refused rather than minting a credential that can see
+    /// nothing by design and everything by accident.
+    pub fn mint_code_with_ttl(
+        &self,
+        scopes: &[String],
+        session_ttl_secs: u64,
+        selection: Selection,
+    ) -> Result<String> {
         if scopes.is_empty() {
             anyhow::bail!("a pairing code must carry at least one scope");
         }
@@ -307,6 +318,11 @@ impl PairingStore {
             if !is_known_scope(s) {
                 anyhow::bail!("unknown scope {s:?}");
             }
+        }
+        if scopes.iter().any(|s| s == SCOPE_COWORK)
+            && matches!(&selection, Selection::Sessions(ids) if ids.is_empty())
+        {
+            anyhow::bail!("a co-work code with no sessions picked is refused; pick at least one");
         }
         if session_ttl_secs == 0 {
             anyhow::bail!("a session TTL must be at least 1 second");
@@ -334,9 +350,9 @@ impl PairingStore {
                 created_at: now,
                 expires_at: now + CODE_TTL_SECS,
                 session_ttl_secs,
-                // Co-work minting picks a narrower selection with the
-                // picker; until then every code sees everything (#3447).
-                selection: Selection::All,
+                // The picker's pick rides verbatim: no sort, no dedup, no
+                // rewriting (#3447).
+                selection,
             });
             Ok(())
         })?;

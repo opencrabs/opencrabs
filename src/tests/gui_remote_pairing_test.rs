@@ -66,14 +66,19 @@ fn the_pairing_and_share_cards_open_only_behind_the_gate() {
     for signature in [
         "pub(crate) fn instance_add_clicked(",
         "pub(crate) fn instance_share_begin(",
+        "pub(crate) fn instance_cowork_remint(",
     ] {
         let body = fn_body(INSTANCES, signature);
         let gate = at(body, "if !self.instance_rail {");
-        let first_effect = ["PairingForm::default()", "mint_code("]
-            .iter()
-            .filter_map(|n| body.find(n))
-            .min()
-            .unwrap_or_else(|| panic!("{signature} opens nothing"));
+        let first_effect = [
+            "PairingForm::default()",
+            "mint_code(",
+            "mint_code_with_ttl(",
+        ]
+        .iter()
+        .filter_map(|n| body.find(n))
+        .min()
+        .unwrap_or_else(|| panic!("{signature} opens nothing"));
         assert!(gate < first_effect, "{signature}: the gate comes first");
     }
 }

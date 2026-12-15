@@ -4212,6 +4212,7 @@ impl Render for Dashboard {
         // out instead of taking one in, and it must sit above the strip that
         // opened it.
         if self.instance_share.is_some() {
+            root = root.child(self.instance_cowork_modal(window, cx));
             root = root.child(self.instance_share_modal(window, cx));
         }
         // The settings modal follows the same rule (#2878).

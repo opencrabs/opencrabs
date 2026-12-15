@@ -5,7 +5,7 @@ use crate::remote::pairing::{
     CODE_ALPHABET, CODE_LEN, GUEST_TTL_SECS, MAX_FAIL_STREAK, PairingStore, Selection,
     TOKEN_PREFIX, TOKEN_TTL_SECS, VerifyError, parse_ttl, sha_b64,
 };
-use crate::remote::scopes::{SCOPE_READ, SCOPE_SEND};
+use crate::remote::scopes::{SCOPE_COWORK, SCOPE_READ, SCOPE_SEND};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
@@ -266,7 +266,7 @@ fn corrupt_store_is_an_error_not_a_wipe() {
 fn guest_ttl_grants_an_hour_and_then_refuses() {
     let (_d, st) = store();
     let code = st
-        .mint_code_with_ttl(&full_scopes(), GUEST_TTL_SECS)
+        .mint_code_with_ttl(&full_scopes(), GUEST_TTL_SECS, Selection::All)
         .expect("mint guest code");
     let (token, session) = st.verify_code(&code, "guest").expect("verify");
     assert_eq!(
@@ -299,19 +299,23 @@ fn default_code_still_grants_the_full_session() {
 fn ttl_is_capped_and_never_zero() {
     let (_d, st) = store();
     assert!(
-        st.mint_code_with_ttl(&full_scopes(), 0).is_err(),
+        st.mint_code_with_ttl(&full_scopes(), 0, Selection::All)
+            .is_err(),
         "zero would mint a code that redeems into a dead token"
     );
     assert!(
-        st.mint_code_with_ttl(&full_scopes(), TOKEN_TTL_SECS + 1)
+        st.mint_code_with_ttl(&full_scopes(), TOKEN_TTL_SECS + 1, Selection::All)
             .is_err(),
         "a grant must never outlive the session maximum"
     );
     assert!(
-        st.mint_code_with_ttl(&full_scopes(), TOKEN_TTL_SECS)
+        st.mint_code_with_ttl(&full_scopes(), TOKEN_TTL_SECS, Selection::All)
             .is_ok()
     );
-    assert!(st.mint_code_with_ttl(&full_scopes(), 1).is_ok());
+    assert!(
+        st.mint_code_with_ttl(&full_scopes(), 1, Selection::All)
+            .is_ok()
+    );
 }
 
 #[test]
@@ -370,6 +374,47 @@ fn cowork_code_redeems_the_session_selection_verbatim() {
         session.selection,
         Selection::Sessions(vec!["top-a".to_string(), "top-b".to_string()]),
         "the picked ids ride verbatim: no sort, no dedup, no rewriting"
+    );
+}
+
+/// The picker's pick is a grant, not a display hint: minting a co-work code
+/// with a narrowed selection redeems into exactly that selection, and the
+/// credential carries the co-work scope that drives the server's gate.
+#[test]
+fn cowork_mint_carries_the_picked_selection() {
+    let (_d, st) = store();
+    let code = st
+        .mint_code_with_ttl(
+            &[SCOPE_COWORK.to_string()],
+            TOKEN_TTL_SECS,
+            Selection::Sessions(vec!["one".to_string()]),
+        )
+        .expect("mint");
+    let (_t, session) = st.verify_code(&code, "cowork").expect("verify");
+    assert_eq!(
+        session.selection,
+        Selection::Sessions(vec!["one".to_string()]),
+    );
+    assert!(session.scopes.contains(&SCOPE_COWORK.to_string()));
+}
+
+/// An empty pick is refused at mint rather than stored: a credential that
+/// sees nothing by design must not exist to be redeemed by accident.
+/// `All` plus cowork is legal: "every session" is a choice too.
+#[test]
+fn a_cowork_code_with_no_sessions_refuses_to_mint() {
+    let (_d, st) = store();
+    assert!(
+        st.mint_code_with_ttl(
+            &[SCOPE_COWORK.to_string()],
+            TOKEN_TTL_SECS,
+            Selection::Sessions(vec![]),
+        )
+        .is_err()
+    );
+    assert!(
+        st.mint_code_with_ttl(&[SCOPE_COWORK.to_string()], TOKEN_TTL_SECS, Selection::All,)
+            .is_ok()
     );
 }
 
