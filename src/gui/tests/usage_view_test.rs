@@ -110,6 +110,25 @@ fn summary_cards_draw_no_trend_strip() {
 }
 
 #[test]
+fn summary_card_warning_shares_the_label_line() {
+    // The unpriced warning took a third line of its own, so the three cards
+    // without one were stretched around a blank line (#3448). It now ends the
+    // label line and every card is two lines tall.
+    let source = include_str!("../usage_view.rs");
+    let cell = source
+        .split("fn cell(")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .expect("cell() lives in usage_view.rs");
+    let (head, rest) = cell
+        .split(".child(head)")
+        .expect("the label line is the card's first child");
+    assert!(head.contains(".justify_between()"));
+    assert!(head.contains("palette::current().warn"));
+    assert!(!rest.contains("palette::current().warn"));
+}
+
+#[test]
 fn secondary_cards_cap_and_expand_without_mutating_their_source() {
     let rows = (0..12).collect::<Vec<_>>();
     assert_eq!(visible_rows(&rows, 10, false), &rows[..10]);

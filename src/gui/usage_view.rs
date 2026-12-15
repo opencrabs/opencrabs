@@ -861,10 +861,27 @@ pub fn dashboard(vm: &UsageViewModel, focused: usize, cx: &mut Context<crate::Da
         )
 }
 
-/// One pinned summary cell: unit-bearing label, formatted value, and the
-/// existing unpriced warning. No new summary arithmetic lives here.
-fn cell(label: &str, value: &str, footnote: Option<&str>) -> Div {
-    let mut c = div()
+/// One pinned summary cell: a label line, then the formatted value. The
+/// existing unpriced warning ends the label line instead of taking a third
+/// line, so a warned card is exactly as tall as the other three and no card
+/// carries a blank line under its value (#3448). No new summary arithmetic
+/// lives here.
+fn cell(label: &str, value: &str, note: Option<&str>) -> Div {
+    let mut head = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(rems(0.5))
+        .child(text(label.to_string(), Size::Xs, palette::current().text_muted).flex_shrink_0());
+    if let Some(note) = note {
+        head = head.child(div().flex_shrink().min_w_0().truncate().child(text(
+            note.to_string(),
+            Size::Xs,
+            palette::current().warn,
+        )));
+    }
+    div()
         .flex()
         .flex_col()
         .gap(rems(0.25))
@@ -875,18 +892,10 @@ fn cell(label: &str, value: &str, footnote: Option<&str>) -> Div {
         .rounded_md()
         .px(rems(1.0))
         .py(rems(0.6))
-        .child(text(
-            label.to_string(),
-            Size::Xs,
-            palette::current().text_muted,
-        ))
+        .child(head)
         .child(
             div()
                 .truncate()
                 .child(text(value.to_string(), Size::Xl, palette::current().text)),
-        );
-    if let Some(note) = footnote {
-        c = c.child(text(note.to_string(), Size::Xs, palette::current().warn));
-    }
-    c
+        )
 }
