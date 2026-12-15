@@ -127,7 +127,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     },
     SlashCommand {
         name: "/cowork",
-        description: "Create a Telegram cowork workspace (QR + deep link)",
+        description: "Create a cowork workspace with another crab (QR + deep link)",
     },
     SlashCommand {
         name: "/approve",
