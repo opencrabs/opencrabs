@@ -35,8 +35,11 @@ const CARD_BASIS_REM: f32 = 24.0;
 const BAR_REM: f32 = 7.0;
 /// The daily chart's box and column width. Rem-sized so window zoom keeps the
 /// same proportions the rest of the screen has.
-const CHART_HEIGHT_REM: f32 = 10.0;
+const CHART_HEIGHT_REM: f32 = 14.0;
 const CHART_COLUMN_REM: f32 = 2.0;
+/// Date labels and their gap get their own vertical room instead of shrinking
+/// the plot inside the fixed-height chart.
+const CHART_LABEL_SPACE_REM: f32 = 2.0;
 /// How many date labels a fourteen-day chart shows between its edges.
 const CHART_LABEL_EVERY: usize = 4;
 /// Compact cache lines before the Enter breakdown takes over.
@@ -255,6 +258,7 @@ fn daily_chart_card(rows: &[DailyRow], older_count: usize) -> Div {
         return body.child(empty_note("days"));
     }
     let peak = rows.iter().max_by_key(|row| row.tokens).unwrap_or(&rows[0]);
+    let plot_height = CHART_HEIGHT_REM - CHART_LABEL_SPACE_REM;
     let mut chart = div()
         .flex()
         .flex_row()
@@ -262,7 +266,7 @@ fn daily_chart_card(rows: &[DailyRow], older_count: usize) -> Div {
         .gap(rems(0.35))
         .h(rems(CHART_HEIGHT_REM));
     for (index, row) in rows.iter().enumerate() {
-        let height = (row.bar_ratio as f32 * CHART_HEIGHT_REM).max(0.2);
+        let height = (row.bar_ratio as f32 * plot_height).max(0.2);
         let mut column = div()
             .flex()
             .flex_col()
@@ -275,8 +279,9 @@ fn daily_chart_card(rows: &[DailyRow], older_count: usize) -> Div {
             .min_w_0();
         column = column.child(
             div()
-                .w(rems(0.75))
+                .w(rems(1.25))
                 .h(rems(height))
+                .flex_shrink_0()
                 .rounded_sm()
                 .bg(rgb(chart_color(index, rows.len()))),
         );
