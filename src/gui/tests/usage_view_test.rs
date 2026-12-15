@@ -3,8 +3,8 @@
 //! the shared dashboard key tests rather than a second input path.
 
 use crate::usage_view::{
-    KPI_TITLES, TrendMetric, chart_heights, chart_rows, chart_tones, model_table, more_label,
-    project_table, trend_strip, visible_rows,
+    KPI_TITLES, chart_heights, chart_rows, chart_tones, model_table, more_label, project_table,
+    visible_rows,
 };
 use opencrabs::ui_core::usage::view_model::{
     DailyRow, ModelRow, ModelVariantRow, ProjectRow, RemainderRow, SummaryView, UsageViewModel,
@@ -101,24 +101,12 @@ fn chart_heights_keep_a_sliver_for_days_without_tokens() {
 }
 
 #[test]
-fn kpi_trends_split_the_period_into_four_normalized_buckets() {
-    let rows = vec![
-        day(1, 100, 0.0, 0),
-        day(2, 200, 1.0, 2),
-        day(3, 300, 1.0, 0),
-        day(4, 400, 2.0, 4),
-    ];
-    assert_eq!(
-        trend_strip(&rows, TrendMetric::Tokens),
-        [0.25, 0.5, 0.75, 1.0]
-    );
-    assert_eq!(trend_strip(&rows, TrendMetric::Cost), [0.0, 0.5, 0.5, 1.0]);
-    assert_eq!(
-        trend_strip(&rows, TrendMetric::Sessions),
-        [0.0, 1.0, 0.0, 1.0]
-    );
-    assert_eq!(trend_strip(&rows, TrendMetric::Calls), [0.0, 0.5, 0.0, 1.0]);
-    assert_eq!(trend_strip(&[], TrendMetric::Tokens), [0.0; 4]);
+fn summary_cards_draw_no_trend_strip() {
+    // The four-block strips read as dots at card scale, and the Sessions one
+    // counted active days, so a summary card carries its value alone (#3448).
+    let source = include_str!("../usage_view.rs");
+    assert!(!source.contains("trend_strip"));
+    assert!(!source.contains("TrendMetric"));
 }
 
 #[test]

@@ -65,47 +65,6 @@ pub(crate) fn chart_tones() -> ChartTones {
     }
 }
 
-/// Which daily series feeds a KPI's four-segment strip. Sessions has no
-/// per-day count in the ledger, so its strip reads active-day cadence from
-/// call presence rather than inventing a session number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TrendMetric {
-    Tokens,
-    Cost,
-    Sessions,
-    Calls,
-}
-
-/// Four equal time buckets over the chronological chart rows. Each segment is
-/// its bucket's share of the busiest bucket, so a strip is a shape, not an
-/// absolute value.
-pub(crate) fn trend_strip(chart: &[DailyRow], metric: TrendMetric) -> [f64; 4] {
-    if chart.is_empty() {
-        return [0.0; 4];
-    }
-    let mut sums = [0.0_f64; 4];
-    for (index, row) in chart.iter().enumerate() {
-        let bucket = index * 4 / chart.len();
-        sums[bucket] += match metric {
-            TrendMetric::Tokens => row.tokens as f64,
-            TrendMetric::Cost => row.cost,
-            TrendMetric::Sessions => {
-                if row.calls > 0 {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
-            TrendMetric::Calls => row.calls as f64,
-        };
-    }
-    let busiest = sums.iter().copied().fold(0.0_f64, f64::max);
-    if busiest <= 0.0 {
-        return [0.0; 4];
-    }
-    sums.map(|sum| sum / busiest)
-}
-
 /// Which cards a desktop-local expansion can widen. The shared card grid and
 /// its focus contract never see this state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -200,37 +159,6 @@ fn empty_note(what: &str) -> Div {
         Size::Xs,
         palette::current().text_faint,
     )
-}
-
-/// A four-segment strip on a summary card. These shapes are intentionally
-/// secondary to the value above them: they show where the period concentrated,
-/// not four extra numbers to read.
-fn trend_strip_view(values: [f64; 4]) -> Div {
-    let tones = chart_tones();
-    let mut strip = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(rems(0.2))
-        .pt(rems(0.45));
-    for ratio in values {
-        let height = (0.2 + ratio as f32 * 0.55).clamp(0.2, 0.75);
-        let color = if ratio >= 0.75 {
-            tones.strong
-        } else if ratio >= 0.4 {
-            tones.mid
-        } else {
-            tones.soft
-        };
-        strip = strip.child(
-            div()
-                .w(rems(1.35))
-                .h(rems(height))
-                .rounded_sm()
-                .bg(rgb(color)),
-        );
-    }
-    strip
 }
 
 /// Which accent tone a chronological column gets. The latest days carry the
@@ -865,16 +793,12 @@ fn focus_card(card: Div, index: usize, focused: usize) -> Div {
     card.border_1().border_color(rgb(color))
 }
 
-/// The whole dashboard body: four pinned summary cells with mini-trends, a
-/// chart/cache pair, then the bounded secondary cards. Focus indices stay
-/// 0 daily, 1 projects, 2 models, 3 tools, 4 activity, 5 cache regardless of
-/// the visual grouping, so the key layer and its Enter contract do not move.
+/// The whole dashboard body: four pinned summary cells, a chart/cache pair,
+/// then the bounded secondary cards. Focus indices stay 0 daily, 1 projects,
+/// 2 models, 3 tools, 4 activity, 5 cache regardless of the visual grouping,
+/// so the key layer and its Enter contract do not move.
 pub fn dashboard(vm: &UsageViewModel, focused: usize, cx: &mut Context<crate::Dashboard>) -> Div {
     let (chart, older_count) = chart_rows(vm);
-    let token_trend = trend_strip(&chart, TrendMetric::Tokens);
-    let cost_trend = trend_strip(&chart, TrendMetric::Cost);
-    let session_trend = trend_strip(&chart, TrendMetric::Sessions);
-    let call_trend = trend_strip(&chart, TrendMetric::Calls);
     let daily = focus_card(
         daily_chart_card(&chart, older_count).flex_basis(rems(30.0)),
         0,
@@ -904,25 +828,14 @@ pub fn dashboard(vm: &UsageViewModel, focused: usize, cx: &mut Context<crate::Da
                 .flex_row()
                 .flex_wrap()
                 .gap(rems(0.75))
-                .child(cell(
-                    KPI_TITLES[0],
-                    &vm.summary.tokens_str,
-                    None,
-                    token_trend,
-                ))
+                .child(cell(KPI_TITLES[0], &vm.summary.tokens_str, None))
                 .child(cell(
                     KPI_TITLES[1],
                     &vm.summary.cost_str,
                     vm.summary.unpriced_marker.as_deref(),
-                    cost_trend,
                 ))
-                .child(cell(
-                    KPI_TITLES[2],
-                    &vm.summary.sessions_str,
-                    None,
-                    session_trend,
-                ))
-                .child(cell(KPI_TITLES[3], &vm.summary.calls_str, None, call_trend)),
+                .child(cell(KPI_TITLES[2], &vm.summary.sessions_str, None))
+                .child(cell(KPI_TITLES[3], &vm.summary.calls_str, None)),
         )
         .child(
             div()
@@ -948,9 +861,9 @@ pub fn dashboard(vm: &UsageViewModel, focused: usize, cx: &mut Context<crate::Da
         )
 }
 
-/// One pinned summary cell: unit-bearing label, formatted value, mini-trend,
-/// and the existing unpriced warning. No new summary arithmetic lives here.
-fn cell(label: &str, value: &str, footnote: Option<&str>, trend: [f64; 4]) -> Div {
+/// One pinned summary cell: unit-bearing label, formatted value, and the
+/// existing unpriced warning. No new summary arithmetic lives here.
+fn cell(label: &str, value: &str, footnote: Option<&str>) -> Div {
     let mut c = div()
         .flex()
         .flex_col()
@@ -971,8 +884,7 @@ fn cell(label: &str, value: &str, footnote: Option<&str>, trend: [f64; 4]) -> Di
             div()
                 .truncate()
                 .child(text(value.to_string(), Size::Xl, palette::current().text)),
-        )
-        .child(trend_strip_view(trend));
+        );
     if let Some(note) = footnote {
         c = c.child(text(note.to_string(), Size::Xs, palette::current().warn));
     }
