@@ -2434,7 +2434,9 @@ async fn hydrate_session_pair(service: &AgentService, session_id: Uuid) {
 pub fn spawn_hydrate_session(service: Arc<AgentService>, session_id: Uuid, sink: EventSink) {
     let spawned = spawn_worker("gui-hydrate-session", move |runtime| {
         runtime.block_on(async {
-            service.restore_persisted_working_directory(session_id).await;
+            service
+                .restore_persisted_working_directory(session_id)
+                .await;
             hydrate_session_pair(&service, session_id).await;
         });
         let _ = sink.send(TurnEvent::SessionHydrated);

@@ -1764,7 +1764,11 @@ impl AgentService {
         {
             return;
         }
-        let global = self.provider.read().expect("provider lock poisoned").clone();
+        let global = self
+            .provider
+            .read()
+            .expect("provider lock poisoned")
+            .clone();
         if global.name() == saved {
             let model = saved_model
                 .map(str::to_string)
