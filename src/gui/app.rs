@@ -955,6 +955,16 @@ pub(crate) fn run() {
                     })
                     .detach();
                 });
+                // Coming back to the window puts the caret back where the
+                // keyboard owner wants it (#3451): another application taking
+                // the window moves the caret off the composer, and the owner
+                // never changes, so no transition in `render` can see it.
+                view.update(cx, |_this, cx| {
+                    cx.observe_window_activation(window, |this, window, cx| {
+                        this.window_activated(window, cx);
+                    })
+                    .detach();
+                });
                 // The editor starts focused, like the TUI's input box: the
                 // user opens the window and types straight into it.
                 window.focus(&view.read(cx).composer.editor.read(cx).focus_handle);

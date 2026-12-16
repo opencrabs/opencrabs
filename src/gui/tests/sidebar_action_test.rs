@@ -781,6 +781,48 @@ fn a_stray_field_is_drift_and_a_rewrite_is_not() {
 }
 
 #[test]
+fn coming_back_to_the_window_puts_the_caret_back() {
+    // #3451: another application taking the window moves the caret off the
+    // composer, and the owner never changes, so the transition in `render`
+    // had nothing to see and the user had to click the field. gpui does hand
+    // the window an activation event, so the dashboard listens for it.
+    let src = DASHBOARD;
+    assert!(
+        src.contains("cx.observe_window_activation(window, |this, window, cx| {"),
+        "the window's activation is observed"
+    );
+    assert!(
+        src.contains("this.window_activated(window, cx);"),
+        "and routed to the dashboard"
+    );
+    let activated = fn_body(src, "window_activated");
+    assert!(
+        activated.contains("if !window.is_window_active() {"),
+        "the callback also runs when the window goes to the back"
+    );
+    assert!(
+        activated.contains("window active -> caret held={}"),
+        "the activation leaves a receipt, naming who held the keys"
+    );
+    assert!(
+        activated.contains("FocusTarget::Composer => self.composer_caret_strayed(window, cx),"),
+        "the composer is read through the same helper as the repair"
+    );
+    assert!(
+        activated.contains("leaked.then_some(CaretHolder::Composer)"),
+        "and an overlay or a screen keeps its mirror repair (#2767)"
+    );
+    assert!(
+        activated.contains("self.refocus = Some(target);"),
+        "a stray caret is put back on the next frame, where render applies the refocus"
+    );
+    assert!(
+        activated.contains("cx.notify();"),
+        "and that frame is asked for"
+    );
+}
+
+#[test]
 fn an_overlay_never_leaves_the_caret_in_the_composer() {
     // #2767: the repair ran one way only. With the topic prompt open the
     // owner was the prompt, the composer kept the caret, so the name typed

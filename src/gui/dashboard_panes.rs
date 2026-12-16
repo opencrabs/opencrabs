@@ -425,6 +425,40 @@ impl Dashboard {
         }
     }
 
+    /// The window came back to the front (#3451). The platform moves the
+    /// caret off the composer when another application takes the window, and
+    /// the owner never changes, so the transition in `render` has nothing to
+    /// see. So the window is read the way the repair reads it, and when the
+    /// keys are off the place the owner wants them, the next frame puts them
+    /// back, with no click.
+    ///
+    /// The callback also runs when the window goes to the back, where the
+    /// caret is nobody's to move, so an inactive window returns. A rewrite
+    /// and a remote's field keep the keys (#2826, #3407), as in the repair.
+    pub(crate) fn window_activated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.is_window_active() {
+            return;
+        }
+        let owner = keyboard_owner(&self.open_overlays(), self.screen);
+        let target = focus_target(owner);
+        let held = match target {
+            FocusTarget::Composer => self.composer_caret_strayed(window, cx),
+            FocusTarget::Root => {
+                let composer = self.keyboard_field(cx);
+                let leaked = composer.read(cx).focus_handle.is_focused(window);
+                leaked.then_some(CaretHolder::Composer)
+            }
+        };
+        logging::debug(&format!(
+            "window active -> caret held={}",
+            held.map(CaretHolder::name).unwrap_or_else(|| self.caret_owner_name(window, cx))
+        ));
+        if held.is_some() {
+            self.refocus = Some(target);
+            cx.notify();
+        }
+    }
+
     /// The leaf that owns the keyboard in the split, `None` meaning the chat
     /// leaf. Resolved through [`resolve_split_focus`] so the rules can be
     /// tested without a window.

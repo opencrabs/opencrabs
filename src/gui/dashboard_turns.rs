@@ -1180,9 +1180,11 @@ impl Dashboard {
         // that settled while the window sat frontmost. `active_window` is the
         // platform's main window, which is nil whenever another application
         // holds focus, so its presence is the same signal the TUI reports from
-        // its focus events. Sampled every tick instead of wired to a callback
-        // because gpui hands the dashboard no activation event, and a relaxed
-        // atomic store twenty times a second costs nothing.
+        // its focus events. Sampled every tick, not wired to the activation
+        // callback the caret uses (#3451): registering an observer never
+        // invokes it, so the frames after boot run before any activation is
+        // seen, and a relaxed atomic store twenty times a second costs
+        // nothing.
         opencrabs::utils::desktop_notify::set_surface_focused(cx.active_window().is_some());
         // One clock for the whole tick (#2899): the checks below that cost a
         // file read or a bridge lock answer a question a repaint asks, so they
