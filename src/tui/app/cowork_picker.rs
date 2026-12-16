@@ -12,7 +12,7 @@
 
 use std::collections::HashSet;
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::db::models::Session;
 
@@ -263,6 +263,24 @@ impl CoworkPick {
     pub fn covers_everything(&self) -> bool {
         self.picked.len() == self.total_ids()
     }
+
+    /// Mark every markable id, or clear the board when everything is
+    /// already marked. The ctrl+A chord on both surfaces; the returned
+    /// bool is whether the pick now covers everything.
+    pub fn select_all(&mut self) -> bool {
+        if self.covers_everything() {
+            self.picked.clear();
+            false
+        } else {
+            for row in &self.rows {
+                self.picked.insert(row.id);
+                for (id, _) in &row.topics {
+                    self.picked.insert(*id);
+                }
+            }
+            true
+        }
+    }
 }
 
 /// What one key did to the picker.
@@ -275,6 +293,9 @@ pub(crate) enum CoworkOutcome {
     /// The toggle key was pressed; the row under the cursor flipped when
     /// the pick has rows.
     Toggle,
+    /// The select-all chord (ctrl+A): every markable id is now marked,
+    /// or the board was full and is now cleared.
+    SelectAll,
     /// Enter on a non-empty pick: the picked ids, in tree order (a picked
     /// topic of a collapsed session still mints).
     Mint(Vec<uuid::Uuid>),
@@ -321,6 +342,10 @@ pub(crate) fn decide(pick: &mut CoworkPick, event: &KeyEvent) -> CoworkOutcome {
             } else {
                 CoworkOutcome::Ignored
             }
+        }
+        KeyCode::Char('a') if event.modifiers.contains(KeyModifiers::CONTROL) => {
+            pick.select_all();
+            CoworkOutcome::SelectAll
         }
         KeyCode::Enter if plain => {
             if pick.picked.is_empty() {
@@ -465,6 +490,32 @@ mod tests {
             CoworkOutcome::Toggle
         );
         assert!(!pick.picked.contains(&pick.rows[1].id));
+    }
+
+    #[test]
+    fn ctrl_a_selects_everything_then_clears_the_board() {
+        let mut pick = pick_with(None);
+        // Leave one session collapsed so select-all must reach its
+        // hidden topics through the model, not through visible rows.
+        pick.expanded.remove(&pick.rows[0].id);
+        assert_eq!(
+            decide(
+                &mut pick,
+                &KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL)
+            ),
+            CoworkOutcome::SelectAll
+        );
+        assert!(pick.covers_everything());
+        assert_eq!(pick.mint_ids().len(), pick.total_ids());
+        // Again: the full board clears.
+        assert_eq!(
+            decide(
+                &mut pick,
+                &KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL)
+            ),
+            CoworkOutcome::SelectAll
+        );
+        assert!(pick.picked.is_empty());
     }
 
     #[test]

@@ -768,6 +768,11 @@ const TABLE_21: &[DialogKey] = &[
         verb: "mark the session or topic under the cursor",
     },
     DialogKey {
+        events: &[kc(KeyCode::Char('a'), KeyModifiers::CONTROL)],
+        label: "Ctrl+A",
+        verb: "mark everything, again to clear",
+    },
+    DialogKey {
         events: &[k(KeyCode::Enter)],
         label: "Enter",
         verb: "mint the code into the chat (nothing picked closes)",
@@ -933,6 +938,7 @@ mod tests {
                     KeyCode::Up | KeyCode::Down => CoworkOutcome::Move,
                     KeyCode::Left | KeyCode::Right => CoworkOutcome::Fold,
                     KeyCode::Char(' ') => CoworkOutcome::Toggle,
+                    KeyCode::Char('a') => CoworkOutcome::SelectAll,
                     KeyCode::Enter => CoworkOutcome::Mint(vec![id_b]),
                     KeyCode::Esc => CoworkOutcome::Close,
                     other => panic!("unexpected key in the table: {other:?}"),

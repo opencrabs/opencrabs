@@ -5231,6 +5231,7 @@ impl App {
                         crate::tui::app::cowork_picker::CoworkOutcome::Move
                         | crate::tui::app::cowork_picker::CoworkOutcome::Fold
                         | crate::tui::app::cowork_picker::CoworkOutcome::Toggle
+                        | crate::tui::app::cowork_picker::CoworkOutcome::SelectAll
                         | crate::tui::app::cowork_picker::CoworkOutcome::Ignored,
                         _,
                     ) => {}

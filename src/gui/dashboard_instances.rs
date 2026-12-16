@@ -4185,6 +4185,17 @@ impl Dashboard {
         cx.notify();
     }
 
+    /// The ctrl/cmd+A chord: mark every session and topic, or clear the
+    /// board when everything is already marked. The same model call the
+    /// terminal's ctrl+A makes, so both surfaces select identically.
+    pub(crate) fn instance_cowork_select_all(&mut self, cx: &mut Context<Self>) {
+        let Some(pick) = self.instance_cowork.as_mut() else {
+            return;
+        };
+        pick.select_all();
+        cx.notify();
+    }
+
     /// A click on a disclosure arrow: the cursor lands on the session row
     /// and its topics fold open or shut (#3452).
     pub(crate) fn instance_cowork_fold_at(
@@ -4339,6 +4350,10 @@ impl Dashboard {
             }
             "space" => {
                 self.instance_cowork_toggle(cx);
+                true
+            }
+            "a" if ks.modifiers.platform || ks.modifiers.control => {
+                self.instance_cowork_select_all(cx);
                 true
             }
             "enter" => {
@@ -4869,6 +4884,9 @@ impl Dashboard {
         let cancel = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
             this.instance_cowork_close(cx);
         });
+        let select_all = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+            this.instance_cowork_select_all(cx);
+        });
         let close = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
             this.instance_cowork_close(cx);
         });
@@ -4930,6 +4948,15 @@ impl Dashboard {
                     .on_click(mint),
                 )
                 .child(button("instance-cowork-cancel", "cancel", false).on_click(cancel))
+                .child({
+                    let full = !pick.rows.is_empty() && pick.covers_everything();
+                    button(
+                        "instance-cowork-select-all",
+                        if full { "clear all" } else { "select all" },
+                        false,
+                    )
+                    .on_click(select_all)
+                })
                 .child(line(
                     if empty {
                         "pick at least one session or topic".to_string()
