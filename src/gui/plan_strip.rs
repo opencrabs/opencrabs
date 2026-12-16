@@ -322,8 +322,9 @@ impl PlanStripState {
     /// The terminal compacts too (`tui::render::panes::pane_strip_lines`), but
     /// it knows one split width. A window has to survive anything from two
     /// panes to eight and more, so the shape is a parameter: the caller turns
-    /// the pane count and the pane's own width into a [`PaneDensity`].
-    pub fn pane_view(&self, density: PaneDensity, expanded: bool, _window: &Window) -> Option<Div> {
+    /// the pane count, the pane's width and its height share into a
+    /// [`PaneDensity`].
+    pub fn pane_view(&self, density: PaneDensity, expanded: bool, window: &Window) -> Option<Div> {
         let plan = self.doc.as_ref()?;
         // Same rule as the full card: an Editing plan is a design draft, not a
         // checklist, so a pane shows nothing rather than a lie about state.
@@ -506,6 +507,22 @@ impl PlanStripState {
         if scroll.is_empty() {
             return Some(col);
         }
+        // The scroll block yields to a short pane (#3458). The leaf's real
+        // height only exists at prepaint, after this is built, so the cap
+        // estimates the pane's share of the viewport through the density
+        // that chose this shape, then keeps the block between two rows and
+        // the #3124 budget. A tall pane keeps the full seven-row window; a
+        // short one scrolls sooner instead of parking the block over the
+        // composer.
+        let rows = match density {
+            PaneDensity::Tasks => 1.0,
+            PaneDensity::Summary | PaneDensity::Bar => 2.0,
+        };
+        let scroll_cap = ((f32::from(window.viewport_size().height) - PANE_HEIGHT_RESERVE)
+            / rows
+            - PANE_CARD_RESERVE)
+        .max(PANE_MIN_SCROLL)
+        .min(PANE_SCROLL_HEIGHT);
         Some(
             col.child(
                 div()
@@ -514,7 +531,7 @@ impl PlanStripState {
                     .flex_col()
                     .gap_1()
                     .min_w_0()
-                    .max_h(px(PANE_SCROLL_HEIGHT))
+                    .max_h(px(scroll_cap))
                     .overflow_y_scroll()
                     .children(scroll),
             ),
@@ -616,13 +633,25 @@ pub enum PaneDensity {
     Bar,
 }
 
-/// Which shape a pane's plan takes: the pane count first, then the pane's own
-/// width, because one narrow column of a three-pane window clips as badly as a
-/// leaf of an eight-pane grid.
-pub fn pane_density(panes: usize, width_px: f32) -> PaneDensity {
-    if panes >= 8 || width_px < 220.0 {
+/// How tall one pane may assume, from the window alone: the wall's leaf
+/// rects are measured at prepaint, after the chrome is already built, so a
+/// build-time estimate shares the viewport out by row and drops the chrome
+/// the pane never owns (#3458). Four or more panes are a grid that shares
+/// the height between rows; a pair or three are columns that do not.
+pub fn pane_height_budget(panes: usize, window: &Window) -> f32 {
+    let rows = if panes >= 4 { 2.0 } else { 1.0 };
+    (f32::from(window.viewport_size().height) - PANE_HEIGHT_RESERVE).max(0.0) / rows
+}
+
+/// Which shape a pane's plan takes: the pane count first, then the pane's
+/// own width, because one narrow column of a three-pane window clips as
+/// badly as a leaf of an eight-pane grid, then the pane's height, because
+/// the card parks above the composer and a short pane cannot spend its
+/// rows on a checklist no matter how wide it is (#3458).
+pub fn pane_density(panes: usize, width_px: f32, pane_h: f32) -> PaneDensity {
+    if panes >= 8 || width_px < 220.0 || pane_h < PANE_SHORT_HEIGHT {
         PaneDensity::Bar
-    } else if panes >= 4 || width_px < 340.0 {
+    } else if panes >= 4 || width_px < 340.0 || pane_h < PANE_TIGHT_HEIGHT {
         PaneDensity::Summary
     } else {
         PaneDensity::Tasks
@@ -1020,6 +1049,22 @@ const CARD_SLACK: f32 = 6.0;
 /// How tall the expanded pane checklist gets before it scrolls: about seven
 /// rows of small type with the gaps between them (#3124).
 const PANE_SCROLL_HEIGHT: f32 = 160.0;
+/// Chrome the pane's plan card never owns: window title bar, transcript
+/// padding, composer and footer. The wall's leaf rects are only measured at
+/// prepaint, after the chrome is built, so the build-time height estimate
+/// subtracts this from the viewport before sharing it out (#3458).
+const PANE_HEIGHT_RESERVE: f32 = 240.0;
+/// The card's own chrome above the scroll block: padding, the title row
+/// with its drawn track, and the gaps between them (#3458).
+const PANE_CARD_RESERVE: f32 = 110.0;
+/// Two task rows: the floor the expanded scroll block never goes under, so
+/// a short pane still shows the head and two tasks instead of nothing.
+const PANE_MIN_SCROLL: f32 = 48.0;
+/// A pane shorter than this is a strip: bar only, whatever its width (#3458).
+const PANE_SHORT_HEIGHT: f32 = 280.0;
+/// Between the two heights a pane reads a summary, never the full task
+/// list: the expanded card would park more scroll block than pane (#3458).
+const PANE_TIGHT_HEIGHT: f32 = 380.0;
 
 /// The size the card's small type actually paints at (#3197).
 ///

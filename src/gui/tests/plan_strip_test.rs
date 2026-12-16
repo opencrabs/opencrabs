@@ -376,16 +376,56 @@ fn a_pane_draws_the_track_instead_of_typing_the_bar() {
 }
 
 #[test]
-fn the_density_follows_the_pane_count_and_the_pane_width() {
+fn the_density_follows_the_pane_count_width_and_height() {
     // The count decides first, then the measured width, so a narrow
-    // column of a three-pane window compacts like a grid leaf.
-    assert_eq!(pane_density(2, 600.0), PaneDensity::Tasks);
-    assert_eq!(pane_density(3, 400.0), PaneDensity::Tasks);
-    assert_eq!(pane_density(4, 400.0), PaneDensity::Summary);
-    assert_eq!(pane_density(7, 400.0), PaneDensity::Summary);
-    assert_eq!(pane_density(8, 400.0), PaneDensity::Bar);
-    assert_eq!(pane_density(2, 300.0), PaneDensity::Summary);
-    assert_eq!(pane_density(2, 200.0), PaneDensity::Bar);
+    // column of a three-pane window compacts like a grid leaf, then the
+    // pane's height share, because the card parks above the composer
+    // (#3458).
+    assert_eq!(pane_density(2, 600.0, 900.0), PaneDensity::Tasks);
+    assert_eq!(pane_density(3, 400.0, 900.0), PaneDensity::Tasks);
+    assert_eq!(pane_density(4, 400.0, 900.0), PaneDensity::Summary);
+    assert_eq!(pane_density(7, 400.0, 900.0), PaneDensity::Summary);
+    assert_eq!(pane_density(8, 400.0, 900.0), PaneDensity::Bar);
+    assert_eq!(pane_density(2, 300.0, 900.0), PaneDensity::Summary);
+    assert_eq!(pane_density(2, 200.0, 900.0), PaneDensity::Bar);
+    // Height compacts like width (#3458): a short pane reads a bar and a
+    // mid one a summary, no matter how wide the window is.
+    assert_eq!(pane_density(2, 600.0, 260.0), PaneDensity::Bar);
+    assert_eq!(pane_density(2, 600.0, 340.0), PaneDensity::Summary);
+}
+
+#[test]
+fn the_pane_scroll_block_yields_to_a_short_pane() {
+    // #3458: the expanded card parked a fixed 160px scroll block above the
+    // composer no matter how short the pane was. The cap now estimates the
+    // pane's share of the viewport through the density that chose the
+    // shape and floors at two rows, so a short pane scrolls sooner
+    // instead of eating the conversation.
+    let src = include_str!("../plan_strip.rs");
+    let body = src
+        .split("pub fn pane_view(")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    pub fn ").next())
+        .expect("pane view body");
+    assert!(
+        body.contains(".max_h(px(scroll_cap))"),
+        "the expanded block caps at the computed share, not a fixed 160: {body}"
+    );
+    assert!(
+        body.contains(".min(PANE_SCROLL_HEIGHT)") && body.contains(".max(PANE_MIN_SCROLL)"),
+        "the cap stays between two rows and the #3124 budget: {body}"
+    );
+    let budget = src
+        .split("pub fn pane_height_budget(")
+        .nth(1)
+        .expect("budget fn exists")
+        .split("\n}")
+        .next()
+        .expect("budget body");
+    assert!(
+        budget.contains("viewport_size()") && budget.contains("PANE_HEIGHT_RESERVE"),
+        "the height estimate is the viewport minus the chrome the pane never owns: {budget}"
+    );
 }
 
 #[test]

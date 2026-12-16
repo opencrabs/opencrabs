@@ -1962,12 +1962,12 @@ fn a_split_pane_draws_the_plans_density_shape() {
         "every pane draws the compact strip"
     );
     assert!(
-        body.contains("plan_strip::pane_density(count, pane_width)"),
-        "the shape follows the pane count and the pane's own width"
+        body.contains("plan_strip::pane_density(count, pane_width, pane_h)"),
+        "the shape follows the pane count, its width and its height share"
     );
     assert!(
-        PANE_VIEW.contains("plan_strip::pane_density(panes, self.width)"),
-        "a pane reads the same shape from its own width"
+        PANE_VIEW.contains("plan_strip::pane_density(panes, self.width, pane_h)"),
+        "a pane reads the same shape from its own width and height"
     );
     assert!(
         body.contains("toggle_pane_plan"),

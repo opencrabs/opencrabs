@@ -272,7 +272,8 @@ impl PaneView {
         // How much plan this pane can read (#2624): a wall of panes keeps a
         // bar, a pair keeps the running task and the next one or two. The
         // width is the one the walk measured for this leaf.
-        let density = plan_strip::pane_density(panes, self.width);
+        let pane_h = plan_strip::pane_height_budget(panes, window);
+        let density = plan_strip::pane_density(panes, self.width, pane_h);
         // A plan waiting on approval is the one card a pane must not lose in a
         // split (#2755): it is the only place the tap lives.
         let actions = plan_strip::PlanActions {

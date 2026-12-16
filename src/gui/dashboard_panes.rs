@@ -1439,7 +1439,8 @@ impl Dashboard {
                 } else {
                     content
                 };
-                let density = plan_strip::pane_density(count, pane_width);
+                let pane_h = plan_strip::pane_height_budget(count, window);
+                let density = plan_strip::pane_density(count, pane_width, pane_h);
                 let expanded = self.plan_expanded.contains(session);
                 // A plan waiting on approval is the one card a pane must not
                 // lose in a split (#2755): it is the only place the tap lives.
