@@ -107,3 +107,25 @@ fn coalesce_of_nothing_is_empty() {
 fn a_single_chunk_coalesces_to_itself() {
     assert_eq!(coalesce(&["only".to_string()]), "only");
 }
+
+#[test]
+fn a_retry_storm_burst_coalesces_to_one_edit() {
+    // M retry notices queued in one burst become ONE coalesced payload, so the
+    // consumer edits the living message once instead of posting M times (the
+    // old path called send_message per attempt, bypassing the rate limiter).
+    let batch: Vec<String> = (1..=30)
+        .map(|i| format!("⏳ Retry attempt {i}/30: rate limited"))
+        .collect();
+    let payload = coalesce(&batch);
+    assert!(
+        payload.contains("Retry attempt 30/30"),
+        "latest rides: {payload}"
+    );
+    assert!(
+        matches!(
+            plan(Some("working"), &payload, CHUNK_LIMIT),
+            Delivery::Edit(_)
+        ),
+        "a retry burst must edit one message, not send per attempt"
+    );
+}

@@ -1858,39 +1858,29 @@ pub(crate) async fn handle_message(
                 max,
                 reason,
             } => {
-                let client = client_cb.clone();
-                let jid = jid_cb.clone();
+                // Ride the turn's living stream message instead of a raw
+                // send_message per attempt (the old path bypassed the rate
+                // limiter entirely). The consumer coalesces bursts into one
+                // edit and gate_ephemeral drops under the daily cap, so a
+                // retry storm cannot spam; finalize overwrites it with the
+                // answer. No MSG_HEADER here: the consumer stamps it on the
+                // first send of the turn.
                 let text = format!(
-                    "{}\n\n⏳ {} — {}",
-                    MSG_HEADER,
+                    "⏳ {} — {}",
                     crate::utils::retry::send_label(attempt, max),
                     reason
                 );
-                tokio::spawn(async move {
-                    let msg = waproto::whatsapp::Message {
-                        conversation: Some(text),
-                        ..Default::default()
-                    };
-                    if let Err(e) = client.send_message(jid, msg).await {
-                        tracing::error!("WhatsApp: retry attempt send failed: {}", e);
-                    }
-                });
+                was_streamed_cb.store(true, std::sync::atomic::Ordering::Relaxed);
+                stream_sink_cb.push(text);
             }
             ProgressEvent::ProviderSwitched {
                 to_name, to_model, ..
             } => {
-                let client = client_cb.clone();
-                let jid = jid_cb.clone();
-                let text = format!("{}\n\n🔄 Now using {}/{}", MSG_HEADER, to_name, to_model);
-                tokio::spawn(async move {
-                    let msg = waproto::whatsapp::Message {
-                        conversation: Some(text),
-                        ..Default::default()
-                    };
-                    if let Err(e) = client.send_message(jid, msg).await {
-                        tracing::error!("WhatsApp: provider switched send failed: {}", e);
-                    }
-                });
+                // Fold the switch notice into the same living stream message:
+                // coalesced, capped, and overwritten by the final answer.
+                let text = format!("🔄 Now using {}/{}", to_name, to_model);
+                was_streamed_cb.store(true, std::sync::atomic::Ordering::Relaxed);
+                stream_sink_cb.push(text);
             }
             // Optional follow-up suggestions (#600): a native-flow card when
             // the owner opted into `interactive_buttons` and the set fits the
