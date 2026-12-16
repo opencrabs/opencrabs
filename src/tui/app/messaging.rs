@@ -7,6 +7,7 @@ use super::dialogs::ensure_whispercrabs;
 use super::events::{AppMode, ToolApprovalResponse, TuiEvent};
 use super::onboarding::OnboardingWizard;
 use super::*;
+use crate::ui_core::local_document::TEXT_EXTENSIONS;
 use anyhow::Result;
 use serde_json::Value;
 use std::collections::HashMap;

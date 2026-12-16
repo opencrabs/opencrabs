@@ -1,10 +1,12 @@
 use std::fs;
 
-use crate::ui_core::local_document::{DocumentKind, DocumentLoadError, load, load_with_limits};
+use crate::ui_core::local_document::{
+    DocumentKind, DocumentLoadError, TEXT_EXTENSIONS, load, load_with_limits,
+};
 use crate::ui_core::scroll::{ScrollThumb, vertical_scroll_thumb};
 
 #[test]
-fn document_kind_accepts_only_the_first_preview_slice() {
+fn document_kind_keeps_markdown_and_reads_the_extension_case() {
     assert_eq!(
         DocumentKind::of_path(std::path::Path::new("notes.MD")),
         Some(DocumentKind::Markdown)
@@ -22,6 +24,73 @@ fn document_kind_accepts_only_the_first_preview_slice() {
         None
     );
     assert_eq!(DocumentKind::of_path(std::path::Path::new("README")), None);
+}
+
+/// Every extension the terminal inlines on a paste previews in the window
+/// (#3462). The list lived in the terminal alone, so `.json` was text there
+/// and an empty card here.
+#[test]
+fn every_extension_in_the_shared_list_previews() {
+    assert!(!TEXT_EXTENSIONS.is_empty());
+    for &extension in TEXT_EXTENSIONS {
+        let path = format!("report{extension}");
+        let want = if extension == ".md" {
+            DocumentKind::Markdown
+        } else {
+            DocumentKind::PlainText
+        };
+        assert_eq!(
+            DocumentKind::of_path(std::path::Path::new(&path)),
+            Some(want),
+            "{extension} inlines in the terminal, so the window must preview it"
+        );
+    }
+}
+
+/// `.env` and `.gitignore` have no extension in a path's eyes: the whole name
+/// is one, and both sit on the list the terminal inlines (#3462).
+#[test]
+fn a_dotfile_on_the_list_previews_by_its_whole_name() {
+    assert_eq!(
+        DocumentKind::of_path(std::path::Path::new(".env")),
+        Some(DocumentKind::PlainText)
+    );
+    assert_eq!(
+        DocumentKind::of_path(std::path::Path::new("configs/.gitignore")),
+        Some(DocumentKind::PlainText)
+    );
+}
+
+/// A wider list must not let a binary in (#3462): pictures, documents and a
+/// name without an extension stay out.
+#[test]
+fn binary_and_unlisted_files_stay_out_of_the_preview() {
+    for name in ["photo.png", "sheet.pdf", "sheet.xlsx", "README"] {
+        assert_eq!(
+            DocumentKind::of_path(std::path::Path::new(name)),
+            None,
+            "{name} must not preview as text"
+        );
+    }
+}
+
+/// The list is defined once, next to the kind that reads it, and the terminal
+/// imports that one (#3462). Two lists drifted before: text there, no preview
+/// here.
+#[test]
+fn the_terminal_reads_the_one_shared_list() {
+    let kind = include_str!("../ui_core/local_document.rs");
+    let state = include_str!("../tui/app/state.rs");
+    let messaging = include_str!("../tui/app/messaging.rs");
+    assert!(kind.contains("pub const TEXT_EXTENSIONS: &[&str]"));
+    assert!(
+        !state.contains("const TEXT_EXTENSIONS"),
+        "the terminal must not keep a copy of the list"
+    );
+    assert!(
+        messaging.contains("ui_core::local_document::TEXT_EXTENSIONS"),
+        "the terminal's paste detection must read the shared list"
+    );
 }
 
 #[test]
