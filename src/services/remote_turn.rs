@@ -32,6 +32,13 @@ use crate::remote::events::Event;
 /// The channel a remote turn runs under.
 pub const CHANNEL: &str = "a2a";
 
+/// The origin a turn's user row records (#3456): the A2A channel for a turn
+/// a remote app sent, nothing for any other. Only the remote case is labelled
+/// on screen, so only it is stored; a NULL row reads as typed locally.
+pub fn row_origin(channel: &str) -> Option<String> {
+    (channel == CHANNEL).then(|| CHANNEL.to_string())
+}
+
 /// A per-call progress callback that hands every step of a turn to `hub`, on
 /// the session the step belongs to.
 pub fn progress_to(hub: Arc<Hub>) -> ProgressCallback {

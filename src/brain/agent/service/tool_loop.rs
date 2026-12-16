@@ -1052,6 +1052,7 @@ impl AgentService {
                     // Only the first entry persists the turn start. A rotation
                     // reuses the same message, so the user row already exists.
                     rotations == 0,
+                    crate::services::remote_turn::row_origin(channel),
                 )
                 .await;
 
@@ -1267,6 +1268,8 @@ impl AgentService {
         // killed by the loop detector, and turn-start persistence lives here, so
         // every rotation wrote the user's message a second time (#2009).
         first_attempt: bool,
+        // The channel the user row records (#3456): `Some` for a remote turn.
+        origin: Option<String>,
     ) -> Result<AgentResponse> {
         // Restore the directory `/cd` persisted for this session BEFORE anything
         // else in this function (#1810). Everything below (context build, brain
@@ -1775,7 +1778,7 @@ impl AgentService {
         if first_attempt && let Some(raw_for_db) = raw_for_db {
             let safe_message = crate::utils::sanitize::redact_secrets(raw_for_db);
             let _user_db_msg = message_service
-                .create_message(session_id, "user".to_string(), safe_message)
+                .create_message_with_origin(session_id, "user".to_string(), safe_message, origin)
                 .await
                 .map_err(AgentError::db)?;
         }
