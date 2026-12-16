@@ -703,6 +703,90 @@ impl Dashboard {
         }
     }
 
+    /// A remote caller started a turn on `session` (#3456). The card that
+    /// shows the session opens it the way a send does, so the question, the
+    /// thinking and the stream appear as they happen. A card already running a
+    /// local turn is left alone: its own settle reloads the rows, the remote
+    /// turn's included. With no card, the rail's spinner follows it.
+    pub(crate) fn start_remote_turn(
+        &mut self,
+        session: Uuid,
+        text: String,
+        origin: &str,
+        cx: &mut Context<Self>,
+    ) {
+        logging::info(&format!("remote turn started on {session} via {origin}"));
+        let window_busy = self.chat_state.session() == Some(session) && self.turn.busy;
+        let pane_busy = self
+            .pane_view(session)
+            .is_some_and(|pane| pane.read(cx).busy);
+        let parked_busy = self.stashed.get(&session).is_some_and(|turn| turn.busy);
+        if !opencrabs::ui_core::remote_turn::adopts(window_busy, pane_busy, parked_busy) {
+            return;
+        }
+        self.remote_turns.insert(session);
+        if self.chat_state.session() == Some(session) {
+            self.turn.live.begin(text);
+            self.rearm_transcript_follow();
+            self.chat_state.transcript.live_expanded = false;
+            self.turn.settle.begin(self.chat_state.row_total());
+            self.turn.busy = true;
+            // The turn's stop belongs to the caller that started it: a stop
+            // from here would end the turn and leave the caller's task open.
+            self.turn.cancel = None;
+            self.sync_composer_hint(cx);
+        } else if let Some(pane) = self.pane_view(session) {
+            pane.update(cx, |pane, cx| {
+                pane.live = transcript::LiveTurn::default();
+                pane.live.begin(text);
+                pane.transcript.live_expanded = false;
+                pane.busy = true;
+                pane.cancel = None;
+                pane.follow.rearm();
+                pane.scroll.scroll_to_bottom();
+                cx.notify();
+            });
+        }
+        self.refresh_rail(cx);
+        cx.notify();
+    }
+
+    /// Read a remote turn's step or end as the local event it stands for, or
+    /// drop it when no card took the turn (#3456). Every other event passes
+    /// through untouched.
+    pub(crate) fn adopt_remote_event(
+        &mut self,
+        ev: agent_bridge::TurnEvent,
+    ) -> Option<agent_bridge::TurnEvent> {
+        use agent_bridge::{RemoteOutcome, TurnEvent};
+        match ev {
+            TurnEvent::RemoteProgress(session, progress, at) => self
+                .remote_turns
+                .contains(&session)
+                .then_some(TurnEvent::ProgressFor(session, progress, at)),
+            TurnEvent::RemoteTurnEnded { session, outcome } => {
+                if !self.remote_turns.remove(&session) {
+                    return None;
+                }
+                Some(match outcome {
+                    RemoteOutcome::Done { context_tokens } => TurnEvent::Done {
+                        session,
+                        content: String::new(),
+                        context_tokens: context_tokens.or(self.turn.ctx_tokens).unwrap_or_default(),
+                        tokens_per_second: None,
+                        voice: false,
+                    },
+                    RemoteOutcome::Failed(text) => TurnEvent::Failed { session, text },
+                    RemoteOutcome::Cancelled => TurnEvent::Failed {
+                        session,
+                        text: "Stopped by the remote app.".to_string(),
+                    },
+                })
+            }
+            other => Some(other),
+        }
+    }
+
     pub(crate) fn send_message(&mut self, text: String, cx: &mut Context<Self>) {
         self.send_message_showing(text, None, cx);
     }
@@ -1313,6 +1397,11 @@ impl Dashboard {
         }
         let mut reload: Option<Uuid> = None;
         for ev in events {
+            // A remote turn's steps and its end are read the way a local
+            // turn's are, but only by a card that took the turn (#3456).
+            let Some(ev) = self.adopt_remote_event(ev) else {
+                continue;
+            };
             // The tool's follow-up offer is stored here, before the pane
             // filter below, because it belongs to a session and not to a card
             // (#2708). Handling it in the match further down would have sent a
@@ -2487,6 +2576,16 @@ impl Dashboard {
                         self.reload_pane(session, cx);
                     }
                 }
+                agent_bridge::TurnEvent::RemoteTurnStarted {
+                    session,
+                    text,
+                    origin,
+                } => {
+                    self.start_remote_turn(session, text, &origin, cx);
+                }
+                // Converted or dropped by `adopt_remote_event` before the match.
+                agent_bridge::TurnEvent::RemoteProgress(..)
+                | agent_bridge::TurnEvent::RemoteTurnEnded { .. } => {}
                 agent_bridge::TurnEvent::TurnResumed {
                     session,
                     user_message,

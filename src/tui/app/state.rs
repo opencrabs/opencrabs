@@ -3550,6 +3550,35 @@ impl App {
                 self.session_state_mut(session_id).set_processing(true);
             }
 
+            TuiEvent::RemoteUserMessage { session_id, text } => {
+                // A remote app's question (#3456). Only the session on screen
+                // draws it: any other session reads its rows when it is opened,
+                // and the turn's end reloads this one from the ledger, so the
+                // row drawn here never outlives the turn. A hidden prompt
+                // paints nothing, the same rule the ledger reader keeps.
+                if self.is_current_session(session_id)
+                    && !crate::utils::is_internal_system_message(&text)
+                {
+                    self.messages.push(DisplayMessage {
+                        id: Uuid::new_v4(),
+                        role: "user".to_string(),
+                        content: crate::utils::strip_embedded_compaction(&text).unwrap_or(text),
+                        timestamp: chrono::Utc::now(),
+                        token_count: None,
+                        cost: None,
+                        approval: None,
+                        approve_menu: None,
+                        details: None,
+                        expanded: false,
+                        expanded_full: false,
+                        tool_group: None,
+                        duration_secs: None,
+                    });
+                    self.auto_scroll = true;
+                    self.scroll_offset = 0;
+                }
+            }
+
             TuiEvent::ChannelProcessingFinished(session_id) => {
                 self.channel_processing_sessions.remove(&session_id);
                 // Foreground-only safeguard: only clear the

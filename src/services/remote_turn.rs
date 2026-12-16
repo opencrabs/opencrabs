@@ -16,6 +16,12 @@
 //! by the result: a cancelled tool loop can break out with `Ok` and the text
 //! it had so far, and that is still a stopped turn.
 //!
+//! A surface in this process (the desktop window, the TUI) reads the same
+//! turn from [`Hub::echo`], which also carries the turn's question as
+//! [`Echo::Started`](crate::a2a::handler::gui_stream::Echo::Started) before
+//! the agent runs, so the window shows the message the moment it arrives
+//! instead of when the session is next reloaded (#3456).
+//!
 //! [`ProgressEvent`]: crate::brain::agent::ProgressEvent
 
 use std::sync::Arc;
@@ -73,6 +79,13 @@ pub async fn run(
     cancel: CancellationToken,
     approval: Option<ApprovalCallback>,
 ) -> AgentResult<AgentResponse> {
+    // The text the user row will hold: the tool loop stores it redacted, so
+    // the echo never shows a secret the transcript would not.
+    hub.started(
+        session_id,
+        &crate::utils::sanitize::redact_secrets(&text),
+        CHANNEL,
+    );
     // Cooperative on purpose: the loop checks the token between steps and
     // inside a stream, and unwinding through it is what sends
     // `ProcessingFinished` and deletes the turn's recovery row. Dropping the
