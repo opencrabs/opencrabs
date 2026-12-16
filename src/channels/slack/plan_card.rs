@@ -321,7 +321,7 @@ pub(crate) async fn refresh_plan_card(
     if let Some((card_channel, ts)) = plan_card_location(state, session_id).await {
         let upd = SlackApiChatUpdateRequest::new(
             SlackChannelId::new(card_channel.clone()),
-            content,
+            content.clone(),
             SlackTs::new(ts.clone()),
         );
         if let Err(e) = slack.update(&upd).await {
@@ -331,7 +331,7 @@ pub(crate) async fn refresh_plan_card(
         }
     }
 
-    let mut req = SlackApiChatPostMessageRequest::new(channel, content);
+    let mut req = SlackApiChatPostMessageRequest::new(channel.clone(), content);
     if let Some(ref t) = thread_ts {
         req = req.with_thread_ts(t.clone());
     }
