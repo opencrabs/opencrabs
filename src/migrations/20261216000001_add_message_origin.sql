@@ -1,0 +1,11 @@
+-- The channel a user row came in on (#3456).
+--
+-- A turn sent from a remote app over A2A runs on this crab like any other and
+-- its user row looked exactly like one typed at the keyboard, so the window
+-- could not say where the question came from. The tool loop knows the channel
+-- the turn runs under; this column keeps it on the row.
+--
+-- Nullable with no default: NULL is a row typed into a local surface, and every
+-- existing row reads that way, which is what nearly all of them are. Nothing to
+-- backfill.
+ALTER TABLE messages ADD COLUMN origin TEXT;
