@@ -589,7 +589,9 @@ pub(crate) struct VoiceDraft {
 #[derive(Default)]
 pub(crate) struct CaptionSelection {
     /// The lit range, ordered, while a drag covers words and after a release.
-    lit: Cell<Option<Range<usize>>>,
+    /// A `RefCell`, because a range is not `Copy` and a `Cell` has no `get`
+    /// for it (#3464).
+    lit: RefCell<Option<Range<usize>>>,
     /// The byte the press landed on, while the button is still down.
     press: Cell<Option<usize>>,
     /// The caption's layout from its last paint, so the pointer maps to a
@@ -628,17 +630,17 @@ impl CaptionSelection {
     /// The button came up. Ends the gesture, and says whether it left words
     /// lit: that release owes the clipboard a copy, and no later one does.
     fn release(&self) -> bool {
-        self.press.take().is_some() && self.lit.get().is_some()
+        self.press.take().is_some() && self.lit.borrow().is_some()
     }
 
     /// The range still lit, for painting.
     fn range(&self) -> Option<Range<usize>> {
-        self.lit.get()
+        self.lit.borrow().clone()
     }
 
     /// The words under the lit range.
     fn selected(&self, text: &str) -> Option<String> {
-        strip_sel_text(text, self.lit.get())
+        strip_sel_text(text, self.range())
     }
 
     /// The selection is over (#3455): a press in the field, which is a new
