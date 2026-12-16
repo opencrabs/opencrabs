@@ -44,11 +44,7 @@ pub(super) fn render_cowork_picker(f: &mut Frame, app: &App, area: Rect) {
                 )));
                 lines.push(Line::default());
                 for (i, (id, title)) in pick.rows.iter().enumerate() {
-                    let (marker, style) = if i == pick.cursor {
-                        ("▸ ", cursor)
-                    } else {
-                        ("  ", Style::default())
-                    };
+                    let marker = if i == pick.cursor { "▸ " } else { "  " };
                     let tick = if pick.picked.contains(id) {
                         "[x] "
                     } else {
