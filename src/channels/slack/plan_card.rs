@@ -70,6 +70,15 @@ pub(crate) fn escape_mrkdwn(text: &str) -> String {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
+            // Slack highlights plain @here / @channel / @usergroup text in
+            // mrkdwn, so a model-authored title containing one would ping
+            // the whole channel. A zero-width space after the @ breaks the
+            // highlight without changing what the reader sees — the same
+            // neutraliser Discord's card relies on for @everyone.
+            '@' => {
+                out.push('@');
+                out.push('\u{200b}');
+            }
             '*' | '_' | '`' | '~' => {
                 out.push('\\');
                 out.push(c);
@@ -93,9 +102,12 @@ fn status_word(status: &PlanStatus) -> &'static str {
 /// Inline buttons for this plan state, `None` when no buttons apply.
 ///
 /// Telegram's `PlanKb` is the source of truth for approval UX, mirrored here:
-/// callback ids use the `plan:` prefix, deliberately distinct from
-/// tool-approval `approve:{id}` so the two can never collide. The session id
-/// rides in `value`, which is how a button press finds its session.
+/// `plan:ok` + `plan:no` while the design plan is Editing, `plan:no` only
+/// while the checklist is Active, none otherwise. The session id rides in
+/// `value` as a fallback; the authoritative session lookup on a tap is the
+/// channel→session mirror in `SlackState`, which the handler reads first.
+/// Callback ids use the `plan:` prefix, deliberately distinct from
+/// tool-approval `approve:{id}` so the two can never collide.
 pub(crate) fn plan_keyboard(plan: &PlanDocument) -> Option<SlackActionsBlock> {
     let session = plan.session_id.to_string();
     let mut buttons: Vec<SlackActionBlockElement> = Vec::new();
