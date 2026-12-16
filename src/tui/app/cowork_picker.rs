@@ -193,10 +193,9 @@ impl CoworkPick {
     /// Mark or unmark the visible row at `index`: a session row flips its
     /// whole group (session plus every topic), a topic row flips itself.
     pub fn toggle_at(&mut self, index: usize) {
-        let Some((row_index, topic_index)) = self.visible().get(index) else {
+        let Some(&(row_index, topic_index)) = self.visible().get(index) else {
             return;
         };
-        let (row_index, topic_index) = (*row_index, *topic_index);
         match topic_index {
             None => {
                 let ids = self.rows[row_index].group_ids();
@@ -226,10 +225,9 @@ impl CoworkPick {
     /// `index`. `true` when the fold changed; a topicless session or a
     /// topic row never changes anything.
     pub fn fold_at(&mut self, index: usize, open: bool) -> bool {
-        let Some((row_index, topic_index)) = self.visible().get(index) else {
+        let Some(&(row_index, topic_index)) = self.visible().get(index) else {
             return false;
         };
-        let row_index = *row_index;
         if topic_index.is_some() || self.rows[row_index].topics.is_empty() {
             return false;
         }
