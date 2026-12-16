@@ -59,6 +59,13 @@ pub struct SlackState {
     /// absent for top-level turns. The background-resume reply posts into
     /// this thread instead of at the channel top level.
     pub(super) session_threads: Mutex<HashMap<Uuid, String>>,
+    /// Session → (channel_id, ts) of its persistent plan card (#3459).
+    /// Written by `plan_card::refresh_plan_card` when the card is posted,
+    /// read on every later refresh so the card is edited in place instead
+    /// of re-posted, cleared when the plan document disappears (deleted,
+    /// discarded). Telegram mirrors this in `telegram/state.rs`, Discord in
+    /// `discord/state.rs`.
+    pub(super) plan_cards: Mutex<HashMap<Uuid, (String, String)>>,
 }
 
 impl Default for SlackState {
@@ -81,6 +88,7 @@ impl SlackState {
             tool_groups: Mutex::new((Vec::new(), HashMap::new())),
             waiting_groups: Mutex::new(HashMap::new()),
             session_threads: Mutex::new(HashMap::new()),
+            plan_cards: Mutex::new(HashMap::new()),
         }
     }
 }

@@ -1982,6 +1982,11 @@ async fn handle_message(
                     tool_name, success, ..
                 } => {
                     let group_ts = tool_group_ts_cb.clone();
+                    let plan_tt = thread_ts_inner.clone();
+                    let plan_channel = channel.clone();
+                    let plan_state = slack_state_grp.clone();
+                    let plan_client = client.clone();
+                    let plan_token = token.clone();
                     tokio::spawn(async move {
                         let session = client.open_session(&token);
                         let entries = {
@@ -2015,6 +2020,23 @@ async fn handle_message(
                                     e
                                 );
                             }
+                        }
+                        // The plan tool ran (create / update / discard): the
+                        // persistent card must reflect the new plan state
+                        // (#3459). Same trigger Telegram's stream_loop
+                        // refreshes on; Slack has no per-tick flow to
+                        // piggyback, so the card refreshes on the tool
+                        // completion itself.
+                        if tool_name == "plan" {
+                            super::plan_card::refresh_plan_card(
+                                &plan_client,
+                                &plan_token,
+                                &plan_state,
+                                plan_channel,
+                                plan_tt.map(SlackTs::new),
+                                session_id,
+                            )
+                            .await;
                         }
                     });
                 }
@@ -2189,6 +2211,27 @@ async fn handle_message(
                             &slack_state_grp,
                             session_id,
                             raw_options,
+                        )
+                        .await;
+                    });
+                }
+                ProgressEvent::PlanCompleted { .. } => {
+                    // Plan hit 100% at settle (#2255): one final paint so the
+                    // card shows the finished checklist. The mirror stays, so
+                    // a follow-up tap on the card still resolves.
+                    let tt = thread_ts_inner.clone();
+                    let st = slack_state_grp.clone();
+                    let ch = channel.clone();
+                    let cl = client.clone();
+                    let tk = token.clone();
+                    tokio::spawn(async move {
+                        super::plan_card::refresh_plan_card(
+                            &cl,
+                            &tk,
+                            &st,
+                            ch,
+                            tt.map(SlackTs::new),
+                            session_id,
                         )
                         .await;
                     });

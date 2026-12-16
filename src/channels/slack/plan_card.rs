@@ -24,6 +24,9 @@
 
 use slack_morphism::prelude::*;
 
+use uuid::Uuid;
+
+use super::state::SlackState;
 use crate::tui::plan::{PlanDocument, PlanStatus, TaskStatus, status_mark};
 
 /// Per-row text cap. A task title is a sentence, not a paragraph; a wrapped
@@ -224,4 +227,108 @@ fn context(mrkdwn: &str) -> SlackBlock {
     SlackBlock::Context(SlackContextBlock::new(vec![
         SlackContextBlockElement::MarkDown(SlackBlockMarkDownText::new(mrkdwn.to_string())),
     ]))
+}
+
+// ── Lifecycle (#3459, task 3) ────────────────────────────────────────────
+//
+// Mirror, refresh and cleanup. The renderer above is pure; everything that
+// touches SlackState or the Slack API lives here, so the same split the
+// Telegram card uses (render vs refresh in `telegram/plan_card.rs`).
+
+/// Store where a session's plan card lives: (channel_id, ts). Called by
+/// [`refresh_plan_card`] right after the card is posted, so every later
+/// refresh edits in place. `pub(super)`: the button callback (task 4) uses
+/// the same mirror to know which message to re-render after a tap.
+pub(super) async fn record_plan_card_location(
+    state: &SlackState,
+    session_id: Uuid,
+    channel_id: String,
+    ts: String,
+) {
+    state
+        .plan_cards
+        .lock()
+        .await
+        .insert(session_id, (channel_id, ts));
+}
+
+/// Where a session's plan card lives, if one was ever posted.
+pub(super) async fn plan_card_location(
+    state: &SlackState,
+    session_id: Uuid,
+) -> Option<(String, String)> {
+    state.plan_cards.lock().await.get(&session_id).cloned()
+}
+
+/// Drop a session's plan-card mirror. The cleanup path: when the plan
+/// document disappears (deleted, `/discard`, archived out) the card message
+/// has nothing left to show, so the mirror goes with it and the next
+/// refresh posts fresh when a new plan is created.
+pub(super) async fn clear_plan_card(state: &SlackState, session_id: Uuid) {
+    state.plan_cards.lock().await.remove(&session_id);
+}
+
+/// Post or edit the session's plan card (#3459).
+///
+/// Telegram's `refresh_plan_card` semantics, mapped to Slack's chrome API:
+/// load the session's plan document, render it, and either `chat.update`
+/// the tracked message or post a fresh one in the turn's thread and record
+/// its ts. A vanished plan document clears the mirror instead of posting,
+/// which is the cleanup path — a discarded plan must not leave a card
+/// that pretends a plan still exists.
+///
+/// Call sites are the progress-event arms in `handler.rs` (plan tool
+/// completed, plan completed): the same trigger points Telegram's
+/// `stream_loop` refreshes on, narrowed because Slack has no per-tick
+/// flow message to piggyback on.
+pub(crate) async fn refresh_plan_card(
+    client: &SlackHyperClient,
+    token: &SlackApiToken,
+    state: &SlackState,
+    channel: SlackChannelId,
+    thread_ts: Option<SlackTs>,
+    session_id: Uuid,
+) {
+    let Some(plan) = crate::utils::plan_files::load_plan(session_id).await else {
+        clear_plan_card(state, session_id).await;
+        return;
+    };
+
+    let rendered = render_plan_card(&plan);
+    let content = SlackMessageContent::new()
+        .with_text(rendered.text.clone())
+        .with_blocks(rendered.blocks);
+
+    let slack = client.open_session(token);
+
+    // Edit in place when the mirror knows the card's message; post fresh
+    // and record when it does not. An edit failure is retried as a fresh
+    // post once: the old card may have been deleted by a user, and the
+    // mirror must not end up pointing at a message that no longer exists.
+    if let Some((card_channel, ts)) = plan_card_location(state, session_id).await {
+        let upd = SlackApiChatUpdateRequest::new(
+            SlackChannelId::new(card_channel.clone()),
+            content,
+            SlackTs::new(ts.clone()),
+        );
+        if let Err(e) = slack.update(&upd).await {
+            tracing::warn!("Slack: plan card edit failed (ts={ts}), re-posting fresh: {e}");
+        } else {
+            return;
+        }
+    }
+
+    let mut req = SlackApiChatPostMessageRequest::new(channel, content);
+    if let Some(ref t) = thread_ts {
+        req = req.with_thread_ts(t.clone());
+    }
+    match slack.post(&req).await {
+        Ok(resp) => {
+            let ts = resp.ts.to_string();
+            record_plan_card_location(state, session_id, channel.to_string(), ts).await;
+        }
+        Err(e) => {
+            tracing::warn!("Slack: plan card post failed: {e}");
+        }
+    }
 }
