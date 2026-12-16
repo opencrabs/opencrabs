@@ -32,6 +32,7 @@ use opencrabs::remote::instance_client::{self, Target};
 use opencrabs::remote::instance_store::{InstanceStore, KnownInstance, now};
 use opencrabs::remote::pairing::{CODE_TTL_SECS, PairingStore, Selection, TOKEN_TTL_SECS};
 use opencrabs::remote::scopes::SCOPE_COWORK;
+use opencrabs::ui_core::card::concentric_radius;
 // The share facts moved to the library (#3450): the terminal picker mints
 // invites from the same fns the card renders.
 use opencrabs::remote::share::{
@@ -4752,7 +4753,7 @@ impl Dashboard {
                 .flex_none()
                 .px_3()
                 .py_1()
-                .rounded_md()
+                .rounded(px(concentric_radius(6.0)))
                 .cursor_pointer()
                 .bg(rgb(if accent { shown.accent } else { shown.panel_hi }))
                 .text_size(rems(0.75))
@@ -4845,12 +4846,17 @@ impl Dashboard {
                     .w_full()
                     .px_2()
                     .py_1()
-                    .rounded_md()
+                    .rounded(px(concentric_radius(12.0)))
+                    .border_1()
+                    .border_color(rgb(shown.bg))
                     .cursor_pointer()
+                    .hover(|d| d.bg(rgb(shown.panel_hi)).border_color(rgb(shown.track)))
                     .ml(rems(if topic_index.is_some() { 1.25 } else { 0.0 }))
                     .on_click(toggle);
                 let row_el = if cursor_row {
-                    row_el.bg(rgb(shown.panel_hi))
+                    row_el
+                        .bg(rgb(shown.panel_hi))
+                        .border_color(rgb(shown.track))
                 } else {
                     row_el
                 };
