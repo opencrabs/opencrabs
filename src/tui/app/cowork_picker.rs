@@ -98,13 +98,13 @@ impl CoworkPick {
         let mut under_parent: std::collections::HashMap<uuid::Uuid, Vec<(uuid::Uuid, String)>> =
             std::collections::HashMap::new();
         for s in sessions {
-            if let Some(parent) = parents.get(&s.id) {
-                if listed.contains(parent) {
-                    under_parent
-                        .entry(*parent)
-                        .or_default()
-                        .push((s.id, title(s)));
-                }
+            if let Some(parent) = parents.get(&s.id)
+                && listed.contains(parent)
+            {
+                under_parent
+                    .entry(*parent)
+                    .or_default()
+                    .push((s.id, title(s)));
             }
         }
         let mut rows: Vec<CoworkRow> = Vec::new();
