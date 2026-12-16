@@ -120,32 +120,33 @@ pub(crate) fn bearer_from_headers(headers: &axum::http::HeaderMap) -> Option<&st
 /// by `require_bearer` (the gate) and `health_check` (the auth-gated
 /// routes block).
 ///
-/// - No api_key configured → legacy loopback-open posture: everyone gets
-///   [`BASE_SCOPES`] and nothing elevated, since no credential was presented
-///   to earn more (`check_gate_authenticated` keeps that posture
-///   loopback-only). Selection `All`: the open posture sees everything, as
-///   it always has.
 /// - The api_key itself → all scopes, elevated included: it is the owner's
 ///   credential (backward compatible). Selection `All` for the same reason.
 /// - An `ocpair_` session token → the scopes and the selection its pairing
-///   code carried.
+///   code carried, verified before the open posture so a narrowed co-work
+///   code never widens on a keyless instance (#3453). Unknown or revoked
+///   codes authenticate nothing.
+/// - No api_key configured → legacy loopback-open posture: everyone gets
 pub(crate) fn credential_grant(
     state: &A2aState,
     presented: Option<&str>,
 ) -> Option<(Vec<String>, Selection)> {
     match (&state.api_key, presented) {
-        (None, _) => Some((base_scopes(), Selection::All)),
         (Some(expected), Some(token)) if tokens_match(token, expected) => {
             Some((all_scopes(), Selection::All))
         }
-        (Some(_), Some(token)) if token.starts_with(crate::remote::pairing::TOKEN_PREFIX) => {
-            // Paired session. Small blocking JSON read per request: fine at
-            // A2A rates, and the writer's atomic rename means never partial.
+        (_, Some(token)) if token.starts_with(crate::remote::pairing::TOKEN_PREFIX) => {
+            // Paired session, checked BEFORE the open posture: a narrowed
+            // co-work code must never fall into the keyless arm and widen
+            // to All (#3453); unknown or revoked codes deny. Small blocking
+            // JSON read per request: fine at A2A rates, and the writer's
+            // atomic rename means never partial.
             state
                 .pairing
                 .verify_token(token)
                 .map(|s| (s.scopes, s.selection))
         }
+        (None, _) => Some((base_scopes(), Selection::All)),
         _ => None,
     }
 }
