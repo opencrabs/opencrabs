@@ -295,3 +295,84 @@ fn salvage_then_consume_never_show_the_same_text_twice() {
         "no notes may remain after consume"
     );
 }
+
+// ── Retry / provider-switch notices fold and coalesce (retry-spam) ──────────
+//
+// A retry storm used to post a NEW standalone message per attempt (hundreds
+// in one turn). The notice now folds into the step group as a Notice entry
+// that coalesces to a single live line, and is never salvaged as the answer.
+
+/// The handler's fold: drop any prior notice, push the latest, so M attempts
+/// leave exactly one Notice line in the one group message.
+fn fold_notice(entries: &mut Vec<GroupEntry>, text: &str) {
+    entries.retain(|e| !matches!(e, GroupEntry::Notice(_)));
+    entries.push(GroupEntry::Notice(text.to_string()));
+}
+
+#[test]
+fn many_retry_notices_coalesce_to_one_live_line() {
+    let mut entries = vec![tool("bash", None)];
+    for i in 1..=50 {
+        fold_notice(
+            &mut entries,
+            &format!("⏳ Retry attempt {i}/50: rate limited"),
+        );
+    }
+    let notices = entries
+        .iter()
+        .filter(|e| matches!(e, GroupEntry::Notice(_)))
+        .count();
+    assert_eq!(
+        notices, 1,
+        "a retry storm must leave exactly one notice line"
+    );
+    assert!(
+        matches!(&entries[1], GroupEntry::Notice(t) if t.contains("50/50")),
+        "the surviving notice is the latest attempt"
+    );
+}
+
+#[test]
+fn a_notice_is_never_salvaged_as_the_answer() {
+    assert_eq!(
+        notes_text(&[GroupEntry::Notice("⏳ Retry attempt 1/5: x".into())]),
+        None
+    );
+    let entries = vec![
+        GroupEntry::Note("Real finding.".into()),
+        GroupEntry::Notice("⏳ Retry attempt 2/5: x".into()),
+    ];
+    let salvaged = notes_text(&entries).expect("the note is salvageable");
+    assert!(salvaged.contains("Real finding."));
+    assert!(
+        !salvaged.contains("Retry attempt"),
+        "notice must not leak: {salvaged}"
+    );
+}
+
+#[test]
+fn a_notice_does_not_survive_consume() {
+    let entries = vec![
+        tool("bash", Some(true)),
+        GroupEntry::Notice("🔄 Now using p/m".into()),
+    ];
+    let remaining = consume_notes(&entries);
+    assert_eq!(
+        remaining.len(),
+        1,
+        "only the tool row survives:\n{remaining:?}"
+    );
+    assert!(matches!(&remaining[0], GroupEntry::Tool { name, .. } if name == "bash"));
+}
+
+#[test]
+fn a_lone_notice_renders_as_its_own_plain_line() {
+    let g = group(
+        vec![GroupEntry::Notice(
+            "⏳ Retry attempt 1/5: rate limited".into(),
+        )],
+        false,
+    );
+    let text = text_of(&render(&g, &SlackTs::new("1.0".into())));
+    assert!(text.contains("Retry attempt 1/5"), "got: {text}");
+}

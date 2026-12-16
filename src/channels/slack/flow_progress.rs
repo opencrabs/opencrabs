@@ -222,35 +222,65 @@ pub(crate) fn build_flow_progress(
                     max,
                     reason,
                 } => {
-                    tokio::spawn(async move {
+                    // Fold into the step group: one live Notice line, never a
+                    // standalone post per retry (tap-path twin of the
+                    // handle_message fold).
+                    let thread = thread.clone();
+                    let handle = tokio::spawn(async move {
                         let session = client.open_session(&token);
                         let text = format!(
                             "⏳ {}: {reason}",
                             crate::utils::retry::send_label(attempt, max)
                         );
-                        let req = SlackApiChatPostMessageRequest::new(
+                        let text_fmt = crate::utils::slack_fmt::markdown_to_mrkdwn(&text);
+                        let entries = {
+                            let mut t = tools.lock().await;
+                            t.retain(|e| !matches!(e, GroupEntry::Notice(_)));
+                            t.push(GroupEntry::Notice(text_fmt));
+                            t.clone()
+                        };
+                        sync_step_group(
+                            &session,
+                            &slack_state_grp,
                             channel,
-                            SlackMessageContent::new().with_text(text),
-                        );
-                        if let Err(e) = session.post(&req).await {
-                            tracing::warn!(error = %e, "Slack tap: retry notice post failed");
-                        }
+                            thread.clone(),
+                            &group_ts,
+                            entries,
+                        )
+                        .await;
                     });
+                    if let Ok(mut g) = handles.lock() {
+                        g.push(handle);
+                    }
                 }
                 ProgressEvent::ProviderSwitched {
                     to_name, to_model, ..
                 } => {
-                    tokio::spawn(async move {
+                    // Fold the switch notice into the group too.
+                    let thread = thread.clone();
+                    let handle = tokio::spawn(async move {
                         let session = client.open_session(&token);
                         let text = format!("🔄 Now using {to_name}/{to_model}");
-                        let req = SlackApiChatPostMessageRequest::new(
+                        let text_fmt = crate::utils::slack_fmt::markdown_to_mrkdwn(&text);
+                        let entries = {
+                            let mut t = tools.lock().await;
+                            t.retain(|e| !matches!(e, GroupEntry::Notice(_)));
+                            t.push(GroupEntry::Notice(text_fmt));
+                            t.clone()
+                        };
+                        sync_step_group(
+                            &session,
+                            &slack_state_grp,
                             channel,
-                            SlackMessageContent::new().with_text(text),
-                        );
-                        if let Err(e) = session.post(&req).await {
-                            tracing::warn!(error = %e, "Slack tap: provider switch post failed");
-                        }
+                            thread.clone(),
+                            &group_ts,
+                            entries,
+                        )
+                        .await;
                     });
+                    if let Ok(mut g) = handles.lock() {
+                        g.push(handle);
+                    }
                 }
                 // Chained suggestions (#599): buttons under the tap's answer
                 // resolve their channel from the session route.

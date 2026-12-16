@@ -35,7 +35,7 @@ pub(crate) fn take_trailing_answer(steps: &mut Vec<GroupEntry>) -> Option<String
         .unwrap_or(steps.len());
     let start = steps[..end]
         .iter()
-        .rposition(|e| !matches!(e, GroupEntry::Note(_)))
+        .rposition(|e| !matches!(e, GroupEntry::Note(_) | GroupEntry::Notice(_)))
         .map_or(0, |i| i + 1);
     let notes: Vec<String> = steps[start..end]
         .iter()

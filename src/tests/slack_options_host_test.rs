@@ -82,3 +82,20 @@ fn held_answer_paragraphs_strip_a_repeated_sign_off() {
         vec!["first".to_string(), "second".to_string()]
     );
 }
+
+#[test]
+fn a_retry_notice_is_not_part_of_the_trailing_answer() {
+    // A transport notice folded into the group must never be lifted into the
+    // held answer: it is status, not speech.
+    let notice = GroupEntry::Notice("⏳ Retry attempt 1/5: rate limited".to_string());
+    let mut steps = vec![tool("bash"), note("Real finding."), notice];
+    let answer = take_trailing_answer(&mut steps).expect("the note is the answer");
+    assert_eq!(answer, "Real finding.");
+    assert!(!answer.contains("Retry attempt"), "notice leaked: {answer}");
+}
+
+#[test]
+fn a_notice_only_group_has_no_trailing_answer() {
+    let mut steps = vec![GroupEntry::Notice("🔄 Now using p/m".to_string())];
+    assert_eq!(take_trailing_answer(&mut steps), None);
+}

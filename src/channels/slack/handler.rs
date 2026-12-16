@@ -2097,44 +2097,70 @@ async fn handle_message(
                     max,
                     reason,
                 } => {
+                    // Fold the retry notice into the turn's step group instead
+                    // of posting a new message per attempt. A retry storm used
+                    // to spam hundreds of standalone "Retry attempt" posts;
+                    // coalescing to one live Notice line edits a single message.
                     let thread_ts_retry = thread_ts_inner.clone();
-                    tokio::spawn(async move {
+                    let group_ts = tool_group_ts_cb.clone();
+                    let handle = tokio::spawn(async move {
                         let session = client.open_session(&token);
                         let text = format!(
                             "⏳ {} — {}",
                             crate::utils::retry::send_label(attempt, max),
                             reason
                         );
-                        let mut req = SlackApiChatPostMessageRequest::new(
+                        let text_fmt = crate::utils::slack_fmt::markdown_to_mrkdwn(&text);
+                        let entries = {
+                            let mut t = tools.lock().await;
+                            t.retain(|e| !matches!(e, GroupEntry::Notice(_)));
+                            t.push(GroupEntry::Notice(text_fmt));
+                            t.clone()
+                        };
+                        sync_step_group(
+                            &session,
+                            &slack_state_grp,
                             channel,
-                            SlackMessageContent::new().with_text(text),
-                        );
-                        if let Some(ref ts) = thread_ts_retry {
-                            req = req.with_thread_ts(ts.clone());
-                        }
-                        if let Err(e) = session.post(&req).await {
-                            tracing::warn!(error = %e, "failed to post Slack message");
-                        }
+                            thread_ts_retry,
+                            &group_ts,
+                            entries,
+                        )
+                        .await;
                     });
+                    if let Ok(mut g) = intermediate_handles_cb.lock() {
+                        g.push(handle);
+                    }
                 }
                 ProgressEvent::ProviderSwitched {
                     to_name, to_model, ..
                 } => {
+                    // Fold the provider-switch notice into the step group too:
+                    // one live line, never a standalone post per switch.
                     let thread_ts_switch = thread_ts_inner.clone();
-                    tokio::spawn(async move {
+                    let group_ts = tool_group_ts_cb.clone();
+                    let handle = tokio::spawn(async move {
                         let session = client.open_session(&token);
                         let text = format!("🔄 Now using {}/{}", to_name, to_model);
-                        let mut req = SlackApiChatPostMessageRequest::new(
+                        let text_fmt = crate::utils::slack_fmt::markdown_to_mrkdwn(&text);
+                        let entries = {
+                            let mut t = tools.lock().await;
+                            t.retain(|e| !matches!(e, GroupEntry::Notice(_)));
+                            t.push(GroupEntry::Notice(text_fmt));
+                            t.clone()
+                        };
+                        sync_step_group(
+                            &session,
+                            &slack_state_grp,
                             channel,
-                            SlackMessageContent::new().with_text(text),
-                        );
-                        if let Some(ref ts) = thread_ts_switch {
-                            req = req.with_thread_ts(ts.clone());
-                        }
-                        if let Err(e) = session.post(&req).await {
-                            tracing::warn!(error = %e, "failed to post Slack message");
-                        }
+                            thread_ts_switch,
+                            &group_ts,
+                            entries,
+                        )
+                        .await;
                     });
+                    if let Ok(mut g) = intermediate_handles_cb.lock() {
+                        g.push(handle);
+                    }
                 }
                 // Optional follow-up suggestions (#599): post tap-to-send
                 // buttons under the response; a tap injects a new turn.

@@ -42,6 +42,12 @@ pub(crate) enum GroupEntry {
     },
     /// Inter-iteration narration: what the agent said between tool calls.
     Note(String),
+    /// A transient transport notice (retry attempt / provider switch). Folds
+    /// into the step-group chrome like a note, but is NEVER salvaged as the
+    /// answer (`notes_text` / `take_trailing_answer` skip it) and coalesces to
+    /// a single live line, so a retry storm edits one message instead of
+    /// spamming the channel.
+    Notice(String),
 }
 
 impl GroupEntry {
@@ -82,7 +88,7 @@ impl GroupEntry {
                 task_id.as_deref(),
                 *status,
             ),
-            Self::Note(text) => text.clone(),
+            Self::Note(text) | Self::Notice(text) => text.clone(),
         }
     }
 }
@@ -277,7 +283,7 @@ pub(crate) fn notes_text(entries: &[GroupEntry]) -> Option<String> {
         .iter()
         .filter_map(|e| match e {
             GroupEntry::Note(text) => Some(text.trim()),
-            GroupEntry::Tool { .. } => None,
+            GroupEntry::Tool { .. } | GroupEntry::Notice(_) => None,
         })
         .filter(|t| !t.is_empty())
         .collect::<Vec<_>>()
@@ -312,6 +318,7 @@ fn entry_line(entry: &GroupEntry) -> String {
             context
         ),
         GroupEntry::Note(text) => format!("💭 _{}_", text.trim()),
+        GroupEntry::Notice(text) => format!("_{}_", text.trim()),
     }
 }
 
@@ -356,7 +363,7 @@ fn latest_activity(group: &GroupState) -> Option<String> {
                 format!("{name} {ctx}")
             })
         }
-        GroupEntry::Note(_) => None,
+        GroupEntry::Note(_) | GroupEntry::Notice(_) => None,
     })
 }
 
@@ -454,8 +461,10 @@ fn clock(elapsed: std::time::Duration) -> String {
 /// own plain line (#943): it is speech, not a tool count, and
 /// "0 tool calls" above a sentence is noise with nothing to reveal.
 pub(crate) fn render(group: &GroupState, ts: &SlackTs) -> SlackMessageContent {
-    let lone_collapsed_note =
-        matches!(group.entries.as_slice(), [GroupEntry::Note(_)]) && !group.expanded;
+    let lone_collapsed_note = matches!(
+        group.entries.as_slice(),
+        [GroupEntry::Note(_)] | [GroupEntry::Notice(_)]
+    ) && !group.expanded;
     let text = if lone_collapsed_note {
         entry_line(&group.entries[0])
     } else {
