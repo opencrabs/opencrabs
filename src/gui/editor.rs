@@ -640,6 +640,14 @@ impl CaptionSelection {
     fn selected(&self, text: &str) -> Option<String> {
         strip_sel_text(text, self.lit.get())
     }
+
+    /// The selection is over (#3455): a press in the field, which is a new
+    /// intent. Ends any gesture still in flight and puts out what was lit.
+    /// Says whether anything was lit, since only then did the screen change.
+    fn clear(&self) -> bool {
+        self.press.set(None);
+        self.lit.take().is_some()
+    }
 }
 
 /// The bytes a drag lights over the caption: from the byte the press landed
@@ -2311,10 +2319,28 @@ impl Editor {
         }
     }
 
+    /// Something for Copy to take: the field's own range, or the words a drag
+    /// lit on the caption under a pending take (#3455). The chord and the menu
+    /// read it, and so does the window's quit ladder: a lit caption keeps its
+    /// copy the same way a field selection does.
     pub fn has_selection(&self) -> bool {
-        !self.selected_range.is_empty()
+        !self.selected_range.is_empty() || self.caption_selection().is_some()
     }
 
+    /// The words a drag lit on the caption under a pending take (#3455), when
+    /// a range is still lit. `None` with no take, nothing lit, or a range that
+    /// is not whole characters.
+    fn caption_selection(&self) -> Option<String> {
+        self.voice_draft
+            .as_ref()
+            .and_then(|draft| draft.selection.selected(&draft.text))
+    }
+
+    /// Copy takes the field's own selection first, and with none, the words a
+    /// drag lit on the caption (#3455). The caption's copy says so the way its
+    /// drag does; the field's stays as quiet as it always was. The lit range
+    /// stays: it is what the person still sees selected, and a press in the
+    /// field is what puts it out.
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
@@ -2323,7 +2349,13 @@ impl Editor {
                     .unwrap_or_default()
                     .to_string(),
             ));
+            return;
         }
+        let Some(copied) = self.caption_selection() else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(copied));
+        self.show_copied(cx);
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
@@ -2369,26 +2401,31 @@ impl Editor {
     /// The composer's context menu: the four edits a text field is expected to
     /// offer, drawn at the press that asked for them (#2749).
     ///
-    /// Cut and Copy are drawn disabled rather than dropped while nothing is
-    /// selected, so the card keeps one shape under the pointer. Paste is the
-    /// action's own path, which means a screenshot on the clipboard still
+    /// Each edit is drawn disabled rather than dropped while it has nothing to
+    /// act on, so the card keeps one shape under the pointer. Cut edits the
+    /// field, so only the field's own range enables it. Copy also takes the
+    /// words a drag lit on the caption under a pending take (#3455). Paste is
+    /// the action's own path, which means a screenshot on the clipboard still
     /// attaches as an image (#2479) instead of pasting nothing.
     fn context_menu(&self, at: Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {
         let has_selection = self.has_selection();
         let mut rows: Vec<gpui::Stateful<Div>> = Vec::new();
-        if has_selection {
+        if self.selected_range.is_empty() {
+            rows.push(crate::menu::menu_item_disabled("Cut"));
+        } else {
             let cut = cx.listener(|this, _ev: &ClickEvent, window, cx| {
                 this.ctx_menu_at = None;
                 this.cut(&Cut, window, cx);
             });
             rows.push(crate::menu::menu_item("Cut").on_click(cut));
+        }
+        if has_selection {
             let copy = cx.listener(|this, _ev: &ClickEvent, window, cx| {
                 this.ctx_menu_at = None;
                 this.copy(&Copy, window, cx);
             });
             rows.push(crate::menu::menu_item("Copy").on_click(copy));
         } else {
-            rows.push(crate::menu::menu_item_disabled("Cut"));
             rows.push(crate::menu::menu_item_disabled("Copy"));
         }
         let paste = cx.listener(|this, _ev: &ClickEvent, window, cx| {
@@ -2413,6 +2450,9 @@ impl Editor {
         window.focus(&self.focus_handle);
         // A press moves the caret, so the blink restarts (#2745).
         self.poke_caret(cx);
+        // A press in the field is a new intent, so whatever a drag lit on the
+        // caption goes out with it (#3455).
+        self.clear_caption_selection(cx);
         // A left press in the field is a press outside the card, so it goes
         // with it (#2749). The card itself stops its presses before they get
         // here.
@@ -2472,6 +2512,18 @@ impl Editor {
         ));
         cx.write_to_clipboard(ClipboardItem::new_string(copied));
         self.show_copied(cx);
+    }
+
+    /// A press in the field puts out the caption's selection (#3455): what a
+    /// drag lit stops painting, so Copy goes back to meaning the field alone.
+    fn clear_caption_selection(&mut self, cx: &mut Context<Self>) {
+        let repaint = self
+            .voice_draft
+            .as_ref()
+            .is_some_and(|draft| draft.selection.clear());
+        if repaint {
+            cx.notify();
+        }
     }
 
     /// Esc while an IME composition is live: inert. The composition belongs
@@ -6248,6 +6300,93 @@ mod tests {
         assert!(
             finish.contains("self.show_copied(cx)"),
             "and the composer says so through the copy notice"
+        );
+    }
+
+    /// A press in the field puts the caption's selection out (#3455): what a
+    /// drag lit stops painting, and a gesture still in flight ends with it.
+    /// Only the press that finds something lit is a change on screen. The
+    /// cells need no window, so none of this has to open one.
+    #[test]
+    fn a_press_in_the_field_puts_out_the_caption_selection() {
+        let selection = super::CaptionSelection::default();
+        assert!(
+            !selection.clear(),
+            "nothing lit, nothing to put out"
+        );
+        selection.begin(2);
+        assert!(selection.extend_to(10, 7));
+        assert!(selection.range().is_some());
+        assert!(
+            selection.clear(),
+            "the lit range goes out, and that is a change on screen"
+        );
+        assert_eq!(selection.range(), None);
+        assert!(
+            !selection.clear(),
+            "a second press repaints nothing"
+        );
+        selection.begin(5);
+        assert!(
+            !selection.clear(),
+            "a press with nothing lit yet is no change, and its gesture ends"
+        );
+        assert!(
+            !selection.extend_to(10, 8),
+            "the pointer moving after that press lights nothing"
+        );
+        assert_eq!(selection.range(), None);
+    }
+
+    /// The chord and the menu take the caption's words too (#3455). Copy
+    /// serves the field first and the caption second, and says so only for
+    /// the caption, the way its drag does. Cut is the field's own: the take's
+    /// words are never cut out from under a pending take. A press in the field
+    /// is what puts the caption's selection out.
+    #[test]
+    fn the_chord_and_the_menu_take_the_caption_and_a_field_press_clears_it() {
+        let src = include_str!("editor.rs");
+        let body = |name: &str| {
+            src.split_once(name)
+                .and_then(|(_, after)| after.split("\n    }\n").next())
+                .unwrap_or_default()
+        };
+        let has = body("\n    pub fn has_selection(");
+        assert!(
+            has.contains("!self.selected_range.is_empty()"),
+            "the field's own range still counts"
+        );
+        assert!(
+            has.contains("self.caption_selection().is_some()"),
+            "and so do the words lit on the caption"
+        );
+        let copy = body("\n    fn copy(");
+        assert!(
+            copy.contains("let Some(copied) = self.caption_selection() else"),
+            "the caption's words are the second thing Copy takes"
+        );
+        assert!(
+            copy.contains("self.show_copied(cx)"),
+            "and the caption's copy says so through the copy notice"
+        );
+        let cut = body("\n    fn cut(");
+        assert!(
+            !cut.contains("caption_selection"),
+            "the caption is copied, never cut"
+        );
+        let menu = body("\n    fn context_menu(");
+        assert!(
+            menu.contains("if self.selected_range.is_empty()"),
+            "Cut is enabled by the field's own range"
+        );
+        assert!(
+            menu.contains("if has_selection"),
+            "Copy takes either"
+        );
+        let down = body("\n    fn on_mouse_down(");
+        assert!(
+            down.contains("self.clear_caption_selection(cx)"),
+            "a press in the field puts the caption's selection out"
         );
     }
 
