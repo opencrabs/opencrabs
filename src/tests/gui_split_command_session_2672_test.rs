@@ -174,7 +174,6 @@ fn the_compaction_and_goal_turns_carry_the_pane_session() {
     let src = production(DASHBOARD_COMMANDS);
     for (from, to) in [
         ("C::Compact =>", "C::Cowork =>"),
-        ("C::Cowork =>", "C::Goal =>"),
         ("C::Goal =>", "C::Cd =>"),
     ] {
         let body = between(src, from, to);
@@ -188,6 +187,21 @@ fn the_compaction_and_goal_turns_carry_the_pane_session() {
             "`{from}` must not fall through to the window's chat (#2672)"
         );
     }
+
+    // Cowork stopped being a turn of its own (#3450): the key opens the
+    // scoped invite picker over this crab's sessions, and the mint that
+    // follows binds exactly the picked ids. It must still not fall through
+    // to the window's chat.
+    let body = between(src, "C::Cowork =>", "C::Goal =>");
+    let compact: String = body.split_whitespace().collect();
+    assert!(
+        compact.contains("self.instance_cowork_begin(cx);"),
+        "`C::Cowork` opens the scoped invite picker (#3450)"
+    );
+    assert!(
+        !body.contains("self.send_message("),
+        "`C::Cowork` must not fall through to the window's chat (#2672)"
+    );
 
     let cd = between(src, "C::Cd =>", "other =>");
     let compact: String = cd.split_whitespace().collect();
