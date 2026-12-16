@@ -5214,12 +5214,13 @@ impl App {
             }
             AppMode::CoworkPicker => {
                 // The /cowork picker (#3450): arrows and space shape the
-                // pick, Enter mints the scoped code into the chat, Esc
-                // closes. The decision is pure (`cowork_picker::decide`),
-                // so the footer's drift test replays these keys into it.
+                // pick, the fold keys open a session's topics (#3452),
+                // Enter mints the scoped code into the chat, Esc closes.
+                // The decision is pure (`cowork_picker::decide`), so the
+                // footer's drift test replays these keys into it.
                 let outcome = match self.cowork_pick.as_mut() {
                     Some(pick) => {
-                        let all_picked = pick.picked.len() == pick.rows.len();
+                        let all_picked = pick.picked.len() == pick.total_ids();
                         let outcome = crate::tui::app::cowork_picker::decide(pick, &event);
                         (outcome, all_picked)
                     }
@@ -5228,6 +5229,7 @@ impl App {
                 match outcome {
                     (
                         crate::tui::app::cowork_picker::CoworkOutcome::Move
+                        | crate::tui::app::cowork_picker::CoworkOutcome::Fold
                         | crate::tui::app::cowork_picker::CoworkOutcome::Toggle
                         | crate::tui::app::cowork_picker::CoworkOutcome::Ignored,
                         _,

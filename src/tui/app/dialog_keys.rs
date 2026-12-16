@@ -749,7 +749,8 @@ const TABLE_20: &[DialogKey] = &[
 
 /// The co-work picker (`/cowork`): mark the sessions the other crab may
 /// read, mint the scoped code into the chat. Enter with nothing picked
-/// closes, the same thing the desktop modal's empty pick does.
+/// closes, the same thing the desktop modal's empty pick does. Sessions
+/// with topics fold open (#3452).
 const TABLE_21: &[DialogKey] = &[
     DialogKey {
         events: &[k(KeyCode::Up), k(KeyCode::Down)],
@@ -757,9 +758,14 @@ const TABLE_21: &[DialogKey] = &[
         verb: "move the cursor",
     },
     DialogKey {
+        events: &[k(KeyCode::Left), k(KeyCode::Right)],
+        label: "←→",
+        verb: "fold or open the topics",
+    },
+    DialogKey {
         events: &[k(KeyCode::Char(' '))],
         label: "Space",
-        verb: "toggle the session under the cursor",
+        verb: "mark the session or topic under the cursor",
     },
     DialogKey {
         events: &[k(KeyCode::Enter)],
@@ -888,23 +894,37 @@ mod tests {
     /// DRIFT TEST — the co-work picker's footer against its real decision
     /// fn (#3450). Every key the footer advertises must do exactly what the
     /// verb says when replayed into `cowork_picker::decide`, on a pick with
-    /// two rows and the second one ticked.
+    /// two rows and the second one ticked. The first row carries topics, so
+    /// the fold keys have something to fold (#3452).
     #[test]
     fn cowork_picker_footer_keys_do_what_the_footer_says() {
-        use crate::tui::app::cowork_picker::{CoworkOutcome, CoworkPick, decide};
+        use crate::tui::app::cowork_picker::{CoworkOutcome, CoworkPick, CoworkRow, decide};
         use std::collections::HashSet;
         let id_a = uuid::Uuid::from_u128(101);
         let id_b = uuid::Uuid::from_u128(102);
         for key in dialog_keys(DialogScope::CoworkPicker) {
             for (code, mods) in key.events {
                 let mut pick = CoworkPick {
-                    rows: vec![(id_a, "one".to_string()), (id_b, "two".to_string())],
+                    rows: vec![
+                        CoworkRow {
+                            id: id_a,
+                            title: "one".to_string(),
+                            topics: vec![(uuid::Uuid::from_u128(111), "one-a".to_string())],
+                        },
+                        CoworkRow {
+                            id: id_b,
+                            title: "two".to_string(),
+                            topics: Vec::new(),
+                        },
+                    ],
+                    expanded: HashSet::new(),
                     picked: HashSet::from([id_b]),
                     cursor: 0,
                 };
                 let outcome = decide(&mut pick, &crossterm::event::KeyEvent::new(*code, *mods));
                 let want = match *code {
                     KeyCode::Up | KeyCode::Down => CoworkOutcome::Move,
+                    KeyCode::Left | KeyCode::Right => CoworkOutcome::Fold,
                     KeyCode::Char(' ') => CoworkOutcome::Toggle,
                     KeyCode::Enter => CoworkOutcome::Mint(vec![id_b]),
                     KeyCode::Esc => CoworkOutcome::Close,

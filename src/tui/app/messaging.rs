@@ -1519,9 +1519,12 @@ impl App {
                         "No sessions on this crab yet: nothing to co-work.".to_string(),
                     );
                 } else {
-                    self.cowork_pick = Some(
-                        crate::tui::app::cowork_picker::CoworkPick::from_sessions(&self.sessions),
-                    );
+                    self.cowork_pick =
+                        Some(crate::tui::app::cowork_picker::CoworkPick::from_sessions(
+                            &self.sessions,
+                            &self.topic_parents,
+                            &self.topic_titles,
+                        ));
                     if let Err(e) = self.switch_mode(AppMode::CoworkPicker).await {
                         tracing::warn!("Failed to open cowork picker: {e}");
                     }
@@ -3688,8 +3691,9 @@ impl App {
     /// The desktop card mints through the same store with the same single
     /// `a2a:cowork` scope; the address facts come from the library's share
     /// module, so both surfaces hand out the same link. A ticked pick that
-    /// covers every row mints `Selection::All`, exactly like the desktop
-    /// modal does.
+    /// covers every session and every topic mints `Selection::All`, exactly
+    /// like the desktop modal does. `ids` may name topics as well as
+    /// sessions (#3452); the invite says which.
     pub(crate) async fn mint_cowork_code(
         &mut self,
         ids: Vec<uuid::Uuid>,
@@ -3705,13 +3709,17 @@ impl App {
         let store = crate::remote::pairing::PairingStore::new(
             crate::remote::pairing::PairingStore::default_path(),
         );
-        let sessions = ids.len();
+        let topics = ids
+            .iter()
+            .filter(|id| self.topic_parents.contains_key(id))
+            .count();
+        let sessions = ids.len() - topics;
         let sent = match store.mint_code_with_ttl(
             &[crate::remote::scopes::SCOPE_COWORK.to_string()],
             crate::remote::pairing::TOKEN_TTL_SECS,
             selection,
         ) {
-            Ok(code) => crate::tui::app::cowork_picker::mint_message(&code, sessions),
+            Ok(code) => crate::tui::app::cowork_picker::mint_message(&code, sessions, topics),
             Err(e) => format!("co-work mint failed: {e:#}"),
         };
         self.push_system_message(sent);

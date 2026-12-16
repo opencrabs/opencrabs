@@ -5,7 +5,7 @@ pub(crate) mod background_session;
 pub(crate) mod clickable;
 pub(crate) mod clipboard_exec;
 pub(crate) mod clipboard_route;
-pub(crate) mod cowork_picker;
+pub mod cowork_picker;
 pub(crate) mod dialog_keys;
 pub(crate) mod dialogs;
 /// The WhisperCrabs installer, for frontends that launch the floating mic the
