@@ -5548,7 +5548,7 @@ fn live_view(
 /// still being written.
 /// Selection uses the same blue as the active theme, with enough alpha to
 /// remain visible over both role surfaces. No role-specific colour is pinned.
-fn selection_rgba() -> u32 {
+pub(crate) fn selection_rgba() -> u32 {
     (palette::current().blue << 8) | 0x55
 }
 
@@ -5884,7 +5884,11 @@ impl<'a> SelectionContext<'a> {
     }
 }
 
-fn layout_offset(layout: &TextLayout, position: gpui::Point<gpui::Pixels>, len: usize) -> usize {
+pub(crate) fn layout_offset(
+    layout: &TextLayout,
+    position: gpui::Point<gpui::Pixels>,
+    len: usize,
+) -> usize {
     match layout.index_for_position(position) {
         Ok(index) | Err(index) => index.min(len),
     }

@@ -23,6 +23,7 @@ use opencrabs::ui_core::input_history::{
 };
 use opencrabs::ui_core::palette::{next_word_end, previous_word_start};
 use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -32,11 +33,11 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ClipboardEntry, ClipboardItem, Context, Corners,
     CursorStyle, Div, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler,
-    EventEmitter, FocusHandle, Focusable, Font, GlobalElementId, ImageFormat, KeyBinding, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
-    RenderImage, ScrollHandle, SharedString, Style, TextAlign, TextRun, UTF16Selection, Window,
-    WrappedLine, actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
-    transparent_black,
+    EventEmitter, FocusHandle, Focusable, Font, GlobalElementId, HighlightStyle, ImageFormat,
+    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PathPromptOptions, Pixels, Point, RenderImage, ScrollHandle, SharedString, Style, StyledText,
+    TextAlign, TextLayout, TextRun, UTF16Selection, Window, WrappedLine, actions, div, fill, point,
+    prelude::*, px, relative, rgb, rgba, size, transparent_black,
 };
 
 use unicode_segmentation::UnicodeSegmentation;
@@ -573,6 +574,92 @@ pub(crate) struct VoiceDraft {
     /// preview plays; the crab cannot open a file in this machine's `voice/`
     /// folder, so the message names the copy IT wrote.
     pub(crate) wire: Option<PathBuf>,
+    /// What the words under the block have selected (#3455).
+    pub(crate) selection: CaptionSelection,
+}
+
+/// What the caption under a take has selected (#3455): a range of bytes in
+/// the take's own words, or nothing while no range is lit.
+///
+/// It lives on the take, because a selection belongs to the exact words it
+/// was drawn over: a new take arrives with nothing selected, and sending or
+/// discarding the take drops the selection with them. The cells are what let
+/// the element that draws the caption read it through a shared reference,
+/// the same way the transcript's own drag state works.
+#[derive(Default)]
+pub(crate) struct CaptionSelection {
+    /// The lit range, ordered, while a drag covers words and after a release.
+    lit: Cell<Option<Range<usize>>>,
+    /// The byte the press landed on, while the button is still down.
+    press: Cell<Option<usize>>,
+    /// The caption's layout from its last paint, so the pointer maps to a
+    /// byte. Empty until the caption has been drawn once.
+    layout: RefCell<Option<TextLayout>>,
+}
+
+impl CaptionSelection {
+    /// The byte of `text` under `position`, read off the layout the caption
+    /// was last drawn with. `None` until the caption has been painted once,
+    /// which is also what keeps an unpainted layout from being asked.
+    fn pointer_offset(&self, text: &str, position: Point<Pixels>) -> Option<usize> {
+        let layout = self.layout.borrow();
+        let layout = layout.as_ref()?;
+        Some(transcript::layout_offset(layout, position, text.len()))
+    }
+
+    /// A press on the caption. The gesture starts on that byte, and whatever
+    /// an earlier gesture left lit goes out.
+    fn begin(&self, at: usize) {
+        self.press.set(Some(at));
+        self.lit.set(None);
+    }
+
+    /// The pointer reached `pointer` while the button is down: light the
+    /// bytes from the press to it. Says whether a gesture was live, since
+    /// only then did anything on screen change.
+    fn extend_to(&self, len: usize, pointer: usize) -> bool {
+        let Some(press) = self.press.get() else {
+            return false;
+        };
+        self.lit.set(strip_sel_range(len, press, pointer));
+        true
+    }
+
+    /// The button came up. Ends the gesture, and says whether it left words
+    /// lit: that release owes the clipboard a copy, and no later one does.
+    fn release(&self) -> bool {
+        self.press.take().is_some() && self.lit.get().is_some()
+    }
+
+    /// The range still lit, for painting.
+    fn range(&self) -> Option<Range<usize>> {
+        self.lit.get()
+    }
+
+    /// The words under the lit range.
+    fn selected(&self, text: &str) -> Option<String> {
+        strip_sel_text(text, self.lit.get())
+    }
+}
+
+/// The bytes a drag lights over the caption: from the byte the press landed
+/// on to the byte under the pointer, in reading order whichever way the drag
+/// went. Both ends stop at the last byte, so a pointer dragged past the end
+/// of the words selects up to it and no further. A press the pointer never
+/// left is a click, and a click lights nothing (#3455).
+fn strip_sel_range(len: usize, press: usize, pointer: usize) -> Option<Range<usize>> {
+    let press = press.min(len);
+    let pointer = pointer.min(len);
+    (press != pointer).then(|| press.min(pointer)..press.max(pointer))
+}
+
+/// The words under a lit range. `None` when nothing is lit and when the range
+/// is empty. Also `None` when either end splits a character: the layout only
+/// hands back boundaries, so such a range did not come from a drag, and half
+/// a character must never reach the clipboard.
+fn strip_sel_text(text: &str, range: Option<Range<usize>>) -> Option<String> {
+    let picked = text.get(range?)?;
+    (!picked.is_empty()).then(|| picked.to_string())
 }
 
 /// What the agent is told about a message that began as speech (#3044).
@@ -1161,6 +1248,7 @@ impl Editor {
             seconds: spoken.seconds,
             levels,
             wire: spoken.wire,
+            selection: CaptionSelection::default(),
         });
         // The chord already said what it wanted (#3092). The draft is parked
         // first and spent second, so the one send path stays the only send
@@ -2337,14 +2425,53 @@ impl Editor {
         }
     }
 
-    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.is_selecting = false;
+        self.finish_strip_drag(cx);
     }
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.is_selecting {
             self.select_to(self.index_for_mouse_position(event.position), cx);
         }
+        self.drag_strip_selection(event.position, cx);
+    }
+
+    /// The pointer while the caption has the button down: light the bytes
+    /// between the press and it (#3455). It runs from the composer's own box
+    /// like the field's drag beside it, so the range keeps growing after the
+    /// pointer has left the caption for the rest of the composer.
+    fn drag_strip_selection(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let repaint = self.voice_draft.as_ref().is_some_and(|draft| {
+            draft
+                .selection
+                .pointer_offset(&draft.text, position)
+                .is_some_and(|pointer| draft.selection.extend_to(draft.text.len(), pointer))
+        });
+        if repaint {
+            cx.notify();
+        }
+    }
+
+    /// The button came up over a caption drag (#3455): the words it lit go to
+    /// the clipboard and the composer says so, the way a drag over the history
+    /// ends (#2587). The range stays lit for the chord and the menu. A click
+    /// and a release that ends no gesture put nothing on the clipboard.
+    fn finish_strip_drag(&mut self, cx: &mut Context<Self>) {
+        let copied = self
+            .voice_draft
+            .as_ref()
+            .filter(|draft| draft.selection.release())
+            .and_then(|draft| draft.selection.selected(&draft.text));
+        let Some(copied) = copied else {
+            return;
+        };
+        crate::logging::info(&format!(
+            "voice caption: drag copied {} character(s)",
+            copied.chars().count()
+        ));
+        cx.write_to_clipboard(ClipboardItem::new_string(copied));
+        self.show_copied(cx);
     }
 
     /// Esc while an IME composition is live: inert. The composition belongs
@@ -3906,14 +4033,53 @@ fn voice_strip(draft: &VoiceDraft, cx: &mut Context<Editor>) -> Div {
         // same left margin, so the card has one edge instead of three. Enter
         // still sends the composer's actual field, exactly as before this
         // visual change.
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .text_xs()
-                .text_color(rgb(palette.text_muted))
-                .child(SharedString::from(draft.text.clone())),
-        )
+        .child(strip_caption(draft, cx))
+}
+
+/// The recogniser's words under the block, as a text run that keeps its
+/// layout (#3455). A bare string has no layout to hand the pointer to, so a
+/// drag over the caption slid across it and did nothing. With one, the press
+/// lands on a byte, the moves light a range in the history's own selection
+/// blue, and the release copies through the composer's own mouse-up.
+fn strip_caption(draft: &VoiceDraft, cx: &mut Context<Editor>) -> Div {
+    let palette = palette::current();
+    let styled = StyledText::new(draft.text.clone())
+        .with_highlights(strip_sel_highlights(draft.selection.range()));
+    *draft.selection.layout.borrow_mut() = Some(styled.layout().clone());
+    let begin = cx.listener(|this, event: &MouseDownEvent, window, cx| {
+        // The press is the caption's. Left to bubble, it would reach the
+        // field's own press and drag its caret to wherever the pointer is.
+        cx.stop_propagation();
+        window.focus(&this.focus_handle);
+        let Some(draft) = this.voice_draft.as_ref() else {
+            return;
+        };
+        if let Some(at) = draft.selection.pointer_offset(&draft.text, event.position) {
+            draft.selection.begin(at);
+        }
+        cx.notify();
+    });
+    div()
+        .w_full()
+        .min_w_0()
+        .text_xs()
+        .text_color(rgb(palette.text_muted))
+        .on_mouse_down(MouseButton::Left, begin)
+        .child(styled)
+}
+
+/// The lit range's background, and no other run: the words keep the style
+/// their line gives them, exactly as the bare string drew them, with the
+/// history's selection blue behind the bytes that are lit.
+fn strip_sel_highlights(range: Option<Range<usize>>) -> Vec<(Range<usize>, HighlightStyle)> {
+    let Some(range) = range else {
+        return Vec::new();
+    };
+    let blue = HighlightStyle {
+        background_color: Some(rgba(transcript::selection_rgba()).into()),
+        ..Default::default()
+    };
+    vec![(range, blue)]
 }
 
 /// The keybindings the editor needs, registered once on the App. They are
@@ -5869,6 +6035,219 @@ mod tests {
             dictation_insertion("and reply", 0..0, "here"),
             ("hereand reply".to_string(), 4),
             "text after the caret is left exactly as typed, never respaced"
+        );
+    }
+
+    /// A drag over the caption lights the bytes between the press and the
+    /// pointer, whichever way it went, and never past the last word (#3455).
+    #[test]
+    fn a_caption_drag_lights_the_bytes_it_crossed() {
+        assert_eq!(super::strip_sel_range(10, 2, 7), Some(2..7));
+        assert_eq!(
+            super::strip_sel_range(10, 7, 2),
+            Some(2..7),
+            "a drag towards the start lights the same bytes"
+        );
+        assert_eq!(
+            super::strip_sel_range(10, 3, 99),
+            Some(3..10),
+            "a pointer dragged past the words selects to their end"
+        );
+        assert_eq!(super::strip_sel_range(10, 99, 3), Some(3..10));
+        assert_eq!(
+            super::strip_sel_range(10, 4, 4),
+            None,
+            "a press the pointer never left is a click"
+        );
+    }
+
+    /// The words under a lit range are whole words, and a range that would
+    /// split a character is not text at all (#3455).
+    #[test]
+    fn a_lit_caption_range_copies_whole_words() {
+        let words = "olá câmara";
+        assert_eq!(
+            super::strip_sel_text(words, Some(0..4)),
+            Some("olá".to_string())
+        );
+        assert_eq!(
+            super::strip_sel_text(words, Some(5..12)),
+            Some("câmara".to_string())
+        );
+        assert_eq!(
+            super::strip_sel_text(words, None),
+            None,
+            "nothing lit, nothing copied"
+        );
+        assert_eq!(
+            super::strip_sel_text(words, Some(6..6)),
+            None,
+            "an empty range copies nothing"
+        );
+        assert_eq!(
+            super::strip_sel_text(words, Some(1..3)),
+            None,
+            "a range that cuts the á in half never reaches the clipboard"
+        );
+    }
+
+    /// The gesture itself (#3455), driven the way the handlers drive it. A
+    /// press starts it, each move lights a range or none, and the release
+    /// ends it and says whether words are lit. The range outlives the release
+    /// so the chord and the menu can still take it, and one gesture is one
+    /// copy: a later release reports nothing. The cells need no window, so
+    /// none of this has to open one.
+    #[test]
+    fn a_caption_selection_is_one_gesture_that_outlives_its_release() {
+        let selection = super::CaptionSelection::default();
+        assert!(
+            !selection.release(),
+            "a release no press started copies nothing"
+        );
+        assert!(
+            !selection.extend_to(10, 7),
+            "a move with no press behind it changes nothing"
+        );
+        assert_eq!(
+            selection.pointer_offset("some words", gpui::point(px(0.0), px(0.0))),
+            None,
+            "a caption never painted maps no pointer"
+        );
+
+        selection.begin(2);
+        assert!(
+            !selection.release(),
+            "a press the pointer never left is a click"
+        );
+        selection.begin(2);
+        assert!(selection.extend_to(10, 7));
+        assert_eq!(selection.range(), Some(2..7));
+        assert_eq!(
+            selection.selected("some words").as_deref(),
+            Some("me wo")
+        );
+        assert!(selection.extend_to(10, 99));
+        assert_eq!(
+            selection.selected("some words").as_deref(),
+            Some("me words"),
+            "a pointer past the words selects to their end"
+        );
+
+        selection.begin(2);
+        assert!(selection.extend_to(10, 7));
+        assert!(
+            selection.release(),
+            "the release of a lit drag is the one that copies"
+        );
+        assert_eq!(
+            selection.selected("some words").as_deref(),
+            Some("me wo"),
+            "the range outlives its release"
+        );
+        assert!(
+            !selection.release(),
+            "the same gesture never reports a second copy"
+        );
+        assert!(
+            !selection.extend_to(10, 9),
+            "a move after the release extends nothing"
+        );
+        assert_eq!(
+            selection.range(),
+            Some(2..7),
+            "and it leaves what was lit alone"
+        );
+    }
+
+    /// The caption has to be drawn as a text run with a layout, or the press
+    /// has no byte to land on (#3455). The bare string it used to be is what
+    /// the drag slid over, and a press on it must never bubble into the field.
+    #[test]
+    fn the_caption_is_a_laid_out_text_run_the_press_keeps_to_itself() {
+        let src = include_str!("editor.rs");
+        let caption = src
+            .split("fn strip_caption(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("the caption's element");
+        assert!(
+            caption.contains("StyledText::new(draft.text.clone())"),
+            "the words are a text run, not a bare string"
+        );
+        assert!(
+            caption.contains(".with_highlights(strip_sel_highlights("),
+            "the lit range paints behind the words"
+        );
+        assert!(
+            caption.contains("Some(styled.layout().clone())"),
+            "the run's layout is kept for the pointer"
+        );
+        assert!(
+            caption.contains("cx.stop_propagation()"),
+            "a press on the caption is never a press on the field"
+        );
+        let strip = src
+            .split("fn voice_strip(")
+            .nth(1)
+            .and_then(|rest| rest.split("fn strip_caption(").next())
+            .expect("the composer's strip");
+        assert!(
+            strip.contains(".child(strip_caption(draft, cx))"),
+            "the strip hands its words to the caption's element"
+        );
+        assert!(
+            !strip.contains("SharedString::from(draft.text.clone())"),
+            "no bare copy of the words is left to slide over"
+        );
+        let highlights = src
+            .split("fn strip_sel_highlights(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("the caption's highlights");
+        assert!(
+            highlights.contains("transcript::selection_rgba()"),
+            "the lit range wears the history's own selection blue"
+        );
+        let take = src
+            .split_once("self.voice_draft = Some(VoiceDraft {")
+            .and_then(|(_, after)| after.split("\n        });").next())
+            .expect("the take the composer parks");
+        assert!(
+            take.contains("selection: CaptionSelection::default(),"),
+            "a new take arrives with nothing selected"
+        );
+    }
+
+    /// The drag extends from the composer's own mouse-move and ends on its
+    /// own mouse-up, the listener a release inside or outside the box both
+    /// reach, and that release is what writes the clipboard and says so
+    /// (#3455).
+    #[test]
+    fn a_caption_drag_ends_on_the_composers_own_release() {
+        let src = include_str!("editor.rs");
+        let body = |name: &str| {
+            src.split_once(name)
+                .and_then(|(_, after)| after.split("\n    }\n").next())
+                .unwrap_or_default()
+        };
+        let r#move = body("fn on_mouse_move(");
+        assert!(
+            r#move.contains("self.drag_strip_selection(event.position, cx)")
+        );
+        let up = body("fn on_mouse_up(");
+        assert!(up.contains("self.finish_strip_drag(cx)"));
+        let finish = body("fn finish_strip_drag(");
+        assert!(
+            finish.contains("draft.selection.release()"),
+            "only the release that ends a gesture goes on"
+        );
+        assert!(
+            finish.contains("cx.write_to_clipboard(ClipboardItem::new_string(copied))"),
+            "the words reach the clipboard"
+        );
+        assert!(
+            finish.contains("self.show_copied(cx)"),
+            "and the composer says so through the copy notice"
         );
     }
 
