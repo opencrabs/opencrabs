@@ -19,6 +19,7 @@ const PANEL: &str = include_str!("../gui/remote_panel.rs");
 const APPROVAL: &str = include_str!("../gui/remote_approval.rs");
 const EVENTS: &str = include_str!("../remote/events.rs");
 const CLIENT: &str = include_str!("../remote/instance_client.rs");
+const SHARE: &str = include_str!("../remote/share.rs");
 
 /// The body of one method, from its signature to the next item at the same
 /// indent.
@@ -183,7 +184,13 @@ fn the_tunnel_the_card_opened_dies_with_the_card() {
 fn the_config_block_suggests_the_tailnet_address() {
     let snippet = fn_body(INSTANCES, "pub(crate) fn share_config_snippet_on(");
     assert!(snippet.contains("addrs.tailnet"));
-    assert!(INSTANCES.contains("opencrabs::remote::routes::tailnet_ipv4("));
+    // `tailnet_ipv4` moved to the library with the share facts (#3450):
+    // the discovery call now lives in share.rs, and the card consults it
+    // through `HostAddrs::detect`, so the scrape follows the call there.
+    assert!(
+        SHARE.contains("crate::remote::routes::tailnet_ipv4("),
+        "the suggested address must come from real tailnet discovery"
+    );
     // `preferred` moved to the library with the share facts (#3450), so the
     // tailnet-first rule is asserted on the behavior, not on the file text.
     let addrs = crate::remote::share::HostAddrs {
