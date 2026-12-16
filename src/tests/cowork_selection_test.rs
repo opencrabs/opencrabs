@@ -242,6 +242,21 @@ async fn send_into_an_unpicked_session_refuses_named_and_bound() {
     );
 }
 
+/// The (topic, parent) pairs of a `session/topics` answer.
+fn grouped_edges(json: &serde_json::Value) -> Vec<(String, String)> {
+    json["result"]["parents"]
+        .as_array()
+        .expect("parents array")
+        .iter()
+        .map(|p| {
+            (
+                p["topic"].as_str().expect("topic id").to_string(),
+                p["parent"].as_str().expect("parent id").to_string(),
+            )
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn topics_of_a_narrowed_pairing_stay_inside_the_pick() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -260,15 +275,20 @@ async fn topics_of_a_narrowed_pairing_stay_inside_the_pick() {
     );
     let app = build_router(state.clone(), &[]);
 
-    let (_status, json) = jsonrpc(app, &token, "session/topics", serde_json::json!({})).await;
-    let topics = json["result"]["topics"]
-        .as_array()
-        .expect("topics array")
-        .iter()
-        .map(|t| t.as_str().expect("topic id").to_string())
-        .collect::<Vec<_>>();
+    // Narrowed to the parent: the topic is on no surface the rail reads.
+    // The column hides the row and the grouping hides the edge. (`topics`
+    // in the grouping answer is the flag list, the sessions that carry
+    // topics of their own; a topic child never carries it, so the child's
+    // visibility lives in the column and in the parents edge.)
+    let (_status, json) = jsonrpc(app.clone(), &token, "session/list", serde_json::json!({})).await;
     assert!(
-        !topics.contains(&other.to_string()),
+        !listed_ids(&json).contains(&other.to_string()),
+        "the unselected topic's row stays out of the column"
+    );
+    let (_status, json) = jsonrpc(app, &token, "session/topics", serde_json::json!({})).await;
+    let edges = grouped_edges(&json);
+    assert!(
+        !edges.iter().any(|(topic, _)| topic == &other.to_string()),
         "a topic of the host's other session stays invisible"
     );
 
@@ -281,12 +301,35 @@ async fn topics_of_a_narrowed_pairing_stay_inside_the_pick() {
         serde_json::json!({ "sessions": [picked.to_string(), other.to_string()] }),
     );
     let app = build_router(state, &[]);
-    let (_status, json) = jsonrpc(app, &token, "session/topics", serde_json::json!({})).await;
-    let topics = json["result"]["topics"]
+    let (_status, json) = jsonrpc(app.clone(), &token, "session/list", serde_json::json!({})).await;
+    let rows: Vec<(String, String)> = json["result"]["sessions"]
         .as_array()
-        .expect("topics array")
+        .expect("sessions array")
         .iter()
-        .map(|t| t.as_str().expect("topic id").to_string())
-        .collect::<Vec<_>>();
-    assert!(topics.contains(&other.to_string()), "picked topic visible");
+        .map(|row| {
+            (
+                row["id"].as_str().expect("row id").to_string(),
+                row["parentId"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    assert!(
+        rows.iter().any(|(id, _)| id == &other.to_string()),
+        "picked topic visible"
+    );
+    let (_, parent) = rows
+        .iter()
+        .find(|(id, _)| id == &other.to_string())
+        .expect("the topic's row");
+    assert_eq!(
+        parent,
+        &picked.to_string(),
+        "the rail nests the topic under its picked parent"
+    );
+    let (_status, json) = jsonrpc(app, &token, "session/topics", serde_json::json!({})).await;
+    let edges = grouped_edges(&json);
+    assert!(
+        edges.contains(&(other.to_string(), picked.to_string())),
+        "the grouping carries the picked topic's edge"
+    );
 }
