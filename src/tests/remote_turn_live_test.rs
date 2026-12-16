@@ -214,7 +214,7 @@ fn only_a_remote_row_is_labelled() {
     use crate::ui_core::remote_turn::stamp_with_origin;
     assert_eq!(
         stamp_with_origin("12-16 10:22:03".to_string(), Some("a2a")),
-        "12-16 10:22:03 \u{b7} via remote"
+        "12-16 10:22:03 \u{b7} via Crab Remote"
     );
     assert_eq!(
         stamp_with_origin("12-16 10:22:03".to_string(), None),
