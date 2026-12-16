@@ -364,6 +364,119 @@ pub async fn on_interaction(
                     continue;
                 }
 
+                // Plan Approve/Discard buttons (`plan:ok` / `plan:no`,
+                // deliberately distinct from tool-approval `approve:{id}`,
+                // #3459). Owner-only, same spirit as the OC-01 check below:
+                // the card sits in a channel where any member can click it.
+                // Approve is FORBIDDEN while a turn runs (refuse, never
+                // queue); Discard cancels the turn first. Session comes from
+                // the channel→session mirror, the card carries no session id.
+                if action_id == "plan:ok" || action_id == "plan:no" {
+                    let caller_id = block_actions
+                        .user
+                        .as_ref()
+                        .map(|u| u.id.0.as_str())
+                        .unwrap_or("");
+                    let cfg = state.config_rx.borrow().clone();
+                    if !cfg.channels.slack.is_owner(caller_id) {
+                        tracing::warn!(
+                            "Slack: non-owner {} clicked '{}' — refused (OC-01)",
+                            caller_id,
+                            action_id
+                        );
+                        continue;
+                    }
+                    let Some(ref channel_ev) = block_actions.channel else {
+                        continue;
+                    };
+                    let Some(session_id) = state
+                        .slack_state
+                        .channel_sessions
+                        .lock()
+                        .await
+                        .get(&channel_ev.id.0)
+                        .copied()
+                    else {
+                        tracing::warn!("Slack: plan button with no session for channel {}", channel_ev.id.0);
+                        continue;
+                    };
+                    let token = SlackApiToken::new(SlackApiTokenValue::from(
+                        state.current_bot_token(),
+                    ));
+                    let session = client.open_session(&token);
+                    if action_id == "plan:no" {
+                        let cancelled = state.slack_state.cancel_session(session_id).await;
+                        let mut reply = crate::utils::plan_mode::discard(
+                            session_id,
+                            state.agent.context(),
+                        )
+                        .await;
+                        if cancelled {
+                            reply = format!("⏹️ Cancelled the running turn. {reply}");
+                        }
+                        super::plan_card::mark_discarded(&session, &state.slack_state, session_id)
+                            .await;
+                        let request = SlackApiChatPostMessageRequest::new(
+                            channel_ev.id.clone(),
+                            SlackMessageContent::new().with_text(reply),
+                        );
+                        if let Err(e) = session.post(&request).await {
+                            tracing::warn!(error = %e, "failed to post Slack plan discard reply");
+                        }
+                        continue;
+                    }
+                    // plan:ok — Approve / seed retry.
+                    if state.slack_state.has_live_turn(session_id).await {
+                        let request = SlackApiChatPostMessageRequest::new(
+                            channel_ev.id.clone(),
+                            SlackMessageContent::new().with_text(
+                                "⛔ A turn is running. Approve is refused while busy; \
+                                 try again when it finishes."
+                                    .to_string(),
+                            ),
+                        );
+                        if let Err(e) = session.post(&request).await {
+                            tracing::warn!(error = %e, "failed to post Slack busy note");
+                        }
+                        continue;
+                    }
+                    match crate::utils::plan_mode::try_approve(
+                        session_id,
+                        crate::tui::plan::ApprovalSource::User,
+                    )
+                    .await
+                    {
+                        crate::utils::plan_mode::ApproveOutcome::Refused(reply) => {
+                            let request = SlackApiChatPostMessageRequest::new(
+                                channel_ev.id.clone(),
+                                SlackMessageContent::new().with_text(reply),
+                            );
+                            if let Err(e) = session.post(&request).await {
+                                tracing::warn!(error = %e, "failed to post Slack plan reply");
+                            }
+                        }
+                        crate::utils::plan_mode::ApproveOutcome::SeedTurn { prompt, .. } => {
+                            // Seed the implement turn through the same
+                            // visible tool-loop path a follow-up tap uses, so
+                            // the turn shows up as chrome from second zero.
+                            let handler_clone = state.clone();
+                            let client_clone = client.clone();
+                            let channel_id_clone = channel_ev.id.clone();
+                            tokio::spawn(async move {
+                                run_followup_turn(
+                                    handler_clone,
+                                    client_clone,
+                                    session_id,
+                                    channel_id_clone.to_string(),
+                                    prompt,
+                                )
+                                .await;
+                            });
+                        }
+                    }
+                    continue;
+                }
+
                 let (approved, always, yolo, id) =
                     if let Some(id) = action_id.strip_prefix("approve:") {
                         (true, false, false, id.to_string())
@@ -1701,6 +1814,88 @@ async fn handle_message(
                     tracing::warn!(error = %e, "failed to post Slack message");
                 }
                 return;
+            }
+            ChannelCommand::ExecutePlan => {
+                // /execute: approve the Editing plan and seed the implement
+                // turn (#3459). FORBIDDEN while a turn runs: refuse
+                // immediately, never queue — the same rule Telegram's
+                // ExecutePlan arm enforces with is_turn_active.
+                if state.slack_state.has_live_turn(session_id).await {
+                    let token = SlackApiToken::new(SlackApiTokenValue::from(
+                        state.current_bot_token(),
+                    ));
+                    let session = client.open_session(&token);
+                    let request = SlackApiChatPostMessageRequest::new(
+                        SlackChannelId::new(channel_id.clone()),
+                        SlackMessageContent::new().with_text(
+                            "⛔ A turn is running. /execute and Approve are refused while \
+                             busy; try again when the turn finishes."
+                                .to_string(),
+                        ),
+                    );
+                    if let Err(e) = session.post(&request).await {
+                        tracing::warn!(error = %e, "failed to post Slack busy note");
+                    }
+                    return;
+                }
+                match crate::utils::plan_mode::try_approve(
+                    session_id,
+                    crate::tui::plan::ApprovalSource::User,
+                )
+                .await
+                {
+                    crate::utils::plan_mode::ApproveOutcome::Refused(reply) => {
+                        let token = SlackApiToken::new(SlackApiTokenValue::from(
+                            state.current_bot_token(),
+                        ));
+                        let session = client.open_session(&token);
+                        let request = SlackApiChatPostMessageRequest::new(
+                            SlackChannelId::new(channel_id.clone()),
+                            SlackMessageContent::new().with_text(reply),
+                        );
+                        if let Err(e) = session.post(&request).await {
+                            tracing::warn!(error = %e, "failed to post Slack plan reply");
+                        }
+                        return;
+                    }
+                    crate::utils::plan_mode::ApproveOutcome::SeedTurn { prompt, .. } => {
+                        // Visible seed turn: fall through to the agent with
+                        // the locked implement-turn prompt as the message.
+                        content = prompt;
+                    }
+                }
+            }
+            ChannelCommand::DiscardPlan => {
+                // /discard cancels an in-flight turn first, then cleans up.
+                let cancelled = state.slack_state.cancel_session(session_id).await;
+                let mut reply =
+                    crate::utils::plan_mode::discard(session_id, state.agent.context()).await;
+                if cancelled {
+                    reply = format!("⏹️ Cancelled the running turn. {reply}");
+                }
+                // The card must not outlive its plan: edit the tracked
+                // message down to a tombstone and drop the mirror (no turn
+                // runs to refresh it away — same reason Telegram removes the
+                // card here).
+                let token = SlackApiToken::new(SlackApiTokenValue::from(
+                    state.current_bot_token(),
+                ));
+                let session = client.open_session(&token);
+                super::plan_card::mark_discarded(&session, &state.slack_state, session_id).await;
+                let request = SlackApiChatPostMessageRequest::new(
+                    SlackChannelId::new(channel_id.clone()),
+                    SlackMessageContent::new().with_text(reply),
+                );
+                if let Err(e) = session.post(&request).await {
+                    tracing::warn!(error = %e, "failed to post Slack discard reply");
+                }
+                return;
+            }
+            ChannelCommand::ShowPlan(body) => {
+                content = body;
+                // fall through to agent with the plan scope as the message,
+                // the same dispatch Telegram gives ShowPlan via the body
+                // extractor
             }
             _ => {}
         }

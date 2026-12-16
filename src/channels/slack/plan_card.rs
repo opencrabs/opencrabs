@@ -332,3 +332,33 @@ pub(crate) async fn refresh_plan_card(
         }
     }
 }
+
+/// Tombstone a discarded plan's card: edit the tracked message down to a
+/// short note and drop the mirror. Called from the /discard command arm and
+/// the `plan:no` button, where no turn runs to refresh the card away — the
+/// same reason Telegram removes the whole card on discard. An edit failure
+/// is logged and the mirror is cleared regardless: a stale mirror is worse
+/// than a stale card, because it blocks the next plan's fresh post.
+pub(super) async fn mark_discarded(
+    session: &SlackClientSession<
+        '_,
+        slack_morphism::hyper_tokio::SlackClientHyperHttpsConnector,
+    >,
+    state: &SlackState,
+    session_id: Uuid,
+) {
+    let Some((card_channel, ts)) = plan_card_location(state, session_id).await else {
+        return;
+    };
+    let tombstone = SlackMessageContent::new()
+        .with_text("🗑️ Plan discarded.".to_string());
+    let upd = SlackApiChatUpdateRequest::new(
+        SlackChannelId::new(card_channel),
+        tombstone,
+        SlackTs::new(ts),
+    );
+    if let Err(e) = session.update(&upd).await {
+        tracing::warn!("Slack: plan card tombstone edit failed: {e}");
+    }
+    clear_plan_card(state, session_id).await;
+}

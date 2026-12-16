@@ -42,4 +42,16 @@ impl SlackState {
             tokens.remove(&session_id);
         }
     }
+
+    /// Whether a live (registered, uncancelled) turn is running for the
+    /// session. The Slack busy gate for plan approval (#3459): Approve and
+    /// /execute are FORBIDDEN while a turn runs — refuse, never queue, the
+    /// same rule Telegram's `is_turn_active` enforces.
+    pub async fn has_live_turn(&self, session_id: Uuid) -> bool {
+        self.cancel_tokens
+            .lock()
+            .await
+            .get(&session_id)
+            .is_some_and(|t| !t.is_cancelled())
+    }
 }
