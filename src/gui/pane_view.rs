@@ -718,11 +718,12 @@ impl Render for PaneView {
         };
         // The pane's own conversation directory (#2846): a relative name in
         // its transcript resolves against the session, not the process cwd,
-        // which a desktop launch never sets.
-        let click_roots = agent_bridge::bridge()
-            .map(|b| b.service.get_working_directory_for_session(self.session))
-            .into_iter()
-            .collect();
+        // which a desktop launch never sets. The research directory follows
+        // it (#3461), the same roots the chat's transcript resolves against.
+        let own_dir = agent_bridge::bridge()
+            .map(|b| b.service.get_working_directory_for_session(self.session));
+        let crab_home = opencrabs::config::opencrabs_home();
+        let click_roots = opencrabs::ui_core::links::click_roots(own_dir, &crab_home);
         self.copy_drag.set_roots(click_roots);
         // The column comes first now: it is what builds the rows that follow
         // the pane's last turn (#3139), and the transcript draws them under

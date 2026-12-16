@@ -79,6 +79,23 @@ pub fn target_at(line: &str, col: usize) -> Option<ClickTarget> {
     target_at_with(line, col, &cwd, dirs::home_dir().as_deref())
 }
 
+/// The directories a transcript click resolves against, nearest first
+/// (#2846, #3461).
+///
+/// The session's directory comes first, so it keeps a name it shares with
+/// another drawer. The research directory follows: an agent puts a report
+/// that belongs to no project there and names it bare in the message. The
+/// window used to hand the resolver one drawer, so that click found nothing
+/// and said nothing.
+pub fn click_roots(session_dir: Option<PathBuf>, opencrabs_home: &Path) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = session_dir.into_iter().collect();
+    let research = opencrabs_home.join("research");
+    if !roots.contains(&research) {
+        roots.push(research);
+    }
+    roots
+}
+
 /// Injectable-cwd/home core, so tests resolve against tempdirs instead of the
 /// real filesystem layout of whoever runs them.
 pub fn target_at_with(

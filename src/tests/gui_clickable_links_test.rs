@@ -420,6 +420,47 @@ fn the_first_root_wins_when_both_hold_the_name() {
     );
 }
 
+/// A bare name the agent wrote outside the session directory opens from the
+/// research directory, the root after it (#3461).
+///
+/// The window used to hand the resolver the session's directory alone, so a
+/// report written to `~/.opencrabs/research` and named without a path was a
+/// silent miss.
+#[test]
+fn a_bare_name_opens_from_the_research_directory() {
+    let session = Sandbox::new("roots-session", &[]);
+    let home = Sandbox::new("roots-home", &["research/report.json"]);
+    let line = "the wipe report is report.json";
+    let col = line.find("report.json").expect("fixture word") + 2;
+    let roots = crate::ui_core::links::click_roots(Some(session.dir.clone()), &home.dir);
+    let baked: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
+    let report = home.dir.join("research").join("report.json");
+
+    assert_eq!(
+        target_at_roots(line, col, &baked, None),
+        Some(ClickTarget::File(report)),
+        "a file written to the research directory must open by its bare name"
+    );
+}
+
+/// The session directory stays first (#2846), and a session with no directory
+/// still gets the research root (#3461).
+#[test]
+fn the_session_directory_stays_ahead_of_the_research_directory() {
+    let session = Sandbox::new("roots-first", &[]);
+    let home = Sandbox::new("roots-home-first", &[]);
+    let research = home.dir.join("research");
+
+    assert_eq!(
+        crate::ui_core::links::click_roots(Some(session.dir.clone()), &home.dir),
+        vec![session.dir.clone(), research.clone()]
+    );
+    assert_eq!(
+        crate::ui_core::links::click_roots(None, &home.dir),
+        vec![research]
+    );
+}
+
 /// A name the transcript wraps in prose can hold a space, and a space ends a
 /// token, so neither half exists on its own (#2846).
 #[test]
@@ -513,6 +554,21 @@ fn both_surfaces_pass_the_session_directory() {
     assert!(
         terminal.contains("links::target_at_roots"),
         "the terminal must resolve through the roots form too"
+    );
+}
+
+/// Both transcripts build their roots through the one shared list (#3461),
+/// so a name the agent wrote to the research directory opens from a pane too.
+#[test]
+fn both_transcripts_resolve_through_the_shared_roots() {
+    let call = "opencrabs::ui_core::links::click_roots(own_dir,&crab_home)";
+    assert!(
+        flat(MAIN).contains(call),
+        "the chat must hand the resolver the roots the shared builder returns"
+    );
+    assert!(
+        flat(include_str!("../gui/pane_view.rs")).contains(call),
+        "a pane must hand the resolver the same roots as the chat"
     );
 }
 
