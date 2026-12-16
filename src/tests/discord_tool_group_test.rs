@@ -271,3 +271,51 @@ async fn waiting_group_registry_roundtrips() {
     assert_eq!(state.clear_waiting_group(session).await, Some(5151));
     assert!(state.waiting_group_for(session).await.is_none());
 }
+
+// ── Retry / provider-switch notices fold into one edited bubble ──────────────
+//
+// A retry storm used to governor::say(Surface::Send) a NEW message per
+// attempt. The notice now appends to the turn's trace bubble (capped at
+// NOTE_CAP) and edits that one message, so M attempts never mean M posts.
+
+#[tokio::test]
+async fn retry_notices_append_to_one_bubble_capped_at_note_cap() {
+    use crate::channels::discord::tool_group::NOTE_CAP;
+    let state = DiscordState::new();
+    state.upsert_tool_group(777, group(1, false, false)).await;
+    for i in 1..=(NOTE_CAP + 25) {
+        let updated = state
+            .append_note(777, format!("⏳ Retry attempt {i}: rate limited"))
+            .await
+            .expect("the bubble is stored");
+        assert!(updated.notes.len() <= NOTE_CAP, "notes must stay capped");
+    }
+    let final_group = state
+        .append_note(777, "🔄 Now using p/m".to_string())
+        .await
+        .expect("still the same bubble");
+    assert_eq!(
+        final_group.notes.len(),
+        NOTE_CAP,
+        "cap holds after the storm"
+    );
+    assert!(final_group.notes.last().unwrap().contains("Now using p/m"));
+    let body = render_content(&final_group);
+    assert!(
+        body.contains("Now using p/m"),
+        "one bubble renders it: {body}"
+    );
+}
+
+#[tokio::test]
+async fn a_notice_with_no_bubble_is_dropped_not_posted() {
+    let state = DiscordState::new();
+    // No group stored: the handler's fold returns early (drop), so a pre-tool
+    // retry never spawns a standalone message.
+    assert!(
+        state
+            .append_note(4242, "⏳ Retry attempt 1: x".into())
+            .await
+            .is_none()
+    );
+}

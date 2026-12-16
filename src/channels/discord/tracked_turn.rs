@@ -420,46 +420,93 @@ pub(crate) fn run_tracked_resume_turn(
                         max,
                         reason,
                     } => {
-                        let http = http.clone();
+                        // Fold into the trace bubble: one edited message,
+                        // never a standalone post per retry. No bubble yet ->
+                        // drop it. Leaves last_trace_body / sent_intermediates
+                        // untouched so it is never salvaged as the answer.
+                        let gmid = group_msg_id.clone();
                         let dstate = group_state_cb.clone();
-                        tokio::spawn(async move {
-                            let text = format!(
-                                "⏳ {} - {}",
-                                crate::utils::retry::send_label(attempt, max),
-                                reason
-                            );
-                            if let Err(e) = super::governor::say(
+                        let http = http.clone();
+                        let handles = handles_cb.clone();
+                        let text = format!(
+                            "⏳ {} - {}",
+                            crate::utils::retry::send_label(attempt, max),
+                            reason
+                        );
+                        let note = super::tool_group::clip_note(&text);
+                        let handle = tokio::spawn(async move {
+                            let Some(mid) = *gmid.lock().await else {
+                                return;
+                            };
+                            let Some(group) = dstate.append_note(mid.get(), note).await else {
+                                return;
+                            };
+                            let edit = serenity::builder::EditMessage::new()
+                                .content(super::tool_group::render_content(&group))
+                                .embeds(super::tool_group::render_embeds(&group))
+                                .components(super::tool_group::render_components(
+                                    &group,
+                                    mid.get(),
+                                ));
+                            if let Some(Err(e)) = super::governor::edit_chrome(
                                 &dstate.governor,
                                 channel,
                                 &http,
-                                super::governor::Surface::Send,
-                                &text,
+                                mid,
+                                edit,
                             )
                             .await
                             {
-                                tracing::warn!(error = %e, "Discord: tracked turn retry post failed");
+                                tracing::debug!(
+                                    "Discord: tracked turn retry note edit failed: {e}"
+                                );
                             }
                         });
+                        if let Ok(mut g) = handles.lock() {
+                            g.push(handle);
+                        }
                     }
                     ProgressEvent::ProviderSwitched {
                         to_name, to_model, ..
                     } => {
-                        let http = http.clone();
+                        // Fold the switch notice into the trace bubble too.
+                        let gmid = group_msg_id.clone();
                         let dstate = group_state_cb.clone();
-                        tokio::spawn(async move {
-                            let text = format!("🔄 Now using {}/{}", to_name, to_model);
-                            if let Err(e) = super::governor::say(
+                        let http = http.clone();
+                        let handles = handles_cb.clone();
+                        let text = format!("🔄 Now using {}/{}", to_name, to_model);
+                        let note = super::tool_group::clip_note(&text);
+                        let handle = tokio::spawn(async move {
+                            let Some(mid) = *gmid.lock().await else {
+                                return;
+                            };
+                            let Some(group) = dstate.append_note(mid.get(), note).await else {
+                                return;
+                            };
+                            let edit = serenity::builder::EditMessage::new()
+                                .content(super::tool_group::render_content(&group))
+                                .embeds(super::tool_group::render_embeds(&group))
+                                .components(super::tool_group::render_components(
+                                    &group,
+                                    mid.get(),
+                                ));
+                            if let Some(Err(e)) = super::governor::edit_chrome(
                                 &dstate.governor,
                                 channel,
                                 &http,
-                                super::governor::Surface::Send,
-                                &text,
+                                mid,
+                                edit,
                             )
                             .await
                             {
-                                tracing::warn!(error = %e, "Discord: tracked turn provider switch post failed");
+                                tracing::debug!(
+                                    "Discord: tracked turn switch note edit failed: {e}"
+                                );
                             }
                         });
+                        if let Ok(mut g) = handles.lock() {
+                            g.push(handle);
+                        }
                     }
                     ProgressEvent::SuggestedOptions(options) => {
                         // Trace mode folded the answer into the bubble: post it

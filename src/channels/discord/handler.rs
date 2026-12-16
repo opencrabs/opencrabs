@@ -1812,48 +1812,89 @@ pub(crate) async fn handle_message(
                     max,
                     reason,
                 } => {
+                    // Fold the retry notice into the turn's trace bubble
+                    // instead of a standalone post per attempt. A retry storm
+                    // edits one message (notes capped at NOTE_CAP), never
+                    // spams hundreds. No bubble yet -> drop it: transient.
+                    // Does NOT touch last_trace_body / sent_intermediates, so
+                    // it can never be salvaged as the answer nor skip the real
+                    // final via dedup.
+                    let gmid = group_msg_id.clone();
+                    let dstate = group_state_cb.clone();
                     let http = http.clone();
                     let channel = channel;
-                    let dstate = group_state_cb.clone();
-                    tokio::spawn(async move {
-                        let text = format!(
-                            "⏳ {} — {}",
-                            crate::utils::retry::send_label(attempt, max),
-                            reason
-                        );
-                        if let Err(e) = super::governor::say(
+                    let handles = intermediate_handles_cb.clone();
+                    let text = format!(
+                        "⏳ {} — {}",
+                        crate::utils::retry::send_label(attempt, max),
+                        reason
+                    );
+                    let note = super::tool_group::clip_note(&text);
+                    let handle = tokio::spawn(async move {
+                        let Some(mid) = *gmid.lock().await else {
+                            return;
+                        };
+                        let Some(group) = dstate.append_note(mid.get(), note).await else {
+                            return;
+                        };
+                        let edit = serenity::builder::EditMessage::new()
+                            .content(super::tool_group::render_content(&group))
+                            .embeds(super::tool_group::render_embeds(&group))
+                            .components(super::tool_group::render_components(&group, mid.get()));
+                        if let Some(Err(e)) = super::governor::edit_chrome(
                             &dstate.governor,
                             channel,
                             &http,
-                            super::governor::Surface::Send,
-                            &text,
+                            mid,
+                            edit,
                         )
                         .await
                         {
-                            tracing::warn!(error = %e, "failed to send Discord message");
+                            tracing::debug!("Discord: retry trace note edit failed: {e}");
                         }
                     });
+                    if let Ok(mut g) = handles.lock() {
+                        g.push(handle);
+                    }
                 }
                 ProgressEvent::ProviderSwitched {
                     to_name, to_model, ..
                 } => {
+                    // Fold the switch notice into the trace bubble too: one
+                    // live edited message, never a standalone post per switch.
+                    let gmid = group_msg_id.clone();
+                    let dstate = group_state_cb.clone();
                     let http = http.clone();
                     let channel = channel;
-                    let dstate = group_state_cb.clone();
-                    tokio::spawn(async move {
-                        let text = format!("🔄 Now using {}/{}", to_name, to_model);
-                        if let Err(e) = super::governor::say(
+                    let handles = intermediate_handles_cb.clone();
+                    let text = format!("🔄 Now using {}/{}", to_name, to_model);
+                    let note = super::tool_group::clip_note(&text);
+                    let handle = tokio::spawn(async move {
+                        let Some(mid) = *gmid.lock().await else {
+                            return;
+                        };
+                        let Some(group) = dstate.append_note(mid.get(), note).await else {
+                            return;
+                        };
+                        let edit = serenity::builder::EditMessage::new()
+                            .content(super::tool_group::render_content(&group))
+                            .embeds(super::tool_group::render_embeds(&group))
+                            .components(super::tool_group::render_components(&group, mid.get()));
+                        if let Some(Err(e)) = super::governor::edit_chrome(
                             &dstate.governor,
                             channel,
                             &http,
-                            super::governor::Surface::Send,
-                            &text,
+                            mid,
+                            edit,
                         )
                         .await
                         {
-                            tracing::warn!(error = %e, "failed to send Discord message");
+                            tracing::debug!("Discord: provider switch trace note edit failed: {e}");
                         }
                     });
+                    if let Ok(mut g) = handles.lock() {
+                        g.push(handle);
+                    }
                 }
                 // Optional follow-up suggestions (#598): post tap-to-send
                 // buttons under the response. A tap injects the suggestion as a
