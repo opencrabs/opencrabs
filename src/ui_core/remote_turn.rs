@@ -20,7 +20,7 @@ pub fn adopts(window_busy: bool, pane_busy: bool, parked_busy: bool) -> bool {
 /// The label a row stored with `origin` carries on screen, or `None`.
 /// Only the A2A channel is labelled: a NULL origin is a row typed locally.
 pub fn origin_label(origin: Option<&str>) -> Option<&'static str> {
-    (origin == Some(crate::services::remote_turn::CHANNEL)).then_some("via remote")
+    (origin == Some(crate::services::remote_turn::CHANNEL)).then_some("via Crab Remote")
 }
 
 /// A bubble's header line: its time, and the origin label after it when
