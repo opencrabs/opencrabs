@@ -4209,11 +4209,16 @@ impl Render for Dashboard {
         if self.instance_repoint.is_some() {
             root = root.child(self.instance_repoint_modal(cx));
         }
+        // The co-work picker draws on its own gate (#3450): it used to sit
+        // inside the share card's check, so /cowork armed the state, the key
+        // hook ate every keystroke, and no dialog ever painted.
+        if self.instance_cowork.is_some() {
+            root = root.child(self.instance_cowork_modal(window, cx));
+        }
         // The sharing card is the mirror of the pairing form: it hands a code
         // out instead of taking one in, and it must sit above the strip that
         // opened it.
         if self.instance_share.is_some() {
-            root = root.child(self.instance_cowork_modal(window, cx));
             root = root.child(self.instance_share_modal(window, cx));
         }
         // The settings modal follows the same rule (#2878).
