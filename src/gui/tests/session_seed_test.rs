@@ -11,7 +11,11 @@
 //! project, not home, and the two call sites cannot drift.
 //!
 //! The window has no headless harness, so the route is held in the source,
-//! the same shape as the hydration pins (#3441).
+//! the same shape as the hydration pins (#3441). The seed decision itself is
+//! pure, so it is also called directly.
+
+use crate::agent_bridge::seed_working_directory;
+use std::path::PathBuf;
 
 const BRIDGE: &str = include_str!("../agent_bridge.rs");
 
@@ -44,5 +48,37 @@ fn new_session_creation_shares_the_same_seed() {
     assert!(
         body.contains("seeded_launch_cwd("),
         "new-session creation and the global boot share one seed decision so they cannot drift (#3460, #3304)"
+    );
+}
+
+#[test]
+fn a_bundle_launch_seeds_from_the_last_real_session_not_home() {
+    let home = PathBuf::from("/tmp/opencrabs-home-3460");
+    let repo = PathBuf::from("/tmp/srv/rs/opencrabs");
+    assert_eq!(
+        seed_working_directory(true, home.clone(), Some(repo.clone())),
+        repo,
+        "an accident launch with a recovered project dir lands on the project, not home"
+    );
+}
+
+#[test]
+fn a_bundle_launch_with_no_history_falls_back_to_home() {
+    let home = PathBuf::from("/tmp/opencrabs-home-3460");
+    assert_eq!(
+        seed_working_directory(true, home.clone(), None),
+        home,
+        "a brand-new install has no session to recover: home is the deterministic fallback"
+    );
+}
+
+#[test]
+fn a_terminal_launch_keeps_its_own_project_dir() {
+    let repo = PathBuf::from("/tmp/srv/rs/opencrabs");
+    let other = PathBuf::from("/tmp/some/other-3460");
+    assert_eq!(
+        seed_working_directory(false, repo.clone(), Some(other)),
+        repo,
+        "a real launch directory is never an accident: the recovery is not consulted"
     );
 }

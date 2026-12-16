@@ -754,7 +754,18 @@ async fn build(config: Config, sink: EventSink) -> Result<AgentBridge, String> {
     // System brain from the workspace brain files, same as the TUI.
     let brain_path = BrainLoader::resolve_path();
     let brain_loader = BrainLoader::new(brain_path.clone());
-    let working_directory = opencrabs::utils::cwd::launch_cwd();
+    // A bundle/service launch roots the process at `/` or a system dir, which
+    // `launch_cwd` heals to `~/.opencrabs` (#3304). Seeding the GLOBAL cwd from
+    // that home fallback re-roots every session that never persisted its own
+    // `/cd`: they fall back to the global (`get_working_directory_for_session`),
+    // so opening the window from a bundle moved them from their project to home
+    // (#3460). Recover the most recent real session directory instead, the same
+    // seed new-session creation uses, so an existing user's window lands where
+    // their last session lived. A terminal launch in a real project keeps its
+    // directory and never reads the DB; a brand-new install with no history
+    // still falls back to home. The read stays on the bootstrap reactor.
+    let working_directory =
+        seeded_launch_cwd(&opencrabs::services::SessionService::new(context.clone())).await;
     let runtime_info = RuntimeInfo {
         model: Some(provider.default_model().to_string()),
         provider: Some(provider.name().to_string()),
@@ -907,6 +918,46 @@ async fn last_good_session_dir(
         .find(|p| !opencrabs::utils::cwd::is_launch_accident(p))
 }
 
+/// The working-directory seed decision, split from its DB read so it is pure
+/// and testable without a window or a database (#3460). An accident launch
+/// cwd (`/`, a system dir, or the home fallback `launch_cwd` heals them to,
+/// #3304) means the process was NOT launched from a real project, so the seed
+/// comes from the most recent real session directory when one exists; with no
+/// history it stays the deterministic home fallback. A non-accident launch is
+/// a real directory the user chose (a terminal `cd repo && opencrabs`), so it
+/// is kept verbatim and the recovery is never consulted.
+pub(crate) fn seed_working_directory(
+    launch_is_accident: bool,
+    launch: std::path::PathBuf,
+    recovered: Option<std::path::PathBuf>,
+) -> std::path::PathBuf {
+    if launch_is_accident {
+        recovered.unwrap_or(launch)
+    } else {
+        launch
+    }
+}
+
+/// The working directory the GUI global bootstrap (`build`) and new-session
+/// creation (`spawn_create_session`) both seed from (#3460, #3304). One
+/// decision point so the two call sites cannot drift: before #3460 only
+/// new-session creation recovered the last real directory, while the global
+/// seed used plain `launch_cwd`, so a bundle launch re-rooted every session
+/// that never persisted its own `/cd` to `~/.opencrabs`. The DB read only runs
+/// when the process cwd is an accident; a terminal launch in a real project
+/// never touches the DB here. The read stays on the caller's existing
+/// bootstrap/worker reactor (4 MB thread), so no new pool entry point is
+/// needed in gui code.
+async fn seeded_launch_cwd(service: &opencrabs::services::SessionService) -> std::path::PathBuf {
+    let accident = opencrabs::utils::cwd::cwd_is_launch_accident();
+    let recovered = if accident {
+        last_good_session_dir(service).await
+    } else {
+        None
+    };
+    seed_working_directory(accident, opencrabs::utils::cwd::launch_cwd(), recovered)
+}
+
 /// Runs on a 4 MB thread like every other DB path here (gpui's background
 /// workers have tiny stacks), and only connects: migrations belong to the
 /// daemon and to the agent bootstrap, never to a UI action.
@@ -925,23 +976,12 @@ pub fn spawn_create_session(
                 .map_err(|e| db_failure_notice(&e, &db_path))?;
             let service =
                 opencrabs::services::SessionService::new(ServiceContext::new(db.pool().clone()));
-            // A bundle launch roots the process at `/` (#3304): seed the new
-            // session from the most recent real session directory instead, so
-            // an existing user's new chat lands where their last one lived.
-            // The query only runs when the process cwd is actually an
-            // accident; a terminal launch keeps its real directory and never
-            // touches the DB here.
-            let working_directory = Some(
-                if opencrabs::utils::cwd::cwd_is_launch_accident() {
-                    last_good_session_dir(&service)
-                        .await
-                        .unwrap_or_else(opencrabs::utils::cwd::launch_cwd)
-                } else {
-                    opencrabs::utils::cwd::launch_cwd()
-                }
-                .to_string_lossy()
-                .to_string(),
-            );
+            // Same recovery-backed seed the global bootstrap uses (#3460,
+            // #3304): a bundle launch lands the new chat on the last real
+            // project, a terminal launch keeps its directory. One decision
+            // point so the two call sites cannot drift.
+            let working_directory =
+                Some(seeded_launch_cwd(&service).await.to_string_lossy().to_string());
             service
                 .create_session_with_provider(
                     Some("New Chat".to_string()),
