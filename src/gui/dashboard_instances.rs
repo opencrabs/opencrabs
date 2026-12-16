@@ -4513,7 +4513,15 @@ impl Dashboard {
                 // parent row it sits under.
                 let sessions = ids
                     .iter()
-                    .filter(|id| !self.sessions.parents.contains_key(id))
+                    .filter(|id| {
+                        // `Selection` stores ids verbatim as strings; the
+                        // parents map is keyed by Uuid, so parse before the
+                        // lookup. An id that will not parse is no topic id
+                        // either way, so it counts as a session.
+                        id.parse::<uuid::Uuid>()
+                            .map(|u| !self.sessions.parents.contains_key(&u))
+                            .unwrap_or(true)
+                    })
                     .count();
                 let topics = ids.len() - sessions;
                 let part = |n: usize, one: &str, many: &str| {
@@ -4769,6 +4777,9 @@ impl Dashboard {
                 } else if topic_index.is_none() {
                     Some(
                         div()
+                            // Spacer arm must match the fold arm's
+                            // Stateful<Div>, gpui if/else arms unify strictly.
+                            .id(SharedString::from(format!("cowork-space-{i}")))
                             .flex_none()
                             .w(rems(1.0))
                             .child(SharedString::from(" ")),
