@@ -59,6 +59,9 @@ pub mod rate;
 // A remote crab's tool approval as the window holds it (#3251): the card's
 // state machine and the escaping of what it prints, with no toolkit in it.
 pub mod remote_approval;
+// Which card takes a turn a remote app started, and how its rows are labelled
+// (#3456).
+pub mod remote_turn;
 pub mod scroll;
 pub mod session_preview;
 pub mod split;

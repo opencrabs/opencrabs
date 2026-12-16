@@ -265,6 +265,9 @@ pub enum TuiEvent {
     ChannelProcessingStarted(Uuid),
     /// A remote channel finished processing a session.
     ChannelProcessingFinished(Uuid),
+    /// A remote app started a turn over A2A (#3456): the question, drawn in
+    /// the open session at once instead of when the turn's rows are reloaded.
+    RemoteUserMessage { session_id: Uuid, text: String },
 
     /// A pending request was resumed on startup — TUI must track the cancel token
     /// so double-Escape can abort it.

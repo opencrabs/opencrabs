@@ -228,11 +228,126 @@ pub enum TurnEvent {
         text: String,
         display: Option<String>,
     },
+    /// A remote caller started a turn on `session` (#3456): an A2A
+    /// `message/send` from a paired app. It runs on this process's agent, so
+    /// the window learns of it here and opens the same card a send opens.
+    RemoteTurnStarted {
+        session: Uuid,
+        /// The question, as the user row will hold it.
+        text: String,
+        /// The channel it came in on (`a2a`).
+        origin: String,
+    },
+    /// A step of a remote turn. Reaches a card only when that card took the
+    /// turn on [`TurnEvent::RemoteTurnStarted`], so it never paints into a
+    /// local turn running in the same session.
+    RemoteProgress(Uuid, ProgressEvent, std::time::Instant),
+    /// A remote turn ended. The window settles it through the `Done` or
+    /// `Failed` path a local turn takes, which reloads the rows.
+    RemoteTurnEnded {
+        session: Uuid,
+        outcome: RemoteOutcome,
+    },
     /// Personalized brain files were written from the onboarding notes; carries
     /// the line naming how many landed.
     BrainReady(String),
     /// Brain generation could not finish; carries the reason.
     BrainFailed(String),
+}
+
+/// How a remote turn ended (#3456).
+#[derive(Debug, Clone, PartialEq)]
+pub enum RemoteOutcome {
+    /// The answer is in the rows. Carries the last prompt size the turn
+    /// reported, for the footer.
+    Done { context_tokens: Option<u32> },
+    /// The turn failed; the message the remote caller got.
+    Failed(String),
+    /// The remote caller stopped it.
+    Cancelled,
+}
+
+/// The window's reading of one hub echo (#3456). `last_ctx` keeps each
+/// remote turn's latest prompt size so its settle can print it. Pure, so the
+/// mapping is pinned by test without a hub or a window.
+pub fn remote_echo_event(
+    echo: opencrabs::a2a::handler::gui_stream::Echo,
+    last_ctx: &mut std::collections::HashMap<Uuid, u32>,
+    at: std::time::Instant,
+) -> Option<TurnEvent> {
+    use opencrabs::a2a::handler::gui_stream::Echo;
+    use opencrabs::remote::events::Event;
+    let event = match echo {
+        Echo::Started {
+            session_id,
+            text,
+            origin,
+        } => {
+            last_ctx.remove(&session_id);
+            return Some(TurnEvent::RemoteTurnStarted {
+                session: session_id,
+                text,
+                origin,
+            });
+        }
+        Echo::Event(event) => event,
+    };
+    let (session, outcome) = match event {
+        Event::Turn {
+            session_id,
+            progress,
+        } => {
+            if let ProgressEvent::TokenCount(count) = &progress {
+                last_ctx.insert(session_id, (*count).min(u32::MAX as usize) as u32);
+            }
+            return Some(TurnEvent::RemoteProgress(session_id, progress, at));
+        }
+        Event::TurnDone { session_id } => (
+            session_id,
+            RemoteOutcome::Done {
+                context_tokens: last_ctx.get(&session_id).copied(),
+            },
+        ),
+        Event::TurnFailed {
+            session_id,
+            message,
+        } => (session_id, RemoteOutcome::Failed(message)),
+        Event::TurnCancelled { session_id } => (session_id, RemoteOutcome::Cancelled),
+        // A remote turn's question is answered by the remote surface that
+        // watches it; the window has no answer path for it yet.
+        Event::TranscriptChanged { .. } | Event::ApprovalRequested { .. } => return None,
+    };
+    last_ctx.remove(&session);
+    Some(TurnEvent::RemoteTurnEnded { session, outcome })
+}
+
+/// Follow the turns remote callers run on this process (#3456). The A2A
+/// gateway runs inside the window's process and publishes each turn on the
+/// hub, which only `/gui/events` clients read; this hands the hub's echo to
+/// the window's sink so the open conversation shows the turn as it runs.
+fn spawn_remote_echo(sink: EventSink) {
+    let mut echo = opencrabs::a2a::handler::gui_stream::hub().echo();
+    tokio::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
+        let mut last_ctx = std::collections::HashMap::new();
+        loop {
+            let echoed = match echo.recv().await {
+                Ok(echoed) => echoed,
+                // A burst the window could not keep up with: the settle that
+                // follows reloads the rows, so what was skipped still lands.
+                Err(RecvError::Lagged(missed)) => {
+                    crate::logging::info(&format!("remote echo: skipped {missed} events"));
+                    continue;
+                }
+                Err(RecvError::Closed) => break,
+            };
+            if let Some(event) = remote_echo_event(echoed, &mut last_ctx, std::time::Instant::now())
+                && sink.send(event).is_err()
+            {
+                break;
+            }
+        }
+    });
 }
 
 /// Everything the UI needs to drive turns. Built by [`bootstrap`], delivered
@@ -887,6 +1002,10 @@ async fn build(config: Config, sink: EventSink) -> Result<AgentBridge, String> {
     // ledger carried on. Detached: the scan is a DB round trip and the resumes
     // are their own threads, so the window is usable while they start.
     spawn_boot_resume(bridge.service.clone(), db.pool().clone(), sink.clone());
+
+    // Turns a remote app sends over A2A show in the open window as they run
+    // (#3456), not only after the conversation is reopened.
+    spawn_remote_echo(sink.clone());
 
     Ok(bridge)
 }
@@ -3660,5 +3779,86 @@ mod tests {
         let notice = db_failure_notice(&other, path);
         assert!(notice.contains("/tmp/oc-test/opencrabs.db"), "{notice}");
         assert!(notice.contains("some unexpected failure"), "{notice}");
+    }
+    /// A remote turn read off the hub's echo becomes the window's own events
+    /// (#3456): the question opens a card, each step is progress, and the end
+    /// carries the last prompt size the turn reported so the footer can print
+    /// it.
+    #[test]
+    fn a_remote_turn_echo_maps_to_start_progress_and_end() {
+        use opencrabs::a2a::handler::gui_stream::Echo;
+        use opencrabs::remote::events::Event;
+        let session = Uuid::new_v4();
+        let mut last_ctx = std::collections::HashMap::new();
+        let at = std::time::Instant::now();
+
+        let started = remote_echo_event(
+            Echo::Started {
+                session_id: session,
+                text: "hi".to_string(),
+                origin: "a2a".to_string(),
+            },
+            &mut last_ctx,
+            at,
+        );
+        assert!(matches!(
+            started,
+            Some(TurnEvent::RemoteTurnStarted { session: s, ref text, ref origin })
+                if s == session && text == "hi" && origin == "a2a"
+        ));
+
+        let step = remote_echo_event(
+            Echo::Event(Event::Turn {
+                session_id: session,
+                progress: ProgressEvent::TokenCount(1234),
+            }),
+            &mut last_ctx,
+            at,
+        );
+        assert!(matches!(
+            step,
+            Some(TurnEvent::RemoteProgress(s, ProgressEvent::TokenCount(1234), _)) if s == session
+        ));
+
+        let done = remote_echo_event(
+            Echo::Event(Event::TurnDone {
+                session_id: session,
+            }),
+            &mut last_ctx,
+            at,
+        );
+        assert!(matches!(
+            done,
+            Some(TurnEvent::RemoteTurnEnded {
+                session: s,
+                outcome: RemoteOutcome::Done { context_tokens: Some(1234) },
+            }) if s == session
+        ));
+        assert!(last_ctx.is_empty(), "the turn's size outlived it");
+
+        let cancelled = remote_echo_event(
+            Echo::Event(Event::TurnCancelled {
+                session_id: session,
+            }),
+            &mut last_ctx,
+            at,
+        );
+        assert!(matches!(
+            cancelled,
+            Some(TurnEvent::RemoteTurnEnded {
+                outcome: RemoteOutcome::Cancelled,
+                ..
+            })
+        ));
+        assert!(
+            remote_echo_event(
+                Echo::Event(Event::TranscriptChanged {
+                    session_id: session
+                }),
+                &mut last_ctx,
+                at,
+            )
+            .is_none()
+        );
     }
 }
