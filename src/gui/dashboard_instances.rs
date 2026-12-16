@@ -3877,7 +3877,7 @@ impl Dashboard {
         });
         vec![
             menu::menu_item("generate remote access code").on_click(share),
-            menu::menu_item("co-work code (pick sessions)").on_click(cowork),
+            menu::menu_item("co-work code (pick sessions and topics)").on_click(cowork),
             menu::menu_item("pair a crab").on_click(pair),
             menu::menu_item("settings for this machine").on_click(settings),
         ]
@@ -4134,57 +4134,43 @@ impl Dashboard {
         if !self.instance_rail {
             return;
         }
-        let rows = self
-            .sessions
-            .visible()
-            .map(|s| {
-                (
-                    s.id,
-                    s.title
-                        .clone()
-                        .unwrap_or_else(|| "untitled session".to_string()),
-                )
-            })
-            .collect();
-        self.instance_cowork = Some(CoworkPick {
-            rows,
-            picked: HashSet::new(),
-            cursor: 0,
-        });
+        // Same tree the terminal builds: visible sessions in rail order,
+        // topics nested under their parents, with the live Telegram topic
+        // names so the modal paints what the rail paints (#3452).
+        let items: Vec<Session> = self.sessions.visible().cloned().collect();
+        self.instance_cowork = Some(CoworkPick::from_sessions(
+            &items,
+            &self.sessions.parents,
+            &self.sessions.topic_titles,
+        ));
         logging::debug(&format!(
-            "cowork picker armed rows={}",
+            "cowork picker armed rows={} ids={}",
             self.instance_cowork
                 .as_ref()
-                .map_or(0, |pick| pick.rows.len())
+                .map_or(0, |pick| pick.rows.len()),
+            self.instance_cowork
+                .as_ref()
+                .map_or(0, |pick| pick.total_ids())
         ));
         cx.notify();
     }
 
-    /// Move the picker's keyboard cursor, clamped to the rows.
+    /// Move the picker's keyboard cursor, clamped to the visible rows.
     pub(crate) fn instance_cowork_pick(&mut self, delta: isize, cx: &mut Context<Self>) {
         let Some(pick) = self.instance_cowork.as_mut() else {
             return;
         };
-        let len = pick.rows.len();
-        if len == 0 {
-            return;
-        }
-        let next = pick.cursor as isize + delta;
-        pick.cursor = next.clamp(0, len as isize - 1) as usize;
+        pick.move_cursor(delta);
         cx.notify();
     }
 
-    /// Toggle the row under the picker's cursor.
+    /// Toggle the visible row under the picker's cursor: a session row
+    /// flips its whole group, a topic row flips itself.
     pub(crate) fn instance_cowork_toggle(&mut self, cx: &mut Context<Self>) {
         let Some(pick) = self.instance_cowork.as_mut() else {
             return;
         };
-        if let Some((id, _)) = pick.rows.get(pick.cursor) {
-            let id = *id;
-            if !pick.picked.remove(&id) {
-                pick.picked.insert(id);
-            }
-        }
+        pick.toggle_at(pick.cursor);
         cx.notify();
     }
 
@@ -4195,12 +4181,33 @@ impl Dashboard {
             return;
         };
         pick.cursor = index;
-        if let Some((id, _)) = pick.rows.get(index) {
-            let id = *id;
-            if !pick.picked.remove(&id) {
-                pick.picked.insert(id);
-            }
-        }
+        pick.toggle_at(index);
+        cx.notify();
+    }
+
+    /// A click on a disclosure arrow: the cursor lands on the session row
+    /// and its topics fold open or shut (#3452).
+    pub(crate) fn instance_cowork_fold_at(
+        &mut self,
+        index: usize,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pick) = self.instance_cowork.as_mut() else {
+            return;
+        };
+        pick.cursor = index;
+        pick.fold_at(index, open);
+        cx.notify();
+    }
+
+    /// The keyboard's left/right: fold or open the topics of the session
+    /// under the cursor (#3452).
+    pub(crate) fn instance_cowork_fold(&mut self, open: bool, cx: &mut Context<Self>) {
+        let Some(pick) = self.instance_cowork.as_mut() else {
+            return;
+        };
+        pick.fold_at(pick.cursor, open);
         cx.notify();
     }
 
@@ -4212,34 +4219,36 @@ impl Dashboard {
         cx.notify();
     }
 
-    /// Mint the co-work code from what the picker holds: every row ticked
-    /// mints "every session", a subset mints exactly the picked ids in rail
-    /// order. An empty pick never reaches here: the mint button is disabled
-    /// and the picker says why.
+    /// Mint the co-work code from what the picker holds: every markable id
+    /// ticked mints "every session", a subset mints exactly the picked ids
+    /// (sessions and topics) in tree order. An empty pick never reaches
+    /// here: the mint button is disabled and the picker says why.
     pub(crate) fn instance_cowork_mint(&mut self, cx: &mut Context<Self>) {
         let Some(pick) = self.instance_cowork.as_ref() else {
             return;
         };
         // The disabled mint button's click arrives too: nothing picked mints
         // nothing, so the guard lives here and not only in the paint.
-        if pick.picked.is_empty() {
+        let ids = pick.mint_ids();
+        if ids.is_empty() {
             return;
         }
-        let selection = if pick.picked.len() == pick.rows.len() && !pick.rows.is_empty() {
+        let selection = if pick.covers_everything() {
             Selection::All
         } else {
-            Selection::Sessions(
-                pick.rows
-                    .iter()
-                    .filter(|(id, _)| pick.picked.contains(id))
-                    .map(|(id, _)| id.to_string())
-                    .collect(),
-            )
+            Selection::Sessions(ids.iter().map(|id| id.to_string()).collect())
         };
-        let minted = pick.picked.len();
+        let sessions = pick
+            .rows
+            .iter()
+            .filter(|r| pick.picked.contains(&r.id))
+            .count();
+        let topics = ids.len() - sessions;
         self.instance_cowork_remint(selection, cx);
         self.instance_cowork = None;
-        logging::debug(&format!("cowork code minted sessions={minted}"));
+        logging::debug(&format!(
+            "cowork code minted sessions={sessions} topics={topics}"
+        ));
     }
 
     /// Mint a co-work code for `selection` and show its card. Shared by the
@@ -4303,8 +4312,9 @@ impl Dashboard {
     }
 
     /// The co-work picker owns every key while it is up: arrows move the
-    /// cursor, space toggles the row under it, enter mints, escape closes.
-    /// Nothing it does not use reaches the composer underneath.
+    /// cursor, space toggles the row under it, left and right fold or open
+    /// the session's topics, enter mints, escape closes. Nothing it does
+    /// not use reaches the composer underneath.
     pub(crate) fn cowork_key(&mut self, ks: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
         match ks.key.as_str() {
             "escape" => {
@@ -4317,6 +4327,14 @@ impl Dashboard {
             }
             "down" => {
                 self.instance_cowork_pick(1, cx);
+                true
+            }
+            "left" => {
+                self.instance_cowork_fold(false, cx);
+                true
+            }
+            "right" => {
+                self.instance_cowork_fold(true, cx);
                 true
             }
             "space" => {
@@ -4490,19 +4508,33 @@ impl Dashboard {
                 Some("read-only: the other crab sees every session".to_string()),
             ),
             ShareMint::Cowork(Selection::Sessions(ids)) => {
-                let noun = if ids.len() == 1 {
-                    "session"
-                } else {
-                    "sessions"
+                // The pick mixes sessions and topics (#3452); the rail's
+                // parents map tells them apart: a topic id is one whose
+                // parent row it sits under.
+                let sessions = ids
+                    .iter()
+                    .filter(|id| !self.sessions.parents.contains_key(id))
+                    .count();
+                let topics = ids.len() - sessions;
+                let part = |n: usize, one: &str, many: &str| {
+                    if n == 1 {
+                        format!("{n} {one}")
+                    } else {
+                        format!("{n} {many}")
+                    }
                 };
-                (
-                    "Co-work access to this crab".to_string(),
-                    Some(format!(
-                        "read-only: the other crab sees {} {} you picked",
-                        ids.len(),
-                        noun
+                let mut note = "read-only: the other crab sees ".to_string();
+                match (sessions, topics) {
+                    (s, 0) => note.push_str(&part(s, "session", "sessions")),
+                    (0, t) => note.push_str(&part(t, "topic", "topics")),
+                    (s, t) => note.push_str(&format!(
+                        "{} and {}",
+                        part(s, "session", "sessions"),
+                        part(t, "topic", "topics")
                     )),
-                )
+                }
+                note.push_str(" you picked");
+                ("Co-work access to this crab".to_string(), Some(note))
             }
         };
 
@@ -4706,16 +4738,79 @@ impl Dashboard {
         };
 
         let rows: Vec<AnyElement> = pick
-            .rows
+            .visible()
             .iter()
             .enumerate()
-            .map(|(i, (id, title))| {
-                let ticked = pick.picked.contains(id);
+            .map(|(i, &(row_index, topic_index))| {
+                let row = &pick.rows[row_index];
                 let cursor_row = i == pick.cursor;
                 let toggle = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
                     this.instance_cowork_toggle_at(i, cx);
                 });
-                let row = div()
+                // Session rows carry a disclosure when they have topics to
+                // fold; a click there folds instead of toggling, so the
+                // arrow and the checkbox stay two gestures (#3452).
+                let disclosure = if topic_index.is_none() && !row.topics.is_empty() {
+                    let open = pick.expanded.contains(&row.id);
+                    let fold = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+                        this.instance_cowork_fold_at(i, !open, cx);
+                    });
+                    Some(
+                        div()
+                            .id(SharedString::from(format!("cowork-fold-{i}")))
+                            .flex_none()
+                            .w(rems(1.0))
+                            .text_size(rems(0.75))
+                            .text_color(rgb(shown.text_faint))
+                            .cursor_pointer()
+                            .on_click(fold)
+                            .child(SharedString::from(if open { "▾" } else { "▸" })),
+                    )
+                } else if topic_index.is_none() {
+                    Some(
+                        div()
+                            .flex_none()
+                            .w(rems(1.0))
+                            .child(SharedString::from(" ")),
+                    )
+                } else {
+                    None
+                };
+                let (tick, tick_color) = match topic_index {
+                    None => {
+                        let mark = pick.group_mark(row_index);
+                        (
+                            match mark {
+                                GroupMark::Whole => "[x]",
+                                GroupMark::Mixed => "[~]",
+                                GroupMark::Zero => "[ ]",
+                            },
+                            if mark == GroupMark::Zero {
+                                shown.text_faint
+                            } else {
+                                shown.accent
+                            },
+                        )
+                    }
+                    Some(t) => {
+                        let (id, _) = &row.topics[t];
+                        let ticked = pick.picked.contains(id);
+                        (
+                            if ticked { "[x]" } else { "[ ]" },
+                            if ticked {
+                                shown.accent
+                            } else {
+                                shown.text_faint
+                            },
+                        )
+                    }
+                };
+                let title = match topic_index {
+                    None => row.title.clone(),
+                    Some(t) => row.topics[t].1.clone(),
+                };
+                // Topic lines sit under their session, one indent step.
+                let row_el = div()
                     .id(SharedString::from(format!("cowork-row-{i}")))
                     .flex()
                     .flex_row()
@@ -4726,32 +4821,34 @@ impl Dashboard {
                     .py_1()
                     .rounded_md()
                     .cursor_pointer()
+                    .ml(rems(if topic_index.is_some() { 1.25 } else { 0.0 }))
                     .on_click(toggle);
-                let row = if cursor_row {
-                    row.bg(rgb(shown.panel_hi))
+                let row_el = if cursor_row {
+                    row_el.bg(rgb(shown.panel_hi))
                 } else {
-                    row
+                    row_el
                 };
-                row.child(
-                    div()
-                        .flex_none()
-                        .text_size(rems(0.75))
-                        .text_color(rgb(if ticked {
-                            shown.accent
-                        } else {
-                            shown.text_faint
-                        }))
-                        .child(SharedString::from(if ticked { "[x]" } else { "[ ]" })),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(rems(0.75))
-                        .text_color(rgb(shown.text))
-                        .child(SharedString::from(title.clone())),
-                )
-                .into_any_element()
+                let mut row_el = row_el;
+                if let Some(arrow) = disclosure {
+                    row_el = row_el.child(arrow);
+                }
+                row_el
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(rems(0.75))
+                            .text_color(rgb(tick_color))
+                            .child(SharedString::from(tick)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(rems(0.75))
+                            .text_color(rgb(shown.text))
+                            .child(SharedString::from(title)),
+                    )
+                    .into_any_element()
             })
             .collect();
 
@@ -4771,7 +4868,7 @@ impl Dashboard {
 
         let mut body: Vec<AnyElement> = Vec::new();
         body.push(line(
-            "a co-work code is read-only: the other crab can look at the sessions you pick, and nothing else"
+            "a co-work code is read-only: the other crab can look at the sessions and topics you pick, and nothing else"
                 .to_string(),
             0.75,
             shown.text_faint,
@@ -4824,9 +4921,9 @@ impl Dashboard {
                 .child(button("instance-cowork-cancel", "cancel", false).on_click(cancel))
                 .child(line(
                     if empty {
-                        "pick at least one session".to_string()
+                        "pick at least one session or topic".to_string()
                     } else {
-                        format!("{} of {} picked", pick.picked.len(), pick.rows.len())
+                        format!("{} of {} picked", pick.picked.len(), pick.total_ids())
                     },
                     0.6875,
                     shown.text_faint,
@@ -4837,7 +4934,7 @@ impl Dashboard {
         modal_shell::render(
             modal_shell::ModalView {
                 id: "instance-cowork-modal",
-                title: "Co-work: pick the sessions the other crab sees".to_string(),
+                title: "Co-work: pick the sessions and topics the other crab sees".to_string(),
                 subtitle: "read-only, enforced on this machine".to_string(),
                 actions: None,
                 header_close: true,
@@ -4852,7 +4949,8 @@ impl Dashboard {
                     .into_any_element(),
                 footer: Some(
                     modal_shell::footer(
-                        "arrows move · space toggles · enter mints · esc closes".to_string(),
+                        "arrows move · space toggles · left/right fold topics · enter mints · esc closes"
+                            .to_string(),
                     )
                     .into_any_element(),
                 ),
@@ -5119,22 +5217,14 @@ pub(crate) fn tunnel_blocked(a2a: &opencrabs::config::A2aConfig) -> Option<&'sta
     )
 }
 
-/// The co-work picker's snapshot: home's visible sessions at open time,
-/// in rail order, and the picked set. A session created after the picker
-/// opened is not in the rows and so cannot be picked; a minted code sees
-/// exactly the ids it was minted with, never a live query.
-#[derive(Clone)]
-pub(crate) struct CoworkPick {
-    /// Rail-order rows at open time: the id and its title (or a
-    /// fallback), so the picker paints what the owner recognises.
-    pub(crate) rows: Vec<(uuid::Uuid, String)>,
-    /// The picked ids. A mint picks every row or a subset: everything
-    /// ticked mints [`Selection::All`], a subset mints
-    /// [`Selection::Sessions`] in rail order.
-    pub(crate) picked: HashSet<uuid::Uuid>,
-    /// The keyboard cursor, for the modal that owns the keyboard.
-    pub(crate) cursor: usize,
-}
+/// The co-work picker's snapshot. One model for both surfaces: the desktop
+/// modal and the terminal's picker share
+/// [`opencrabs::tui::app::cowork_picker::CoworkPick`], so a code minted
+/// here and a code minted there can never disagree on what it covers
+/// (#3452). The snapshot is taken at open time: a session created after
+/// the picker opened is not in the rows and so cannot be picked; a minted
+/// code sees exactly the ids it was minted with, never a live query.
+pub use opencrabs::tui::app::cowork_picker::{CoworkPick, GroupMark};
 
 /// What the card's code grants. The card remembers its grant so the "new
 /// code" button re-mints the same one: regenerating a co-work card must

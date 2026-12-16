@@ -127,7 +127,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     },
     SlashCommand {
         name: "/cowork",
-        description: "Pick the sessions to share with another crab (scoped invite)",
+        description: "Pick the sessions and topics to share with another crab (scoped invite)",
     },
     SlashCommand {
         name: "/approve",
