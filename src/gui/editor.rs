@@ -4997,7 +4997,10 @@ mod tests {
     fn a_take_keeps_the_picture_and_the_words_ahead_of_its_clip() {
         let sent = "fix this <<IMG:/fixtures/a b.png>> the knob came off <<AUD:/voice/take.wav>>";
         let (words, clip) = split_audio_marker(sent).expect("the clip makes it a voice note");
-        assert_eq!(words, "fix this <<IMG:/fixtures/a b.png>> the knob came off");
+        assert_eq!(
+            words,
+            "fix this <<IMG:/fixtures/a b.png>> the knob came off"
+        );
         assert_eq!(clip, "<<AUD:/voice/take.wav>>");
     }
 
@@ -5017,7 +5020,10 @@ mod tests {
             message_with_markers("fix this the knob came off", std::slice::from_ref(&picture))
         );
         let (words, clip) = split_audio_marker(&sent).expect("the clip makes it a voice note");
-        assert_eq!(words, "fix this the knob came off <<IMG:/fixtures/a b.png>>");
+        assert_eq!(
+            words,
+            "fix this the knob came off <<IMG:/fixtures/a b.png>>"
+        );
         assert_eq!(clip, "<<AUD:/voice/take.wav>>");
 
         // The send doors build the row as the words plus the clip.
@@ -5702,7 +5708,10 @@ mod tests {
         let submit = src
             .split("fn submit(")
             .nth(1)
-            .and_then(|rest| rest.split("/// The payload one send puts on the wire").next())
+            .and_then(|rest| {
+                rest.split("/// The payload one send puts on the wire")
+                    .next()
+            })
             .expect("send");
         assert!(
             !submit.contains("payload.push_str(&draft.text)"),
