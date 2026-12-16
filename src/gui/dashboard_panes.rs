@@ -449,7 +449,8 @@ impl Dashboard {
         };
         logging::debug(&format!(
             "window active -> caret held={}",
-            held.map(CaretHolder::name).unwrap_or_else(|| self.caret_owner_name(window, cx))
+            held.map(CaretHolder::name)
+                .unwrap_or_else(|| self.caret_owner_name(window, cx))
         ));
         if held.is_some() {
             self.refocus = Some(target);
