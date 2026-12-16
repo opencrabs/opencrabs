@@ -4151,6 +4151,12 @@ impl Dashboard {
             picked: HashSet::new(),
             cursor: 0,
         });
+        logging::debug(&format!(
+            "cowork picker armed rows={}",
+            self.instance_cowork
+                .as_ref()
+                .map_or(0, |pick| pick.rows.len())
+        ));
         cx.notify();
     }
 
@@ -4200,7 +4206,9 @@ impl Dashboard {
 
     /// Close the picker without minting.
     pub(crate) fn instance_cowork_close(&mut self, cx: &mut Context<Self>) {
-        self.instance_cowork = None;
+        if self.instance_cowork.take().is_some() {
+            logging::debug("cowork picker closed");
+        }
         cx.notify();
     }
 
@@ -4228,8 +4236,10 @@ impl Dashboard {
                     .collect(),
             )
         };
+        let minted = pick.picked.len();
         self.instance_cowork_remint(selection, cx);
         self.instance_cowork = None;
+        logging::debug(&format!("cowork code minted sessions={minted}"));
     }
 
     /// Mint a co-work code for `selection` and show its card. Shared by the
