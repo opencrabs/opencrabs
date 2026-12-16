@@ -97,16 +97,14 @@ impl CoworkPick {
         // Topics first, so a parent row exists before its topics hang off it.
         let mut under_parent: std::collections::HashMap<uuid::Uuid, Vec<(uuid::Uuid, String)>> =
             std::collections::HashMap::new();
-        let mut orphans: Vec<(uuid::Uuid, String)> = Vec::new();
         for s in sessions {
-            match parents.get(&s.id) {
-                Some(parent) if listed.contains(parent) => {
+            if let Some(parent) = parents.get(&s.id) {
+                if listed.contains(parent) {
                     under_parent
                         .entry(*parent)
                         .or_default()
                         .push((s.id, title(s)));
                 }
-                _ => orphans.push((s.id, title(s))),
             }
         }
         let mut rows: Vec<CoworkRow> = Vec::new();
@@ -122,14 +120,6 @@ impl CoworkPick {
                 id,
                 title: title(s),
                 topics: under_parent.remove(&id).unwrap_or_default(),
-            });
-        }
-        // Orphan topics keep their own row, in list order, at the end.
-        for (id, t) in orphans {
-            rows.push(CoworkRow {
-                id,
-                title: t,
-                topics: Vec::new(),
             });
         }
         Self {
@@ -222,13 +212,16 @@ impl CoworkPick {
     }
 
     /// Open or close the fold of the session under the visible row at
-    /// `index`. `true` when the fold changed; a topicless session or a
-    /// topic row never changes anything.
+    /// `index`; a topic row folds its parent session. `true` when the
+    /// fold changed; a topicless session, or an open on an already open
+    /// group, changes nothing. After a collapse the cursor lands back on
+    /// the session row it folded, so a cursor that sat on a hidden topic
+    /// is not left pointing at whatever slid into its place.
     pub fn fold_at(&mut self, index: usize, open: bool) -> bool {
-        let Some(&(row_index, topic_index)) = self.visible().get(index) else {
+        let Some(&(row_index, _)) = self.visible().get(index) else {
             return false;
         };
-        if topic_index.is_some() || self.rows[row_index].topics.is_empty() {
+        if self.rows[row_index].topics.is_empty() {
             return false;
         }
         let changed = if open {
@@ -237,10 +230,12 @@ impl CoworkPick {
             self.expanded.remove(&self.rows[row_index].id)
         };
         if changed && !open {
-            // Collapsing may have pulled rows out from under the cursor;
-            // land it back on the session row it folded.
-            if self.cursor >= self.visible_len() {
-                self.cursor = self.visible_len().saturating_sub(1);
+            let landed = self
+                .visible()
+                .iter()
+                .position(|&(r, t)| r == row_index && t.is_none());
+            if let Some(pos) = landed {
+                self.cursor = pos;
             }
         }
         changed
@@ -384,6 +379,8 @@ fn invite_body(
         )
     };
     let mut out = scope_line;
+    out.push_str("\n\n");
+    out.push_str(code);
     if let Some(w) = warning {
         out.push_str("\n\n");
         out.push_str(w);
@@ -538,7 +535,7 @@ mod tests {
     fn collapsing_under_the_cursor_lands_it_back_on_the_session() {
         let mut pick = pick_with(None);
         pick.expanded.insert(pick.rows[0].id);
-        pick.cursor = 4; // the last topic of session 1
+        pick.cursor = 2; // the last topic of session 1
         assert_eq!(decide(&mut pick, &key(KeyCode::Left)), CoworkOutcome::Fold);
         assert_eq!(pick.cursor, 0);
     }

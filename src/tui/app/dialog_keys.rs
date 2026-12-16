@@ -917,7 +917,14 @@ mod tests {
                             topics: Vec::new(),
                         },
                     ],
-                    expanded: HashSet::new(),
+                    expanded: if *code == KeyCode::Left {
+                        // Left closes what is open, Right opens what is
+                        // closed; each replay starts in the state where
+                        // its verb applies.
+                        HashSet::from([id_a])
+                    } else {
+                        HashSet::new()
+                    },
                     picked: HashSet::from([id_b]),
                     cursor: 0,
                 };
