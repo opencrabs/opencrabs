@@ -121,7 +121,7 @@ fn summary_card_warning_shares_the_label_line() {
         .and_then(|rest| rest.split("\n}").next())
         .expect("cell() lives in usage_view.rs");
     let (head, rest) = cell
-        .split(".child(head)")
+        .split_once(".child(head)")
         .expect("the label line is the card's first child");
     assert!(head.contains(".justify_between()"));
     assert!(head.contains("palette::current().warn"));
