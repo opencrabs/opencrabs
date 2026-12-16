@@ -4761,6 +4761,62 @@ impl Dashboard {
                 .child(SharedString::from(label))
         };
 
+        // The footer mirrors the terminal's dialog table: key then verb,
+        // dot-separated pairs in table order, keys bright and verbs faint,
+        // so both surfaces teach the same moves in the same words.
+        let hint = |key: &'static str, verb: &'static str| {
+            div()
+                .flex_none()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(rems(0.6875))
+                        .text_color(rgb(shown.text))
+                        .child(SharedString::from(key)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(rems(0.6875))
+                        .text_color(rgb(shown.text_faint))
+                        .child(SharedString::from(verb)),
+                )
+        };
+        let mut hints = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_x_2()
+            .gap_y_1()
+            .w_full();
+        for (i, (key, verb)) in [
+            ("↑↓", "move"),
+            ("←→", "fold topics"),
+            ("space", "pick"),
+            ("ctrl+A", "select all"),
+            ("enter", "mint"),
+            ("esc", "close"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if i > 0 {
+                hints = hints.child(
+                    div()
+                        .flex_none()
+                        .text_size(rems(0.6875))
+                        .text_color(rgb(shown.text_faint))
+                        .child(SharedString::from("·")),
+                );
+            }
+            hints = hints.child(hint(key, verb));
+        }
+
         let rows: Vec<AnyElement> = pick
             .visible()
             .iter()
@@ -4991,13 +5047,7 @@ impl Dashboard {
                     .gap_2()
                     .children(body)
                     .into_any_element(),
-                footer: Some(
-                    modal_shell::footer(
-                        "arrows move · space toggles · left/right fold topics · enter mints · esc closes"
-                            .to_string(),
-                    )
-                    .into_any_element(),
-                ),
+                footer: Some(hints.into_any_element()),
                 width,
                 max_height,
             },

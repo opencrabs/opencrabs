@@ -755,27 +755,27 @@ const TABLE_21: &[DialogKey] = &[
     DialogKey {
         events: &[k(KeyCode::Up), k(KeyCode::Down)],
         label: "↑↓",
-        verb: "move the cursor",
+        verb: "move",
     },
     DialogKey {
         events: &[k(KeyCode::Left), k(KeyCode::Right)],
         label: "←→",
-        verb: "fold or open the topics",
+        verb: "fold topics",
     },
     DialogKey {
         events: &[k(KeyCode::Char(' '))],
         label: "Space",
-        verb: "mark the session or topic under the cursor",
+        verb: "pick",
     },
     DialogKey {
         events: &[kc(KeyCode::Char('a'), KeyModifiers::CONTROL)],
         label: "Ctrl+A",
-        verb: "mark everything, again to clear",
+        verb: "select all",
     },
     DialogKey {
         events: &[k(KeyCode::Enter)],
         label: "Enter",
-        verb: "mint the code into the chat (nothing picked closes)",
+        verb: "mint (empty closes)",
     },
     DialogKey {
         events: &[k(KeyCode::Esc)],
