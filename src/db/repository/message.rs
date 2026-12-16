@@ -985,9 +985,9 @@ fn insert_message(conn: &rusqlite::Connection, m: &Message) -> rusqlite::Result<
                              duration_secs, ctx_window, tokens_per_sec,
                              tool_calls, continuation, forwarded_from_session,
                              forwarded_from_message, forwarded_from_label,
-                             forward_batch_id)
+                             forward_batch_id, origin)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                 ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+                 ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
         params![
             m.id.to_string(),
             m.session_id.to_string(),
@@ -1010,6 +1010,7 @@ fn insert_message(conn: &rusqlite::Connection, m: &Message) -> rusqlite::Result<
             m.forward.as_ref().map(|f| f.from_message.to_string()),
             m.forward.as_ref().map(|f| f.label.clone()),
             m.forward.as_ref().map(|f| f.batch.to_string()),
+            m.origin,
         ],
     )
 }
