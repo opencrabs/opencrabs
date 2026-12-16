@@ -770,10 +770,13 @@ fn a_stray_field_is_drift_and_a_rewrite_is_not() {
     );
     let rewrite = fn_body(src, "rewrite_field_focused");
     assert!(
-        rewrite.contains(".chat_state") && rewrite.contains(".transcript.edit.as_ref()"),
-        "the chat's open rewrite is read off its row"
+        rewrite.contains(".edit_row") && rewrite.contains(".pane_states"),
+        "the chat's open rewrite is read off its row, and a pane's through the panes"
     );
-    assert!(rewrite.contains(".pane_states"), "and so is a pane's");
+    assert!(
+        rewrite.contains("pane.read(cx).edit.as_ref()"),
+        "a pane's open rewrite is read off its view, not its transcript"
+    );
     assert!(
         rewrite.contains("self.remote_edit_focused(window, cx)"),
         "a paired crab's through the read the key gate already uses (#3414)"

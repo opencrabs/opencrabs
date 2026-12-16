@@ -395,11 +395,9 @@ impl Dashboard {
         let panes = self
             .pane_states
             .values()
-            .filter_map(|pane| pane.read(cx).transcript.edit.as_ref());
+            .filter_map(|pane| pane.read(cx).edit.as_ref());
         let own = self
-            .chat_state
-            .transcript
-            .edit
+            .edit_row
             .as_ref()
             .into_iter()
             .chain(panes)
