@@ -1055,6 +1055,13 @@ pub(crate) struct Dashboard {
     /// The conversation this crab's chat held when a swap took the window to a
     /// paired crab (#3404). The swap back reopens it; never a remote's id.
     pub(crate) swap_parked: Option<Uuid>,
+    /// Sessions whose card follows a turn a remote caller started (#3456).
+    ///
+    /// A turn sent over A2A runs on this process's agent, not on the window's,
+    /// so the window learns of it from the hub's echo. Only a card that was
+    /// idle when the turn started takes it: one already running a local turn
+    /// keeps that turn's card, and the remote turn's rows land with its reload.
+    pub(crate) remote_turns: std::collections::HashSet<Uuid>,
     /// Sessions whose spoken reply is being made right now (#3092).
     ///
     /// The turn has settled and its card is on screen, and the clip is still a

@@ -28,6 +28,13 @@
 //! routes share the scope gate, the recheck and the hub, so neither can see
 //! what the other cannot.
 //!
+//! A surface in this same process (the desktop window, the TUI) does not go
+//! through the routes: it reads [`Hub::echo`], a copy of every event of every
+//! session plus the [`Echo::Started`] a remote turn opens with (#3456). The
+//! echo opens no session channel, so a local surface never counts as a
+//! watcher: [`Hub::publish`] reports the same reach, and a remote turn's
+//! question is still refused at once when no remote surface could answer it.
+//!
 //! The routes are GETs rather than JSON-RPC methods because SSE is a GET in
 //! every client that speaks it, and because the scope gate then lives here,
 //! next to the stream. They sit behind `require_bearer` like every other
@@ -58,8 +65,32 @@ use crate::remote::scopes::{SCOPE_READ, allows};
 /// A turn streams a chunk per token, so this is sized for a burst of those.
 pub const CAPACITY: usize = 1024;
 
+/// What a surface in this process sees of the turns the hub carries (#3456).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Echo {
+    /// A remote caller started a turn on `session_id`. `text` is what the
+    /// user row will hold and `origin` the channel it came in on, so a window
+    /// can draw the question before the agent has written it.
+    Started {
+        session_id: Uuid,
+        text: String,
+        origin: String,
+    },
+    /// An event the hub published, exactly as its watchers got it.
+    Event(Event),
+}
+
+impl Echo {
+    /// The session this echo belongs to.
+    pub fn session_id(&self) -> Uuid {
+        match self {
+            Echo::Started { session_id, .. } => *session_id,
+            Echo::Event(event) => event.session_id(),
+        }
+    }
+}
+
 /// The session channels: one sender per session somebody is watching.
-#[derive(Default)]
 pub struct Hub {
     channels: Mutex<HashMap<Uuid, broadcast::Sender<Event>>>,
     /// Questions a turn still waits on, by request id: the event and when
@@ -67,9 +98,50 @@ pub struct Hub {
     /// question is either in a new subscriber's backlog or on its receiver,
     /// never both and never neither.
     waiting: Mutex<HashMap<Uuid, (Event, Instant)>>,
+    /// Every event of every session, for surfaces in this process. See
+    /// [`Hub::echo`].
+    echo: broadcast::Sender<Echo>,
+}
+
+impl Default for Hub {
+    fn default() -> Self {
+        Self {
+            channels: Mutex::default(),
+            waiting: Mutex::default(),
+            echo: broadcast::channel(CAPACITY).0,
+        }
+    }
 }
 
 impl Hub {
+    /// Every event this hub publishes, for any session, plus the
+    /// [`Echo::Started`] of each remote turn (#3456). Meant for a surface in
+    /// this process that shows sessions itself. Opens no session channel, so
+    /// it is never counted by [`publish`](Self::publish) or
+    /// [`is_watched`](Self::is_watched).
+    pub fn echo(&self) -> broadcast::Receiver<Echo> {
+        self.echo.subscribe()
+    }
+
+    /// Copy `event` to the echo. Skips the clone when no local surface
+    /// listens, which is every daemon.
+    fn echo_event(&self, event: &Event) {
+        if self.echo.receiver_count() > 0 {
+            let _ = self.echo.send(Echo::Event(event.clone()));
+        }
+    }
+
+    /// Tell this process's surfaces a remote turn started on `session_id`
+    /// with `text`, sent over `origin`. Remote watchers are not told: the
+    /// wire has no such event and the caller already holds its own text.
+    pub fn started(&self, session_id: Uuid, text: &str, origin: &str) {
+        let _ = self.echo.send(Echo::Started {
+            session_id,
+            text: text.to_string(),
+            origin: origin.to_string(),
+        });
+    }
+
     /// Watch `session`. The first subscriber opens the session's channel,
     /// later ones share it.
     ///
@@ -113,6 +185,7 @@ impl Hub {
         if let Event::ApprovalRequested { request_id, .. } = &event {
             lock(&self.waiting).insert(*request_id, (event.clone(), Instant::now() + wait));
         }
+        self.echo_event(&event);
         channels
             .get(&event.session_id())
             .map_or(0, |tx| tx.send(event).unwrap_or(0))
@@ -134,6 +207,7 @@ impl Hub {
     /// subscribers it reached: zero when nobody has the session open, which
     /// is not an error.
     pub fn publish(&self, event: &Event) -> usize {
+        self.echo_event(event);
         lock(&self.channels)
             .get(&event.session_id())
             .map_or(0, |tx| tx.send(event.clone()).unwrap_or(0))
