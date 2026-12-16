@@ -50,6 +50,8 @@ mod remote_split_test;
 // A paired crab's conversation draws the chat's topic strip (#3408).
 mod remote_topic_strip_test;
 mod session_restore_test;
+// The global cwd seeds from the last real session on a bundle launch (#3460).
+mod session_seed_test;
 mod settings_paste_test;
 mod share_address_test;
 mod sidebar_action_test;
