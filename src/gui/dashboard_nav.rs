@@ -745,6 +745,12 @@ impl Dashboard {
         if self.instance_repoint.is_some() {
             open.push(OverlayId::InstanceRepoint);
         }
+        // The co-work picker sits at the same modal tier (#3450): the root's
+        // `on_key` already routes to it first, and this is what moves focus
+        // to the root so the hidden composer cannot take the characters.
+        if self.instance_cowork.is_some() {
+            open.push(OverlayId::InstanceCowork);
+        }
         if self.group_target.is_some() {
             open.push(OverlayId::GroupPick);
         }

@@ -154,6 +154,11 @@ pub enum OverlayId {
     InstanceGlyph,
     /// A paired crab's new address (#3250): one field.
     InstanceRepoint,
+    /// The co-work picker (#3450): no field of its own, arrows, space and
+    /// enter belong to the root. Without this the owner stayed `Composer`,
+    /// the caret repair kept the keys on the hidden editor, and the picker
+    /// fought the composer for every character.
+    InstanceCowork,
     /// Seeker.
     CommandPalette,
     /// The theme modal, which owns the window while it is open (#2619).
@@ -463,15 +468,17 @@ mod tests {
         );
     }
 
-    /// The same hole for the two instance forms: a character typed into the
-    /// pairing form or the mark editor reached the hidden editor, so the field
-    /// looked dead and "guardar" wrote an empty mark.
+    /// The same hole for the two instance forms and the co-work picker: a
+    /// character typed into the pairing form or the mark editor reached the
+    /// hidden editor, so the field looked dead and "guardar" wrote an empty
+    /// mark. The picker owns no field, but the same law holds (#3450).
     #[test]
     fn the_instance_forms_take_the_keyboard_too() {
         for overlay in [
             OverlayId::InstancePair,
             OverlayId::InstanceGlyph,
             OverlayId::InstanceRepoint,
+            OverlayId::InstanceCowork,
         ] {
             assert_eq!(
                 keyboard_owner(&[overlay], Screen::Chat),
