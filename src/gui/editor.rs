@@ -613,7 +613,7 @@ impl CaptionSelection {
     /// an earlier gesture left lit goes out.
     fn begin(&self, at: usize) {
         self.press.set(Some(at));
-        self.lit.set(None);
+        self.lit.replace(None);
     }
 
     /// The pointer reached `pointer` while the button is down: light the
@@ -623,7 +623,7 @@ impl CaptionSelection {
         let Some(press) = self.press.get() else {
             return false;
         };
-        self.lit.set(strip_sel_range(len, press, pointer));
+        self.lit.replace(strip_sel_range(len, press, pointer));
         true
     }
 
