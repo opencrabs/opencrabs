@@ -26,6 +26,7 @@ use slack_morphism::prelude::*;
 
 use uuid::Uuid;
 
+use super::governor::GatedWrites;
 use super::state::SlackState;
 use crate::tui::plan::{PlanDocument, PlanStatus, TaskStatus, status_mark};
 

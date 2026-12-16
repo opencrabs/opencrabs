@@ -2228,7 +2228,7 @@ async fn handle_message(
                                 &plan_token,
                                 &plan_state,
                                 plan_channel,
-                                plan_tt.map(SlackTs::new),
+                                plan_tt,
                                 session_id,
                             )
                             .await;
@@ -2425,7 +2425,7 @@ async fn handle_message(
                             &tk,
                             &st,
                             ch,
-                            tt.map(SlackTs::new),
+                            tt,
                             session_id,
                         )
                         .await;
