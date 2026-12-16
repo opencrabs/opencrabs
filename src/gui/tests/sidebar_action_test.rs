@@ -156,14 +156,32 @@ fn the_caret_receipt_names_who_took_the_keys() {
         render.contains("self.caret_owner_name(window, cx)"),
         "the receipt names the element that holds the keys after the call"
     );
-    let helper = fn_body(src, "caret_owner_name");
-    for name in ["\"composer\"", "\"root\"", "\"field\"", "\"none\""] {
-        assert!(helper.contains(name), "the helper names {name}");
+    // #3451: the receipt names a rewrite too, so a field that owns the keys
+    // on purpose and one that took them no longer share a name.
+    let holder = fn_body(src, "caret_holder");
+    for read in [
+        "CaretHolder::Nothing",
+        "CaretHolder::Composer",
+        "CaretHolder::Root",
+        "CaretHolder::Rewrite",
+        "CaretHolder::Field",
+    ] {
+        assert!(holder.contains(read), "the helper answers {read}");
     }
     assert!(
-        helper.contains("window.focused(cx)"),
+        holder.contains("window.focused(cx)"),
         "the name comes from the window's live focus, not a guess"
     );
+    let names = fn_body(include_str!("../screen_keys.rs"), "name");
+    for name in [
+        "\"composer\"",
+        "\"root\"",
+        "\"rewrite\"",
+        "\"field\"",
+        "\"none\"",
+    ] {
+        assert!(names.contains(name), "the holder is named {name}");
+    }
 }
 
 #[test]
@@ -707,20 +725,58 @@ fn a_committed_row_leaves_the_keys_in_the_chat_leaf() {
 fn the_caret_is_repaired_from_the_window_not_the_owner() {
     // #2741: the owner does not change when a press lands on chrome, so a
     // reconciler that only acts on transitions never fires. The repair
-    // reads the window instead.
+    // reads the window instead. #3451: a field the caret drifted to
+    // through a deferred request is the same drift, and the receipt names
+    // who held the keys before the move.
     let src = DASHBOARD;
     let render = dashboard_render(src);
     assert!(
-        render.contains("caret -> composer repaired now={}"),
-        "a repaired caret leaves a receipt"
+        render.contains("caret -> composer repaired held={} now={}"),
+        "a repaired caret leaves a receipt, naming who held the keys"
+    );
+    assert!(
+        render.contains("if let Some(held) = self.composer_caret_strayed(window, cx) {"),
+        "the drift is read through the one helper, so a stray field is repaired too (#3451)"
     );
     assert!(
         render.contains("KeyboardOwner::Composer"),
         "only the composer repairs, an overlay owns the keys on purpose"
     );
     assert!(
-        render.contains(".is_none_or(|handle| handle == self.focus)"),
-        "the root holding the keys is the drift this repairs"
+        render.contains("let leaked = composer.read(cx).focus_handle.is_focused(window);"),
+        "the root branch keeps its mirror repair (#2767)"
+    );
+}
+
+#[test]
+fn a_stray_field_is_drift_and_a_rewrite_is_not() {
+    // #3451: the repair saw nothing and the root only. A field took the
+    // caret through a deferred request from async work, with no click and
+    // no owner change, and the keys stayed off the composer. The helper
+    // decides what is drift, so the repair reads one place.
+    let src = DASHBOARD;
+    let strayed = fn_body(src, "composer_caret_strayed");
+    assert!(
+        strayed.contains("CaretHolder::Composer | CaretHolder::Rewrite => None,"),
+        "the composer and an open rewrite keep the keys (#2826)"
+    );
+    assert!(
+        strayed.contains("CaretHolder::Field if self.instance_remote_open() => None,"),
+        "a parked leaf's field may hold the caret for a frame (#3407)"
+    );
+    assert!(
+        strayed.contains("held => Some(held),"),
+        "nothing, the root and any other field are drift"
+    );
+    let rewrite = fn_body(src, "rewrite_field_focused");
+    assert!(
+        rewrite.contains(".chat_state") && rewrite.contains(".transcript.edit.as_ref()"),
+        "the chat's open rewrite is read off its row"
+    );
+    assert!(rewrite.contains(".pane_states"), "and so is a pane's");
+    assert!(
+        rewrite.contains("self.remote_edit_focused(window, cx)"),
+        "a paired crab's through the read the key gate already uses (#3414)"
     );
 }
 

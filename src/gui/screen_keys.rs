@@ -176,6 +176,38 @@ pub enum KeyboardOwner {
     Screen(Screen),
 }
 
+/// Who holds the keys right now, read off the window. The mirror of
+/// [`KeyboardOwner`]: that one says who should answer, this one says who
+/// does, and a repair is the distance between the two (#3451).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CaretHolder {
+    /// No element is focused.
+    Nothing,
+    /// The field the keyboard belongs to.
+    Composer,
+    /// The window root, which owns overlays and non-chat screens.
+    Root,
+    /// A rewrite open on a row (#2826): a field that owns the keys on
+    /// purpose, until it is sent or closed.
+    Rewrite,
+    /// Any other field: a neighbouring pane's, the remote's, a closed
+    /// prompt's.
+    Field,
+}
+
+impl CaretHolder {
+    /// The name the caret receipt writes.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Nothing => "none",
+            Self::Composer => "composer",
+            Self::Root => "root",
+            Self::Rewrite => "rewrite",
+            Self::Field => "field",
+        }
+    }
+}
+
 /// The one decision. Overlays win in stack order, then a screen that is not
 /// the conversation, then the composer.
 pub fn keyboard_owner(overlays: &[OverlayId], screen: Screen) -> KeyboardOwner {

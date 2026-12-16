@@ -201,15 +201,16 @@ impl Render for Dashboard {
         // and the press lands there, while the derived owner is still the
         // composer. The transition above cannot see that, so the drift is read
         // off the window instead and repaired before the user types (#2741).
+        // A stray field is the same drift (#3451): async work asks for the
+        // caret through a deferred request, with no click and no owner
+        // change, and the keys then went to a field the reader never picked.
         if owner == KeyboardOwner::Composer {
-            let composer = self.keyboard_field(cx);
-            let drifted = !composer.read(cx).focus_handle.is_focused(window)
-                && window.focused(cx).is_none_or(|handle| handle == self.focus);
-            if drifted {
-                let handle = composer.read(cx).focus_handle.clone();
+            if let Some(held) = self.composer_caret_strayed(window, cx) {
+                let handle = self.keyboard_field(cx).read(cx).focus_handle.clone();
                 window.focus(&handle);
                 logging::debug(&format!(
-                    "caret -> composer repaired now={}",
+                    "caret -> composer repaired held={} now={}",
+                    held.name(),
                     self.caret_owner_name(window, cx)
                 ));
             }

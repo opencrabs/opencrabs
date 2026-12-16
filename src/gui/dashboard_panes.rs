@@ -362,20 +362,66 @@ impl Dashboard {
         self.composer_entity(cx)
     }
 
-    /// Name the element the window gives the keys to, for the caret receipt
-    /// (#2741). Three answers: the composer that is drawn, the window root
-    /// that owns overlays and non-chat screens, or a field the dashboard does
-    /// not own (the rail's find box, a rename prompt).
-    pub(crate) fn caret_owner_name(&self, window: &Window, cx: &App) -> &'static str {
+    /// Who holds the keys right now, read off the window (#2741). The
+    /// composer is the field that is drawn, the window root owns overlays and
+    /// non-chat screens, a rewrite is a row's open field (#2826), and any
+    /// other field is one the dashboard did not put the caret on.
+    pub(crate) fn caret_holder(&self, window: &Window, cx: &App) -> CaretHolder {
         let Some(handle) = window.focused(cx) else {
-            return "none";
+            return CaretHolder::Nothing;
         };
         if handle == self.keyboard_field(cx).read(cx).focus_handle {
-            "composer"
+            CaretHolder::Composer
         } else if handle == self.focus {
-            "root"
+            CaretHolder::Root
+        } else if self.rewrite_field_focused(window, cx) {
+            CaretHolder::Rewrite
         } else {
-            "field"
+            CaretHolder::Field
+        }
+    }
+
+    /// Name the element the window gives the keys to, for the caret receipt
+    /// (#2741).
+    pub(crate) fn caret_owner_name(&self, window: &Window, cx: &App) -> &'static str {
+        self.caret_holder(window, cx).name()
+    }
+
+    /// Whether a rewrite open on one of the rows holds the caret (#2826):
+    /// the chat's own or a pane's, and a paired crab's through its own read
+    /// (#3414). Such a field owns the keys until it is sent or closed, so the
+    /// repair in `render` leaves the caret there (#3451).
+    pub(crate) fn rewrite_field_focused(&self, window: &Window, cx: &App) -> bool {
+        let panes = self
+            .pane_states
+            .values()
+            .filter_map(|pane| pane.read(cx).transcript.edit.as_ref());
+        let own = self
+            .chat_state
+            .transcript
+            .edit
+            .as_ref()
+            .into_iter()
+            .chain(panes)
+            .any(|open| open.editor.read(cx).focus_handle.is_focused(window));
+        own || self.remote_edit_focused(window, cx)
+    }
+
+    /// The holder the composer has to take the caret from, or `None` when the
+    /// keys are already where the owner wants them (#2741, #3451).
+    ///
+    /// Nothing and the root were the whole drift before. A field is drift
+    /// too: one takes the caret through a deferred request from async work,
+    /// with no click and no owner change, and the keys then went to a field
+    /// the reader never picked. Two are left alone on purpose. A rewrite owns
+    /// the keys (#2826). The remote panel keeps the older rule, because a
+    /// parked leaf's field may hold the caret for the frame before its pane
+    /// takes the live slot (#3407).
+    pub(crate) fn composer_caret_strayed(&self, window: &Window, cx: &App) -> Option<CaretHolder> {
+        match self.caret_holder(window, cx) {
+            CaretHolder::Composer | CaretHolder::Rewrite => None,
+            CaretHolder::Field if self.instance_remote_open() => None,
+            held => Some(held),
         }
     }
 
