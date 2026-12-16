@@ -186,7 +186,7 @@ fn the_config_block_suggests_the_tailnet_address() {
     assert!(INSTANCES.contains("opencrabs::remote::routes::tailnet_ipv4("));
     // `preferred` moved to the library with the share facts (#3450), so the
     // tailnet-first rule is asserted on the behavior, not on the file text.
-    let addrs = opencrabs::remote::share::HostAddrs {
+    let addrs = crate::remote::share::HostAddrs {
         tailnet: Some("100.64.0.1".to_string()),
         lan: Some("192.168.1.5".to_string()),
     };
