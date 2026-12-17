@@ -68,6 +68,14 @@ fn mission_control_gui_rows_carry_terminal_metadata() {
 }
 
 #[test]
+fn mission_control_gui_wraps_labels_and_previews_at_word_boundaries() {
+    let rows = between(GUI_MISSION_VIEW, "for (index, row)", "fn mc_inbox_panel");
+    assert_eq!(rows.matches(".line_clamp(2)").count(), 3);
+    assert!(rows.contains(".whitespace_normal()"));
+    assert!(!rows.contains("text(label, Size::Xs, color).flex_1().min_w_0().truncate()"));
+}
+
+#[test]
 fn mission_control_gui_detail_dispatch_covers_every_panel() {
     let dispatch = between(
         GUI_MISSION_VIEW,

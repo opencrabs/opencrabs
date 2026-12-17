@@ -287,16 +287,17 @@ fn mc_panel(
             McRow::Pair(label, value, _) => {
                 cell = cell
                     .flex()
-                    .flex_col()
-                    .gap_1()
+                    .flex_row()
+                    .items_start()
+                    .gap_2()
                     .child(
                         text(label, Size::Xs, color)
-                            .w_full()
+                            .flex_1()
                             .min_w_0()
                             .whitespace_normal()
                             .line_clamp(2),
                     )
-                    .child(text(value, Size::Xs, color).w_full().min_w_0().truncate());
+                    .child(text(value, Size::Xs, color).flex_shrink().min_w_0().truncate());
             }
         }
         rows_view = rows_view.child(cell);
