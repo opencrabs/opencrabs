@@ -86,6 +86,43 @@ fn test_default_deserialization() {
 }
 
 #[test]
+fn test_objective_deserialization() {
+    let input: KeenableSearchInput =
+        serde_json::from_value(json!({ "query": "hello", "objective": "find the docs" }))
+            .unwrap();
+    assert_eq!(input.objective.as_deref(), Some("find the docs"));
+
+    let input: KeenableSearchInput = serde_json::from_value(json!({ "query": "hello" })).unwrap();
+    assert!(input.objective.is_none());
+}
+
+#[test]
+fn test_keenable_schema_declares_optional_objective() {
+    let schema = make_tool().input_schema();
+    let objective = schema
+        .pointer("/properties/objective")
+        .expect("objective property must exist for keenable_search");
+    assert_eq!(objective["type"], "string");
+
+    let required = schema["required"].as_array().expect("required array");
+    assert!(
+        !required
+            .iter()
+            .any(|entry| entry.as_str() == Some("objective")),
+        "objective must stay optional"
+    );
+}
+
+#[test]
+fn test_non_keenable_schema_has_no_objective() {
+    let schema = WebSearchTool::new(None, None, None, None).input_schema();
+    assert!(
+        schema.pointer("/properties/objective").is_none(),
+        "web_search must not gain the keenable-only objective argument"
+    );
+}
+
+#[test]
 fn test_keyless_uses_public_endpoint_keyed_uses_search() {
     let keyless = KeenableSearchTool::new(None);
     assert!(!keyless.uses_key());
@@ -182,6 +219,66 @@ async fn keyless_request_sends_title_and_no_api_key() {
             .contains("URL: https://keenable.example/bridge")
     );
     assert!(result.output.contains("Uses the description field."));
+    mock.assert_async().await;
+}
+
+/// A set objective reaches the Keenable body as the same string.
+#[tokio::test]
+async fn objective_is_forwarded_when_set() {
+    let mut server = mockito::Server::new_async().await;
+    let mock = server
+        .mock("POST", "/v1/search/public")
+        .match_header("x-keenable-title", "opencrabs")
+        .match_body(mockito::Matcher::Json(json!({
+            "query": "bridge",
+            "max_results": 5,
+            "objective": "Find the engineering post that announced the bridge"
+        })))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(recorded_results().to_string())
+        .create_async()
+        .await;
+
+    let tool = KeenableSearchTool::new(None).with_api_root(server.url());
+    let result = tool
+        .execute(
+            json!({
+                "query": "bridge",
+                "objective": "Find the engineering post that announced the bridge"
+            }),
+            &ctx(),
+        )
+        .await
+        .expect("execute");
+    assert!(result.success, "got: {}", result.output);
+    mock.assert_async().await;
+}
+
+/// Blank means omitted: Matcher::Json is exact equality (mockito 1.7.2
+/// matcher.rs), so this match fails if the field is sent empty or null.
+#[tokio::test]
+async fn blank_objective_is_omitted_from_the_request() {
+    let mut server = mockito::Server::new_async().await;
+    let mock = server
+        .mock("POST", "/v1/search/public")
+        .match_header("x-keenable-title", "opencrabs")
+        .match_body(mockito::Matcher::Json(json!({
+            "query": "bridge",
+            "max_results": 5
+        })))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(recorded_results().to_string())
+        .create_async()
+        .await;
+
+    let tool = KeenableSearchTool::new(None).with_api_root(server.url());
+    let result = tool
+        .execute(json!({ "query": "bridge", "objective": "   " }), &ctx())
+        .await
+        .expect("execute");
+    assert!(result.success, "got: {}", result.output);
     mock.assert_async().await;
 }
 
