@@ -66,6 +66,8 @@ pub(crate) struct KeenableSearchInput {
     pub(crate) query: String,
     #[serde(default = "default_max_results")]
     pub(crate) max_results: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) objective: Option<String>,
 }
 
 fn default_max_results() -> usize {
@@ -76,6 +78,8 @@ fn default_max_results() -> usize {
 pub(crate) struct KeenableRequest<'a> {
     pub(crate) query: &'a str,
     pub(crate) max_results: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) objective: Option<&'a str>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -138,6 +142,14 @@ impl Tool for KeenableSearchTool {
                     "default": 5,
                     "minimum": 1,
                     "maximum": 10
+                },
+                "objective": {
+                    "type": "string",
+                    "description": "Optional. One to three sentences on what you are \
+                                    trying to achieve with this search; Keenable feeds \
+                                    them to its rerankers. Write it yourself from the \
+                                    task at hand, never copy the user's message. Omit \
+                                    it when the query already says enough."
                 }
             },
             "required": ["query"]
@@ -172,9 +184,18 @@ impl Tool for KeenableSearchTool {
     async fn execute(&self, input: Value, _context: &ToolExecutionContext) -> Result<ToolResult> {
         let input: KeenableSearchInput = serde_json::from_value(input)?;
 
+        // A blank objective is the same as no objective: the request body
+        // stays byte-for-byte what it was before the field existed (#3425).
+        let objective = input
+            .objective
+            .as_deref()
+            .map(str::trim)
+            .filter(|objective| !objective.is_empty());
+
         let body = KeenableRequest {
             query: &input.query,
             max_results: input.max_results,
+            objective,
         };
 
         // Borrow the process-wide client (#2843); the deadline rides on the request.
