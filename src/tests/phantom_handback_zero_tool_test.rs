@@ -61,9 +61,41 @@ fn unbacked_claims_with_closing_still_count() {
     // block may have been a TRUE positive, the model claiming session
     // context work ("pushed", "closed", "filed") it never executed. A
     // past-tense claim wrapped in an innocuous closer ("So far, that's
-    // all...") must stay blocked; only question endings and imperative
-    // input requests are exempt.
+    // all...") must stay blocked; exempt shapes are question endings,
+    // imperative input requests, and conversation-grounded recaps.
     let text = "We pushed the fixes and closed the PRs. So far, that\u{2019}s all...";
+    assert!(has_phantom_tool_intent_no_tools(text));
+}
+
+#[test]
+fn conversation_recap_en_is_not_phantom() {
+    // Reporter chat, 2026-12-17: the recap answer shape the 29-minute stall
+    // buried. The claims cite chat history the model already holds, so the
+    // closer phrase must not stash it.
+    let text = "In this chat you asked me to say ok, I answered, and nothing else happened. So far, that\u{2019}s all...";
+    assert!(!has_phantom_tool_intent_no_tools(text));
+}
+
+#[test]
+fn conversation_recap_ru_is_not_phantom() {
+    // The reporter's chat ran in Russian; this is the recap shape that only
+    // landed on the third attempt (screenshot turn 3, cut mid-word).
+    let text = "В этом чате ты попросил сказать «ок», я ответил. По сути, больше ничего.";
+    assert!(!has_phantom_tool_intent_no_tools(text));
+}
+
+#[test]
+fn recap_with_tool_action_claim_still_counts() {
+    let text = "In this chat you asked for the deploy. I deployed and pushed the branch. So far, that\u{2019}s all...";
+    assert!(has_phantom_tool_intent_no_tools(text));
+}
+
+#[test]
+fn lazy_chat_check_without_recap_still_counts() {
+    // Naming the chat is not recapping it: no past-tense conversational
+    // claim, so the intent phrase still blocks and the enforcement retry can
+    // produce a real answer.
+    let text = "Let me check this chat\u{2019}s history. So far, that\u{2019}s all...";
     assert!(has_phantom_tool_intent_no_tools(text));
 }
 

@@ -58,6 +58,22 @@ pub fn has_phantom_tool_intent_no_tools(text: &str) -> bool {
         return false;
     }
 
+    // A reply that recaps the conversation itself is grounded in context,
+    // not in tools: "in this chat you asked X, I answered" cites the chat
+    // history the model already holds, so it is a complete answer. Verified
+    // 2026-12-17 in the reporter's chat: a recap answer was stashed as
+    // phantom and the user waited 29 minutes for a reply that needed zero
+    // tools. Past-tense claims about TOOL actions (pushed, deployed) still
+    // count: only a tool call can produce that evidence, so the action-claim
+    // guard keeps those blocked.
+    if grounds_in_conversation(trimmed)
+        && !claims_tool_actions(trimmed)
+        && !matches_work_announcement(trimmed)
+        && !matches_now_gerund(trimmed)
+    {
+        return false;
+    }
+
     // Both ENDS, not just the lead. Every rule used to match against the lead
     // alone, which is the first 7 lines or up to the first list item. That held
     // while a turn opened with its intent ("Let me read the config."), and
@@ -307,6 +323,49 @@ pub(crate) fn hands_back_to_user(trimmed: &str) -> bool {
     }
     HAND_BACK_OPENERS.iter().any(|opener| lower.starts_with(opener))
 }
+
+/// Past-tense claims grounded in the conversation itself, for the recap
+/// exemption in [`has_phantom_tool_intent_no_tools`]. A recap cites the chat
+/// history the model already holds, so it is a complete answer, not unbacked
+/// action narration. English plus Russian: the 2026-12-17 reporter chat ran
+/// in Russian ("В этом чате ты попросил сказать «ок», я ответил").
+pub(crate) fn grounds_in_conversation(trimmed: &str) -> bool {
+    let lower = trimmed.to_lowercase();
+    CONVERSATION_GROUNDS.iter().any(|p| lower.contains(p))
+}
+
+/// Bare references to the chat are deliberately NOT here: "let me check this
+/// chat's history" names the conversation without claiming anything was said
+/// in it, so it stays phantom and the enforcement retry can produce a real
+/// answer.
+const CONVERSATION_GROUNDS: &[&str] = &[
+    // English recap claims.
+    "you asked", "you said", "you requested", "you told me", "we discussed",
+    "we talked about", "we did in this chat", "i answered", "i replied",
+    "my previous answer", "in this chat you", "in this conversation you",
+    // Russian recap claims (reporter chat, 2026-12-17).
+    "в этом чате ты", "в этом чате вы", "в данном чате", "в этой переписке",
+    "ты попросил", "вы просили", "ты спросил", "вы спросили", "я ответил",
+    "я ответила", "мы обсуждали", "мои предыдущие ответы",
+    "выше в этой переписке",
+];
+
+/// Past-tense claims that need tool evidence, guarding the recap exemption.
+/// "You asked me to push, I pushed" stays phantom: recap phrasing around a
+/// tool-action claim does not make the claim grounded. Every entry is
+/// distinctive enough that a stray match only keeps a text blocked, which is
+/// the safe direction.
+pub(crate) fn claims_tool_actions(trimmed: &str) -> bool {
+    let lower = trimmed.to_lowercase();
+    TOOL_ACTION_CLAIMS.iter().any(|p| lower.contains(p))
+}
+
+const TOOL_ACTION_CLAIMS: &[&str] = &[
+    "pushed", "deployed", "merged", "committed", "executed", "restarted",
+    "installed", "deleted", "ran ", "closed the pr", "created the pr",
+    "opened the pr", "filed a", "запушил", "задеплоил", "смержил",
+    "закоммитил", "выполнил команду", "запустил", "удалил",
+];
 
 /// The last non-empty sentence of `trimmed`, for the imperative hand-back
 /// check in [`hands_back_to_user`].
