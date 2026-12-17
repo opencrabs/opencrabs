@@ -89,3 +89,31 @@ fn joined_completions_combine_into_one_context() {
         .join("\n\n");
     assert_eq!(combined, "done: build\n\ndone: tests");
 }
+
+#[tokio::test]
+async fn completion_queues_behind_a_live_main_turn() {
+    // The resume guard checks has_live_turn FIRST: a typed main turn holds the
+    // cancel token, not the resume slot, so a completion landing mid-turn must
+    // queue rather than fork a second concurrent provider call (the Slack 403
+    // concurrency storm). Pin the state primitives that decision relies on and
+    // the handoff once the main turn ends.
+    let state = Arc::new(SlackState::new());
+    let sid = Uuid::new_v4();
+    let token = tokio_util::sync::CancellationToken::new();
+    state.store_cancel_token(sid, token.clone()).await;
+    assert!(
+        state.has_live_turn(sid).await,
+        "a stored uncancelled token reads as a live main turn"
+    );
+
+    // While the main turn is live the completion queues, and the resume slot
+    // is still free (the main turn never held it).
+    state.enqueue_completion(sid, QueuedUserMessage::plain("done: build".into()));
+    assert_eq!(state.drain_completions(sid).len(), 1);
+
+    // Main turn ends: token removed, session no longer live, resume slot free
+    // for the end-of-turn flush to take.
+    state.remove_cancel_token(sid, &token).await;
+    assert!(!state.has_live_turn(sid).await);
+    assert!(state.try_begin_resume_turn(sid).is_some());
+}

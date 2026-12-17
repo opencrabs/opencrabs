@@ -2446,6 +2446,20 @@ async fn handle_message(
         .remove_cancel_token(session_id, &cancel_token)
         .await;
 
+    // End-of-turn flush (#845): background completions that queued while this
+    // turn was live are drained and combined into ONE guarded resume turn, the
+    // same rail Telegram uses. Spawned inside, so it never blocks this turn's
+    // final delivery. Placed here so it covers every return path below.
+    super::resume_turn::flush_completions_after_turn(
+        state.slack_state.clone(),
+        client.clone(),
+        state.agent.clone(),
+        state.current_bot_token(),
+        session_id,
+        channel_id.clone(),
+    )
+    .await;
+
     match result {
         Ok(response) => {
             // A voice turn answers twice: the report in text, one short block
@@ -2956,6 +2970,19 @@ async fn run_followup_turn(
         .slack_state
         .remove_cancel_token(session_id, &cancel_token)
         .await;
+
+    // End-of-turn flush (#845): same combine-into-one-resume rail as the main
+    // turn, so a follow-up tap that ran while completions queued delivers them
+    // as one grouped answer instead of forking concurrent turns.
+    super::resume_turn::flush_completions_after_turn(
+        state.slack_state.clone(),
+        client.clone(),
+        state.agent.clone(),
+        state.current_bot_token(),
+        session_id,
+        channel_id.clone(),
+    )
+    .await;
 
     // Drain narration-spawn tasks before the final posts so the group is
     // settled from its complete contents.

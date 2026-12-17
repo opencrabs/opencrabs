@@ -12,7 +12,7 @@ use super::handler::{
     make_approval_callback, post_final_text, settle_step_group, spawn_flow_ticker, sync_step_group,
 };
 use super::tool_group::TurnOutcome;
-use crate::brain::agent::AgentService;
+use crate::brain::agent::{AgentService, QueuedUserMessage};
 use crate::utils::sanitize::strip_llm_artifacts;
 use slack_morphism::prelude::*;
 use std::sync::Arc;
@@ -42,6 +42,20 @@ pub(crate) async fn run_resume_flow_turn(
     channel_id: String,
     context_text: String,
 ) {
+    // A completion that lands while ANY turn is live queues instead of
+    // forking a second concurrent turn (#845): N completions become ONE
+    // combined follow-up, not N stacked groups and N simultaneous provider
+    // calls (the Slack 403 concurrency storm). A typed main turn holds the
+    // cancel token, not the resume slot, so check it first; the resume slot
+    // is then reserved atomically against other resume turns.
+    if state.has_live_turn(session_id).await {
+        state.enqueue_completion(session_id, QueuedUserMessage::plain(context_text));
+        return;
+    }
+    let Some(guard) = state.try_begin_resume_turn(session_id) else {
+        state.enqueue_completion(session_id, QueuedUserMessage::plain(context_text));
+        return;
+    };
     let channel = SlackChannelId::new(channel_id.clone());
     // Slack's own DM rule (handle_message parity): a DM channel id starts
     // with 'D' (#3228).
@@ -70,7 +84,7 @@ pub(crate) async fn run_resume_flow_turn(
         channel.clone(),
         thread.clone(),
         turn_group_ts.clone(),
-        bot_token,
+        bot_token.clone(),
     );
     let approval_cb = make_approval_callback(state.clone());
 
@@ -155,4 +169,61 @@ pub(crate) async fn run_resume_flow_turn(
             .await;
         }
     }
+
+    // Release the slot before flushing so the follow-up turn can take it,
+    // then drain+combine everything queued during this turn into ONE resume.
+    drop(guard);
+    flush_completions_after_turn(state, client, agent, bot_token, session_id, channel_id).await;
+}
+
+/// End-of-turn flush: drain everything queued for the session, combine the
+/// context into ONE message (blank-line join, mirroring Telegram's detached
+/// flush in `telegram/resume.rs`) and spawn a single guarded resume turn.
+///
+/// Spawned so the caller never blocks on the whole follow-up turn; that turn
+/// flushes again at its end, so a continuing burst stays serialized into one
+/// turn at a time rather than forking concurrent turns.
+pub(crate) async fn flush_completions_after_turn(
+    state: Arc<SlackState>,
+    client: Arc<SlackHyperClient>,
+    agent: Arc<AgentService>,
+    bot_token: String,
+    session_id: Uuid,
+    channel_id: String,
+) {
+    let drained = state.drain_completions(session_id);
+    if drained.is_empty() {
+        return;
+    }
+    let combined = drained
+        .iter()
+        .map(|m| m.context_text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    tracing::info!(
+        "Slack: {} background completion(s) queued during the turn for session \
+         {session_id}, combining into one resume turn",
+        drained.len()
+    );
+    let flip_client = client.clone();
+    let flip_state = state.clone();
+    let flip_agent = agent.clone();
+    let flip_token = bot_token.clone();
+    let flip_channel = channel_id.clone();
+    tokio::spawn(async move {
+        run_resume_flow_turn(state, client, agent, bot_token, session_id, channel_id, combined)
+            .await;
+        // The combined delivery is the event the waiting step group holds for
+        // (#1988): flip it now, exactly as the per-completion callback does, so
+        // a queued burst does not leave the waiting line until the next inbound
+        // message. Cheap no-op when nothing on the channel is waiting.
+        super::handler::flip_waiting_group(
+            &flip_client,
+            &flip_state,
+            flip_agent.as_ref(),
+            flip_token,
+            &flip_channel,
+        )
+        .await;
+    });
 }

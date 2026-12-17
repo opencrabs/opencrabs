@@ -39,19 +39,30 @@ pub(crate) fn build_enqueue_callback(
                 tracing::warn!("[bg-resume] slack: agent gone; dropping resume");
                 return;
             };
-            super::resume_turn::run_resume_flow_turn(
-                state.clone(),
-                client.clone(),
-                agent.clone(),
-                token_val.clone(),
-                session_id,
-                channel.clone(),
-                msg.context_text,
-            )
-            .await;
-            // The completion just delivered is the event the channel's waiting
-            // step group is holding for (#1988): flip it now instead of
-            // leaving the ⏳ line until the next inbound message.
+            // Queue behind a live typed turn instead of forking a concurrent
+            // resume turn (#845): the main turn's end-of-turn flush combines
+            // this completion with any others into ONE follow-up. Keep the
+            // whole message so its origin and metadata ride the queue, the way
+            // Telegram's enqueue_detached_result does. Otherwise run one guarded
+            // resume turn, which re-checks liveness for the flush-spawn path.
+            if state.has_live_turn(session_id).await {
+                state.enqueue_completion(session_id, msg);
+            } else {
+                super::resume_turn::run_resume_flow_turn(
+                    state.clone(),
+                    client.clone(),
+                    agent.clone(),
+                    token_val.clone(),
+                    session_id,
+                    channel.clone(),
+                    msg.context_text,
+                )
+                .await;
+            }
+            // The completion just delivered (or queued) is the event the
+            // channel's waiting step group is holding for (#1988): flip it now
+            // instead of leaving the waiting line until the next inbound
+            // message. Cheap no-op/recount: work still queued keeps it waiting.
             super::handler::flip_waiting_group(
                 &client,
                 &state,
