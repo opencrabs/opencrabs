@@ -385,9 +385,21 @@ pub struct ProfilesResponse {
 /// first `@` in the whole line (the previous behaviour) also discarded the
 /// arguments, turning `/respond_to@yourbot mention` into a bare
 /// `/respond_to`, and truncated arguments that legitimately contain `@`
-/// (#265). Non-command text is returned trimmed but otherwise untouched.
+/// (#265). A leading Slack bot mention (`<@U123> /models`) is also dropped so
+/// the command token is reachable when the handler did not strip the mention
+/// (respond_to != Mention). Non-command text is returned trimmed but otherwise
+/// untouched.
 pub(crate) fn strip_command_handle(text: &str) -> String {
-    let trimmed = text.trim();
+    let mut trimmed = text.trim();
+    // Drop leading `<@...>` Slack mention tokens before command detection. The
+    // handler strips the bot mention only for respond_to == Mention; without
+    // this catch a leading mention hides `/models` and it runs as prose.
+    while let Some(rest) = trimmed.strip_prefix("<@") {
+        match rest.find('>') {
+            Some(end) => trimmed = rest[end + 1..].trim_start(),
+            None => break,
+        }
+    }
     if !trimmed.starts_with('/') {
         return trimmed.to_string();
     }

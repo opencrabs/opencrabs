@@ -77,3 +77,48 @@ fn multiline_argument_preserved() {
         "/cmd line1\nline2"
     );
 }
+
+#[test]
+fn leading_slack_mention_before_command_with_argument() {
+    // Slack delivers a channel command as `<@U123> /models ...`. When the
+    // handler did not strip the mention (respond_to != Mention) the leading
+    // token used to hide the command and it fell through to the agent.
+    assert_eq!(
+        strip_command_handle("<@U123> /models moonshotai/k3.1-pro"),
+        "/models moonshotai/k3.1-pro"
+    );
+}
+
+#[test]
+fn leading_slack_mention_before_bare_command() {
+    assert_eq!(strip_command_handle("<@U123> /models"), "/models");
+}
+
+#[test]
+fn leading_slack_mention_with_display_name() {
+    assert_eq!(strip_command_handle("<@U123|opencrabs> /help"), "/help");
+}
+
+#[test]
+fn leading_slack_mention_and_telegram_handle_suffix_compose() {
+    assert_eq!(
+        strip_command_handle("<@U123> /cd@yourbot /tmp"),
+        "/cd /tmp"
+    );
+}
+
+#[test]
+fn multiple_leading_slack_mentions() {
+    assert_eq!(strip_command_handle("<@U123> <@U456> /help"), "/help");
+}
+
+#[test]
+fn telegram_handle_suffix_still_strips() {
+    assert_eq!(strip_command_handle("/models@bot x"), "/models x");
+}
+
+#[test]
+fn leading_mention_on_non_command_is_not_a_command() {
+    // Dropping the mention must not turn ordinary chat into a command.
+    assert_eq!(strip_command_handle("<@U123> hello there"), "hello there");
+}
