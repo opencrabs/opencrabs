@@ -14,6 +14,7 @@ use super::handler::{
 use super::tool_group::TurnOutcome;
 use crate::brain::agent::{AgentService, QueuedUserMessage};
 use crate::utils::sanitize::strip_llm_artifacts;
+use futures::future::BoxFuture;
 use slack_morphism::prelude::*;
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -183,47 +184,62 @@ pub(crate) async fn run_resume_flow_turn(
 /// Spawned so the caller never blocks on the whole follow-up turn; that turn
 /// flushes again at its end, so a continuing burst stays serialized into one
 /// turn at a time rather than forking concurrent turns.
-pub(crate) async fn flush_completions_after_turn(
+///
+/// Returns a boxed future, not `async fn`: the resume turn awaits this flush
+/// and the flush spawns the resume turn, so a concrete future would recurse
+/// into itself and fail the `Send` bound `tokio::spawn` requires. Boxing erases
+/// the recursive type, the same rail Telegram's `flush_queued_after_turn` uses.
+pub(crate) fn flush_completions_after_turn(
     state: Arc<SlackState>,
     client: Arc<SlackHyperClient>,
     agent: Arc<AgentService>,
     bot_token: String,
     session_id: Uuid,
     channel_id: String,
-) {
-    let drained = state.drain_completions(session_id);
-    if drained.is_empty() {
-        return;
-    }
-    let combined = drained
-        .iter()
-        .map(|m| m.context_text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    tracing::info!(
-        "Slack: {} background completion(s) queued during the turn for session \
-         {session_id}, combining into one resume turn",
-        drained.len()
-    );
-    let flip_client = client.clone();
-    let flip_state = state.clone();
-    let flip_agent = agent.clone();
-    let flip_token = bot_token.clone();
-    let flip_channel = channel_id.clone();
-    tokio::spawn(async move {
-        run_resume_flow_turn(state, client, agent, bot_token, session_id, channel_id, combined)
+) -> BoxFuture<'static, ()> {
+    Box::pin(async move {
+        let drained = state.drain_completions(session_id);
+        if drained.is_empty() {
+            return;
+        }
+        let combined = drained
+            .iter()
+            .map(|m| m.context_text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        tracing::info!(
+            "Slack: {} background completion(s) queued during the turn for session \
+             {session_id}, combining into one resume turn",
+            drained.len()
+        );
+        let flip_client = client.clone();
+        let flip_state = state.clone();
+        let flip_agent = agent.clone();
+        let flip_token = bot_token.clone();
+        let flip_channel = channel_id.clone();
+        tokio::spawn(async move {
+            run_resume_flow_turn(
+                state,
+                client,
+                agent,
+                bot_token,
+                session_id,
+                channel_id,
+                combined,
+            )
             .await;
-        // The combined delivery is the event the waiting step group holds for
-        // (#1988): flip it now, exactly as the per-completion callback does, so
-        // a queued burst does not leave the waiting line until the next inbound
-        // message. Cheap no-op when nothing on the channel is waiting.
-        super::handler::flip_waiting_group(
-            &flip_client,
-            &flip_state,
-            flip_agent.as_ref(),
-            flip_token,
-            &flip_channel,
-        )
-        .await;
-    });
+            // The combined delivery is the event the waiting step group holds
+            // for (#1988): flip it now, exactly as the per-completion callback
+            // does, so a queued burst does not leave the waiting line until the
+            // next inbound message. Cheap no-op when nothing is waiting.
+            super::handler::flip_waiting_group(
+                &flip_client,
+                &flip_state,
+                flip_agent.as_ref(),
+                flip_token,
+                &flip_channel,
+            )
+            .await;
+        });
+    })
 }
