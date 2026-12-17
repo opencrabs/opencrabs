@@ -980,8 +980,12 @@ pub fn spawn_create_session(
             // #3304): a bundle launch lands the new chat on the last real
             // project, a terminal launch keeps its directory. One decision
             // point so the two call sites cannot drift.
-            let working_directory =
-                Some(seeded_launch_cwd(&service).await.to_string_lossy().to_string());
+            let working_directory = Some(
+                seeded_launch_cwd(&service)
+                    .await
+                    .to_string_lossy()
+                    .to_string(),
+            );
             service
                 .create_session_with_provider(
                     Some("New Chat".to_string()),

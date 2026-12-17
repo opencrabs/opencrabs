@@ -100,10 +100,12 @@ impl Panel {
 
     pub fn prev(self, snapshot: Option<&Snapshot>) -> Self {
         let panels = Self::visible(snapshot);
-        let index = panels.iter().position(|panel| *panel == self).map_or(
-            panels.len() - 1,
-            |index| (index + panels.len() - 1) % panels.len(),
-        );
+        let index = panels
+            .iter()
+            .position(|panel| *panel == self)
+            .map_or(panels.len() - 1, |index| {
+                (index + panels.len() - 1) % panels.len()
+            });
         panels[index]
     }
 
@@ -804,7 +806,12 @@ mod tests {
         let empty = Snapshot::default();
         assert_eq!(
             Panel::visible(Some(&empty)),
-            vec![Panel::Inbox, Panel::Activity, Panel::Schedule, Panel::Totals]
+            vec![
+                Panel::Inbox,
+                Panel::Activity,
+                Panel::Schedule,
+                Panel::Totals
+            ]
         );
         nav.panel = Panel::Models;
         nav.clamp(Some(&empty));

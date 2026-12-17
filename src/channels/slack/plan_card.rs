@@ -125,10 +125,7 @@ pub(crate) fn plan_keyboard(plan: &PlanDocument) -> Option<SlackActionsBlock> {
     }
     if matches!(plan.status, PlanStatus::Editing | PlanStatus::Active) {
         buttons.push(
-            SlackBlockButtonElement::new(
-                SlackActionId("plan:no".to_string()),
-                "🗑 Discard".into(),
-            )
+            SlackBlockButtonElement::new(SlackActionId("plan:no".to_string()), "🗑 Discard".into())
                 .with_value(session)
                 .with_style(SlackBlockButtonStyle::Danger)
                 .into(),
@@ -175,9 +172,15 @@ pub(crate) fn render_plan_card(plan: &PlanDocument) -> RenderedPlanCard {
     let mut header = String::new();
     let title = plan.title.trim();
     if !title.is_empty() {
-        header.push_str(&format!("📋 *{}*\n", escape_mrkdwn(crate::utils::truncate_str(title, TITLE_CAP))));
+        header.push_str(&format!(
+            "📋 *{}*\n",
+            escape_mrkdwn(crate::utils::truncate_str(title, TITLE_CAP))
+        ));
     }
-    header.push_str(&format!("`{done}/{total} done` · {}", status_word(&plan.status)));
+    header.push_str(&format!(
+        "`{done}/{total} done` · {}",
+        status_word(&plan.status)
+    ));
 
     // Plain-text mirror: header, rows, tail, footer. Signature dedupe reads
     // this, so it must cover everything that can change between paints.
@@ -353,18 +356,14 @@ pub(crate) async fn refresh_plan_card(
 /// is logged and the mirror is cleared regardless: a stale mirror is worse
 /// than a stale card, because it blocks the next plan's fresh post.
 pub(super) async fn mark_discarded(
-    session: &SlackClientSession<
-        '_,
-        slack_morphism::hyper_tokio::SlackClientHyperHttpsConnector,
-    >,
+    session: &SlackClientSession<'_, slack_morphism::hyper_tokio::SlackClientHyperHttpsConnector>,
     state: &SlackState,
     session_id: Uuid,
 ) {
     let Some((card_channel, ts)) = plan_card_location(state, session_id).await else {
         return;
     };
-    let tombstone = SlackMessageContent::new()
-        .with_text("🗑️ Plan discarded.".to_string());
+    let tombstone = SlackMessageContent::new().with_text("🗑️ Plan discarded.".to_string());
     let upd = SlackApiChatUpdateRequest::new(
         SlackChannelId::new(card_channel),
         tombstone,

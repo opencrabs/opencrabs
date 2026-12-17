@@ -236,11 +236,7 @@ fn mc_panel(
     }
     for (index, row) in rows.into_iter().enumerate() {
         let armed = selected == Some(index);
-        let color = if armed {
-            shown.focus
-        } else {
-            row.color(shown)
-        };
+        let color = if armed { shown.focus } else { row.color(shown) };
         let mut cell = div().w_full().min_w_0().text_color(rgb(color));
         if armed {
             cell = cell.bg(rgb(shown.selection)).rounded(px(4.0)).px_1();
@@ -281,12 +277,7 @@ fn mc_panel(
                 );
             }
             McRow::Meta(meta) => {
-                cell = cell.child(
-                    text(meta, Size::Xs, color)
-                        .w_full()
-                        .min_w_0()
-                        .truncate(),
-                );
+                cell = cell.child(text(meta, Size::Xs, color).w_full().min_w_0().truncate());
             }
             McRow::Pair(label, value, _) => {
                 cell = cell
@@ -301,7 +292,12 @@ fn mc_panel(
                             .whitespace_normal()
                             .line_clamp(2),
                     )
-                    .child(text(value, Size::Xs, color).flex_shrink().min_w_0().truncate());
+                    .child(
+                        text(value, Size::Xs, color)
+                            .flex_shrink()
+                            .min_w_0()
+                            .truncate(),
+                    );
             }
         }
         rows_view = rows_view.child(cell);
@@ -334,7 +330,12 @@ fn mc_panel(
                         .rounded(px(2.0))
                         .when(focused, |marker| marker.bg(rgb(shown.accent))),
                 )
-                .child(text(title, Size::Sm, title_color).flex_1().min_w_0().truncate()),
+                .child(
+                    text(title, Size::Sm, title_color)
+                        .flex_1()
+                        .min_w_0()
+                        .truncate(),
+                ),
         )
         .child(rows_view)
 }

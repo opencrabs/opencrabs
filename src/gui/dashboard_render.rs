@@ -673,12 +673,9 @@ impl Render for Dashboard {
                 // shell cwd, so a relative name in the transcript had no base
                 // and the click did nothing. The research directory follows
                 // it (#3461): an agent names the report it wrote there bare.
-                let own_dir = self
-                    .chat_session
-                    .and_then(|id| {
-                        agent_bridge::bridge()
-                            .map(|b| b.service.get_working_directory_for_session(id))
-                    });
+                let own_dir = self.chat_session.and_then(|id| {
+                    agent_bridge::bridge().map(|b| b.service.get_working_directory_for_session(id))
+                });
                 let crab_home = opencrabs::config::opencrabs_home();
                 let click_roots = opencrabs::ui_core::links::click_roots(own_dir, &crab_home);
                 self.copy_drag.set_roots(click_roots);

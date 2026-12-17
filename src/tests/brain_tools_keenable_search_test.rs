@@ -88,8 +88,7 @@ fn test_default_deserialization() {
 #[test]
 fn test_objective_deserialization() {
     let input: KeenableSearchInput =
-        serde_json::from_value(json!({ "query": "hello", "objective": "find the docs" }))
-            .unwrap();
+        serde_json::from_value(json!({ "query": "hello", "objective": "find the docs" })).unwrap();
     assert_eq!(input.objective.as_deref(), Some("find the docs"));
 
     let input: KeenableSearchInput = serde_json::from_value(json!({ "query": "hello" })).unwrap();

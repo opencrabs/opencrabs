@@ -518,11 +518,10 @@ impl PlanStripState {
             PaneDensity::Tasks => 1.0,
             PaneDensity::Summary | PaneDensity::Bar => 2.0,
         };
-        let scroll_cap = ((f32::from(window.viewport_size().height) - PANE_HEIGHT_RESERVE)
-            / rows
+        let scroll_cap = ((f32::from(window.viewport_size().height) - PANE_HEIGHT_RESERVE) / rows
             - PANE_CARD_RESERVE)
-        .max(PANE_MIN_SCROLL)
-        .min(PANE_SCROLL_HEIGHT);
+            .max(PANE_MIN_SCROLL)
+            .min(PANE_SCROLL_HEIGHT);
         Some(
             col.child(
                 div()

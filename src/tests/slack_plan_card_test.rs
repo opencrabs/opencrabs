@@ -8,9 +8,7 @@
 
 use slack_morphism::prelude::*;
 
-use crate::channels::slack::plan_card::{
-    escape_mrkdwn, plan_keyboard, render_plan_card,
-};
+use crate::channels::slack::plan_card::{escape_mrkdwn, plan_keyboard, render_plan_card};
 use crate::tui::plan::{PlanDocument, PlanStatus, PlanTask, TaskStatus};
 
 const SESSION: &str = "0d1b7c00-0000-4000-8000-000000000345";
@@ -39,9 +37,7 @@ fn button_ids(kb: &SlackActionsBlock) -> Vec<String> {
     kb.elements
         .iter()
         .filter_map(|e| match e {
-            SlackActionBlockElement::Button(b) => {
-                Some(b.action_id.0.clone())
-            }
+            SlackActionBlockElement::Button(b) => Some(b.action_id.0.clone()),
             _ => None,
         })
         .collect()
@@ -113,8 +109,16 @@ fn a_huge_checklist_is_bounded_with_a_tail_note() {
         .collect();
     let p = plan("Big plan", PlanStatus::Editing, tasks);
     let rendered = render_plan_card(&p);
-    assert!(rendered.blocks.len() <= 50, "{} blocks", rendered.blocks.len());
-    assert!(rendered.text.contains("more"), "no tail note: {}", rendered.text);
+    assert!(
+        rendered.blocks.len() <= 50,
+        "{} blocks",
+        rendered.blocks.len()
+    );
+    assert!(
+        rendered.text.contains("more"),
+        "no tail note: {}",
+        rendered.text
+    );
 }
 
 #[test]
@@ -226,5 +230,8 @@ async fn superseded_turn_keeps_the_newer_live_token() {
 
     // The newer turn finishing reaps its own token.
     state.remove_cancel_token(sid, &new).await;
-    assert!(!state.has_live_turn(sid).await, "newer turn cleanup reaps it");
+    assert!(
+        !state.has_live_turn(sid).await,
+        "newer turn cleanup reaps it"
+    );
 }

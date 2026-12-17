@@ -397,20 +397,20 @@ pub async fn on_interaction(
                         .get(&channel_ev.id.0)
                         .copied()
                     else {
-                        tracing::warn!("Slack: plan button with no session for channel {}", channel_ev.id.0);
+                        tracing::warn!(
+                            "Slack: plan button with no session for channel {}",
+                            channel_ev.id.0
+                        );
                         continue;
                     };
-                    let token = SlackApiToken::new(SlackApiTokenValue::from(
-                        state.current_bot_token(),
-                    ));
+                    let token =
+                        SlackApiToken::new(SlackApiTokenValue::from(state.current_bot_token()));
                     let session = client.open_session(&token);
                     if action_id == "plan:no" {
                         let cancelled = state.slack_state.cancel_session(session_id).await;
-                        let mut reply = crate::utils::plan_mode::discard(
-                            session_id,
-                            state.agent.context(),
-                        )
-                        .await;
+                        let mut reply =
+                            crate::utils::plan_mode::discard(session_id, state.agent.context())
+                                .await;
                         if cancelled {
                             reply = format!("⏹️ Cancelled the running turn. {reply}");
                         }
@@ -1821,9 +1821,8 @@ async fn handle_message(
                 // immediately, never queue — the same rule Telegram's
                 // ExecutePlan arm enforces with is_turn_active.
                 if state.slack_state.has_live_turn(session_id).await {
-                    let token = SlackApiToken::new(SlackApiTokenValue::from(
-                        state.current_bot_token(),
-                    ));
+                    let token =
+                        SlackApiToken::new(SlackApiTokenValue::from(state.current_bot_token()));
                     let session = client.open_session(&token);
                     let request = SlackApiChatPostMessageRequest::new(
                         SlackChannelId::new(channel_id.clone()),
@@ -1845,9 +1844,8 @@ async fn handle_message(
                 .await
                 {
                     crate::utils::plan_mode::ApproveOutcome::Refused(reply) => {
-                        let token = SlackApiToken::new(SlackApiTokenValue::from(
-                            state.current_bot_token(),
-                        ));
+                        let token =
+                            SlackApiToken::new(SlackApiTokenValue::from(state.current_bot_token()));
                         let session = client.open_session(&token);
                         let request = SlackApiChatPostMessageRequest::new(
                             SlackChannelId::new(channel_id.clone()),
@@ -1877,9 +1875,7 @@ async fn handle_message(
                 // message down to a tombstone and drop the mirror (no turn
                 // runs to refresh it away — same reason Telegram removes the
                 // card here).
-                let token = SlackApiToken::new(SlackApiTokenValue::from(
-                    state.current_bot_token(),
-                ));
+                let token = SlackApiToken::new(SlackApiTokenValue::from(state.current_bot_token()));
                 let session = client.open_session(&token);
                 super::plan_card::mark_discarded(&session, &state.slack_state, session_id).await;
                 let request = SlackApiChatPostMessageRequest::new(
@@ -2420,15 +2416,8 @@ async fn handle_message(
                     let cl = client.clone();
                     let tk = token.clone();
                     tokio::spawn(async move {
-                        super::plan_card::refresh_plan_card(
-                            &cl,
-                            &tk,
-                            &st,
-                            ch,
-                            tt,
-                            session_id,
-                        )
-                        .await;
+                        super::plan_card::refresh_plan_card(&cl, &tk, &st, ch, tt, session_id)
+                            .await;
                     });
                 }
                 _ => {}
@@ -2452,7 +2441,10 @@ async fn handle_message(
         )
         .await;
 
-    state.slack_state.remove_cancel_token(session_id, &cancel_token).await;
+    state
+        .slack_state
+        .remove_cancel_token(session_id, &cancel_token)
+        .await;
 
     match result {
         Ok(response) => {
@@ -2960,7 +2952,10 @@ async fn run_followup_turn(
         )
         .await;
 
-    state.slack_state.remove_cancel_token(session_id, &cancel_token).await;
+    state
+        .slack_state
+        .remove_cancel_token(session_id, &cancel_token)
+        .await;
 
     // Drain narration-spawn tasks before the final posts so the group is
     // settled from its complete contents.

@@ -6176,10 +6176,7 @@ mod tests {
         selection.begin(2);
         assert!(selection.extend_to(10, 7));
         assert_eq!(selection.range(), Some(2..7));
-        assert_eq!(
-            selection.selected("some words").as_deref(),
-            Some("me wo")
-        );
+        assert_eq!(selection.selected("some words").as_deref(), Some("me wo"));
         assert!(selection.extend_to(10, 99));
         assert_eq!(
             selection.selected("some words").as_deref(),
@@ -6285,9 +6282,7 @@ mod tests {
                 .unwrap_or_default()
         };
         let r#move = body("fn on_mouse_move(");
-        assert!(
-            r#move.contains("self.drag_strip_selection(event.position, cx)")
-        );
+        assert!(r#move.contains("self.drag_strip_selection(event.position, cx)"));
         let up = body("fn on_mouse_up(");
         assert!(up.contains("self.finish_strip_drag(cx)"));
         let finish = body("fn finish_strip_drag(");
@@ -6312,10 +6307,7 @@ mod tests {
     #[test]
     fn a_press_in_the_field_puts_out_the_caption_selection() {
         let selection = super::CaptionSelection::default();
-        assert!(
-            !selection.clear(),
-            "nothing lit, nothing to put out"
-        );
+        assert!(!selection.clear(), "nothing lit, nothing to put out");
         selection.begin(2);
         assert!(selection.extend_to(10, 7));
         assert!(selection.range().is_some());
@@ -6324,10 +6316,7 @@ mod tests {
             "the lit range goes out, and that is a change on screen"
         );
         assert_eq!(selection.range(), None);
-        assert!(
-            !selection.clear(),
-            "a second press repaints nothing"
-        );
+        assert!(!selection.clear(), "a second press repaints nothing");
         selection.begin(5);
         assert!(
             !selection.clear(),
@@ -6381,10 +6370,7 @@ mod tests {
             menu.contains("if self.selected_range.is_empty()"),
             "Cut is enabled by the field's own range"
         );
-        assert!(
-            menu.contains("if has_selection"),
-            "Copy takes either"
-        );
+        assert!(menu.contains("if has_selection"), "Copy takes either");
         let down = body("\n    fn on_mouse_down(");
         assert!(
             down.contains("self.clear_caption_selection(cx)"),
