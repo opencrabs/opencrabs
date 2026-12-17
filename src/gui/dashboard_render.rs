@@ -7,6 +7,7 @@
 use super::*;
 use crate::dashboard_topics::TopicSurface;
 use opencrabs::ui_core::hints::{CONTEXT_TIGHT, Hint, HintState, dismissible};
+use opencrabs::ui_core::window_controls::{TITLEBAR_APPEARS_TRANSPARENT, window_control_clearance};
 
 /// The text rows of the current step, read from the wizard's own slot table so
 /// a row's label and the string it edits cannot drift.
@@ -2713,6 +2714,10 @@ impl Render for Dashboard {
         self.composer.editor.update(cx, |editor, _cx| {
             editor.docked = self.screen == Screen::Chat && !self.window_is_split();
         });
+        let control_clearance = window_control_clearance(effective_decorations(
+            window.window_decorations(),
+            platform_draws_caption(TITLEBAR_APPEARS_TRANSPARENT),
+        ));
         let mut right = div()
             .relative()
             .flex()
@@ -2733,7 +2738,10 @@ impl Render for Dashboard {
             // Less room on every side than the old 24px: the header lines up
             // with the sessions title, the input is not floating in empty
             // space above the window edge, and the sides drop to 16px so the
-            // gutter stops reading as a band beside the rail (#3001).
+            // gutter stops reading as a band beside the rail (#3001). The
+            // window-control clearance is not part of this padding: it is
+            // reserved outside the column, once, where `right` is finalised
+            // (#3465), so it also covers the chat's edge-to-edge ground.
             right = right.px_4().pt_3().pb_4();
         }
         // The chat screen draws no title row (#2596). The conversation's
@@ -3255,6 +3263,25 @@ impl Render for Dashboard {
             }
         } else {
             right.into_any_element()
+        };
+        // The cluster is an absolute overlay at the window's top-right
+        // (#2813), so the frame has to keep its band clear or the buttons land
+        // on a screen's header (#3465). Reserved here, around whichever
+        // surface fills the column: the local chat, a remote panel or a remote
+        // split all need it, and none of them owns the frame. A zero clearance
+        // (the platform draws the caption) leaves the column untouched.
+        let right = if control_clearance > 0.0 {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .pt(px(control_clearance))
+                .child(right)
+                .into_any_element()
+        } else {
+            right
         };
         match topic_side {
             Some((edge, strip)) => {

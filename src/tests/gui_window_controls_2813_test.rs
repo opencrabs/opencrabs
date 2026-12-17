@@ -16,7 +16,7 @@
 
 use crate::ui_core::window_controls::{
     Control, HandlePress, TITLEBAR_APPEARS_TRANSPARENT, controls, effective_decorations, glyph,
-    handle_press, platform_draws_caption,
+    handle_press, platform_draws_caption, window_control_clearance,
 };
 use gpui::{Decorations, Tiling, WindowControlArea};
 
@@ -226,6 +226,38 @@ fn a_press_on_the_drag_handle_moves_the_window() {
 fn a_double_press_on_the_drag_handle_maximises() {
     assert_eq!(handle_press(2, true), HandlePress::Zoom);
     assert_eq!(handle_press(3, true), HandlePress::Zoom);
+}
+
+/// The page content must clear the overlay when the app draws its own cluster,
+/// and return to the native layout when the OS owns the caption.
+#[test]
+fn app_drawn_window_controls_reserve_a_clear_band() {
+    assert_eq!(window_control_clearance(client()), 40.0);
+    assert_eq!(window_control_clearance(Decorations::Server), 0.0);
+
+    let frame = include_str!("../gui/dashboard_render.rs");
+    let (_, layout) = frame
+        .split_once("let control_clearance = window_control_clearance(")
+        .expect("layout derives its clearance from the platform decorations");
+    let (layout, _) = layout
+        .split_once("// The chat screen draws no title row")
+        .expect("clearance is applied before screen content is built");
+    assert!(
+        layout.contains("right = right.px_4().pt_3().pb_4();"),
+        "the column keeps its own gutter; the clearance is reserved outside it"
+    );
+    let (_, reserved) = frame
+        .split_once("// The cluster is an absolute overlay at the window's top-right")
+        .expect("the frame reserves the cluster's band");
+    let (reserved, _) = reserved
+        .split_once("match topic_side")
+        .expect("the band is reserved before the column enters the root");
+    assert!(reserved.contains("if control_clearance > 0.0 {"));
+    assert!(reserved.contains(".pt(px(control_clearance))"));
+    let (_, cluster) = frame
+        .split_once("if let Some(cluster) = window_controls::cluster(decorations, on_control)")
+        .expect("the same decorations decide whether the overlay is drawn");
+    assert!(cluster.contains("root = root.child(cluster)"));
 }
 
 /// #3014: where the platform runs the handle itself the app stays out of it,
