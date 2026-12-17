@@ -64,6 +64,17 @@ pub fn controls(decorations: Decorations) -> &'static [Control] {
     }
 }
 
+/// The vertical space the content column keeps clear when this app paints the
+/// controls over the window. The 40 px includes the cluster's 34 px box and a
+/// 6 px breathing gap below it, so a panel never starts beneath the buttons.
+pub fn window_control_clearance(decorations: Decorations) -> f32 {
+    if controls(decorations).is_empty() {
+        0.0
+    } else {
+        40.0
+    }
+}
+
 /// Whether the GUI asks for a title bar it paints itself.
 ///
 /// `src/gui/app.rs` passes this to `TitlebarOptions::appears_transparent`, and

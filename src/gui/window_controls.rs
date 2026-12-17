@@ -205,9 +205,8 @@ fn resize_grip() -> Div {
 
 /// The cluster for a window, or `None` when the platform draws its own.
 ///
-/// Absolute, in the top-right corner, above the header's own padding: the
-/// header is a row of the window and the controls belong to the frame, so they
-/// do not take a slot in any screen's layout.
+/// Absolute, in the top-right corner, outside the screen's layout. The content
+/// column reserves a clearance band so the overlay does not cover its header.
 ///
 /// `on_control` is `None` only for a platform that runs the buttons from its
 /// own non-client hit test. Windows does that when the app keeps the frame:
