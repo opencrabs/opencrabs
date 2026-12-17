@@ -28,61 +28,97 @@ use std::sync::Arc;
 /// selection. The snapshot itself keeps the shared 100-entry fetch limit.
 pub const ACTIVITY_ROWS: usize = 12;
 
-/// Which panel the keyboard is on, in the terminal's own order
-/// (`tui::app::mission_control::McPanel`): Tab and `l` walk it forward, `h`
-/// and Shift-Tab walk it back.
+/// Which card the keyboard is on, in the responsive grid's row-major
+/// reading order. Optional analytics cards are focusable only when painted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Panel {
     #[default]
     Inbox,
-    Analytics,
     Activity,
     Schedule,
+    Totals,
+    Models,
+    Flakiest,
+    Phantoms,
+    Rsi,
+    Brain,
+    TopTools,
 }
 
 impl Panel {
     pub fn title(self) -> &'static str {
         match self {
             Self::Inbox => "Inbox",
-            Self::Analytics => "Analytics",
             Self::Activity => "Activity",
             Self::Schedule => "Schedule",
+            Self::Totals => "Totals",
+            Self::Models => "Model reliability",
+            Self::Flakiest => "Flakiest",
+            Self::Phantoms => "Phantoms",
+            Self::Rsi => "RSI applied",
+            Self::Brain => "Brain files",
+            Self::TopTools => "Top tools",
         }
     }
 
-    pub fn next(self) -> Self {
-        match self {
-            Self::Inbox => Self::Analytics,
-            Self::Analytics => Self::Activity,
-            Self::Activity => Self::Schedule,
-            Self::Schedule => Self::Inbox,
+    /// Keep this presence list and `mc_analytics_cards` in the same order.
+    pub fn visible(snapshot: Option<&Snapshot>) -> Vec<Self> {
+        let mut panels = vec![Self::Inbox, Self::Activity, Self::Schedule, Self::Totals];
+        let Some(snapshot) = snapshot else {
+            return panels;
+        };
+        let analytics = &snapshot.analytics;
+        if !analytics.model_tools.is_empty() {
+            panels.push(Self::Models);
         }
+        if !analytics.flakiest_tools.is_empty() {
+            panels.push(Self::Flakiest);
+        }
+        if analytics.phantom.total > 0 {
+            panels.push(Self::Phantoms);
+        }
+        if !analytics.rsi_top_dimensions.is_empty() {
+            panels.push(Self::Rsi);
+        }
+        if !analytics.brain_files.is_empty() {
+            panels.push(Self::Brain);
+        }
+        if !analytics.top_tools.is_empty() {
+            panels.push(Self::TopTools);
+        }
+        panels
     }
 
-    pub fn prev(self) -> Self {
-        match self {
-            Self::Inbox => Self::Schedule,
-            Self::Analytics => Self::Inbox,
-            Self::Activity => Self::Analytics,
-            Self::Schedule => Self::Activity,
-        }
+    pub fn next(self, snapshot: Option<&Snapshot>) -> Self {
+        let panels = Self::visible(snapshot);
+        let index = panels
+            .iter()
+            .position(|panel| *panel == self)
+            .map_or(0, |index| (index + 1) % panels.len());
+        panels[index]
     }
 
-    /// Rows the panel can select. Analytics is one page, exactly as the
-    /// terminal counts it, so Enter still has something to open there.
+    pub fn prev(self, snapshot: Option<&Snapshot>) -> Self {
+        let panels = Self::visible(snapshot);
+        let index = panels.iter().position(|panel| *panel == self).map_or(
+            panels.len() - 1,
+            |index| (index + panels.len() - 1) % panels.len(),
+        );
+        panels[index]
+    }
+
+    /// Each analytics card opens as one readable page.
     pub fn rows(self, snapshot: Option<&Snapshot>) -> usize {
         match self {
             Self::Inbox => snapshot.map_or(0, |s| s.inbox.len()),
-            Self::Analytics => usize::from(snapshot.is_some()),
             Self::Activity => snapshot.map_or(0, |s| s.activity.len()),
             Self::Schedule => snapshot.map_or(0, |s| s.schedule.len()),
+            _ => usize::from(snapshot.is_some()),
         }
     }
 }
 
-/// The screen's keyboard state: the focused panel, the selected row and
-/// whether the detail popup is open. Pure data with pure transitions, so the
-/// walking rules are tested without a window.
+/// The screen's keyboard state: the focused card and its selected row.
 #[derive(Debug, Clone, Default)]
 pub struct Nav {
     pub panel: Panel,
@@ -91,21 +127,27 @@ pub struct Nav {
 }
 
 impl Nav {
-    /// Tab or `l`: the next panel. Row indices are panel-local, so the
-    /// terminal and GUI both start the newly focused panel at its first row.
+    /// Tab or `l`: the next painted card in visual reading order.
     pub fn focus_next(&mut self, snapshot: Option<&Snapshot>) {
-        self.panel = self.panel.next();
+        self.panel = self.panel.next(snapshot);
         self.selected = 0;
         self.detail = false;
         self.clamp(snapshot);
     }
 
-    /// Shift-Tab or `h`: the previous panel.
+    /// Shift-Tab or `h`: the previous painted card.
     pub fn focus_prev(&mut self, snapshot: Option<&Snapshot>) {
-        self.panel = self.panel.prev();
+        self.panel = self.panel.prev(snapshot);
         self.selected = 0;
         self.detail = false;
         self.clamp(snapshot);
+    }
+
+    /// Enter opens a record when the card has one.
+    pub fn open_detail(&mut self, snapshot: Option<&Snapshot>) {
+        if self.panel.rows(snapshot) > 0 {
+            self.detail = true;
+        }
     }
 
     /// `j` / down, `k` / up: move one row inside the focused panel.
@@ -131,16 +173,15 @@ impl Nav {
         self.selected = self.panel.rows(snapshot).saturating_sub(1);
     }
 
-    /// Enter: open the focused panel's detail when it has something to show.
-    /// Analytics is one snapshot-wide item, matching the terminal's count.
-    pub fn open_detail(&mut self, snapshot: Option<&Snapshot>) {
-        if self.panel.rows(snapshot) > 0 {
-            self.detail = true;
-        }
-    }
-
-    /// A shorter snapshot or a fresh read: keep the selection inside it.
+    /// Keep focus on a painted card and the selection inside it.
     pub fn clamp(&mut self, snapshot: Option<&Snapshot>) {
+        let panels = Panel::visible(snapshot);
+        if !panels.contains(&self.panel) {
+            self.panel = panels[0];
+            self.selected = 0;
+            self.detail = false;
+            return;
+        }
         let rows = self.panel.rows(snapshot);
         if rows == 0 {
             self.selected = 0;
@@ -686,21 +727,30 @@ mod tests {
     }
 
     #[test]
-    fn mission_nav_walks_the_panels_in_the_terminals_order() {
-        let snapshot = inbox_snapshot(2);
+    fn mission_nav_walks_every_painted_card_in_visual_order() {
+        let snapshot = full_snapshot();
+        let order = Panel::visible(Some(&snapshot));
+        assert_eq!(order.len(), 10, "the fixture paints every card");
         let mut nav = Nav::default();
+        for expected in order.iter().cycle().skip(1).take(order.len()) {
+            nav.focus_next(Some(&snapshot));
+            assert_eq!(nav.panel, *expected);
+            assert_eq!(nav.selected, 0);
+        }
+        for expected in order.iter().rev() {
+            assert_eq!(nav.panel, *expected);
+            nav.focus_prev(Some(&snapshot));
+        }
         assert_eq!(nav.panel, Panel::Inbox);
-        nav.focus_next(Some(&snapshot));
-        assert_eq!(nav.panel, Panel::Analytics);
-        nav.focus_next(Some(&snapshot));
-        assert_eq!(nav.panel, Panel::Activity);
-        nav.focus_next(Some(&snapshot));
-        assert_eq!(nav.panel, Panel::Schedule);
-        // Tab past the last panel wraps to the first, never to a dead end.
-        nav.focus_next(Some(&snapshot));
-        assert_eq!(nav.panel, Panel::Inbox);
-        nav.focus_prev(Some(&snapshot));
-        assert_eq!(nav.panel, Panel::Schedule);
+
+        let empty = Snapshot::default();
+        assert_eq!(
+            Panel::visible(Some(&empty)),
+            vec![Panel::Inbox, Panel::Activity, Panel::Schedule, Panel::Totals]
+        );
+        nav.panel = Panel::Models;
+        nav.clamp(Some(&empty));
+        assert_eq!(nav.panel, Panel::Inbox, "a vanished card cannot hold focus");
     }
 
     #[test]
@@ -771,8 +821,13 @@ mod tests {
             Panel::Inbox,
             Panel::Activity,
             Panel::Schedule,
-            Panel::Analytics,
-        ] {
+            Panel::Totals,
+            Panel::Models,
+            Panel::Flakiest,
+            Panel::Phantoms,
+            Panel::Rsi,
+            Panel::Brain,
+            Panel::TopTools,        ] {
             let mut nav = Nav {
                 panel,
                 ..Nav::default()

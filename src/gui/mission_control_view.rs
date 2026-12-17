@@ -106,47 +106,58 @@ fn mission_control_cards(
         mc_activity_panel(snapshot, nav, shown),
         mc_schedule_panel(snapshot, nav, shown),
     ];
-    cards.extend(mc_analytics_cards(
-        snapshot,
-        nav.panel == mission_control::Panel::Analytics,
-        shown,
-    ));
+    cards.extend(mc_analytics_cards(snapshot, Some(nav.panel), shown));
     cards
 }
 
 /// The analytics sections shared by the dashboard and its detail popup.
-/// Reusing this list keeps the popup from becoming a second, stale renderer.
+/// `Panel::visible` uses the same order and presence rules for Tab (#3466).
 fn mc_analytics_cards(
     snapshot: Option<&mission_control::Snapshot>,
-    focused: bool,
+    focused: Option<mission_control::Panel>,
     shown: palette::Palette,
 ) -> Vec<Div> {
+    use mission_control::Panel;
+
     let analytics = snapshot.map(|s| &s.analytics);
-    let mut cards = vec![mc_totals_panel(snapshot, focused, shown)];
+    let mut cards = vec![mc_totals_panel(
+        snapshot,
+        focused == Some(Panel::Totals),
+        shown,
+    )];
     let Some(a) = analytics else {
         return cards;
     };
     if !a.model_tools.is_empty() {
-        cards.push(mc_models_panel(a, shown));
+        cards.push(mc_models_panel(a, focused == Some(Panel::Models), shown));
     }
     if !a.flakiest_tools.is_empty() {
         cards.push(mc_flakiest_panel(
             a,
             snapshot.map(|s| s.window).unwrap_or_default(),
+            focused == Some(Panel::Flakiest),
             shown,
         ));
     }
     if a.phantom.total > 0 {
-        cards.push(mc_phantoms_panel(a, shown));
+        cards.push(mc_phantoms_panel(
+            a,
+            focused == Some(Panel::Phantoms),
+            shown,
+        ));
     }
     if !a.rsi_top_dimensions.is_empty() {
-        cards.push(mc_rsi_panel(a, shown));
+        cards.push(mc_rsi_panel(a, focused == Some(Panel::Rsi), shown));
     }
     if !a.brain_files.is_empty() {
-        cards.push(mc_brain_panel(a, shown));
+        cards.push(mc_brain_panel(a, focused == Some(Panel::Brain), shown));
     }
     if !a.top_tools.is_empty() {
-        cards.push(mc_top_tools_panel(a, shown));
+        cards.push(mc_top_tools_panel(
+            a,
+            focused == Some(Panel::TopTools),
+            shown,
+        ));
     }
     cards
 }
@@ -422,7 +433,7 @@ fn mc_totals_panel(
 
 /// Per-model tool reliability, most calls first, each row carrying the
 /// terminal's ✓/⚠/✗ health glyph and its phantom rate (#900).
-fn mc_models_panel(a: &McAnalytics, shown: palette::Palette) -> Div {
+fn mc_models_panel(a: &McAnalytics, focused: bool, shown: palette::Palette) -> Div {
     let rows = a
         .model_tools
         .iter()
@@ -462,7 +473,7 @@ fn mc_models_panel(a: &McAnalytics, shown: palette::Palette) -> Div {
         "Model reliability".to_string(),
         rows,
         "No models yet.",
-        false,
+        focused,
         None,
         shown,
     )
@@ -473,6 +484,7 @@ fn mc_models_panel(a: &McAnalytics, shown: palette::Palette) -> Div {
 fn mc_flakiest_panel(
     a: &McAnalytics,
     window: mission_control::TimeWindow,
+    focused: bool,
     shown: palette::Palette,
 ) -> Div {
     let rows = a
@@ -492,7 +504,7 @@ fn mc_flakiest_panel(
         format!("Flakiest ({})", mc_window_label(window)),
         rows,
         "No flaky tools.",
-        false,
+        focused,
         None,
         shown,
     )
@@ -525,20 +537,20 @@ pub(crate) fn mc_phantoms_rows(a: &McAnalytics, shown: palette::Palette) -> Vec<
 
 /// Phantom tool calls: detected, resolved, then the per-model breakdown the
 /// terminal shows.
-fn mc_phantoms_panel(a: &McAnalytics, shown: palette::Palette) -> Div {
+fn mc_phantoms_panel(a: &McAnalytics, focused: bool, shown: palette::Palette) -> Div {
     mc_panel(
         "phantoms",
         "Phantoms".to_string(),
         mc_phantoms_rows(a, shown),
         "No phantoms detected.",
-        false,
+        focused,
         None,
         shown,
     )
 }
 
 /// RSI improvements applied, counted per dimension.
-fn mc_rsi_panel(a: &McAnalytics, shown: palette::Palette) -> Div {
+fn mc_rsi_panel(a: &McAnalytics, focused: bool, shown: palette::Palette) -> Div {
     let rows = a
         .rsi_top_dimensions
         .iter()
@@ -550,14 +562,14 @@ fn mc_rsi_panel(a: &McAnalytics, shown: palette::Palette) -> Div {
         "RSI applied".to_string(),
         rows,
         "Nothing applied yet.",
-        false,
+        focused,
         None,
         shown,
     )
 }
 
 /// The brain files and their sizes, largest first.
-fn mc_brain_panel(a: &McAnalytics, shown: palette::Palette) -> Div {
+fn mc_brain_panel(a: &McAnalytics, focused: bool, shown: palette::Palette) -> Div {
     let rows = a
         .brain_files
         .iter()
@@ -569,7 +581,7 @@ fn mc_brain_panel(a: &McAnalytics, shown: palette::Palette) -> Div {
         "Brain files".to_string(),
         rows,
         "No brain files.",
-        false,
+        focused,
         None,
         shown,
     )
@@ -593,7 +605,7 @@ pub(crate) fn mc_tool_bar(total: i64, max: i64) -> String {
 
 /// The busiest tools, with the proportional bar, call count and failure rate
 /// the terminal pairs with each name.
-fn mc_top_tools_panel(a: &McAnalytics, shown: palette::Palette) -> Div {
+fn mc_top_tools_panel(a: &McAnalytics, focused: bool, shown: palette::Palette) -> Div {
     let max = a
         .top_tools
         .iter()
@@ -629,7 +641,7 @@ fn mc_top_tools_panel(a: &McAnalytics, shown: palette::Palette) -> Div {
         "Top tools".to_string(),
         rows,
         "No tools yet.",
-        false,
+        focused,
         None,
         shown,
     )
@@ -812,7 +824,13 @@ pub(crate) fn mission_control_detail(
             snapshot.and_then(|s| s.schedule.get(nav.selected)).cloned(),
             shown,
         ),
-        mission_control::Panel::Analytics => mc_analytics_detail(snapshot, shown),
+        mission_control::Panel::Totals
+        | mission_control::Panel::Models
+        | mission_control::Panel::Flakiest
+        | mission_control::Panel::Phantoms
+        | mission_control::Panel::Rsi
+        | mission_control::Panel::Brain
+        | mission_control::Panel::TopTools => mc_analytics_detail(snapshot, shown),
     };
     card = card.child(body);
     div()
@@ -1008,7 +1026,7 @@ fn mc_analytics_detail(
     snapshot: Option<&mission_control::Snapshot>,
     shown: palette::Palette,
 ) -> Stateful<Div> {
-    let cards = mc_analytics_cards(snapshot, true, shown);
+    let cards = mc_analytics_cards(snapshot, None, shown);
     let count = cards.len();
     let mut cards = cards.into_iter();
     let mut grid = div().flex().flex_col().w_full().gap_2().pr_1();

@@ -75,7 +75,7 @@ fn mission_control_gui_detail_dispatch_covers_every_panel() {
         "mission_control::Panel::Inbox => mc_inbox_detail",
         "mission_control::Panel::Activity => mc_activity_detail",
         "mission_control::Panel::Schedule => mc_schedule_detail",
-        "mission_control::Panel::Analytics => mc_analytics_detail",
+        "mission_control::Panel::TopTools => mc_analytics_detail",
     ] {
         assert!(dispatch.contains(panel), "missing detail dispatch: {panel}");
     }
