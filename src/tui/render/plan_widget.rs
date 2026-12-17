@@ -8,6 +8,7 @@ use super::super::app::App;
 use super::plan_window::{current_task_index, pick_visible_window};
 use super::theme::{self, Role};
 use crate::tui::plan::TaskStatus;
+use crate::utils::string::truncate_str;
 use ratatui::{
     Frame,
     layout::Rect,
@@ -15,6 +16,22 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, Paragraph},
 };
+
+/// Char-boundary-safe truncation for the plan checklist header title.
+///
+/// The budget is byte-based (derived from terminal width) but the cut now
+/// snaps down to a valid UTF-8 boundary via `truncate_str`. The raw byte
+/// indexing of the title here panicked on any title whose cut index landed
+/// inside a multi-byte character: Cyrillic 'о' at bytes 94..96 crashed the
+/// GUI with "byte index 95 is not a char boundary". A trailing `…` marks the
+/// truncation, same as before.
+pub(crate) fn truncate_plan_title(title: &str, max_title_len: usize) -> String {
+    if title.len() > max_title_len && max_title_len > 3 {
+        format!("{}…", truncate_str(title, max_title_len - 1))
+    } else {
+        title.to_string()
+    }
+}
 
 /// Render the plan checklist panel.
 pub(super) fn render_plan_checklist(f: &mut Frame, app: &App, area: Rect) {
@@ -79,11 +96,7 @@ pub(super) fn render_plan_checklist(f: &mut Frame, app: &App, area: Rect) {
 
     // Truncate title to fit header
     let max_title_len = area.width.saturating_sub(40) as usize;
-    let title = if plan.title.len() > max_title_len && max_title_len > 3 {
-        format!("{}…", &plan.title[..max_title_len - 1])
-    } else {
-        plan.title.clone()
-    };
+    let title = truncate_plan_title(&plan.title, max_title_len);
 
     let header = Line::from(vec![
         Span::styled(
