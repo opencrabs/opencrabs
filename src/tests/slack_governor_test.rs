@@ -423,8 +423,10 @@ fn slack_chat_writes_only_leave_through_the_governor() {
     let count = |needle: &str| handler.matches(needle).count() + flow.matches(needle).count();
     assert_eq!(
         count("session.post("),
-        32,
-        "every new-message site pays the budget: the count is the coverage"
+        34,
+        "every new-message site pays the budget: the count is the coverage. \
+         #2149 set 32, the notice fold moved four per-event posts into the \
+         step group, the #3459 plan arms added six: 34"
     );
     assert_eq!(
         count("session.update("),
