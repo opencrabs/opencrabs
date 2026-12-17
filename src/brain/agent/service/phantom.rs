@@ -45,6 +45,19 @@ pub fn has_phantom_tool_intent_no_tools(text: &str) -> bool {
     let lang = phantom_lang::detect_language(trimmed);
     let too_short_for_phrases = trimmed.len() < 20;
 
+    // A reply that hands the turn back to the user is conversation, not a
+    // phantom: the agent is waiting on the user's input or answer, so an
+    // intent phrase inside it ("I'll check it read-only") is conditional on
+    // what the user sends next, not a promise already dropped. Verified
+    // 2026-12-17 04:57:41 guest turn was buried exactly this way. Explicit
+    // work announcements still count.
+    if hands_back_to_user(trimmed)
+        && !matches_work_announcement(trimmed)
+        && !matches_now_gerund(trimmed)
+    {
+        return false;
+    }
+
     // Both ENDS, not just the lead. Every rule used to match against the lead
     // alone, which is the first 7 lines or up to the first list item. That held
     // while a turn opened with its intent ("Let me read the config."), and
@@ -222,11 +235,14 @@ pub fn has_forward_intent_post_success(text: &str) -> bool {
     if trimmed.len() < 20 {
         return false;
     }
-    // A reply that ends by asking the user something has handed the turn back:
-    // the agent is waiting for the answer, so 'I'll ask what you do' or 'I'll
-    // walk you through it' is conversation, not a promised action (#2083). An
-    // explicit work announcement in the same reply still counts.
-    if prose_tail(trimmed).contains('?')
+    // A reply that hands the turn back to the user has handed the turn over:
+    // the agent is waiting for the answer or the input, so 'I'll ask what you
+    // do' or 'I'll walk you through it' is conversation, not a promised
+    // action (#2083). `hands_back_to_user` covers the question ending AND the
+    // imperative request for input ("Send it here and I'll check it
+    // read-only.", the verified 2026-12-17 guest false positive). An explicit
+    // work announcement in the same reply still counts.
+    if hands_back_to_user(trimmed)
         && !matches_work_announcement(trimmed)
         && !matches_now_gerund(trimmed)
     {
@@ -258,6 +274,60 @@ pub fn has_forward_intent_post_success(text: &str) -> bool {
     }
     false
 }
+
+/// A reply that hands the turn back to the user is conversation, not a
+/// phantom. Two shapes count:
+///
+/// * the reply ends with a question (the agent is waiting for an answer);
+/// * the final sentence is an imperative request asking the user to
+///   provide or confirm something ("Send it here and I'll check it
+///   read-only.", "Please paste the full log.").
+///
+/// In both, an intent phrase inside the reply ("I'll check …") is
+/// conditional on input the user has not sent yet, not a promise already
+/// dropped, so the detectors must not fire on it. Regression context:
+/// 2026-12-17 04:57:41, guest session 7acf8d59 — the reply "I don't see a
+/// link or file attached. Send it here and I'll check it read-only."
+/// matched the intent list on "I'll check" and was stashed as phantom;
+/// the guest saw a blocked-narration row instead of the answer.
+///
+/// NOT a blanket exemption: an explicit work announcement ("Running the
+/// checks now.") still counts, so callers keep their
+/// `matches_work_announcement` / `matches_now_gerund` overrides.
+pub(crate) fn hands_back_to_user(trimmed: &str) -> bool {
+    if prose_tail(trimmed).contains('?') {
+        return true;
+    }
+    let last = final_sentence(trimmed);
+    let mut lower = last.to_lowercase();
+    if let Some(rest) = lower.strip_prefix("please ") {
+        lower = rest.to_string();
+    } else if let Some(rest) = lower.strip_prefix("please, ") {
+        lower = rest.to_string();
+    }
+    HAND_BACK_OPENERS.iter().any(|opener| lower.starts_with(opener))
+}
+
+/// The last non-empty sentence of `trimmed`, for the imperative hand-back
+/// check in [`hands_back_to_user`].
+fn final_sentence(trimmed: &str) -> &str {
+    trimmed
+        .rsplit(['.', '!', '?', '\n'])
+        .find(|s| !s.trim().is_empty())
+        .map(str::trim)
+        .unwrap_or(trimmed)
+}
+
+/// Imperative openers that ask the USER for input, matched against the
+/// start of the final sentence (lowercased). Trailing spaces keep derived
+/// forms out ("attached", "sends", "sharing" never match). Politeness
+/// fillers ("please", "please,") are stripped before matching.
+const HAND_BACK_OPENERS: &[&str] = &[
+    "send ", "resend ", "re-send ", "paste ", "share ", "attach ", "upload ",
+    "forward ", "provide ", "confirm ", "clarify ", "specify ", "tell me",
+    "let me know", "give me", "show me", "point me", "reply with",
+    "drop the link", "link it ", "link the ",
+];
 
 /// Remove inline channel directives (`<<react:🔥>>`, `<<IMG:path>>`, …)
 /// so anchored phantom patterns see the narration, not the marker (#464).

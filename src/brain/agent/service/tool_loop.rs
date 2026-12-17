@@ -5726,6 +5726,7 @@ impl AgentService {
                 // vanishes from the DB on reload.
                 let iteration_is_phantom = !iteration_text.is_empty()
                     && tool_uses.is_empty()
+                    && !is_cli_provider
                     && super::phantom::has_phantom_tool_intent_no_tools(&iteration_text)
                     && (tool_calls_completed_this_turn == 0
                         || super::phantom::has_forward_intent_post_success(&iteration_text));
