@@ -315,6 +315,7 @@ fn only_the_remote_turn_builds_turn_events() {
         "remote/events.rs",
         "services/remote_turn.rs",
         "gui/agent_bridge.rs",
+        "cli/ui.rs",
     ];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut stack = vec![root.clone()];
