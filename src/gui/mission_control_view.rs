@@ -12,11 +12,13 @@
 //! new.
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, IntoElement, SharedString, Stateful, Window, div, px, rgb, rgba};
+use gpui::{
+    App, ClickEvent, Div, IntoElement, SharedString, Stateful, Window, div, px, rems, rgb, rgba,
+};
 
 use opencrabs::brain::mission_control::{McActivity, McAnalytics, McInboxItem, McScheduleItem};
 use opencrabs::tui::app::mission_control::log_viewer::LogViewerState;
-use opencrabs::ui_core::card::{CARD_RADIUS, glass_fill};
+use opencrabs::ui_core::card::concentric_radius;
 
 use crate::mission_control;
 use crate::palette;
@@ -49,12 +51,14 @@ pub(crate) fn mission_control_body(
         .flex()
         .flex_col()
         .flex_1()
+        .font_family(crate::fonts::current_ui())
         .w_full()
         .min_w_0()
         .min_h_0()
-        .gap_2()
+        .gap_3()
         .px_4()
-        .pb_2();
+        .pb_3()
+        .overflow_y_scroll();
     if let Some(err) = err {
         // The message is shown as the caller wrote it: a failed read says what
         // failed, and a crab whose services do not travel says that (#3336). A
@@ -69,11 +73,11 @@ pub(crate) fn mission_control_body(
         let mut row = div()
             .flex()
             .flex_row()
-            .flex_1()
+            .flex_none()
             .w_full()
+            .h(rems(mission_control::CARD_ROW_REM))
             .min_w_0()
-            .min_h_0()
-            .gap_2();
+            .gap_3();
         for slot in slots {
             match slot {
                 Some(_) => {
@@ -309,15 +313,29 @@ fn mc_panel(
         .min_w_0()
         .min_h_0()
         .overflow_hidden()
-        .gap_1()
+        .gap_2()
         .p_3()
-        .rounded(px(CARD_RADIUS))
+        .rounded(px(concentric_radius(6.0)))
         .border_1()
-        // The focused card wears the ring the rest of the window uses, so the
-        // keyboard's target is never a guess.
-        .border_color(rgb(if focused { shown.focus } else { shown.panel_hi }))
-        .bg(glass_fill(shown.panel))
-        .child(text(title, Size::Sm, title_color))
+        .border_color(rgb(if focused { shown.accent } else { shown.track }))
+        .bg(rgb(shown.bg))
+        .hover(|card| card.border_color(rgb(shown.panel_hi)))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(3.0))
+                        .h(px(16.0))
+                        .rounded(px(2.0))
+                        .when(focused, |marker| marker.bg(rgb(shown.accent))),
+                )
+                .child(text(title, Size::Sm, title_color).flex_1().min_w_0().truncate()),
+        )
         .child(rows_view)
 }
 
@@ -835,10 +853,10 @@ pub(crate) fn mission_control_detail(
         .max_h(px(560.0))
         // The field area scrolls inside this bounded card.
         .overflow_hidden()
-        .rounded(px(CARD_RADIUS))
+        .rounded(px(concentric_radius(6.0)))
         .border_1()
         .border_color(rgb(shown.panel_hi))
-        .bg(glass_fill(shown.panel))
+        .bg(rgb(shown.bg))
         // Inert: the click stops here instead of reaching the scrim.
         .on_click(|_ev, _window, cx| cx.stop_propagation())
         .child(
@@ -1178,10 +1196,10 @@ pub(crate) fn mission_control_logs(
         .p_3()
         .w_full()
         .overflow_hidden()
-        .rounded(px(CARD_RADIUS))
+        .rounded(px(concentric_radius(6.0)))
         .border_1()
         .border_color(rgb(shown.panel_hi))
-        .bg(glass_fill(shown.panel))
+        .bg(rgb(shown.bg))
         // Inert: a click inside the reader never closes it by accident.
         .on_click(|_ev, _window, cx| cx.stop_propagation())
         .child(

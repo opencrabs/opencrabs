@@ -76,6 +76,16 @@ fn mission_control_gui_wraps_labels_and_previews_at_word_boundaries() {
 }
 
 #[test]
+fn mission_control_gui_uses_the_shared_modern_card_chrome() {
+    assert!(GUI_MISSION_VIEW.contains(".font_family(crate::fonts::current_ui())"));
+    assert!(GUI_MISSION_VIEW.contains(".rounded(px(concentric_radius(6.0)))"));
+    assert!(GUI_MISSION_VIEW.contains(".bg(rgb(shown.bg))"));
+    assert!(GUI_MISSION_VIEW.contains("shown.track"));
+    assert!(GUI_MISSION_VIEW.contains("mission_control::CARD_ROW_REM"));
+    assert!(!GUI_MISSION_VIEW.contains("font(\"Mono\")"));
+}
+
+#[test]
 fn mission_control_gui_detail_dispatch_covers_every_panel() {
     let dispatch = between(
         GUI_MISSION_VIEW,

@@ -254,15 +254,19 @@ pub fn visible_window(total: usize, selected: Option<usize>, cap: usize) -> (usi
 
 /// The narrowest column a card is drawn in, in rem, before the grid drops a
 /// column: enough for a title, a label and its value.
-pub const CARD_BASIS_REM: f32 = 22.0;
+pub const CARD_BASIS_REM: f32 = 20.0;
 
 /// The gap between two cards, in rem. `rems`, so the window's zoom scales the
 /// grid with everything else.
-pub const CARD_GAP_REM: f32 = 0.5;
+pub const CARD_GAP_REM: f32 = 0.75;
 
-/// Most cards a single row will ever hold. Beyond six the cards stop being
-/// readable long before the window stops growing.
-pub const MAX_COLUMNS: usize = 6;
+/// Four columns keep titles and metrics readable. More would recreate the
+/// dense terminal wall this screen is replacing (#3470).
+pub const MAX_COLUMNS: usize = 4;
+
+/// A readable dashboard row. It does not stretch into a sparse full-height
+/// tile on a large monitor; the grid scrolls when more rows exist.
+pub const CARD_ROW_REM: f32 = 17.0;
 
 /// How many cards fit one row at this pane width (#2459).
 ///
@@ -704,18 +708,18 @@ mod tests {
         assert_eq!(grid_columns(0.0, 16.0), 1);
         assert_eq!(grid_columns(f32::NAN, 16.0), 1);
         assert_eq!(grid_columns(300.0, 16.0), 1);
-        // 22rem cards with a 0.5rem gap: n cards need 360n - 8 pixels at the
-        // default rem, so these are the exact widths where a column appears.
-        assert_eq!(grid_columns(712.0, 16.0), 2);
-        assert_eq!(grid_columns(1072.0, 16.0), 3);
-        assert_eq!(grid_columns(1432.0, 16.0), 4);
+        // 20rem cards with a 0.75rem gap: n cards need 332n - 12 pixels
+        // at the default rem, so these are the exact column thresholds.
+        assert_eq!(grid_columns(652.0, 16.0), 2);
+        assert_eq!(grid_columns(984.0, 16.0), 3);
+        assert_eq!(grid_columns(1316.0, 16.0), 4);
         // A very wide window stops at the cap rather than drawing slivers.
         assert_eq!(grid_columns(5000.0, 16.0), MAX_COLUMNS);
         // Zoom is part of the answer: at double rem the same width holds half
         // the cards, because a card is measured in rem.
-        assert_eq!(grid_columns(1432.0, 32.0), 2);
+        assert_eq!(grid_columns(1316.0, 32.0), 2);
         // A nonsense rem falls back to the default instead of dividing by zero.
-        assert_eq!(grid_columns(712.0, 0.0), 2);
+        assert_eq!(grid_columns(652.0, 0.0), 2);
     }
 
     #[test]
