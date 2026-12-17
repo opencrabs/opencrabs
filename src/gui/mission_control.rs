@@ -485,7 +485,10 @@ mod tests {
     use super::*;
     use opencrabs::brain::mission_control::decide::decide_with;
     use opencrabs::brain::mission_control::snapshot::read_from_pool;
-    use opencrabs::brain::mission_control::{McActivity, McInboxItem, McScheduleItem};
+    use opencrabs::brain::mission_control::types::{
+        McActivity, McAnalytics, McBrainFile, McInboxItem, McModelToolStat, McPhantomStats,
+        McScheduleItem, McToolStat,
+    };
     use opencrabs::brain::rsi_proposals::ProposalsStore;
     use opencrabs::config::profile::with_home_override;
     use opencrabs::db::Database;
@@ -610,6 +613,38 @@ mod tests {
             last_run_duration_secs: Some(42),
         };
         snapshot.schedule = vec![job.clone(), job.clone(), job];
+        // Every optional analytics section needs a row: an empty section is
+        // not painted, and therefore is not part of the keyboard's grid.
+        snapshot.analytics = McAnalytics {
+            model_tools: vec![McModelToolStat {
+                model: "test-model".into(),
+                total: 10,
+                failures: 1,
+                fail_rate: 10.0,
+            }],
+            flakiest_tools: vec![McToolStat {
+                name: "flaky_tool".into(),
+                total: 10,
+                failures: 2,
+                fail_rate: 20.0,
+            }],
+            phantom: McPhantomStats {
+                total: 1,
+                ..Default::default()
+            },
+            rsi_top_dimensions: vec![("tools".into(), 1)],
+            brain_files: vec![McBrainFile {
+                name: "MEMORY.md".into(),
+                kb: 1.0,
+            }],
+            top_tools: vec![McToolStat {
+                name: "read_file".into(),
+                total: 10,
+                failures: 0,
+                fail_rate: 0.0,
+            }],
+            ..Default::default()
+        };
         snapshot
     }
 
@@ -798,8 +833,9 @@ mod tests {
             assert_eq!(nav.selected, 0);
         }
         for expected in order.iter().rev() {
-            assert_eq!(nav.panel, *expected);
             nav.focus_prev(Some(&snapshot));
+            assert_eq!(nav.panel, *expected);
+            assert_eq!(nav.selected, 0);
         }
         assert_eq!(nav.panel, Panel::Inbox);
 
@@ -867,7 +903,7 @@ mod tests {
         assert_eq!(nav.selected, 2);
         nav.detail = true;
         nav.focus_prev(Some(&snapshot));
-        assert_eq!(nav.panel, Panel::Schedule);
+        assert_eq!(nav.panel, Panel::TopTools);
         assert_eq!(nav.selected, 0);
         assert!(!nav.detail);
     }
