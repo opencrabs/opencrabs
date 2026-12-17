@@ -118,12 +118,23 @@ impl Panel {
     }
 }
 
-/// The screen's keyboard state: the focused card and its selected row.
+/// A card opens into its panel, and a list row opens into its record.
+/// Escape unwinds those two depths separately (#3467).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Depth {
+    #[default]
+    Grid,
+    Panel,
+    Record,
+}
+
+/// The focused card, its selected row and the depth open above the grid.
 #[derive(Debug, Clone, Default)]
 pub struct Nav {
     pub panel: Panel,
     pub selected: usize,
     pub detail: bool,
+    pub depth: Depth,
 }
 
 impl Nav {
@@ -132,6 +143,7 @@ impl Nav {
         self.panel = self.panel.next(snapshot);
         self.selected = 0;
         self.detail = false;
+        self.depth = Depth::Grid;
         self.clamp(snapshot);
     }
 
@@ -140,13 +152,36 @@ impl Nav {
         self.panel = self.panel.prev(snapshot);
         self.selected = 0;
         self.detail = false;
+        self.depth = Depth::Grid;
         self.clamp(snapshot);
     }
 
-    /// Enter opens a record when the card has one.
+    /// Enter opens the focused card, then its selected record.
     pub fn open_detail(&mut self, snapshot: Option<&Snapshot>) {
+        if self.depth == Depth::Grid {
+            self.depth = Depth::Panel;
+            return;
+        }
         if self.panel.rows(snapshot) > 0 {
             self.detail = true;
+            self.depth = Depth::Record;
+        }
+    }
+
+    /// Escape: record to panel, panel to grid. The caller leaves for Chat
+    /// only when this returns false on the grid.
+    pub fn back(&mut self) -> bool {
+        match self.depth {
+            Depth::Grid => false,
+            Depth::Panel => {
+                self.depth = Depth::Grid;
+                true
+            }
+            Depth::Record => {
+                self.detail = false;
+                self.depth = Depth::Panel;
+                true
+            }
         }
     }
 
@@ -156,6 +191,7 @@ impl Nav {
         if rows == 0 {
             self.selected = 0;
             self.detail = false;
+            self.depth = Depth::Panel;
             return;
         }
         let last = rows - 1;
@@ -180,12 +216,14 @@ impl Nav {
             self.panel = panels[0];
             self.selected = 0;
             self.detail = false;
+            self.depth = Depth::Grid;
             return;
         }
         let rows = self.panel.rows(snapshot);
         if rows == 0 {
             self.selected = 0;
             self.detail = false;
+            self.depth = Depth::Panel;
             return;
         }
         self.selected = self.selected.min(rows - 1);
@@ -808,6 +846,31 @@ mod tests {
     }
 
     #[test]
+    fn mission_nav_escape_unwinds_record_then_panel_then_grid() {
+        let snapshot = full_snapshot();
+        let mut nav = Nav::default();
+        nav.open_detail(Some(&snapshot));
+        assert_eq!(nav.depth, Depth::Panel);
+        assert!(!nav.detail);
+
+        nav.end(Some(&snapshot));
+        nav.open_detail(Some(&snapshot));
+        assert_eq!(nav.depth, Depth::Record);
+        assert!(nav.detail);
+        assert_eq!(nav.selected, 2);
+
+        assert!(nav.back());
+        assert_eq!(nav.depth, Depth::Panel);
+        assert!(!nav.detail);
+        assert_eq!(nav.selected, 2, "closing a record keeps the selected row");
+
+        assert!(nav.back());
+        assert_eq!(nav.depth, Depth::Grid);
+        assert_eq!(nav.panel, Panel::Inbox);
+        assert!(!nav.back(), "only the grid lets the screen return to Chat");
+    }
+
+    #[test]
     fn mission_nav_opens_a_detail_only_where_there_is_a_record() {
         let empty = Snapshot::default();
         let mut nav = Nav::default();
@@ -817,23 +880,16 @@ mod tests {
         assert!(!nav.detail, "no read yet means nothing to open");
 
         let snapshot = full_snapshot();
-        for panel in [
-            Panel::Inbox,
-            Panel::Activity,
-            Panel::Schedule,
-            Panel::Totals,
-            Panel::Models,
-            Panel::Flakiest,
-            Panel::Phantoms,
-            Panel::Rsi,
-            Panel::Brain,
-            Panel::TopTools,        ] {
+        for panel in Panel::visible(Some(&snapshot)) {
             let mut nav = Nav {
                 panel,
                 ..Nav::default()
             };
             nav.open_detail(Some(&snapshot));
+            assert_eq!(nav.depth, Depth::Panel);
+            nav.open_detail(Some(&snapshot));
             assert!(nav.detail, "{panel:?} should open its detail");
+            assert_eq!(nav.depth, Depth::Record);
         }
     }
     /// A proposal the window's inbox can decide on: a trivial shell tool, so

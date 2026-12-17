@@ -110,10 +110,9 @@ impl Dashboard {
     pub(crate) fn open_mission_control(&mut self, cx: &mut Context<Self>) {
         self.onboard = None;
         self.screen = Screen::MissionControl;
-        // A detail left open when the screen closed does not re-open: the
-        // screen starts on its panels, and the row is clamped to the snapshot
-        // that is on hand.
-        self.mc_nav.detail = false;
+        // A new visit starts on the grid, with the selected card clamped to
+        // the snapshot that is on hand.
+        self.mc_nav = mission_control::Nav::default();
         self.mc_nav.clamp(self.mc.as_ref());
         // A decision's message belongs to the visit that made it.
         self.mc_notice = None;
@@ -137,8 +136,10 @@ impl Dashboard {
         panel: crate::mission_control::Panel,
         cx: &mut Context<Self>,
     ) {
-        self.mc_nav.panel = panel;
         self.open_mission_control(cx);
+        self.mc_nav.panel = panel;
+        self.mc_nav.depth = mission_control::Depth::Panel;
+        cx.notify();
     }
 
     /// Read the Mission Control snapshot on the bridge's DB thread and apply
@@ -362,7 +363,7 @@ impl Dashboard {
                 // A decided record must not leave its popup describing the
                 // row that took its place: the overlay closes, and the list
                 // plus the notice say what happened.
-                this.mc_nav.detail = false;
+                this.mc_nav.back();
                 // The inbox is one row shorter now, so every panel is read
                 // again: the selection follows the list the row left behind.
                 this.mc_loading = false;

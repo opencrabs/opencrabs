@@ -3939,11 +3939,11 @@ impl Render for Dashboard {
             });
             root = root.child(update_prompt_overlay(&version, second, confirm, cancel));
         }
-        // An open Mission Control record sits above the screen it belongs to, the
-        // way the preview does: Esc or a click on the scrim closes it (#2426).
+        // The record sits above its panel. Closing it returns to that panel,
+        // not to Chat or to a reset selection (#3467).
         if self.screen == Screen::MissionControl && self.mc_nav.detail {
             let close = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
-                this.mc_nav.detail = false;
+                this.mc_nav.back();
                 cx.notify();
             });
             root = root.child(mission_control_detail(

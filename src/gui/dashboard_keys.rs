@@ -765,11 +765,14 @@ impl Dashboard {
                 self.mission_control_key(ev, cx);
                 return;
             }
-            // An open Mission Control record is the nearest thing Esc can answer:
-            // it closes the popup and leaves the screen alone.
-            if self.screen == Screen::MissionControl && self.mc_nav.detail {
-                self.mc_nav.detail = false;
-                cx.notify();
+            // Mission Control has three depths: record, panel, grid. Escape
+            // unwinds one at a time; only the grid hands back to Chat (#3467).
+            if self.screen == Screen::MissionControl {
+                if self.mc_nav.back() {
+                    cx.notify();
+                } else {
+                    self.close_mission_control(cx);
+                }
                 return;
             }
             // Projects backs out of its innermost surface first: name input,
