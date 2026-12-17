@@ -520,8 +520,7 @@ impl PlanStripState {
         };
         let scroll_cap = ((f32::from(window.viewport_size().height) - PANE_HEIGHT_RESERVE) / rows
             - PANE_CARD_RESERVE)
-            .max(PANE_MIN_SCROLL)
-            .min(PANE_SCROLL_HEIGHT);
+            .clamp(PANE_MIN_SCROLL, PANE_SCROLL_HEIGHT);
         Some(
             col.child(
                 div()

@@ -412,7 +412,7 @@ fn the_pane_scroll_block_yields_to_a_short_pane() {
         "the expanded block caps at the computed share, not a fixed 160: {body}"
     );
     assert!(
-        body.contains(".min(PANE_SCROLL_HEIGHT)") && body.contains(".max(PANE_MIN_SCROLL)"),
+        body.contains(".clamp(PANE_MIN_SCROLL, PANE_SCROLL_HEIGHT)"),
         "the cap stays between two rows and the #3124 budget: {body}"
     );
     let budget = src
