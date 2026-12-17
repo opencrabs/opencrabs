@@ -171,16 +171,28 @@ fn mc_analytics_cards(
 /// helper that hands back `Vec<McRow>` is reachable from the crate root, so
 /// the row type has to be too or the lint gate stops the build.
 pub(crate) enum McRow {
-    /// A whole line, truncated when the card is narrower than it.
+    /// A compact label or status line.
     Line(String, u32),
-    /// A label on the left, a value flush against the right.
+    /// A short readable preview. Wrap at word boundaries, never mid-word.
+    Preview(String),
+    /// A proposal's identity. It owns the row instead of competing with meta.
+    Title(String),
+    /// The visual boundary between two proposals.
+    ItemStart,
+    /// Source and age, subordinate to the proposal title and preview.
+    Meta(String),
+    /// A label on the left, a value flush against the right. The label wraps
+    /// rather than turning `read_file` into `read_` at a narrow width (#3469).
     Pair(String, String, u32),
 }
 
 impl McRow {
-    fn color(&self) -> u32 {
+    fn color(&self, shown: palette::Palette) -> u32 {
         match self {
             Self::Line(_, color) | Self::Pair(_, _, color) => *color,
+            Self::Title(_) => shown.text_title,
+            Self::Preview(_) => shown.text_muted,
+            Self::Meta(_) | Self::ItemStart => shown.text_faint,
         }
     }
 }
@@ -220,12 +232,20 @@ fn mc_panel(
     }
     for (index, row) in rows.into_iter().enumerate() {
         let armed = selected == Some(index);
-        let color = if armed { shown.focus } else { row.color() };
+        let color = if armed {
+            shown.focus
+        } else {
+            row.color(shown)
+        };
         let mut cell = div().w_full().min_w_0().text_color(rgb(color));
         if armed {
             cell = cell.bg(rgb(shown.selection)).rounded(px(4.0)).px_1();
         }
+        if matches!(row, McRow::ItemStart) {
+            cell = cell.pt_2().border_t_1().border_color(rgb(shown.panel_hi));
+        }
         match row {
+            McRow::ItemStart => {}
             // A line is laid out through an explicit flex row with a growing,
             // shrinkable text child (#2642): a truncated text element inside a
             // plain width-full block div is measured once at the grid's
@@ -238,15 +258,45 @@ fn mc_panel(
                     .flex_row()
                     .child(text(line, Size::Xs, color).flex_1().min_w_0().truncate());
             }
+            McRow::Preview(preview) => {
+                cell = cell.child(
+                    text(preview, Size::Xs, color)
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .line_clamp(2),
+                );
+            }
+            McRow::Title(title) => {
+                cell = cell.child(
+                    text(title, Size::Sm, color)
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .line_clamp(2),
+                );
+            }
+            McRow::Meta(meta) => {
+                cell = cell.child(
+                    text(meta, Size::Xs, color)
+                        .w_full()
+                        .min_w_0()
+                        .truncate(),
+                );
+            }
             McRow::Pair(label, value, _) => {
                 cell = cell
                     .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(text(label, Size::Xs, color).flex_1().min_w_0().truncate())
-                    .child(text(value, Size::Xs, color).flex_none());
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        text(label, Size::Xs, color)
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .line_clamp(2),
+                    )
+                    .child(text(value, Size::Xs, color).w_full().min_w_0().truncate());
             }
         }
         rows_view = rows_view.child(cell);
@@ -283,20 +333,24 @@ fn mc_inbox_panel(
     let selected = nav.selected.min(items.len().saturating_sub(1));
     let (start, len) = mission_control::visible_window(items.len(), Some(selected), 6);
     let mut rows = Vec::new();
-    for item in items.iter().skip(start).take(len) {
-        rows.push(McRow::Line(
-            format!("{} \u{b7} {}", item.kind.label(), item.label),
-            shown.text_normal,
-        ));
-        rows.push(McRow::Line(format!("  {}", item.summary), shown.text_faint));
-        rows.push(McRow::Line(
-            format!(
-                "  {} \u{b7} {}",
-                item.source,
-                mc_relative_time(Some(item.created_at))
-            ),
-            shown.text_faint,
-        ));
+    let mut selected_row = None;
+    for (offset, item) in items.iter().skip(start).take(len).enumerate() {
+        if start + offset == selected {
+            selected_row = Some(rows.len());
+        } else if offset > 0 {
+            rows.push(McRow::ItemStart);
+        }
+        rows.push(McRow::Title(item.label.clone()));
+        rows.push(McRow::Meta(format!(
+            "{} \u{b7} {} \u{b7} {}",
+            item.kind.label(),
+            item.source,
+            mc_relative_time(Some(item.created_at))
+        )));
+        let preview = mission_control::preview_text(&item.summary);
+        if !preview.is_empty() {
+            rows.push(McRow::Preview(preview));
+        }
     }
     let focused = nav.panel == mission_control::Panel::Inbox;
     mc_panel(
@@ -305,8 +359,8 @@ fn mc_inbox_panel(
         rows,
         "No pending proposals.",
         focused,
-        // The selected item's first line, in the rows actually drawn.
-        (focused && !items.is_empty()).then(|| (selected - start) * 3),
+        // Track the title row actually drawn, including items with no preview.
+        focused.then_some(selected_row).flatten(),
         shown,
     )
 }
