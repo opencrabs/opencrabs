@@ -161,7 +161,7 @@ fn mission_control_gui_detail_dispatch_covers_every_panel() {
         "fn mc_analytics_detail",
         "const MC_LOG_ROWS",
     );
-    assert!(analytics.contains("mc_analytics_cards(snapshot, true, shown)"));
+    assert!(analytics.contains("mc_analytics_cards(snapshot, None, shown)"));
     assert!(analytics.contains("mission_control::grid_rows(count, 2)"));
 }
 
