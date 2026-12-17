@@ -174,3 +174,57 @@ fn the_card_refreshes_on_plan_events() {
     // A discarded plan never leaves a live card behind.
     assert!(plan_card.contains("🗑️ Plan discarded."));
 }
+
+// #3459 busy-gate regression: a normally finished turn must reap its cancel
+// token so has_live_turn flips false and Approve is no longer refused. The old
+// cleanup only reaped already-cancelled tokens, leaking every completed turn's
+// token and deadlocking Approve. A superseded turn must still leave the newer
+// live token intact.
+#[tokio::test]
+async fn finished_turn_reaps_its_token_so_approve_is_not_busy() {
+    use crate::channels::slack::SlackState;
+    use tokio_util::sync::CancellationToken;
+    use uuid::Uuid;
+
+    let state = SlackState::new();
+    let sid = Uuid::new_v4();
+    let token = CancellationToken::new();
+    state.store_cancel_token(sid, token.clone()).await;
+    assert!(state.has_live_turn(sid).await, "a running turn is live");
+
+    // Normal completion: the turn's own token is uncancelled, so cleanup reaps
+    // it and the session stops looking live.
+    state.remove_cancel_token(sid, &token).await;
+    assert!(
+        !state.has_live_turn(sid).await,
+        "a finished turn must not keep the session busy"
+    );
+}
+
+#[tokio::test]
+async fn superseded_turn_keeps_the_newer_live_token() {
+    use crate::channels::slack::SlackState;
+    use tokio_util::sync::CancellationToken;
+    use uuid::Uuid;
+
+    let state = SlackState::new();
+    let sid = Uuid::new_v4();
+    let old = CancellationToken::new();
+    state.store_cancel_token(sid, old.clone()).await;
+
+    // A newer turn replaces the old token (store cancels the old one).
+    let new = CancellationToken::new();
+    state.store_cancel_token(sid, new.clone()).await;
+    assert!(old.is_cancelled(), "the superseded token is cancelled");
+
+    // The old turn finishing must NOT reap the newer live token.
+    state.remove_cancel_token(sid, &old).await;
+    assert!(
+        state.has_live_turn(sid).await,
+        "the newer live turn must survive the old turn's cleanup"
+    );
+
+    // The newer turn finishing reaps its own token.
+    state.remove_cancel_token(sid, &new).await;
+    assert!(!state.has_live_turn(sid).await, "newer turn cleanup reaps it");
+}

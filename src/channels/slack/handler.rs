@@ -2443,7 +2443,7 @@ async fn handle_message(
             agent_input,
             Some(display_text),
             None,
-            Some(cancel_token),
+            Some(cancel_token.clone()),
             Some(approval_cb),
             Some(progress_cb),
             "slack",
@@ -2452,7 +2452,7 @@ async fn handle_message(
         )
         .await;
 
-    state.slack_state.remove_cancel_token(session_id).await;
+    state.slack_state.remove_cancel_token(session_id, &cancel_token).await;
 
     match result {
         Ok(response) => {
@@ -2951,7 +2951,7 @@ async fn run_followup_turn(
             text.clone(),
             Some(text),
             None,
-            Some(cancel_token),
+            Some(cancel_token.clone()),
             Some(approval_cb),
             Some(progress_cb),
             "slack",
@@ -2960,7 +2960,7 @@ async fn run_followup_turn(
         )
         .await;
 
-    state.slack_state.remove_cancel_token(session_id).await;
+    state.slack_state.remove_cancel_token(session_id, &cancel_token).await;
 
     // Drain narration-spawn tasks before the final posts so the group is
     // settled from its complete contents.

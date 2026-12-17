@@ -32,13 +32,15 @@ impl SlackState {
     }
 
     /// Remove the cancel token after the agent call completes (cleanup).
-    /// Only removes if the stored token is already cancelled — prevents a
-    /// finishing old call from removing a newer call's live token.
-    pub async fn remove_cancel_token(&self, session_id: Uuid) {
+    /// `token` is the calling turn's own token. Remove the stored entry only
+    /// while that token is still uncancelled, meaning no newer turn replaced it
+    /// (store_cancel_token cancels the old token when it inserts a newer one).
+    /// A normally finished turn's token is uncancelled, so it is removed and the
+    /// session stops looking live; a turn superseded by a newer one was already
+    /// cancelled, so the newer live token is left intact.
+    pub async fn remove_cancel_token(&self, session_id: Uuid, token: &CancellationToken) {
         let mut tokens = self.cancel_tokens.lock().await;
-        if let Some(token) = tokens.get(&session_id)
-            && token.is_cancelled()
-        {
+        if !token.is_cancelled() {
             tokens.remove(&session_id);
         }
     }
