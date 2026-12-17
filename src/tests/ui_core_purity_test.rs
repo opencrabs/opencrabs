@@ -156,6 +156,10 @@ fn sources() -> [(&'static str, &'static str); 57] {
             include_str!("../ui_core/model_selector/persist.rs"),
         ),
         (
+            "ui_core/remote_turn.rs",
+            include_str!("../ui_core/remote_turn.rs"),
+        ),
+        (
             "ui_core/usage/mod.rs",
             include_str!("../ui_core/usage/mod.rs"),
         ),
