@@ -280,3 +280,45 @@ async fn forced_fallback_reports_the_session_model_it_was_given() {
         "with no request in flight, the promoted provider's default is what it will receive"
     );
 }
+
+#[tokio::test]
+async fn swap_labels_the_from_side_with_the_model_it_served_not_the_carried_pin() {
+    // Ghost-pair regression: the session is pinned to "k3.1-pro" but the start
+    // entry (opencrabs) only serves "combo", so it remaps the carried model.
+    // When it fails and the chain promotes the next entry, the alert must name
+    // "combo" on the from-side, not the carried "k3.1-pro" the provider never
+    // ran. The wire was always correct; only the notice lied.
+    let primary = Arc::new(ModelAwareMock::new("opencrabs", "combo", &["combo"], true));
+    let fallback = Arc::new(ModelAwareMock::new(
+        "moonshotai",
+        "k3.1-pro",
+        &["k3.1-pro"],
+        false,
+    ));
+    let provider = FallbackProvider::new(primary.clone(), vec![fallback.clone()]);
+
+    provider
+        .complete(request_for("k3.1-pro"))
+        .await
+        .expect("the substitute should answer");
+
+    assert_eq!(
+        primary.seen_model().as_deref(),
+        Some("combo"),
+        "the start entry remaps the unsupported pin to its own default"
+    );
+
+    let swap = provider
+        .take_swap_event()
+        .expect("promoting past a failed start entry must record a swap event");
+    assert_eq!(swap.from_name, "opencrabs");
+    assert_eq!(
+        swap.from_model, "combo",
+        "the from-side names the model the start entry served, not the carried pin it remapped away"
+    );
+    assert_eq!(swap.to_name, "moonshotai");
+    assert_eq!(
+        swap.to_model, "k3.1-pro",
+        "the to-side runs the substitute's configured model"
+    );
+}

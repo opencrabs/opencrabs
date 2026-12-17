@@ -217,16 +217,26 @@ impl FallbackProvider {
             } else {
                 Self::reason_for(last_err)
             };
-            self.promote(idx, &reason, requested, served_model);
+            // Label the from-side with what the start entry actually ran, not
+            // the raw carried model: the start entry remaps an unsupported
+            // model to its own default, so a provider that only serves
+            // `combo` must not be announced as `opencrabs/k3.1-pro` just
+            // because the session was pinned to k3.1-pro.
+            let from_served = Self::model_for(self.entry_at(start_idx), requested);
+            self.promote(idx, &reason, &from_served, served_model);
         }
     }
 
     /// Promote a fallback to active. Records a swap event for the caller
     /// to surface in the UI.
     ///
-    /// `from_model` is the model the failing request actually carried and
-    /// `to_model` the one the succeeding request was actually sent with, after
-    /// any remap. Both are required rather than derived from
+    /// `from_model` is the model the from-provider actually ran and `to_model`
+    /// the one the succeeding request was actually sent with, after any remap.
+    /// The caller resolves `from_model`: `settle_success` remaps the carried
+    /// request model through the start entry (a provider that only serves its
+    /// default must not be labelled with a model it never ran), while
+    /// `force_next_fallback` passes the session's model verbatim because no
+    /// request is in flight. Both are required rather than derived from
     /// `Provider::default_model()`: a session pinned to a non-default model
     /// (a `/models` pick) still ran on its own model, and a fallback that
     /// supports that model is not remapped to its default either. Announcing
