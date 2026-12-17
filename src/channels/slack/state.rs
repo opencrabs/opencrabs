@@ -6,13 +6,15 @@
 //! surface. Behaviour lives there, not here.
 
 use slack_morphism::prelude::SlackHyperClient;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::sync::Mutex as StdMutex;
 use tokio::sync::{Mutex, oneshot};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::tool_group;
+use crate::brain::agent::QueuedUserMessage;
 
 /// Shared Slack state for proactive messaging.
 ///
@@ -66,6 +68,15 @@ pub struct SlackState {
     /// discarded). Telegram mirrors this in `telegram/state.rs`, Discord in
     /// `discord/state.rs`.
     pub(super) plan_cards: Mutex<HashMap<Uuid, (String, String)>>,
+    /// Atomic resume-turn guard: sessions with a live background-completion
+    /// resume turn. A second completion arriving while one runs queues
+    /// instead of forking a concurrent turn (mirrors Telegram active_turns).
+    /// Std Mutex so the guard's Drop releases the slot synchronously.
+    pub(super) resume_turns: StdMutex<HashSet<Uuid>>,
+    /// Per-session FIFO of background completions that landed while a turn
+    /// was live, drained and combined into ONE follow-up resume turn at the
+    /// turn's end (mirrors Telegram pending_reactions, #1837).
+    pub(super) pending_completions: StdMutex<HashMap<Uuid, VecDeque<QueuedUserMessage>>>,
 }
 
 impl Default for SlackState {
@@ -89,6 +100,8 @@ impl SlackState {
             waiting_groups: Mutex::new(HashMap::new()),
             session_threads: Mutex::new(HashMap::new()),
             plan_cards: Mutex::new(HashMap::new()),
+            resume_turns: StdMutex::new(HashSet::new()),
+            pending_completions: StdMutex::new(HashMap::new()),
         }
     }
 }

@@ -28,6 +28,7 @@ pub(crate) mod options_host;
 pub(crate) mod plan_card;
 pub(crate) mod reactions;
 pub(crate) mod resume;
+mod resume_queue;
 pub(crate) mod resume_turn;
 mod sessions;
 mod state;
