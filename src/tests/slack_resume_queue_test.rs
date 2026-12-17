@@ -15,14 +15,12 @@ fn try_begin_resume_refuses_while_live_and_frees_on_drop() {
 
     let guard = state.try_begin_resume_turn(sid);
     assert!(guard.is_some(), "first resume turn takes the slot");
-    assert!(state.has_live_resume_turn(sid));
     assert!(
         state.try_begin_resume_turn(sid).is_none(),
         "a second resume turn must refuse while the slot is held, not fork"
     );
 
     drop(guard);
-    assert!(!state.has_live_resume_turn(sid), "drop frees the slot");
     assert!(
         state.try_begin_resume_turn(sid).is_some(),
         "the slot is reusable after the guard drops"

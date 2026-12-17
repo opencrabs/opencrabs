@@ -51,14 +51,6 @@ impl SlackState {
         })
     }
 
-    /// True while a resume turn holds the session's slot.
-    pub(crate) fn has_live_resume_turn(&self, session_id: Uuid) -> bool {
-        self.resume_turns
-            .lock()
-            .map(|s| s.contains(&session_id))
-            .unwrap_or(false)
-    }
-
     /// Queue a background completion for the session (FIFO). Used when a
     /// turn is already live so the completion rides the next drain instead
     /// of forking a concurrent turn.
