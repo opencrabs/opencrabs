@@ -917,11 +917,11 @@ fn the_new_card_routes_through_new_conversation() {
     );
 }
 
-/// #3338: the Schedules card names one of Mission Control's four panels, so it
-/// sets the panel before entering. A door that opens on Inbox while wearing the
-/// word "Schedules" is a door that lies.
+/// #3338: the Schedules card names one of Mission Control's panels, so it
+/// selects that panel after the common entry path resets a new visit to the
+/// grid. A door that opens on Inbox while wearing the word "Schedules" lies.
 #[test]
-fn the_schedules_card_sets_its_panel_before_entering() {
+fn the_schedules_card_selects_its_panel_after_the_entry_reset() {
     let screens = include_str!("../dashboard_screens.rs");
     let open = item_body(screens, "fn open_mission_control_panel(");
     let panel_at = open
@@ -931,8 +931,8 @@ fn the_schedules_card_sets_its_panel_before_entering() {
         .find("self.open_mission_control(cx);")
         .expect("the screen is entered through the one entry path");
     assert!(
-        panel_at < enter_at,
-        "the panel is written before the screen is entered"
+        enter_at < panel_at,
+        "the entry reset runs before the requested panel is selected"
     );
     assert!(
         screens.contains("pub(crate) fn open_mission_control_panel("),

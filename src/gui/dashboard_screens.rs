@@ -126,11 +126,12 @@ impl Dashboard {
     }
 
     /// Open Mission Control on a named panel (#3338). The rail's Schedules card
-    /// lands on the schedule list, not on Inbox: the card names one of the four
-    /// panels, and a door that opens somewhere else is a door that lies.
+    /// lands on the schedule list, not on Inbox: the card names the Schedule
+    /// panel, and a door that opens somewhere else is a door that lies.
     ///
-    /// The panel is set before the screen is entered, so the entry path (the
-    /// fetch, the clamp, the focus handoff) stays one function.
+    /// The common entry path resets a new visit to the grid first; the named
+    /// panel is then selected at panel depth. The fetch, clamp and focus
+    /// handoff still stay in that one entry path.
     pub(crate) fn open_mission_control_panel(
         &mut self,
         panel: crate::mission_control::Panel,
