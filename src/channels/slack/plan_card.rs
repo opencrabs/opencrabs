@@ -19,8 +19,9 @@
 //!
 //! Two Slack limits are load-bearing: a message carries at most
 //! [`MAX_BLOCKS`] blocks and one section text is capped at 3000 chars, so the
-//! checklist rows are budgeted under [`ROWS_SECTION_CAP`] and the dropped tail
-//! is announced with a `… +N more` line, the same rule Discord's card uses.
+//! checklist rows are budgeted under [`ROWS_SECTION_CAP`] and [`ROWS_TASK_CAP`]
+//! and the dropped tail is announced with a `… +N more` line, the same rule
+//! Discord's card uses.
 
 use slack_morphism::prelude::*;
 
@@ -41,6 +42,10 @@ const TITLE_CAP: usize = 120;
 /// text over 3000 chars, so the rows stop short of it with headroom for the
 /// dropped-row tail.
 const ROWS_SECTION_CAP: usize = 2800;
+
+/// Row ceiling: a Slack card is a card, not the whole plan scroll. Rows past
+/// it fold into the tail note.
+const ROWS_TASK_CAP: usize = 40;
 
 /// Slack renders at most 50 blocks per message. Header, checklist sections,
 /// buttons and footer all share the budget; the checklist is what gets cut.
@@ -203,7 +208,10 @@ pub(crate) fn render_plan_card(plan: &PlanDocument) -> RenderedPlanCard {
         let mut painted = 0usize;
         for row in &rows {
             let candidate_len = current.chars().count() + row.chars().count() + 2;
-            if candidate_len > ROWS_SECTION_CAP || blocks.len() + 2 >= MAX_BLOCKS {
+            if candidate_len > ROWS_SECTION_CAP
+                || painted >= ROWS_TASK_CAP
+                || blocks.len() + 2 >= MAX_BLOCKS
+            {
                 break;
             }
             if !current.is_empty() {
