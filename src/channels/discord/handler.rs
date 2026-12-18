@@ -2332,7 +2332,24 @@ pub(crate) async fn handle_message(
                         )
                         .await;
                     }
-                    Err(e) => tracing::error!("Discord: TTS error: {e}"),
+                    Err(e) => {
+                        let detail = format!("{e:#}");
+                        tracing::error!("Discord: TTS error: {detail}");
+                        let notice = crate::channels::voice::format_tts_runtime_error(&detail);
+                        if let Err(send_error) = super::governor::say_recorded(
+                            &discord_state.governor,
+                            msg.channel_id,
+                            &ctx.http,
+                            super::governor::Surface::Final,
+                            notice,
+                        )
+                        .await
+                        {
+                            tracing::error!(
+                                "Discord: failed to deliver TTS failure notice: {send_error}"
+                            );
+                        }
+                    }
                 }
             }
         }

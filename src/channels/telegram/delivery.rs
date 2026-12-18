@@ -1377,7 +1377,16 @@ pub(crate) async fn deliver_final_response(
                         }
                     }
                     Err(e) => {
-                        tracing::error!("Telegram: TTS synthesis failed: {:#}", e);
+                        let detail = format!("{e:#}");
+                        tracing::error!("Telegram: TTS synthesis failed: {detail}");
+                        let notice = crate::channels::voice::format_tts_runtime_error(&detail);
+                        if let Err(send_error) =
+                            message_in_thread(bot, chat_id, thread_id, notice).await
+                        {
+                            tracing::error!(
+                                "Telegram: failed to deliver TTS failure notice: {send_error}"
+                            );
+                        }
                     }
                 }
             }

@@ -245,6 +245,9 @@ impl Dashboard {
                     tokio::spawn(async move {
                         while let Some(p) = setup_rx.recv().await {
                             tracing::info!("Kokoro setup: {}", p.stage);
+                            if let Some(error) = p.error {
+                                tracing::error!("Kokoro setup error: {error}");
+                            }
                         }
                     });
                     setup_kokoro_venv(setup_tx).await.map_err(|e| e.to_string())?;
@@ -315,11 +318,12 @@ impl Dashboard {
                         tracing::error!("kokoro download: failed: {e}");
                         this.kokoro_download_progress = None;
                         logging::error(&format!("kokoro download: {e}"));
-                        this.turn.live.notices.push(format!("kokoro download: {e}"));
+                        let clean = opencrabs::channels::voice::format_tts_setup_error(&e);
+                        this.turn.live.notices.push(format!("Kokoro setup failed: {clean}"));
                         if let Some(ob) = this.onboard.as_mut() {
                             ob.wizard.tts_voice_download_progress = None;
-                            ob.voice_feedback_error(format!("kokoro download failed: {e}"));
-                            ob.wizard.tts_voice_download_error = Some(e);
+                            ob.voice_feedback_error(format!("Kokoro setup failed: {clean}"));
+                            ob.wizard.tts_voice_download_error = Some(clean);
                         }
                     }
                 }
@@ -486,6 +490,9 @@ impl Dashboard {
                     tokio::spawn(async move {
                         while let Some(p) = setup_rx.recv().await {
                             tracing::info!("Piper setup: {}", p.stage);
+                            if let Some(error) = p.error {
+                                tracing::error!("Piper setup error: {error}");
+                            }
                         }
                     });
                     setup_piper_venv(setup_tx)
@@ -549,9 +556,10 @@ impl Dashboard {
                         Err(e) => {
                             tracing::error!("piper download: failed: {e}");
                             logging::error(&format!("piper download: {e}"));
-                            this.turn.live.notices.push(format!("piper download: {e}"));
-                            ob.voice_feedback_error(format!("piper download failed: {e}"));
-                            ob.wizard.tts_voice_download_error = Some(e);
+                            let clean = opencrabs::channels::voice::format_tts_setup_error(&e);
+                            this.turn.live.notices.push(format!("Piper setup failed: {clean}"));
+                            ob.voice_feedback_error(format!("Piper setup failed: {clean}"));
+                            ob.wizard.tts_voice_download_error = Some(clean);
                         }
                     }
                 }

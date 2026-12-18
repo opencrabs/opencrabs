@@ -131,6 +131,8 @@ pub enum TurnEvent {
     /// one, on every failure path, so a card can never keep claiming a clip is
     /// on the way.
     VoiceReplyDone { session: Uuid },
+    /// A voice reply could not be synthesized or saved; keep the reason in its conversation.
+    VoiceReplyFailed { session: Uuid, text: String },
     /// A spoken reply for a voice-originated turn is on disk and its marker is
     /// in the assistant row (#3044). Sent after the `Done` that settled the
     /// turn, because synthesis is a network call the settle must not wait on:
@@ -1137,14 +1139,25 @@ pub fn spawn_speak_reply(db_path: PathBuf, sink: EventSink, session_id: Uuid, te
         {
             Ok(bytes) => bytes,
             Err(e) => {
-                crate::logging::error(&format!("voice reply synthesis: {e:#}"));
+                let detail = format!("{e:#}");
+                crate::logging::error(&format!("voice reply synthesis: {detail}"));
+                let text = opencrabs::channels::voice::format_tts_runtime_error(&detail);
+                let _ = thread_sink.send(TurnEvent::VoiceReplyFailed {
+                    session: session_id,
+                    text,
+                });
                 return;
             }
         };
         let path = match crate::voice_input::save_reply_audio(&audio, Some(session_id)) {
             Ok(path) => path,
             Err(e) => {
-                crate::logging::error(&format!("voice reply save: {e}"));
+                let detail = format!("Could not save the generated voice reply: {e:#}");
+                crate::logging::error(&detail);
+                let _ = thread_sink.send(TurnEvent::VoiceReplyFailed {
+                    session: session_id,
+                    text: opencrabs::channels::voice::format_tts_runtime_error(&detail),
+                });
                 return;
             }
         };
@@ -1152,7 +1165,12 @@ pub fn spawn_speak_reply(db_path: PathBuf, sink: EventSink, session_id: Uuid, te
             let db = match Database::connect(&db_path).await {
                 Ok(db) => db,
                 Err(e) => {
-                    crate::logging::error(&format!("voice reply db connect failed: {e:#}"));
+                    let detail = format!("Could not connect to the message store for the voice reply: {e:#}");
+                    crate::logging::error(&detail);
+                    let _ = thread_sink.send(TurnEvent::VoiceReplyFailed {
+                        session: session_id,
+                        text: opencrabs::channels::voice::format_tts_runtime_error(&detail),
+                    });
                     return;
                 }
             };
@@ -1163,17 +1181,32 @@ pub fn spawn_speak_reply(db_path: PathBuf, sink: EventSink, session_id: Uuid, te
             let row = match repo.get_last_assistant_message(session_id).await {
                 Ok(row) => row,
                 Err(e) => {
-                    crate::logging::error(&format!("voice reply row lookup: {e}"));
+                    let detail = format!("Could not locate the assistant reply for its voice clip: {e:#}");
+                    crate::logging::error(&detail);
+                    let _ = thread_sink.send(TurnEvent::VoiceReplyFailed {
+                        session: session_id,
+                        text: opencrabs::channels::voice::format_tts_runtime_error(&detail),
+                    });
                     return;
                 }
             };
             let Some(row) = row else {
-                crate::logging::error("voice reply: the answer row is not in the ledger");
+                let detail = "The assistant reply was not found in the message store, so its voice clip could not be attached.";
+                crate::logging::error(detail);
+                let _ = thread_sink.send(TurnEvent::VoiceReplyFailed {
+                    session: session_id,
+                    text: opencrabs::channels::voice::format_tts_runtime_error(detail),
+                });
                 return;
             };
             let marker = format!("\n\n<<AUD:{}>>", path.display());
             if let Err(e) = repo.append_content(row.id, &marker).await {
-                crate::logging::error(&format!("voice reply marker: {e}"));
+                let detail = format!("Could not attach the generated voice clip to the assistant reply: {e:#}");
+                crate::logging::error(&detail);
+                let _ = thread_sink.send(TurnEvent::VoiceReplyFailed {
+                    session: session_id,
+                    text: opencrabs::channels::voice::format_tts_runtime_error(&detail),
+                });
                 return;
             }
             crate::logging::info(&format!(
@@ -1194,9 +1227,11 @@ pub fn spawn_speak_reply(db_path: PathBuf, sink: EventSink, session_id: Uuid, te
         // The job never reached a worker, so the guard that clears the card
         // never existed. Clear it here or the card says "speaking the reply"
         // for the rest of the session (#3092).
-        crate::logging::error(&format!("voice reply thread spawn: {e}"));
-        let _ = sink.send(TurnEvent::VoiceReplyDone {
+        let detail = format!("Could not start voice reply synthesis: {e}");
+        crate::logging::error(&detail);
+        let _ = sink.send(TurnEvent::VoiceReplyFailed {
             session: session_id,
+            text: opencrabs::channels::voice::format_tts_runtime_error(&detail),
         });
     }
 }

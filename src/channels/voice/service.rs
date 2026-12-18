@@ -10,6 +10,63 @@ use crate::config::{SttMode, TtsMode, VoiceConfig};
 use crate::utils::string::truncate_str;
 
 const GROQ_TRANSCRIPTION_URL: &str = "https://api.groq.com/openai/v1/audio/transcriptions";
+
+/// Format a failed TTS fallback chain for a human-facing surface.
+pub fn format_tts_runtime_error(error: &str) -> String {
+    let details = error.trim();
+    let lower = details.to_ascii_lowercase();
+    let fix = if lower.contains("libasound.so") || lower.contains("alsa") {
+        "Install the audio runtime (Arch/CachyOS: `sudo pacman -S alsa-lib`), then retry."
+    } else if lower.contains("voice reply")
+        || lower.contains("message store")
+        || lower.contains("save the generated")
+        || lower.contains("attach the generated")
+        || lower.contains("could not start")
+    {
+        "Check that the app can write its data files, then retry the voice reply."
+    } else if lower.contains("provider")
+        || lower.contains("api key")
+        || lower.contains("unauthorized")
+        || lower.contains("attempts:")
+    {
+        "Check the TTS provider settings and credentials in `/voice`, then retry."
+    } else {
+        "Retry the voice reply. If it keeps failing, check the app logs for details."
+    };
+    format!("Voice reply failed. {details}\nFix: {fix}")
+}
+
+/// Format a local TTS installation failure without leading with raw tool output.
+pub fn format_tts_setup_error(details: &str) -> String {
+    format_tts_setup_error_for_os(details, std::env::consts::OS)
+}
+
+pub(crate) fn format_tts_setup_error_for_os(details: &str, os: &str) -> String {
+    let details = details.trim();
+    if details.contains("\nFix:") {
+        return details
+            .split("\nDetails:")
+            .next()
+            .unwrap_or(details)
+            .to_string();
+    }
+    let lower = details.to_ascii_lowercase();
+    let why = if lower.contains("venv") || lower.contains("ensurepip") || lower.contains("python") {
+        "Python could not create or prepare the local TTS environment."
+    } else if lower.contains("pip") || lower.contains("install") {
+        "The local TTS package installation failed."
+    } else {
+        "Local TTS setup failed."
+    };
+    let fix = if os == "linux" {
+        "Install Python venv and audio packages, then retry: Debian/Ubuntu `sudo apt install python3-venv libasound2`; Fedora `sudo dnf install python3 alsa-lib`; Arch/CachyOS `sudo pacman -S alsa-lib python-pip`."
+    } else if os == "macos" {
+        "Install Python 3 with `brew install python3`, then retry setup."
+    } else {
+        "Install Python 3 and its venv support, then retry setup."
+    };
+    format!("{why}\nFix: {fix}")
+}
 const OPENAI_SPEECH_URL: &str = "https://api.openai.com/v1/audio/speech";
 
 /// What every speech endpoint is told about the language of a take (#3044).

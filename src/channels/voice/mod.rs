@@ -40,7 +40,10 @@ pub mod spoken;
 pub(crate) mod service;
 
 pub use service::transcribe_with_language;
-pub use service::{synthesize, synthesize_speech, transcribe, transcribe_audio};
+pub use service::{
+    format_tts_runtime_error, format_tts_setup_error, synthesize, synthesize_speech, transcribe,
+    transcribe_audio,
+};
 
 #[cfg(feature = "local-stt")]
 pub use service::{preload_local_whisper, transcribe_audio_local};

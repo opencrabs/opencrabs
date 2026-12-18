@@ -2560,6 +2560,11 @@ impl Dashboard {
                         cx.notify();
                     }
                 }
+                agent_bridge::TurnEvent::VoiceReplyFailed { session, text } => {
+                    self.voice_pending.remove(&session);
+                    self.push_session_notice(session, text, cx);
+                    cx.notify();
+                }
                 // The spoken reply for a voice turn is on disk and its marker
                 // is in the assistant row (#3044). The `Done` that settled the
                 // turn has already reloaded without it, so this read is what

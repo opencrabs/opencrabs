@@ -1015,6 +1015,9 @@ impl App {
                                             let fwd = tokio::spawn(async move {
                                                 while let Some(p) = setup_rx.recv().await {
                                                     tracing::info!("Kokoro setup: {}", p.stage);
+                                                    if let Some(error) = p.error {
+                                                        tracing::error!("Kokoro setup error: {error}");
+                                                    }
                                                     let _ = setup_fwd.send(
                                                         TuiEvent::PiperDownloadProgress(0.0),
                                                     );
@@ -1073,6 +1076,9 @@ impl App {
                                         tokio::spawn(async move {
                                             while let Some(p) = setup_rx.recv().await {
                                                 tracing::info!("Piper setup: {}", p.stage);
+                                                if let Some(error) = p.error {
+                                                    tracing::error!("Piper setup error: {error}");
+                                                }
                                                 let _ = setup_fwd
                                                     .send(TuiEvent::PiperDownloadProgress(0.0));
                                             }
