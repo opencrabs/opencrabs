@@ -5,6 +5,7 @@ GenericName=AI Agent
 Comment=AI agent desktop client
 Exec=opencrabs-gui
 Icon=opencrabs
+StartupWMClass=opencrabs-gui
 Terminal=false
 Categories=Development;
 Keywords=ai;agent;desktop;gui;
