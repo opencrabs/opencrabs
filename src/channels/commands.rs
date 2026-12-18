@@ -395,8 +395,11 @@ pub(crate) fn strip_command_handle(text: &str) -> String {
     // handler strips the bot mention only for respond_to == Mention; without
     // this catch a leading mention hides `/models` and it runs as prose.
     while let Some(rest) = trimmed.strip_prefix("<@") {
-        match rest.find('>') {
-            Some(end) => trimmed = rest[end + 1..].trim_start(),
+        // split_once, not find + byte slice: the tail past `>` comes back as a
+        // str split, so it can never land mid-character and adds no string_slice
+        // site to the ratchet.
+        match rest.split_once('>') {
+            Some((_, after)) => trimmed = after.trim_start(),
             None => break,
         }
     }
