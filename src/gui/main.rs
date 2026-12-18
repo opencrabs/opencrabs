@@ -186,7 +186,7 @@ use crate::topic_bar_view::{overflow_chip, topic_label, topic_strip, topic_tab};
 // (#3060), imported here so the sibling modules keep reaching them through
 // the crate root.
 
-use crate::boot::{LoadState, boot_config, ledger_path};
+use crate::boot::{LoadState, boot_config, ensure_ledger, ledger_path};
 use crate::channel_chip::{
     channel_chip_line, channel_chip_line_from, configured_channels, configured_channels_from,
 };

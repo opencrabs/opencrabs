@@ -11,8 +11,8 @@ pub mod repository;
 pub mod retry;
 
 pub use database::{
-    Database, Pool, PoolExt, db_integrity_failed, db_integrity_failed_now, global_pool,
-    interact_err,
+    Database, Pool, PoolExt, db_integrity_failed, db_integrity_failed_now,
+    ensure_migrated_blocking, global_pool, interact_err,
 };
 pub use models::*;
 pub use repository::*;
