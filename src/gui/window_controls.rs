@@ -15,6 +15,8 @@ use gpui::{
     App, ClickEvent, Decorations, Div, MouseButton, Stateful, Window, WindowControlArea, div,
     prelude::*, rgb,
 };
+#[cfg(target_os = "linux")]
+use gpui::{CursorStyle, ResizeEdge, Tiling};
 /// The window's own `match` names the controls, so the type is re-exported
 /// rather than reached through the library path at every use.
 pub use opencrabs::ui_core::window_controls::Control;
@@ -86,6 +88,120 @@ pub fn inside_drag_handle<E: InteractiveElement>(element: E) -> E {
 /// A control's click, type-erased, so a caller that draws a cluster the
 /// platform runs itself can pass `None` without naming a closure type.
 pub type Handler = Rc<dyn Fn(Control, &ClickEvent, &mut Window, &mut App)>;
+
+/// The Wayland-only resize hit areas. Their CSS cursors track each edge.
+#[cfg(target_os = "linux")]
+pub fn resize_overlay(decorations: Decorations, window: &Window) -> Option<Div> {
+    let Decorations::Client { tiling } = decorations else {
+        return None;
+    };
+    if !crate::window_platform::wayland_client_resize_enabled(
+        std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
+        std::env::var("DISPLAY").ok().as_deref(),
+    ) || window.is_maximized()
+        || window.is_fullscreen()
+        || tiling.is_tiled()
+    {
+        return None;
+    }
+
+    Some(
+        div()
+            .absolute()
+            .top_0()
+            .right_0()
+            .bottom_0()
+            .left_0()
+            .child(
+                resize_grip()
+                    .top_0()
+                    .left_0()
+                    .w(gpui::px(8.0))
+                    .h(gpui::px(8.0))
+                    .cursor(CursorStyle::ResizeUpLeftDownRight),
+            )
+            // The cluster is rendered after this overlay, above the grip.
+            .child(
+                resize_grip()
+                    .top_0()
+                    .right_0()
+                    .w(gpui::px(8.0))
+                    .h(gpui::px(8.0))
+                    .cursor(CursorStyle::ResizeUpRightDownLeft),
+            )
+            .child(
+                resize_grip()
+                    .bottom_0()
+                    .right_0()
+                    .w(gpui::px(8.0))
+                    .h(gpui::px(8.0))
+                    .cursor(CursorStyle::ResizeUpLeftDownRight),
+            )
+            .child(
+                resize_grip()
+                    .bottom_0()
+                    .left_0()
+                    .w(gpui::px(8.0))
+                    .h(gpui::px(8.0))
+                    .cursor(CursorStyle::ResizeUpRightDownLeft),
+            )
+            .child(
+                resize_grip()
+                    .top_0()
+                    .left(gpui::px(8.0))
+                    .right(gpui::px(8.0))
+                    .h(gpui::px(8.0))
+                    .cursor(CursorStyle::ResizeUpDown),
+            )
+            .child(
+                resize_grip()
+                    .bottom_0()
+                    .left(gpui::px(8.0))
+                    .right(gpui::px(8.0))
+                    .h(gpui::px(8.0))
+                    .cursor(CursorStyle::ResizeUpDown),
+            )
+            .child(
+                resize_grip()
+                    .left_0()
+                    .top(gpui::px(8.0))
+                    .bottom(gpui::px(8.0))
+                    .w(gpui::px(8.0))
+                    .cursor(CursorStyle::ResizeLeftRight),
+            )
+            .child(
+                resize_grip()
+                    .right_0()
+                    .top(gpui::px(28.0))
+                    .bottom(gpui::px(8.0))
+                    .w(gpui::px(8.0))
+                    .cursor(CursorStyle::ResizeLeftRight),
+            ),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn resize_grip() -> Div {
+    div().on_mouse_down(MouseButton::Left, |event, window, cx| {
+        let tiling = match window.window_decorations() {
+            Decorations::Server => Tiling::tiled(),
+            Decorations::Client { tiling } => tiling,
+        };
+        if crate::window_platform::wayland_client_resize_enabled(
+            std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
+            std::env::var("DISPLAY").ok().as_deref(),
+        ) && let Some(edge) = crate::window_platform::resize_edge(
+            event.position,
+            window.viewport_size(),
+            gpui::px(8.0),
+            tiling,
+            window.is_maximized() || window.is_fullscreen(),
+        ) {
+            window.start_window_resize(edge);
+        }
+        cx.stop_propagation();
+    })
+}
 
 /// The cluster for a window, or `None` when the platform draws its own.
 ///

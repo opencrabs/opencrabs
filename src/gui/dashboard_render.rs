@@ -4066,6 +4066,10 @@ impl Render for Dashboard {
                 window_controls::Control::Maximize => window.zoom_window(),
                 window_controls::Control::Close => cx.quit(),
             }));
+        #[cfg(target_os = "linux")]
+        if let Some(resize_overlay) = window_controls::resize_overlay(decorations, window) {
+            root = root.child(resize_overlay);
+        }
         if let Some(cluster) = window_controls::cluster(decorations, on_control) {
             root = root.child(cluster);
         }
