@@ -602,6 +602,8 @@ pub mod remote_rail_test;
 pub mod remote_voice_surface_test;
 // A remote row's tile and link never read, decode or open this disk (#3320).
 pub mod remote_tiles_links_surface_test;
+// The stop button on a paired crab's bar reads "stop" (#3440).
+pub mod remote_stop_label_test;
 // The running commands of a paired crab reach the strip, card, detail and rail (#3323).
 pub mod remote_tasks_surface_test;
 // The local/remote crab switch answers the same for one ledger (#3245).
@@ -615,6 +617,7 @@ pub mod remote_session_write_test;
 pub mod remote_state_lock_test;
 #[cfg(unix)]
 pub mod remote_tunnel_test;
+pub mod remote_turn_live_test;
 pub mod remote_turn_test;
 pub mod repetition_fenced_code_test;
 pub mod repetition_test;

@@ -201,6 +201,11 @@ pub(crate) const MIGRATION_SQL: &[&str] = &[
     // key to task mapping. Idempotent CREATE, nothing to backfill. Appended
     // last per the list invariant above.
     include_str!("../migrations/20261121000002_add_a2a_idempotency.sql"),
+    // #3456: the channel a user row came in on, so the window can label a
+    // question a remote app sent. One nullable ALTER TABLE ADD COLUMN, NULL on
+    // every existing row by design, so no heal pass is needed. Appended last
+    // per the list invariant above.
+    include_str!("../migrations/20261216000001_add_message_origin.sql"),
 ];
 
 pub(crate) fn build_migrations() -> Migrations<'static> {

@@ -308,7 +308,15 @@ async fn tasks_cancel_on_a_running_remote_turn_emits_cancelled_and_keeps_cancele
 /// its turns on the hub without passing through `services::remote_turn`.
 #[test]
 fn only_the_remote_turn_builds_turn_events() {
-    const ALLOWED: &[&str] = &["remote/events.rs", "services/remote_turn.rs"];
+    // Consumers of `a2a::Event::Turn*` may match on them (and stay audited
+    // here); only `services::remote_turn` may construct them. Same audited-
+    // consumer pattern as `remote/events.rs`.
+    const ALLOWED: &[&str] = &[
+        "remote/events.rs",
+        "services/remote_turn.rs",
+        "gui/agent_bridge.rs",
+        "cli/ui.rs",
+    ];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut stack = vec![root.clone()];
     let mut offenders = Vec::new();

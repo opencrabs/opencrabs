@@ -335,6 +335,11 @@ pub struct Message {
     /// as the boundary it was.
     #[serde(default)]
     pub continuation: bool,
+    /// The channel a user row came in on (#3456), e.g. `a2a` for a question a
+    /// remote app sent. `None` for a row typed into a local surface, for every
+    /// row the agent wrote, and for rows written before the column existed.
+    #[serde(default)]
+    pub origin: Option<String>,
     /// Where a forwarded copy came from (#2608). `None` for every row the
     /// user typed or the agent wrote; `Some` only on rows that were copied
     /// out of another session.
@@ -448,6 +453,8 @@ impl Message {
             tokens_per_sec: row.get("tokens_per_sec").ok().flatten(),
             tool_calls: row.get("tool_calls").ok().flatten(),
             continuation,
+            // `.ok()` so rows from before the column existed still load.
+            origin: row.get("origin").ok().flatten(),
             forward: forward_from_columns(row),
         })
     }
@@ -472,6 +479,7 @@ impl Message {
             tokens_per_sec: None,
             tool_calls: None,
             continuation: false,
+            origin: None,
             forward: None,
         }
     }

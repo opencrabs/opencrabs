@@ -158,6 +158,7 @@ impl MessageService {
             tokens_per_sec: None,
             tool_calls: None,
             continuation: false,
+            origin: None,
             // A row written by a turn is never a forward (#2608).
             forward: None,
         };
@@ -192,7 +193,22 @@ impl MessageService {
         role: String,
         content: String,
     ) -> Result<Message> {
-        self.create_message_with_continuation(session_id, role, content, false)
+        self.create_message_with_continuation(session_id, role, content, false, None)
+            .await
+    }
+
+    /// Create a row that records the channel it came in on (#3456). The tool
+    /// loop writes the user row of a remote turn through this, so the window
+    /// can say a question came from a remote app. `None` is a local row, the
+    /// same as [`create_message`](Self::create_message).
+    pub async fn create_message_with_origin(
+        &self,
+        session_id: Uuid,
+        role: String,
+        content: String,
+        origin: Option<String>,
+    ) -> Result<Message> {
+        self.create_message_with_continuation(session_id, role, content, false, origin)
             .await
     }
 
@@ -210,7 +226,7 @@ impl MessageService {
         role: String,
         content: String,
     ) -> Result<Message> {
-        self.create_message_with_continuation(session_id, role, content, true)
+        self.create_message_with_continuation(session_id, role, content, true, None)
             .await
     }
 
@@ -220,6 +236,7 @@ impl MessageService {
         role: String,
         content: String,
         continuation: bool,
+        origin: Option<String>,
     ) -> Result<Message> {
         let repo = MessageRepository::new(self.context.pool());
 
@@ -244,6 +261,7 @@ impl MessageService {
             tokens_per_sec: None,
             tool_calls: None,
             continuation,
+            origin,
             // A row written by a turn is never a forward (#2608).
             forward: None,
         };

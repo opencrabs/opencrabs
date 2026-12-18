@@ -1481,7 +1481,8 @@ fn row_blocks(m: &Message, forward: Option<ForwardMark>) -> Vec<Block> {
         blocks.push(Block::Msg {
             role: role.to_string(),
             content: content.clone(),
-            time: stamp(m),
+            // A question a remote app sent says so beside its time (#3456).
+            time: opencrabs::ui_core::remote_turn::stamp_with_origin(stamp(m), m.origin.as_deref()),
             placeholder: false,
             message_id: Some(m.id),
             forward,
@@ -8519,6 +8520,26 @@ mod tests {
         }
         // A message the user typed is still a row of its own.
         assert_eq!(row_blocks(&row("user", "hello", 1), None).len(), 1);
+    }
+
+    /// #3456: a question a paired app sent over A2A says so on its bubble,
+    /// and a question typed here does not.
+    #[test]
+    fn a_remote_question_is_labelled_with_its_origin() {
+        let header = |origin: Option<&str>| {
+            let mut m = row("user", "what is on the tv", 1);
+            m.origin = origin.map(str::to_string);
+            match row_blocks(&m, None).into_iter().next() {
+                Some(Block::Msg { time, .. }) => time,
+                _ => panic!("the question drew no bubble"),
+            }
+        };
+        assert!(
+            header(Some("a2a")).ends_with("via Crab Remote"),
+            "{}",
+            header(Some("a2a"))
+        );
+        assert!(!header(None).contains("via"), "{}", header(None));
     }
 
     /// #3052: a phantom iteration persisted by a model that streams its chain

@@ -146,6 +146,47 @@ pub(crate) fn register_config_dependent_tools(
     }
 }
 
+/// Forward the hub's echo of remote turns into the terminal (#3456): the
+/// question as [`TuiEvent::RemoteUserMessage`], each step through `progress`,
+/// the callback the terminal's own turns report through. The turn's start and
+/// end already arrive as `ChannelProcessingStarted` / `Finished`.
+///
+/// [`TuiEvent::RemoteUserMessage`]: crate::tui::events::TuiEvent::RemoteUserMessage
+pub(crate) fn spawn_remote_echo(
+    events: tokio::sync::mpsc::UnboundedSender<crate::tui::events::TuiEvent>,
+    progress: crate::brain::agent::ProgressCallback,
+) {
+    use crate::a2a::handler::gui_stream::Echo;
+    use crate::remote::events::Event;
+    use tokio::sync::broadcast::error::RecvError;
+
+    let mut echo = crate::a2a::handler::gui_stream::hub().echo();
+    tokio::spawn(async move {
+        loop {
+            match echo.recv().await {
+                Ok(Echo::Started {
+                    session_id, text, ..
+                }) => {
+                    let event =
+                        crate::tui::events::TuiEvent::RemoteUserMessage { session_id, text };
+                    if events.send(event).is_err() {
+                        break;
+                    }
+                }
+                Ok(Echo::Event(Event::Turn {
+                    session_id,
+                    progress: step,
+                })) => progress(session_id, step),
+                Ok(Echo::Event(_)) => {}
+                Err(RecvError::Lagged(missed)) => {
+                    tracing::warn!("remote echo: the terminal skipped {missed} events");
+                }
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
+}
+
 /// Start the headless daemon.
 ///
 /// Multi-profile: a DEFAULT launch (no `-p`) covers EVERY profile's scheduled
@@ -1303,6 +1344,16 @@ async fn cmd_chat_inner(
                 }
             }
         });
+    }
+
+    // A turn a remote app sends over A2A (#3456) runs on a channel agent whose
+    // progress goes to the hub only, so the terminal drew nothing of it until
+    // `ChannelProcessingFinished` reloaded the session. The hub's echo hands
+    // the question and every step to the same callbacks a local turn uses;
+    // the finish keeps settling it through that reload. Not on the daemon: it
+    // never runs this event loop, and the events would pile up unread.
+    if !headless {
+        spawn_remote_echo(app.event_sender(), progress_callback.clone());
     }
 
     // Create agent service with approval callback, progress callback, and message queue
