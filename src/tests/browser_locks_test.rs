@@ -2,13 +2,14 @@
 //!
 //! Pins the P0 fix: before launching Chrome against the opencrabs-owned
 //! fallback profile, we sweep leftover `SingletonLock` / `SingletonSocket`
-//! / `Lock` files. A previous opencrabs Chrome process that crashed leaves
-//! these behind, and the next launch refuses to start with
+//! / `Lock` / `lockfile` files. A previous opencrabs Chrome process that
+//! crashed leaves these behind, and the next launch refuses to start with
 //! `"Failed to create SingletonLock: File exists (17)"` (see the 2026-04-11
 //! 16:57 and 2026-04-17 15:00 log incidents).
 
 #![cfg(feature = "browser")]
 
+use crate::brain::tools::browser::manager::is_profile_locked;
 use crate::brain::tools::browser::{LOCK_FILES, clean_stale_locks};
 use std::fs;
 use std::path::PathBuf;
@@ -62,9 +63,38 @@ fn removes_all_known_lock_variants() {
 }
 
 #[test]
+fn detects_windows_lockfile_as_profile_locked() {
+    // Windows Chromium writes `<user_data_dir>\lockfile` (kLockfile in
+    // chrome/browser/process_singleton_win.cc) instead of SingletonLock.
+    // Missing it made a running Chrome look unlocked, so opencrabs raced
+    // the live profile and CDP never came up.
+    let dir = scratch("windows-lockfile");
+    fs::write(dir.join("lockfile"), b"12345").unwrap();
+
+    assert!(
+        is_profile_locked(&dir),
+        "lockfile must be recognised as a profile lock"
+    );
+}
+
+#[test]
+fn removes_windows_lockfile() {
+    let dir = scratch("windows-lockfile-sweep");
+    let lock = dir.join("lockfile");
+    fs::write(&lock, b"stale").unwrap();
+
+    clean_stale_locks(&dir);
+
+    assert!(
+        !lock.exists(),
+        "lockfile should be removed by clean_stale_locks"
+    );
+}
+
+#[test]
 fn preserves_unrelated_files() {
     // The profile directory holds real state (cookies, history, prefs).
-    // The sweeper must only touch the three named lock artefacts and
+    // The sweeper must only touch the four named lock artefacts and
     // leave everything else alone — losing the user's cookies would be
     // a far worse regression than a stale lock.
     let dir = scratch("unrelated");
