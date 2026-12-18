@@ -101,10 +101,7 @@ fn leading_slack_mention_with_display_name() {
 
 #[test]
 fn leading_slack_mention_and_telegram_handle_suffix_compose() {
-    assert_eq!(
-        strip_command_handle("<@U123> /cd@yourbot /tmp"),
-        "/cd /tmp"
-    );
+    assert_eq!(strip_command_handle("<@U123> /cd@yourbot /tmp"), "/cd /tmp");
 }
 
 #[test]

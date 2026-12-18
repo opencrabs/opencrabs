@@ -44,14 +44,20 @@ fn completions_drain_fifo_and_leave_no_husk() {
     let state = Arc::new(SlackState::new());
     let sid = Uuid::new_v4();
 
-    assert!(state.drain_completions(sid).is_empty(), "empty queue drains empty");
+    assert!(
+        state.drain_completions(sid).is_empty(),
+        "empty queue drains empty"
+    );
     state.enqueue_completion(sid, QueuedUserMessage::plain("first".into()));
     state.enqueue_completion(sid, QueuedUserMessage::plain("second".into()));
     state.enqueue_completion(sid, QueuedUserMessage::plain("third".into()));
 
     let drained = state.drain_completions(sid);
     assert_eq!(
-        drained.iter().map(|m| m.context_text.as_str()).collect::<Vec<_>>(),
+        drained
+            .iter()
+            .map(|m| m.context_text.as_str())
+            .collect::<Vec<_>>(),
         vec!["first", "second", "third"],
         "drain preserves FIFO order"
     );

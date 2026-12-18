@@ -219,13 +219,7 @@ pub(crate) fn flush_completions_after_turn(
         let flip_channel = channel_id.clone();
         tokio::spawn(async move {
             run_resume_flow_turn(
-                state,
-                client,
-                agent,
-                bot_token,
-                session_id,
-                channel_id,
-                combined,
+                state, client, agent, bot_token, session_id, channel_id, combined,
             )
             .await;
             // The combined delivery is the event the waiting step group holds
