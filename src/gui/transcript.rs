@@ -4775,6 +4775,7 @@ fn live_card(
         segments.push(clock.clone());
     }
     let status_line = segments.join(" \u{b7} ");
+    let has_status = !status_line.is_empty();
     let mut head = div()
         .flex()
         .flex_row()
@@ -4808,7 +4809,7 @@ fn live_card(
         };
         head = head.child(head_run(slot, slot_colour, None).flex_shrink_0());
     }
-    if !status_line.is_empty() {
+    if has_status {
         head = head.child(div().flex_1().min_w_0().child(live_entry_text(
             "live-head".to_string(),
             activity_entry,
@@ -4820,7 +4821,7 @@ fn live_card(
         )));
     }
     if pulse_timer {
-        if !status_line.is_empty() {
+        if has_status {
             head = head.child(
                 head_run("·".to_string(), palette::current().text_muted, None).flex_shrink_0(),
             );
