@@ -232,7 +232,7 @@ fn a_double_press_on_the_drag_handle_maximises() {
 /// and return to the native layout when the OS owns the caption.
 #[test]
 fn app_drawn_window_controls_reserve_a_clear_band() {
-    assert_eq!(window_control_clearance(client()), 40.0);
+    assert_eq!(window_control_clearance(client()), 24.0);
     assert_eq!(window_control_clearance(Decorations::Server), 0.0);
 
     let frame = include_str!("../gui/dashboard_render.rs");

@@ -65,13 +65,15 @@ pub fn controls(decorations: Decorations) -> &'static [Control] {
 }
 
 /// The vertical space the content column keeps clear when this app paints the
-/// controls over the window. The 40 px includes the cluster's 34 px box and a
-/// 6 px breathing gap below it, so a panel never starts beneath the buttons.
+/// controls over the window. The cluster's buttons end 28 px from the top
+/// (6 px padding + 22 px button), and a screen column already carries its own
+/// 12 px top gutter (`pt_3`), so 24 px leaves 8 px between the buttons and the
+/// header instead of a band as tall as the header itself.
 pub fn window_control_clearance(decorations: Decorations) -> f32 {
     if controls(decorations).is_empty() {
         0.0
     } else {
-        40.0
+        24.0
     }
 }
 
