@@ -633,6 +633,49 @@ impl Database {
     }
 }
 
+/// Land the schema at `db_path` before a surface reads the ledger, blocking
+/// the calling thread until the migrations finish.
+///
+/// The read doors ([`Database::connect`]) apply pragmas only and never migrate:
+/// a read must not race the daemon that owns the schema. A surface with no
+/// daemon to wait on — the GUI window on a fresh profile — still needs the
+/// tables before its first read. #3485: the window spawned the bootstrap that
+/// migrates, then read sessions and the sidecars on the main thread right
+/// away, and on an empty file the read won the race and painted
+/// `no such table: sessions` in the rail.
+///
+/// Runs on a 4 MB thread with its own current-thread runtime, the shape every
+/// database path in the window uses: the caller may be gpui's main thread, and
+/// an async runtime cannot be blocked from inside itself. The profile-home
+/// override in force on the caller is carried into the thread, so a test or a
+/// non-default profile snapshots into its own home instead of the default one.
+pub fn ensure_migrated_blocking(db_path: &Path) -> Result<()> {
+    let home = crate::config::profile::resolve_profile_home();
+    let path = db_path.to_path_buf();
+    let (tx, rx) = std::sync::mpsc::channel::<Result<()>>();
+    std::thread::Builder::new()
+        .name("ledger-migrate".into())
+        .stack_size(4 * 1024 * 1024)
+        .spawn(move || {
+            let result = (|| -> Result<()> {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .context("ledger migrate: no runtime")?;
+                crate::config::profile::with_home_override(home, || {
+                    runtime.block_on(async move {
+                        let db = Database::connect(&path).await?;
+                        db.run_migrations().await
+                    })
+                })
+            })();
+            let _ = tx.send(result);
+        })
+        .context("ledger migrate: thread spawn failed")?;
+    rx.recv()
+        .map_err(|_| anyhow::anyhow!("ledger migrate: worker dropped without a result"))?
+}
+
 /// Extension trait for Pool convenience methods
 pub trait PoolExt {
     fn is_connected(&self) -> bool;

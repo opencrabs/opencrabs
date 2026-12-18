@@ -94,6 +94,14 @@ pub(crate) fn run() {
             // waiting for the first config reload. This binary takes no
             // `--debug` flag, so nothing is forced.
             opencrabs::logging::apply_debug_logs(false, config.agent.debug_logs);
+            // #3485: the schema lands before the reads below. The bootstrap
+            // migrates on its own thread, so on a fresh profile the read
+            // below could beat it and paint "no such table: sessions" in the
+            // rail. Migration is idempotent, so the bootstrap pass after this
+            // is a no-op.
+            if let Err(e) = ensure_ledger(&db_path) {
+                logging::error(&format!("ledger migrate: {e}"));
+            }
             agent_bridge::spawn_bootstrap(config, agent_sink.clone());
             agent_bridge::spawn_update_checks(agent_sink.clone());
         }

@@ -20,6 +20,17 @@ pub(crate) fn ledger_path() -> std::path::PathBuf {
         .unwrap_or_else(|_| opencrabs::config::opencrabs_home().join("opencrabs.db"))
 }
 
+/// Land the ledger schema before the window's first reads (#3485).
+///
+/// `spawn_bootstrap` migrates on its own thread, but the window reads usage,
+/// sessions and the sidecars on the main thread right after spawning it. On a
+/// fresh profile the read opened an empty file and painted
+/// `Failed to list sessions: ... no such table: sessions` in the rail.
+/// Migration is idempotent, so the later bootstrap pass is a no-op.
+pub(crate) fn ensure_ledger(db_path: &std::path::Path) -> Result<(), String> {
+    opencrabs::db::ensure_migrated_blocking(db_path).map_err(|e| format!("{e:#}"))
+}
+
 /// The config the window boots with, provisioned on a home that has none
 /// (#2375).
 ///

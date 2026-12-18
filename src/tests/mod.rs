@@ -408,6 +408,7 @@ pub mod gui_help_cards_test;
 pub mod gui_instance_rail_test;
 // The window's crab switch: every store reread, every door through it (#3250).
 pub mod gui_crab_switch_test;
+pub mod gui_first_read_migrate_3485_test;
 pub mod gui_lane_3033_test;
 pub mod gui_layout_restart_3305_test;
 pub mod gui_layout_test;
