@@ -648,12 +648,18 @@ fn a_remote_send_follows_the_task_to_its_answer() {
         tail.contains("if transcript.context_id.is_none()"),
         "a re-read that overwrites a known context forks the next send (#3133)"
     );
-    // The panel says the far side is working: without it the composer looks
-    // dead for however long the other crab takes.
+    // The rotating working copy reaches the remote editor through the same
+    // tick-aware helper as the local composer.
+    let sessions = include_str!("../dashboard_sessions.rs");
+    assert!(
+        sessions.contains("editor.set_placeholder(remote_hint, cx)")
+            && sessions.contains("agent_bridge::queue_snapshot(transcript.session_id)"),
+        "the busy hint and queued-state wording must reach the remote composer"
+    );
     let panel = include_str!("../remote_panel.rs");
     assert!(
-        panel.contains("the other crab is working"),
-        "the composer must name the wait it is in"
+        !panel.contains("the other crab is working"),
+        "the shared composer hint replaces the static working banner"
     );
     assert!(
         source.contains("running: transcript.is_some_and(|t| t.following.is_some())"),

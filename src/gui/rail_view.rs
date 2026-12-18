@@ -10,9 +10,8 @@
 //! `gpui-0.2.2/src/view.rs:103`) the way a split pane is (#2805). The window
 //! hands it a frame of plain data and stops there: an identical frame notifies
 //! nothing, so a repaint the rail has no stake in replays its last prepaint
-//! instead of rebuilding it. The rail's own clock drives its spinner, so an
-//! animation asks for a rail repaint and leaves the transcripts beside it
-//! replayed from their own prepaint.
+//! instead of rebuilding it. The shared animation clock drives the rail
+//! spinner and live-card timer in phase, while each surface repaints alone.
 //!
 //! Two rules come with the cached path, both learned on the panes:
 //!
@@ -24,7 +23,7 @@
 //!   into the window's state while the window may be drawing it.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Image, IntoElement, MouseButton, MouseDownEvent,
@@ -46,9 +45,6 @@ pub(crate) struct RailView {
     /// The scroll container's handle, shared with the window so the keyboard
     /// walk keeps scrolling the rail it already owns.
     scroll: gpui::ScrollHandle,
-    /// The rail's own monotonic origin. One clock for the whole column, so a
-    /// list of busy rows blinks as one spinner instead of one clock per row.
-    clock: Instant,
     /// Poll ticks since the rail opened, so the spinner advances on the
     /// repaint cadence rather than on the poll's.
     tick: u64,
@@ -320,7 +316,6 @@ impl RailView {
         Self {
             dashboard: Link(dashboard),
             scroll,
-            clock: Instant::now(),
             tick: 0,
             painted: rail_activity::Motion::STILL,
             frame: RailFrame::default(),
@@ -341,7 +336,7 @@ impl RailView {
         cx.notify();
     }
 
-    /// Advance the rail's clock (#2933).
+    /// Advance the rail's animation (#2933).
     ///
     /// Called from the window's poll, which already runs at 20 Hz. Only a frame
     /// that actually moves asks for the next paint, and it asks the rail alone:
@@ -358,7 +353,7 @@ impl RailView {
         if !crate::busy_repaint_due(self.tick) {
             return;
         }
-        let motion = self.frame.motion(self.clock.elapsed());
+        let motion = self.frame.motion(rail_activity::animation_phase());
         if motion == self.painted {
             return;
         }
@@ -441,7 +436,7 @@ impl Render for RailView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // One phase for the whole column, read once: every spinner in the rail
         // blinks on the same frame instead of one behind its neighbour.
-        let phase = self.clock.elapsed();
+        let phase = rail_activity::animation_phase();
         let mut rows: Vec<AnyElement> = Vec::with_capacity(self.frame.rows.len());
         if let Some(groups) = &self.frame.groups {
             // The grouped rail (#3411): each crab's header, then the rows its

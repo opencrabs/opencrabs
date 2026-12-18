@@ -3237,6 +3237,7 @@ impl Dashboard {
                         editor.focus_pending = true;
                     });
                 }
+                this.sync_composer_hint(cx);
                 cx.notify();
             });
 
@@ -3290,6 +3291,7 @@ impl Dashboard {
                                 "the task keeps running on the other crab; reopen the session",
                             ));
                         }
+                        this.sync_composer_hint(cx);
                         cx.notify();
                     });
                     return;
@@ -3327,6 +3329,7 @@ impl Dashboard {
                             // now, the way the local queue drains when its
                             // turn ends (#3365).
                             this.drain_remote_pending(follow_session, cx);
+                            this.sync_composer_hint(cx);
                             cx.notify();
                         });
                         return;

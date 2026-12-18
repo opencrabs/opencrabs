@@ -143,17 +143,14 @@ impl Dashboard {
         cx.notify();
     }
 
-    /// The hint the empty field shows: the two keys that act on the field
-    /// itself (#3102).
-    ///
-    /// These did not move to the card above the composer. Esc stops the turn
-    /// being written into the field, the chord records a message into it, and
-    /// both read best where the caret already is.
+    /// The hint the empty field shows. Working copy rotates only while busy;
+    /// idle task-driven hints remain situation-driven (#3102, #3481).
     pub(crate) fn composer_hint(&self) -> SharedString {
-        crate::composer_view::composer_hint_for(
+        crate::composer_view::composer_hint_for_tick(
             self.turn.busy,
             self.queued_for_strip().len(),
             crate::composer_view::voice_ready(),
+            self.composer.anim_tick,
         )
     }
 
@@ -164,7 +161,45 @@ impl Dashboard {
     pub(crate) fn sync_composer_hint(&mut self, cx: &mut Context<Self>) {
         let hint = self.composer_hint();
         let panes = self.pane_editors(cx);
-        self.composer.sync_composer_hint(hint, &panes, cx);
+        self.composer.sync_composer_hint(hint.clone(), &panes, cx);
+
+        if self.instance_remote_open() {
+            let remote_hint = self.remote_transcript.as_ref().map_or_else(
+                || crate::editor::PLACEHOLDER.into(),
+                |transcript| {
+                    if transcript.following.is_none() {
+                        return crate::editor::PLACEHOLDER.into();
+                    }
+                    let queued = agent_bridge::queue_snapshot(transcript.session_id).len();
+                    crate::composer_view::composer_hint_for_tick(
+                        true,
+                        queued,
+                        false,
+                        self.composer.anim_tick,
+                    )
+                },
+            );
+            self.remote_editor
+                .update(cx, |editor, cx| editor.set_placeholder(remote_hint, cx));
+        }
+
+        if let Some(split) = self.remote_split.as_ref() {
+            for leaf in split.parked.values() {
+                let hint = if leaf.transcript.following.is_some() {
+                    let queued = agent_bridge::queue_snapshot(leaf.transcript.session_id).len();
+                    crate::composer_view::composer_hint_for_tick(
+                        true,
+                        queued,
+                        false,
+                        self.composer.anim_tick,
+                    )
+                } else {
+                    crate::editor::PLACEHOLDER.into()
+                };
+                leaf.editor
+                    .update(cx, |editor, cx| editor.set_placeholder(hint, cx));
+            }
+        }
     }
 
     /// The line the card under the conversation paints right now (#3121).

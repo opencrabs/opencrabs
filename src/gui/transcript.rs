@@ -4756,7 +4756,8 @@ fn live_card(
     // The placeholder is not something to say either. The head drops it
     // (`has_lead` refuses it), so an empty line is the clock alone on the
     // arrow's row, and the sentence the turn is speaking is the first thing
-    // that fills the line.
+    // that fills the line. The timer is moved beside the head while a tool is
+    // running so its opacity can pulse without fading the card text.
     let idle = live.tools.is_empty()
         && live.chunks == 0
         && live.stream.is_empty()
@@ -4767,10 +4768,11 @@ fn live_card(
     // seats the clock in the slot and it paints the clock in the accent the
     // line keeps once the clock moves, so the travel has no colour change in it.
     let clock_in_slot = idle && !finished;
+    let pulse_timer = !finished && live.tools.iter().any(|call| !call.done);
     if clock_in_slot {
-        slot = Some(clock);
-    } else {
-        segments.push(clock);
+        slot = Some(clock.clone());
+    } else if !pulse_timer {
+        segments.push(clock.clone());
     }
     let status_line = segments.join(" \u{b7} ");
     let mut head = div()
@@ -4816,6 +4818,22 @@ fn live_card(
             drag,
             press,
         )));
+    }
+    if pulse_timer {
+        if !status_line.is_empty() {
+            head = head.child(
+                head_run("·".to_string(), palette::current().text_muted, None).flex_shrink_0(),
+            );
+        }
+        let timer = head_run(clock, accent, None).flex_shrink_0();
+        let timer = match crate::rail_activity::timer_pulse_opacity(
+            pulse_timer,
+            crate::rail_activity::animation_phase(),
+        ) {
+            Some(opacity) => timer.opacity(opacity),
+            None => timer,
+        };
+        head = head.child(timer);
     }
     let mut card = div()
         .id("live-card")
@@ -5100,8 +5118,7 @@ fn head_dot(colour: u32) -> AnyElement {
 /// the window's busy tick, which the pending session keeps running. Only the
 /// cadence has to match, and it does, because both read the same frame list.
 fn spin_frame() -> &'static str {
-    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    crate::rail_activity::frame(ORIGIN.get_or_init(std::time::Instant::now).elapsed())
+    crate::rail_activity::frame(crate::rail_activity::animation_phase())
 }
 
 /// What `live_status_line` answers while a turn has nothing at all, worded for
@@ -9181,6 +9198,16 @@ mod tests {
             "the clock leads only the line a message begins on"
         );
         assert!(
+            card.contains(
+                "let pulse_timer = !finished && live.tools.iter().any(|call| !call.done);"
+            ),
+            "only the active tool's live-card timer pulses"
+        );
+        assert!(
+            card.contains("timer_pulse_opacity(") && card.contains("animation_phase()"),
+            "the timer reads the shared slow animation phase"
+        );
+        assert!(
             segments.contains("if clock_in_slot {"),
             "and one flag seats it, so the paint cannot read a different state"
         );
@@ -9189,11 +9216,11 @@ mod tests {
             "it counts in the accent it keeps after it moves, not in grey"
         );
         assert!(
-            segments.contains("slot = Some(clock);"),
+            segments.contains("slot = Some(clock.clone());"),
             "that line puts the clock in the arrow's slot"
         );
         assert!(
-            segments.contains("segments.push(clock);"),
+            segments.contains("segments.push(clock.clone());"),
             "the first call or the first narration ends the line on the clock"
         );
         assert_eq!(

@@ -29,6 +29,7 @@ mod onboard_voice_test;
 mod plan_strip_test;
 mod pool_door_test;
 mod prompt_files_test;
+mod working_state_test;
 // Each crab is a collapsible session card in the rail (#3411).
 mod rail_groups_test;
 // Forward and Select on a paired crab's rows, between its sessions (#3412).

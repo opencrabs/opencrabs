@@ -204,6 +204,17 @@ pub fn ring_alpha(phase: Duration) -> u8 {
 const RING_MIN_ALPHA: u8 = 60;
 const RING_MAX_ALPHA: u8 = 230;
 
+/// Timer opacity at the same slow phase as the rail's breathing ring.
+pub fn timer_pulse_opacity(running: bool, phase: Duration) -> Option<f32> {
+    running.then(|| ring_alpha(phase) as f32 / RING_MAX_ALPHA as f32)
+}
+
+/// Monotonic origin shared by the rail spinner and the live-card timer.
+pub fn animation_phase() -> Duration {
+    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    ORIGIN.get_or_init(std::time::Instant::now).elapsed()
+}
+
 /// The plans the owner has already opened, so a ring goes away once it has
 /// been read and comes back only for a NEW plan in the same session.
 ///
