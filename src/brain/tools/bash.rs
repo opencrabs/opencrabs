@@ -1038,6 +1038,14 @@ fn finish_inline(
         result_text = "(no matches found)".to_string();
     }
 
+    // #3419: a completed sudo run is evidence about the host's credential
+    // state. Drop the cached probe answer when the run contradicts it, so
+    // the next call re-probes instead of carrying the process-start answer
+    // for the whole session.
+    if is_sudo {
+        invalidate_sudo_probe(context.session_id, success, &stderr);
+    }
+
     // A surface with no dialog (a channel, the daemon) cannot answer sudo's
     // prompt, so the command dies on "a password is required" and the turn
     // ends with nowhere to go. Name the one-time fix in the error instead of
@@ -2017,13 +2025,38 @@ pub(crate) fn looks_like_sudo_password_failure(stderr: &str) -> bool {
 
 /// Per-session answer to "will sudo ask for anything?" (#2157).
 ///
-/// Keyed by session like `recent_bash_state`: the answer depends on the host's
-/// sudoers rules and the credential timestamp, neither of which changes per
-/// turn. `sudo -k` mid-session is the one way to make it stale, and the failure
-/// then is sudo's own "a password is required", which the agent can read.
+/// Keyed by session like `recent_bash_state`. The answer is host state
+/// (sudoers rules, credential timestamp) and humans change it mid-run, so
+/// the entry is not process-lifetime: `invalidate_sudo_probe` drops it
+/// whenever a completed run contradicts it (#3419), and the next call
+/// re-probes.
 pub(crate) fn sudo_passwordless_state() -> &'static RwLock<HashMap<Uuid, bool>> {
     static STATE: OnceLock<RwLock<HashMap<Uuid, bool>>> = OnceLock::new();
     STATE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Drop the cached probe answer when a completed sudo run contradicts it
+/// (#3419).
+///
+/// Two contradictions, one per direction: a password-wall failure means a
+/// cached "nothing to ask" went stale (`sudo -k`, an expired credential
+/// timestamp, a removed rule), and a success while the cache says "will
+/// prompt" means the credential is now cached or a NOPASSWD rule landed.
+/// Either way the next call re-probes, so the remedy the dialog recommends
+/// lands without a session restart. A run that agrees with the cache keeps
+/// it: the probe costs a process spawn and nothing new was learned.
+pub(crate) fn invalidate_sudo_probe(session_id: Uuid, success: bool, stderr: &str) {
+    let cached = sudo_passwordless_state()
+        .read()
+        .ok()
+        .and_then(|state| state.get(&session_id).copied());
+    let contradicted = (!success && looks_like_sudo_password_failure(stderr))
+        || (success && cached == Some(false));
+    if contradicted
+        && let Ok(mut state) = sudo_passwordless_state().write()
+    {
+        state.remove(&session_id);
+    }
 }
 
 /// Whether the sudo password machinery should run at all (#3420).
@@ -2039,10 +2072,11 @@ pub(crate) fn sudo_dialog_wanted(is_root: bool, invocations: &[SudoInvocation]) 
 
 /// True when sudo has nothing to ask for, so no dialog is needed.
 ///
-/// Probed once per session with `sudo -n -v`, which validates without ever
-/// prompting: exit 0 means the credential is cached or a passwordless rule
-/// applies. Cached because the probe costs a process spawn and its answer
-/// cannot change between turns.
+/// Probed with `sudo -n -v`, which validates without ever prompting: exit 0
+/// means the credential is cached or a passwordless rule applies. Cached
+/// because the probe costs a process spawn; the entry is dropped when a run
+/// contradicts it (#3419), so the answer tracks the host instead of freezing
+/// at the first probe.
 async fn sudo_needs_no_password(session_id: Uuid) -> bool {
     if let Ok(state) = sudo_passwordless_state().read()
         && let Some(known) = state.get(&session_id)

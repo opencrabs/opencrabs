@@ -17,8 +17,9 @@ use crate::brain::tools::Tool;
 use crate::brain::tools::ToolExecutionContext;
 use crate::brain::tools::bash::{
     BashTool, SudoPlatform, find_sudo_invocations, inject_sudo_password_flags,
-    looks_like_sudo_password_failure, sudo_access_hint, sudo_access_hint_cached, sudo_account_name,
-    sudo_dialog_wanted, sudo_failure_remedy, sudo_passwordless_state,
+    invalidate_sudo_probe, looks_like_sudo_password_failure, sudo_access_hint,
+    sudo_access_hint_cached, sudo_account_name, sudo_dialog_wanted, sudo_failure_remedy,
+    sudo_passwordless_state,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -370,5 +371,60 @@ fn sudo_root_gets_no_sudoers_remedy() {
         sudo_failure_remedy(false),
         sudo_access_hint_cached(),
         "an unprivileged user keeps the one-time sudoers fix"
+    );
+}
+
+// ── probe cache invalidation (#3419) ─────────────────────────────────
+// The cache is host state, and host state changes mid-run. A completed
+// run that contradicts the cached answer drops it, so the next call
+// re-probes. Evidence is injected at the function boundary, so no test
+// depends on the host's real sudo state.
+
+#[test]
+fn sudo_cache_invalidates_a_stale_passwordless_on_a_password_wall() {
+    let session = Uuid::new_v4();
+    seed_probe(session, true);
+    invalidate_sudo_probe(session, false, "sudo: a password is required");
+    assert!(
+        sudo_passwordless_state()
+            .read()
+            .expect("sudo probe cache is poisoned")
+            .get(&session)
+            .is_none(),
+        "sudo -k or an expired timestamp contradicts the cached 'nothing to ask'"
+    );
+}
+
+#[test]
+fn sudo_cache_invalidates_a_stale_prompt_needed_on_success() {
+    let session = Uuid::new_v4();
+    seed_probe(session, false);
+    invalidate_sudo_probe(session, true, "");
+    assert!(
+        sudo_passwordless_state()
+            .read()
+            .expect("sudo probe cache is poisoned")
+            .get(&session)
+            .is_none(),
+        "a success while the cache says 'will prompt' means the NOPASSWD fix landed"
+    );
+}
+
+#[test]
+fn sudo_cache_keeps_an_answer_the_run_agrees_with() {
+    let session = Uuid::new_v4();
+    seed_probe(session, true);
+    invalidate_sudo_probe(session, true, "");
+    assert_eq!(
+        sudo_passwordless_state().read().expect("sudo probe cache is poisoned").get(&session),
+        Some(&true),
+        "a success agrees with the cached 'nothing to ask'"
+    );
+    seed_probe(session, false);
+    invalidate_sudo_probe(session, false, "cat: nope: No such file");
+    assert_eq!(
+        sudo_passwordless_state().read().expect("sudo probe cache is poisoned").get(&session),
+        Some(&false),
+        "an ordinary failure is not a password wall, so the answer stands"
     );
 }
