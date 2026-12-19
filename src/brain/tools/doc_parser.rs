@@ -147,7 +147,7 @@ impl Tool for DocParserTool {
     }
 
     fn description(&self) -> &str {
-        "Parse and extract text content from documents (PDF, DOC, DOCX, XLSX, XLSM, XLSB, XLS, ODS, CSV, TXT, MD, HTML, JSON, XML). \
+        "Parse and extract text content from documents (PDF, DOC, DOCX, PPTX, XLSX, XLSM, XLSB, XLS, ODS, CSV, TXT, MD, HTML, JSON, XML). \
         Use this whenever an incoming PDF's inline preview was truncated — the file is \
         saved at the path included in the preview message; pass that path here with \
         `page_range` (e.g. \"31-60\") or `pages` to read the rest. \
@@ -170,7 +170,7 @@ impl Tool for DocParserTool {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Path to the document file (PDF, DOC, DOCX, XLSX, XLSM, XLSB, XLS, ODS, CSV, TXT, MD, HTML, JSON, XML)"
+                    "description": "Path to the document file (PDF, DOC, DOCX, PPTX, XLSX, XLSM, XLSB, XLS, ODS, CSV, TXT, MD, HTML, JSON, XML)"
                 },
                 "max_chars": {
                     "type": "integer",
@@ -258,6 +258,7 @@ impl Tool for DocParserTool {
             "pdf" => self.parse_pdf(&path, &input, context).await?,
             "doc" => self.parse_legacy_doc(&path).await?,
             "docx" => self.parse_docx(&path).await?,
+            "pptx" => self.parse_pptx(&path).await?,
             "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" => self.parse_excel(&path).await?,
             "csv" => self.parse_csv(&path).await?,
             "txt" | "md" | "markdown" | "rst" | "text" => {
@@ -268,7 +269,7 @@ impl Tool for DocParserTool {
             "xml" => self.parse_xml(&path).await?,
             _ => {
                 return Ok(ToolResult::error(format!(
-                    "Unsupported document format: .{}. Supported formats: PDF, DOC, DOCX, XLSX, XLSM, XLSB, XLS, ODS, CSV, TXT, MD, HTML, JSON, XML",
+                    "Unsupported document format: .{}. Supported formats: PDF, DOC, DOCX, PPTX, XLSX, XLSM, XLSB, XLS, ODS, CSV, TXT, MD, HTML, JSON, XML",
                     extension
                 )));
             }
@@ -441,49 +442,17 @@ impl DocParserTool {
     /// Parse DOCX document (Office Open XML)
     async fn parse_docx(&self, path: &Path) -> Result<(String, ParsedMetadata)> {
         let path = path.to_path_buf();
+        tokio::task::spawn_blocking(move || docx_text(&path))
+            .await
+            .map_err(|e| ToolError::Execution(format!("DOCX parsing task failed: {}", e)))?
+    }
 
-        tokio::task::spawn_blocking(move || {
-            let file = std::fs::File::open(&path).map_err(ToolError::Io)?;
-            let mut archive = zip::ZipArchive::new(file)
-                .map_err(|e| ToolError::Execution(format!("Failed to open DOCX: {}", e)))?;
-
-            let mut text_content = String::new();
-            let mut title = None;
-            let mut author = None;
-
-            // Extract document.xml (main content)
-            if let Ok(mut document_xml) = archive.by_name("word/document.xml") {
-                let mut xml_content = String::new();
-                document_xml
-                    .read_to_string(&mut xml_content)
-                    .map_err(ToolError::Io)?;
-
-                // Parse XML to extract text
-                text_content = Self::extract_text_from_docx_xml(&xml_content);
-            }
-
-            // Extract core.xml (metadata)
-            if let Ok(mut core_xml) = archive.by_name("docProps/core.xml") {
-                let mut xml_content = String::new();
-                core_xml
-                    .read_to_string(&mut xml_content)
-                    .map_err(ToolError::Io)?;
-
-                let (t, a) = Self::extract_metadata_from_core_xml(&xml_content);
-                title = t;
-                author = a;
-            }
-
-            let metadata = ParsedMetadata {
-                page_count: None, // DOCX doesn't store page count in metadata
-                title,
-                author,
-            };
-
-            Ok((text_content, metadata))
-        })
-        .await
-        .map_err(|e| ToolError::Execution(format!("DOCX parsing task failed: {}", e)))?
+    /// Parse PPTX presentation (Office Open XML) (#3487)
+    async fn parse_pptx(&self, path: &Path) -> Result<(String, ParsedMetadata)> {
+        let path = path.to_path_buf();
+        tokio::task::spawn_blocking(move || pptx_text(&path))
+            .await
+            .map_err(|e| ToolError::Execution(format!("PPTX parsing task failed: {}", e)))?
     }
 
     /// Extract text from DOCX XML content
@@ -553,6 +522,44 @@ impl DocParserTool {
         }
 
         (title, author)
+    }
+
+    /// Extract text from PPTX slide XML content (#3487). a:t runs carry the
+    /// text, a:p paragraphs break lines, mirroring the DOCX w:t/w:p reader.
+    fn extract_text_from_pptx_xml(xml: &str) -> String {
+        let mut text = String::new();
+        let mut reader = quick_xml::Reader::from_str(xml);
+        let mut buf = Vec::new();
+        let mut in_text = false;
+
+        loop {
+            match reader.read_event_into(&mut buf) {
+                Ok(quick_xml::events::Event::Start(ref e)) => {
+                    // a:t is the text element in PPTX
+                    if e.name().as_ref() == b"a:t" {
+                        in_text = true;
+                    }
+                    // a:p is paragraph - add newline after each
+                    if e.name().as_ref() == b"a:p" && !text.is_empty() {
+                        text.push('\n');
+                    }
+                }
+                Ok(quick_xml::events::Event::Text(e)) => {
+                    if in_text && let Some(t) = decoded_text(&e) {
+                        text.push_str(&t);
+                    }
+                }
+                Ok(quick_xml::events::Event::End(ref e)) if e.name().as_ref() == b"a:t" => {
+                    in_text = false;
+                }
+                Ok(quick_xml::events::Event::Eof) => break,
+                Err(_) => break,
+                _ => {}
+            }
+            buf.clear();
+        }
+
+        text.trim().to_string()
     }
 
     /// Parse plain text files
@@ -713,60 +720,9 @@ impl DocParserTool {
     /// after the sheets (#960). ODS does not: it carries Basic, not VBA.
     async fn parse_excel(&self, path: &Path) -> Result<(String, ParsedMetadata)> {
         let path = path.to_path_buf();
-
-        tokio::task::spawn_blocking(move || {
-            use calamine::{Ods, Xls, Xlsb, Xlsx, open_workbook};
-
-            let extension = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.to_lowercase())
-                .unwrap_or_default();
-
-            let mut output = String::new();
-
-            match extension.as_str() {
-                "xlsx" | "xlsm" => {
-                    let mut workbook: Xlsx<_> = open_workbook(&path)
-                        .map_err(|e| ToolError::Execution(format!("Failed to open XLSX: {}", e)))?;
-                    dump_workbook_sheets(&mut workbook, &mut output);
-                    vba_modules::append(&mut workbook, &mut output);
-                }
-                "xlsb" => {
-                    let mut workbook: Xlsb<_> = open_workbook(&path)
-                        .map_err(|e| ToolError::Execution(format!("Failed to open XLSB: {}", e)))?;
-                    dump_workbook_sheets(&mut workbook, &mut output);
-                    vba_modules::append(&mut workbook, &mut output);
-                }
-                "xls" => {
-                    let mut workbook: Xls<_> = open_workbook(&path)
-                        .map_err(|e| ToolError::Execution(format!("Failed to open XLS: {}", e)))?;
-                    dump_workbook_sheets(&mut workbook, &mut output);
-                    vba_modules::append(&mut workbook, &mut output);
-                }
-                "ods" => {
-                    let mut workbook: Ods<_> = open_workbook(&path)
-                        .map_err(|e| ToolError::Execution(format!("Failed to open ODS: {}", e)))?;
-                    dump_workbook_sheets(&mut workbook, &mut output);
-                }
-                _ => {
-                    return Err(ToolError::Execution(format!(
-                        "Unsupported Excel format: .{}",
-                        extension
-                    )));
-                }
-            }
-
-            let metadata = ParsedMetadata {
-                page_count: None,
-                title: None,
-                author: None,
-            };
-
-            Ok((output.trim().to_string(), metadata))
-        })
-        .await
-        .map_err(|e| ToolError::Execution(format!("Excel parsing task failed: {}", e)))?
+        tokio::task::spawn_blocking(move || excel_text(&path))
+            .await
+            .map_err(|e| ToolError::Execution(format!("Excel parsing task failed: {}", e)))?
     }
 
     /// Parse legacy binary Word documents (.doc, Word 97-2003, OLE/CFB).
@@ -776,22 +732,9 @@ impl DocParserTool {
     /// parser for the modern format (#955).
     async fn parse_legacy_doc(&self, path: &Path) -> Result<(String, ParsedMetadata)> {
         let path = path.to_path_buf();
-
-        tokio::task::spawn_blocking(move || {
-            let bytes = std::fs::read(&path).map_err(ToolError::Io)?;
-            let text = rwml::extract_text(&bytes)
-                .map_err(|e| ToolError::Execution(format!("Failed to parse legacy DOC: {}", e)))?;
-
-            let metadata = ParsedMetadata {
-                page_count: None,
-                title: None,
-                author: None,
-            };
-
-            Ok((text.trim().to_string(), metadata))
-        })
-        .await
-        .map_err(|e| ToolError::Execution(format!("Legacy DOC parsing task failed: {}", e)))?
+        tokio::task::spawn_blocking(move || legacy_doc_text(&path))
+            .await
+            .map_err(|e| ToolError::Execution(format!("Legacy DOC parsing task failed: {}", e)))?
     }
 
     /// Parse CSV files
@@ -832,4 +775,218 @@ impl DocParserTool {
 
         Ok((output.trim().to_string(), metadata))
     }
+}
+
+// ---------------------------------------------------------------------------
+// Synchronous Office extraction cores (#3487).
+//
+// The parse_* methods above are thin spawn_blocking wrappers around these free
+// functions. The GUI/TUI document preview loads on a blocking pool with no
+// tokio runtime to await them, so office_text_sync calls the same cores
+// directly: one owner for the extraction, two entry points.
+// ---------------------------------------------------------------------------
+
+/// Blocking DOCX text + metadata core. Verbatim the body parse_docx ran on the
+/// blocking pool before the lift (#3487).
+fn docx_text(path: &Path) -> Result<(String, ParsedMetadata)> {
+    let file = std::fs::File::open(path).map_err(ToolError::Io)?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| ToolError::Execution(format!("Failed to open DOCX: {}", e)))?;
+
+    let mut text_content = String::new();
+    let mut title = None;
+    let mut author = None;
+
+    // Extract document.xml (main content)
+    if let Ok(mut document_xml) = archive.by_name("word/document.xml") {
+        let mut xml_content = String::new();
+        document_xml
+            .read_to_string(&mut xml_content)
+            .map_err(ToolError::Io)?;
+        text_content = DocParserTool::extract_text_from_docx_xml(&xml_content);
+    }
+
+    // Extract core.xml (metadata)
+    if let Ok(mut core_xml) = archive.by_name("docProps/core.xml") {
+        let mut xml_content = String::new();
+        core_xml
+            .read_to_string(&mut xml_content)
+            .map_err(ToolError::Io)?;
+        let (t, a) = DocParserTool::extract_metadata_from_core_xml(&xml_content);
+        title = t;
+        author = a;
+    }
+
+    let metadata = ParsedMetadata {
+        page_count: None, // DOCX doesn't store page count in metadata
+        title,
+        author,
+    };
+
+    Ok((text_content, metadata))
+}
+
+/// Blocking PPTX text + metadata core (#3487). A .pptx is a ZIP whose slides
+/// live at ppt/slides/slideN.xml; text runs are a:t inside a:p paragraphs.
+/// Slides are emitted in numeric order (slide2 before slide10, which ZIP entry
+/// order does not guarantee) under a `=== Slide N ===` header, so a generated
+/// deck reads back verifiable. Mirrors docx_text.
+fn pptx_text(path: &Path) -> Result<(String, ParsedMetadata)> {
+    let file = std::fs::File::open(path).map_err(ToolError::Io)?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| ToolError::Execution(format!("Failed to open PPTX: {}", e)))?;
+
+    // Collect slide entries and sort by their numeric suffix.
+    let mut slides: Vec<(usize, String)> = Vec::new();
+    for name in archive.file_names() {
+        // zip 9 yields Result<Cow<str>> per entry; skip undecodable names.
+        let Ok(name) = name else { continue };
+        if let Some(rest) = name.strip_prefix("ppt/slides/slide")
+            && let Some(num) = rest.strip_suffix(".xml")
+            && let Ok(n) = num.parse::<usize>()
+        {
+            slides.push((n, name.to_string()));
+        }
+    }
+    slides.sort_by_key(|(n, _)| *n);
+
+    let mut text_content = String::new();
+    for (n, name) in &slides {
+        if let Ok(mut slide_xml) = archive.by_name(name) {
+            let mut xml_content = String::new();
+            slide_xml
+                .read_to_string(&mut xml_content)
+                .map_err(ToolError::Io)?;
+            let slide_text = DocParserTool::extract_text_from_pptx_xml(&xml_content);
+            if !slide_text.is_empty() {
+                if !text_content.is_empty() {
+                    text_content.push('\n');
+                }
+                text_content.push_str(&format!("=== Slide {} ===\n", n));
+                text_content.push_str(&slide_text);
+            }
+        }
+    }
+
+    let mut title = None;
+    let mut author = None;
+    if let Ok(mut core_xml) = archive.by_name("docProps/core.xml") {
+        let mut xml_content = String::new();
+        core_xml
+            .read_to_string(&mut xml_content)
+            .map_err(ToolError::Io)?;
+        let (t, a) = DocParserTool::extract_metadata_from_core_xml(&xml_content);
+        title = t;
+        author = a;
+    }
+
+    let metadata = ParsedMetadata {
+        page_count: Some(slides.len()),
+        title,
+        author,
+    };
+
+    Ok((text_content, metadata))
+}
+
+/// Blocking spreadsheet core. Verbatim the body parse_excel ran on the blocking
+/// pool before the lift (#3487).
+fn excel_text(path: &Path) -> Result<(String, ParsedMetadata)> {
+    use calamine::{Ods, Xls, Xlsb, Xlsx, open_workbook};
+
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())
+        .unwrap_or_default();
+
+    let mut output = String::new();
+
+    match extension.as_str() {
+        "xlsx" | "xlsm" => {
+            let mut workbook: Xlsx<_> = open_workbook(path)
+                .map_err(|e| ToolError::Execution(format!("Failed to open XLSX: {}", e)))?;
+            dump_workbook_sheets(&mut workbook, &mut output);
+            vba_modules::append(&mut workbook, &mut output);
+        }
+        "xlsb" => {
+            let mut workbook: Xlsb<_> = open_workbook(path)
+                .map_err(|e| ToolError::Execution(format!("Failed to open XLSB: {}", e)))?;
+            dump_workbook_sheets(&mut workbook, &mut output);
+            vba_modules::append(&mut workbook, &mut output);
+        }
+        "xls" => {
+            let mut workbook: Xls<_> = open_workbook(path)
+                .map_err(|e| ToolError::Execution(format!("Failed to open XLS: {}", e)))?;
+            dump_workbook_sheets(&mut workbook, &mut output);
+            vba_modules::append(&mut workbook, &mut output);
+        }
+        "ods" => {
+            let mut workbook: Ods<_> = open_workbook(path)
+                .map_err(|e| ToolError::Execution(format!("Failed to open ODS: {}", e)))?;
+            dump_workbook_sheets(&mut workbook, &mut output);
+        }
+        _ => {
+            return Err(ToolError::Execution(format!(
+                "Unsupported Excel format: .{}",
+                extension
+            )));
+        }
+    }
+
+    let metadata = ParsedMetadata {
+        page_count: None,
+        title: None,
+        author: None,
+    };
+
+    Ok((output.trim().to_string(), metadata))
+}
+
+/// Blocking legacy .doc core. Verbatim the body parse_legacy_doc ran on the
+/// blocking pool before the lift (#3487).
+fn legacy_doc_text(path: &Path) -> Result<(String, ParsedMetadata)> {
+    let bytes = std::fs::read(path).map_err(ToolError::Io)?;
+    let text = rwml::extract_text(&bytes)
+        .map_err(|e| ToolError::Execution(format!("Failed to parse legacy DOC: {}", e)))?;
+
+    let metadata = ParsedMetadata {
+        page_count: None,
+        title: None,
+        author: None,
+    };
+
+    Ok((text.trim().to_string(), metadata))
+}
+
+/// Synchronous Office text extraction for the GUI/TUI document preview (#3487).
+/// The preview loads on a blocking pool, not a tokio runtime, so it cannot await
+/// the parse_* wrappers; this shares their exact cores and returns text only
+/// (the preview has no metadata pane).
+///
+/// Exported (`pub`, not `pub(crate)`) so the read-side commit that introduces it
+/// builds standalone: its only non-test caller (`ui_core::local_document`) lands
+/// in the follow-up preview commit, and a crate-private fn with no caller yet
+/// would trip `dead_code` under the gate's `-D warnings`.
+pub fn office_text_sync(path: &Path) -> Result<String> {
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())
+        .unwrap_or_default();
+
+    let (text, _metadata) = match extension.as_str() {
+        "docx" => docx_text(path)?,
+        "pptx" => pptx_text(path)?,
+        "doc" => legacy_doc_text(path)?,
+        "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" => excel_text(path)?,
+        _ => {
+            return Err(ToolError::Execution(format!(
+                "Unsupported Office format: .{}",
+                extension
+            )));
+        }
+    };
+
+    Ok(text)
 }

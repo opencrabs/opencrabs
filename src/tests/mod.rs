@@ -755,6 +755,7 @@ pub mod custom_provider_stream_empty_finish_test;
 pub mod custom_provider_stream_missing_id_test;
 pub mod custom_provider_test;
 pub mod daemon_health_test;
+pub mod doc_parser_office_test;
 pub mod doc_parser_page_range_test;
 pub mod doc_parser_vision_timeout_test;
 pub mod dynamic_tool_coerce_test;
