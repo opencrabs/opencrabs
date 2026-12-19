@@ -13,15 +13,17 @@
 //! find the bot pinned to whatever provider happened to be first-enabled in
 //! config.toml, not the one they were actually using.
 //!
-//! `create_channel_session` closes that gap: it creates the session and stamps
-//! it with the most recent existing session's provider/model (falling back to
-//! `None` if no such session exists, which then falls through to the config
-//! priority list — the previous behavior). Call this instead of
-//! `session_svc.create_session(...)` in every channel handler.
+//! `create_channel_session` closes that gap: when `[agent]` explicitly sets a
+//! default provider/model, it stamps new channel sessions with that pair;
+//! otherwise it inherits the most recent existing session's provider/model.
+//! Call this instead of `session_svc.create_session(...)` in every channel
+//! handler.
 //!
 //! Working directory is scoped differently on purpose (#263). Provider/model
-//! come from the global most-recent session so a channel adopts whatever
-//! provider the user last actively selected. The working directory, however,
+//! come from an explicit `[agent]` default when configured, or from the global
+//! most-recent session otherwise, so a channel adopts either the declared
+//! default or whatever provider the user last actively selected. The working
+//! directory, however,
 //! comes ONLY from `inherit_wd_from`: the session that received the `/new`
 //! command (or the idle-expired session being replaced) in this same chat.
 //! Sourcing the cwd from the global most-recent session let a TUI session in
@@ -36,9 +38,10 @@ use crate::config::Config;
 use crate::db::models::Session;
 use crate::services::SessionService;
 
-/// Create a new channel session, inheriting provider + model from the most
-/// recent existing session (TUI or any channel) when available, and the
-/// working directory from `inherit_wd_from` — the session that received the
+/// Create a new channel session, using explicit `[agent]` defaults for its
+/// provider + model when configured, otherwise inheriting them from the most
+/// recent existing session (TUI or any channel), and the working directory
+/// from `inherit_wd_from` — the session that received the
 /// `/new` in this same chat (pass `None` for a brand-new chat with no prior
 /// session).
 ///
@@ -70,39 +73,41 @@ pub async fn create_channel_session_reported(
     title: Option<String>,
     inherit_wd_from: Option<&Session>,
 ) -> Result<(Session, bool)> {
-    // First, try to inherit from the most recent session (TUI or any channel).
-    let (mut inherited_provider, mut inherited_model) =
-        match session_svc.get_most_recent_session().await {
+    let config = Config::load().ok();
+
+    // An explicit [agent] default is the contract for a fresh channel session;
+    // do not let an unrelated, globally recent session silently override it.
+    let (mut inherited_provider, mut inherited_model) = match config.as_ref().and_then(|config| {
+        config
+            .agent
+            .default_provider
+            .clone()
+            .map(|provider| (provider, config.agent.default_model.clone()))
+    }) {
+        Some((provider, model)) => {
+            tracing::info!(
+                "Channel session using [agent] defaults: provider {:?} / model {:?}",
+                provider,
+                model,
+            );
+            (Some(provider), model)
+        }
+        None => match session_svc.get_most_recent_session().await {
             Ok(Some(prev)) => (prev.provider_name, prev.model),
             _ => (None, None),
-        };
+        },
+    };
 
     // A provider the config does not enable is never carried forward (#2158):
     // a disabled provider would otherwise spread into every new session.
-    let config = Config::load().ok();
     if let (Some(name), Some(cfg)) = (inherited_provider.as_deref(), config.as_ref())
         && !provider_enabled(cfg, name)
     {
         tracing::info!(
-            "Channel session: not inheriting disabled provider {name:?}; using [agent] defaults"
+            "Channel session: not inheriting disabled provider {name:?}; using config priority"
         );
         inherited_provider = None;
         inherited_model = None;
-    }
-
-    // If no recent session exists, check if [agent] has default_provider/default_model set.
-    // This lets config drive the fallback instead of relying on the config priority list.
-    if inherited_provider.is_none()
-        && let Some(config) = config.as_ref()
-        && config.agent.default_provider.is_some()
-    {
-        inherited_provider = config.agent.default_provider.clone();
-        inherited_model = config.agent.default_model.clone();
-        tracing::info!(
-            "Channel session using [agent] defaults: provider {:?} / model {:?}",
-            inherited_provider,
-            inherited_model,
-        );
     }
 
     // Same-chat scoping: the working directory follows the session that
