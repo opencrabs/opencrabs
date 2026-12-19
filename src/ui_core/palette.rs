@@ -900,6 +900,11 @@ pub struct PaletteState {
 /// rendered: the card is a launcher, not a catalogue.
 pub const MAX_ROWS: usize = 60;
 
+/// How many live docs sections one query may add (#3471). The site's index
+/// answers with up to 20 hits; the card keeps the best few and the
+/// catalogue keeps every row it already had.
+const LIVE_DOCS_MAX: usize = 8;
+
 /// Rows one Seeker page shows (#2520): the results card clips at 480px,
 /// which fits about seven rows. Arrows, the wheel and PageUp/PageDown all
 /// pass it as the move_by page, and the GUI prints exactly this slice of
@@ -913,6 +918,9 @@ pub const IDLE_REVEAL_DELAY: Duration = Duration::from_secs(3);
 
 impl PaletteState {
     pub fn new(items: Vec<PaletteItem>) -> Self {
+        // Opening the card is the moment the live docs index may be missing
+        // or stale: kick the background refresh, never wait on it (#3471).
+        super::docs_index::kick_refresh();
         Self {
             field: TextField::new(),
             cursor: None,
@@ -1230,6 +1238,37 @@ impl PaletteState {
                 score_normalized(&normalized, &item).map(|score| PaletteRow { item, score })
             })
             .collect();
+        // Live docs sections join the typed card (#3471): the catalogue
+        // knows pages, the site's own index knows the section inside the
+        // page. The floor puts a hit in the keyword band, above subtitle
+        // and description matches but never above a title match; a hit
+        // whose own title matches keeps the higher score. No index loaded
+        // means no hits, and the card stays exactly what it was offline.
+        if !idle
+            && self.pick.is_none()
+            && matches!(self.kind_filter, None | Some(PaletteKind::Docs))
+        {
+            for (rank, hit) in super::docs_index::search(self.field.text())
+                .iter()
+                .take(LIVE_DOCS_MAX)
+                .enumerate()
+            {
+                if rows.iter().any(|row| {
+                    matches!(&row.item.action, PaletteAction::OpenDocs(path) if path == &hit.path)
+                }) {
+                    continue;
+                }
+                let item = PaletteItem::new(
+                    hit.title.clone(),
+                    hit.breadcrumbs.clone(),
+                    PaletteKind::Docs,
+                    PaletteAction::OpenDocs(hit.path.clone()),
+                );
+                let floor = 700 + ((LIVE_DOCS_MAX - rank) as u16) * 4;
+                let score = score_normalized(&normalized, &item).unwrap_or(0).max(floor);
+                rows.push(PaletteRow { item, score });
+            }
+        }
         // Which kind rank decides: the typed card ranks actions first, the
         // idle card leads with destinations (#2491).
         let kind_rank = |k: PaletteKind| if idle { k.idle_rank() } else { k.rank() };
@@ -1315,6 +1354,7 @@ fn keep_in_view(scroll: usize, row: usize, page: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui_core::docs_index;
 
     fn command(name: &'static str) -> PaletteItem {
         PaletteItem::new(
@@ -3135,6 +3175,12 @@ mod tests {
                 item("keyboard bindings", PaletteKind::Docs),
             ]);
             state.insert_text(&query);
+            // The live docs merge (#3471) reads a global that the merge
+            // tests swap under a lock: hold it across both paints so a
+            // random query cannot see the index change mid-comparison.
+            let _lock = docs_index::live_test_lock()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             let first = state.visible();
             let second = state.visible();
             assert_eq!(first, second);
@@ -3147,5 +3193,208 @@ mod tests {
                 }
             }
         }
+    }
+
+    // ---- Live docs index merge (#3471) ----
+
+    /// A miniature live index whose only stem is nonsense no other test
+    /// types, so holding the LIVE global cannot leak hits into concurrent
+    /// palette tests. `count` sections share the stem, which makes the cap
+    /// testable. The shape matches the verified live bundle.
+    fn live_fixture(count: usize) -> std::sync::Arc<docs_index::DocsIndex> {
+        let mut leaf = serde_json::json!({ "docs": {} });
+        let mut docs = serde_json::Map::new();
+        let mut urls = Vec::new();
+        for i in 0..count {
+            leaf["docs"][i.to_string()] = serde_json::json!({ "tf": 1.0 });
+            docs.insert(
+                i.to_string(),
+                serde_json::json!({
+                    "id": i.to_string(),
+                    "title": format!("Section {i}"),
+                    "breadcrumbs": "Live",
+                    "body": ""
+                }),
+            );
+            urls.push(format!("features/page-{i}.html#section-{i}"));
+        }
+        // The trie chain z-q-x-v, built with explicit inserts so no macro
+        // key ambiguity can silently rename a node.
+        let mut root = leaf;
+        for ch in ["v", "x", "q", "z"] {
+            let mut parent = serde_json::Map::new();
+            parent.insert(ch.to_string(), root);
+            root = serde_json::Value::Object(parent);
+        }
+        let value = serde_json::json!({
+            "results_options": { "limit_results": 20 },
+            "search_options": {
+                "bool": "OR", "expand": true,
+                "fields": { "title": 2.0, "body": 1.0, "breadcrumbs": 2.0 }
+            },
+            "doc_urls": urls,
+            "index": {
+                "version": "0.9.5", "lang": "English", "ref": "id",
+                "pipeline": ["trimmer", "stopWordFilter", "stemmer"],
+                "fields": ["title", "body", "breadcrumbs"],
+                "index": {
+                    "title": { "root": root },
+                    "body": { "root": { "docs": {} } },
+                    "breadcrumbs": { "root": { "docs": {} } }
+                },
+                "documentStore": {
+                    "save": true, "length": count, "docs": docs, "docInfo": {}
+                }
+            }
+        });
+        let bundle = format!(
+            "window.search = Object.assign(window.search, JSON.parse('{}'));",
+            value.to_string().replace('\\', "\\\\").replace('\'', "\\'")
+        );
+        std::sync::Arc::new(
+            docs_index::DocsIndex::parse(&bundle, "searchindex-palette-test.js")
+                .expect("live fixture parses"),
+        )
+    }
+
+    /// The issue's repro at the card level: a query the catalogue misses
+    /// grows a live section row that deep-links to the exact section. The
+    /// index-level "remote access" repro lives in docs_index's own tests.
+    #[test]
+    fn a_live_section_row_answers_a_query_the_catalogue_misses() {
+        let _lock = docs_index::live_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        docs_index::set_loaded(Some(live_fixture(1)));
+        let mut state = PaletteState::new(vec![item("Unrelated", PaletteKind::Docs)]);
+        state.insert_text("zqxv");
+        let rows = state.visible();
+        docs_index::set_loaded(None);
+        assert_eq!(rows.len(), 1, "only the live section answers: {rows:?}");
+        assert_eq!(rows[0].item.kind, PaletteKind::Docs);
+        assert_eq!(
+            rows[0].item.action,
+            PaletteAction::OpenDocs("/features/page-0.html#section-0".to_string())
+        );
+        assert_eq!(rows[0].item.subtitle, "Live");
+        // Keyword band floor: above subtitle matches, below a title match.
+        assert!(
+            (700..1000).contains(&rows[0].score),
+            "score {}",
+            rows[0].score
+        );
+    }
+
+    /// A catalogue row already carrying the same URL is not duplicated.
+    #[test]
+    fn a_live_hit_already_in_the_catalogue_is_not_duplicated() {
+        let _lock = docs_index::live_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        docs_index::set_loaded(Some(live_fixture(1)));
+        let catalogue = PaletteItem::new(
+            "Section 0",
+            "",
+            PaletteKind::Docs,
+            PaletteAction::OpenDocs("/features/page-0.html#section-0".to_string()),
+        )
+        .with_keywords("zqxv");
+        let mut state = PaletteState::new(vec![catalogue]);
+        state.insert_text("zqxv");
+        let rows = state.visible();
+        docs_index::set_loaded(None);
+        assert_eq!(rows.len(), 1, "the same URL prints once: {rows:?}");
+        assert_eq!(rows[0].item.title, "Section 0");
+    }
+
+    /// The site answers with up to 20 hits; the card keeps the best few,
+    /// best rank first.
+    #[test]
+    fn the_merge_caps_live_rows() {
+        let _lock = docs_index::live_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        docs_index::set_loaded(Some(live_fixture(12)));
+        let mut state = PaletteState::new(Vec::new());
+        state.insert_text("zqxv");
+        let rows = state.visible();
+        docs_index::set_loaded(None);
+        assert_eq!(rows.len(), LIVE_DOCS_MAX);
+        assert_eq!(
+            rows[0].item.action,
+            PaletteAction::OpenDocs("/features/page-0.html#section-0".to_string())
+        );
+        assert!(rows[0].score > rows[LIVE_DOCS_MAX - 1].score);
+    }
+
+    /// No index loaded: the card is exactly the offline card, miss row and
+    /// all. The fallback needs no error path.
+    #[test]
+    fn no_index_leaves_the_offline_card_untouched() {
+        let _lock = docs_index::live_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        docs_index::set_loaded(None);
+        let mut state = PaletteState::new(vec![item("Unrelated", PaletteKind::Docs)]);
+        state.insert_text("zqxv");
+        let rows = state.visible();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].item.kind, PaletteKind::Ask);
+    }
+
+    /// Picker mode, a pressed non-Docs chip and the idle field never grow
+    /// live rows; the Docs chip does.
+    #[test]
+    fn the_merge_respects_the_card_mode() {
+        let _lock = docs_index::live_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        docs_index::set_loaded(Some(live_fixture(1)));
+        let has_live = |rows: &[PaletteRow]| {
+            rows.iter()
+                .any(|r| matches!(r.item.action, PaletteAction::OpenDocs(_)))
+        };
+        // Idle: no query, no merge.
+        assert!(!has_live(&PaletteState::new(Vec::new()).visible()));
+        // Picker: conversations only.
+        let mut picker = PaletteState::picking(PickFor::NewTopic, Vec::new());
+        picker.insert_text("zqxv");
+        assert!(!has_live(&picker.visible()));
+        // A pressed Command chip drops docs entirely.
+        let mut chip = PaletteState::new(Vec::new());
+        chip.set_kind_filter(Some(PaletteKind::Command));
+        chip.insert_text("zqxv");
+        assert!(!has_live(&chip.visible()));
+        // The Docs chip keeps them.
+        let mut docs_chip = PaletteState::new(Vec::new());
+        docs_chip.set_kind_filter(Some(PaletteKind::Docs));
+        docs_chip.insert_text("zqxv");
+        let rows = docs_chip.visible();
+        docs_index::set_loaded(None);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].item.kind, PaletteKind::Docs);
+    }
+
+    /// A live hit shares the catalogue's score bands: its floor beats a
+    /// subtitle-only catalogue match, and the sort orders them that way.
+    #[test]
+    fn live_hits_share_the_catalogue_score_bands() {
+        let _lock = docs_index::live_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        docs_index::set_loaded(Some(live_fixture(1)));
+        let subtitle_only = PaletteItem::new(
+            "Unrelated",
+            "zqxv",
+            PaletteKind::Docs,
+            PaletteAction::OpenSurface(Surface::Help),
+        );
+        let mut state = PaletteState::new(vec![subtitle_only]);
+        state.insert_text("zqxv");
+        let rows = state.visible();
+        docs_index::set_loaded(None);
+        assert_eq!(rows.len(), 2);
+        assert!(matches!(rows[0].item.action, PaletteAction::OpenDocs(_)));
+        assert!(rows[0].score > rows[1].score);
     }
 }

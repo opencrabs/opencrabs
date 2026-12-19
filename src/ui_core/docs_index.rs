@@ -389,6 +389,15 @@ pub fn search(query: &str) -> Vec<DocsHit> {
     loaded().map(|index| index.search(query)).unwrap_or_default()
 }
 
+/// The LIVE global is shared by every module's tests, and the harness runs
+/// them in parallel. Writers take this lock so a palette merge test holding
+/// an index and the fallback test clearing it cannot race.
+#[cfg(test)]
+pub(crate) fn live_test_lock() -> &'static Mutex<()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    &LOCK
+}
+
 /// The page whose HTML names the hashed index bundle. Every mdBook page
 /// carries the same two variables; the Seeker's own page is the honest pick.
 const SEEKER_PAGE: &str = "features/seeker.html";
@@ -724,6 +733,7 @@ mod tests {
 
     #[test]
     fn no_loaded_index_means_no_hits_not_an_error() {
+        let _lock = live_test_lock().lock().unwrap_or_else(|e| e.into_inner());
         set_loaded(None);
         assert!(search("remote access").is_empty());
     }
