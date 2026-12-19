@@ -4156,15 +4156,21 @@ impl Dashboard {
                 .as_ref()
                 .map_or(0, |pick| pick.total_ids())
         ));
+        // A fresh open starts at the top of the list, not wherever the last
+        // pick left the scroll (#3505).
+        self.cowork_scroll = ScrollHandle::new();
         cx.notify();
     }
 
-    /// Move the picker's keyboard cursor, clamped to the visible rows.
+    /// Move the picker's keyboard cursor, clamped to the visible rows, and
+    /// scroll it back on screen: a cursor that walks below the fold looks
+    /// like dead navigation (#3505).
     pub(crate) fn instance_cowork_pick(&mut self, delta: isize, cx: &mut Context<Self>) {
         let Some(pick) = self.instance_cowork.as_mut() else {
             return;
         };
         pick.move_cursor(delta);
+        self.cowork_scroll.scroll_to_item(pick.cursor);
         cx.notify();
     }
 
@@ -4213,6 +4219,7 @@ impl Dashboard {
         };
         pick.cursor = index;
         pick.fold_at(index, open);
+        self.cowork_scroll.scroll_to_item(pick.cursor);
         cx.notify();
     }
 
@@ -4223,6 +4230,7 @@ impl Dashboard {
             return;
         };
         pick.fold_at(pick.cursor, open);
+        self.cowork_scroll.scroll_to_item(pick.cursor);
         cx.notify();
     }
 
@@ -4978,22 +4986,25 @@ impl Dashboard {
                 .into_any_element(),
             );
         }
+        // The scroll box is the rows' direct parent and is tracked by
+        // `cowork_scroll`: `scroll_to_item` measures the tracked div's
+        // children, so a wrapper in between leaves the cursor unscrolled
+        // (#3341's law, #3505). `flex_1` + `min_h_0` inside the `h_full`
+        // body column give the box a definite height, so the wheel clips
+        // and scrolls instead of the box growing past the card.
         body.push(
             div()
                 .id("instance-cowork-body")
+                .flex()
+                .flex_col()
+                .gap_1()
                 .flex_1()
                 .min_h_0()
                 .w_full()
+                .min_w_0()
                 .overflow_y_scroll()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .w_full()
-                        .min_w_0()
-                        .children(rows),
-                )
+                .track_scroll(&self.cowork_scroll)
+                .children(rows)
                 .into_any_element(),
         );
         body.push(
@@ -5046,6 +5057,11 @@ impl Dashboard {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    // The shell's body wrapper is a sized flex child but not
+                    // a flex parent, so `flex_1` alone leaves this column
+                    // content-sized and the list never scrolls (#3505).
+                    // `h_full` resolves against the shell wrapper's height.
+                    .h_full()
                     .w_full()
                     .gap_2()
                     .children(body)

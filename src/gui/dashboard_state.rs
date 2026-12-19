@@ -987,6 +987,10 @@ pub(crate) struct Dashboard {
     /// while a co-work code is being shaped. `None` is the normal state.
     /// Minting moves the grant into the share card and closes this.
     pub(crate) instance_cowork: Option<dashboard_instances::CoworkPick>,
+    /// The co-work list's scroll state (#3505): tracked on the div whose
+    /// direct children are the painted rows, so the wheel scrolls and the
+    /// keyboard cursor can be brought back on screen (#3341's shape).
+    pub(crate) cowork_scroll: ScrollHandle,
     /// The badge's mark editor: which crab, and the one field. `None` is the
     /// normal state. Kept beside the pairing form because it is the same kind
     /// of surface (a modal that owns the keyboard) for a one-character job.

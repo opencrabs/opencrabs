@@ -856,6 +856,7 @@ pub(crate) fn run() {
                         instance_menu_for: None,
                         instance_share: None,
                         instance_cowork: None,
+                        cowork_scroll: ScrollHandle::new(),
                         instance_share_owned: None,
                         instance_glyph: None,
                         instance_repoint: None,
