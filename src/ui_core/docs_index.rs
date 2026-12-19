@@ -318,7 +318,7 @@ impl DocsIndex {
         let mut ranked: Vec<(&str, f64)> = total.into_iter().collect();
         ranked.sort_by(|a, b| {
             b.1.total_cmp(&a.1)
-                .then_with(|| a.0.parse::<usize>().cmp(&b.0.parse::<usize>()))
+                .then_with(|| a.0.parse::<usize>().ok().cmp(&b.0.parse::<usize>().ok()))
         });
         ranked.truncate(self.limit);
         ranked
