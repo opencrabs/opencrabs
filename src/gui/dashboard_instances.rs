@@ -240,8 +240,7 @@ impl Dashboard {
                 // first sight is not a still either (#3496): storing it painted
                 // the home card as `this crab 0` with no rows and hid the
                 // switch-back notice.
-                self.local_rail_snapshot =
-                    still_after_swap(self.local_rail_snapshot.take(), slice);
+                self.local_rail_snapshot = still_after_swap(self.local_rail_snapshot.take(), slice);
             }
         }
         // Leaving a paired crab: its freshly fetched list seeds the group
