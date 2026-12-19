@@ -72,3 +72,45 @@ fn esc_in_the_cache_detail_stays_on_usage() {
     assert!(condition.contains("self.dash.cache_detail_open"));
     assert!(condition.contains("ev.keystroke.key == \"escape\""));
 }
+
+#[test]
+fn model_cards_wrap_in_a_responsive_grid() {
+    let grid = BREAKDOWN
+        .find("let mut grid")
+        .expect("the model cards collect into a wrapping grid");
+    let loop_at = BREAKDOWN
+        .find("for m in &c.models")
+        .expect("the per-model loop still exists");
+    let attach = BREAKDOWN
+        .find("body = body.child(grid);")
+        .expect("the grid attaches to the panel body");
+    assert!(
+        grid < loop_at && loop_at < attach,
+        "cards fill the grid, then the grid joins the body"
+    );
+    let wrapper = &BREAKDOWN[grid..loop_at];
+    assert!(
+        wrapper.contains("flex_row()"),
+        "the grid lays cards in a row"
+    );
+    assert!(
+        wrapper.contains("flex_wrap()"),
+        "the row wraps instead of stacking"
+    );
+    assert!(
+        BREAKDOWN.contains("flex_basis(rems(18.0))"),
+        "18rem basis: two abreast narrow, three default, four wide"
+    );
+    assert!(
+        BREAKDOWN.contains(".flex_grow()"),
+        "cards share the leftover width"
+    );
+    assert!(
+        BREAKDOWN.contains(".flex_shrink()"),
+        "cards yield when the dialog narrows"
+    );
+    assert!(
+        BREAKDOWN.contains(".min_w_0()"),
+        "cards may shrink below their content"
+    );
+}

@@ -87,12 +87,20 @@ pub fn panel(cache: Option<&CacheView>) -> Div {
             .child(metric("saved", &c.total.saved_str, Size::Sm, shown.green)),
     );
 
+    // Model cards share a wrapping grid: the 18rem basis fits two abreast in
+    // a narrow dialog, three at the default width and four when wide, and
+    // grow/shrink split the remainder so no row keeps a dead right margin.
+    let mut grid = div().flex().flex_row().flex_wrap().gap(rems(0.75));
     for m in &c.models {
-        body = body.child(
+        grid = grid.child(
             div()
                 .flex()
                 .flex_col()
                 .gap(rems(0.35))
+                .flex_basis(rems(18.0))
+                .flex_grow()
+                .flex_shrink()
+                .min_w_0()
                 .bg(rgb(shown.panel_hi))
                 .rounded_md()
                 .p(rems(0.75))
@@ -115,6 +123,7 @@ pub fn panel(cache: Option<&CacheView>) -> Div {
                 ),
         );
     }
+    body = body.child(grid);
 
     body = body
         .child(text(c.footnote1.clone(), Size::Xs, shown.text_faint))
