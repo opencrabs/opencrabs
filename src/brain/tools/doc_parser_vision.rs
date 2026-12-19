@@ -354,7 +354,7 @@ async fn read_page(
 /// wedges the whole document (#3387). On timeout the render is kept and the
 /// page comes back `Unread`. Generic over the execute future so the timeout
 /// path is testable without a live provider.
-async fn read_rendered_bounded<F>(
+pub(crate) async fn read_rendered_bounded<F>(
     execute: F,
     image: PathBuf,
     page: usize,
@@ -413,11 +413,7 @@ mod tests {
     use super::super::doc_parser_pdf::{
         MAX_VISION_PAGES, PageOutcome, PagePlan, PdfMode, ReadPlan,
     };
-    use super::{
-        ToolResult, VISION_CONCURRENCY, VisionRead, plan_outcomes, read_rendered_bounded,
-        run_ordered,
-    };
-    use std::path::PathBuf;
+    use super::{VISION_CONCURRENCY, plan_outcomes, run_ordered};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -520,33 +516,5 @@ mod tests {
             Some(PageOutcome::Text { page: 3, .. })
         ));
         assert!(placed[1].is_none() && placed[3].is_none());
-    }
-
-    /// A vision read that never comes back is bounded: the page degrades to
-    /// Unread keeping its render, instead of wedging the whole call (#3387).
-    #[tokio::test]
-    async fn a_hanging_vision_read_degrades_to_unread_keeping_the_render() {
-        let image = PathBuf::from("/tmp/page_0001.png");
-        let never = std::future::pending::<super::Result<ToolResult>>();
-        let read = read_rendered_bounded(never, image.clone(), 1, Duration::from_millis(5)).await;
-        match read {
-            VisionRead::Unread { error, rendered } => {
-                assert!(error.contains("timed out"), "{error}");
-                assert_eq!(rendered, Some(image));
-            }
-            other => panic!("a hanging read should degrade to Unread, got {other:?}"),
-        }
-    }
-
-    /// A read that finishes in time still maps through: success becomes Read,
-    /// so the bound did not change the happy path (#3387).
-    #[tokio::test]
-    async fn a_vision_read_that_finishes_in_time_still_maps_through() {
-        let image = PathBuf::from("/tmp/page_0001.png");
-        let done = async {
-            Ok::<_, super::ToolError>(ToolResult::success("the page says hello".to_string()))
-        };
-        let read = read_rendered_bounded(done, image, 1, Duration::from_secs(5)).await;
-        assert_eq!(read, VisionRead::Read("the page says hello".to_string()));
     }
 }
