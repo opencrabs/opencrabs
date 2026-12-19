@@ -530,8 +530,9 @@ fn linux_desktop_cache_refreshes_are_guarded_and_best_effort() {
     let linux_start = src
         .find("if [ \"$OS\" = \"linux\" ]; then")
         .expect("Linux install block");
-    let linux_end = src[linux_start..]
-        .find("\nfi\n\n# Poppler")
+    let linux_end = src
+        .get(linux_start..)
+        .and_then(|tail| tail.find("\nfi\n\n# Poppler"))
         .map(|end| linux_start + end)
         .expect("Linux install block closes");
     let icon_check = src.find("gtk-update-icon-cache").expect("icon refresh");
