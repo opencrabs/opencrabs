@@ -503,6 +503,45 @@ fn the_installer_can_skip_the_launch() {
 }
 
 #[test]
+fn linux_desktop_cache_refreshes_are_guarded_and_best_effort() {
+    let src = script();
+    for (command, warning) in [
+        (
+            "gtk-update-icon-cache",
+            "Could not refresh the hicolor icon cache",
+        ),
+        (
+            "update-desktop-database",
+            "Could not refresh the desktop database",
+        ),
+    ] {
+        let guard = format!("if command -v {command} >/dev/null 2>&1; then");
+        let start = src.find(&guard).expect("cache command must be optional");
+        let end = src
+            .get(start..)
+            .and_then(|tail| tail.find("\n  fi\n"))
+            .map(|end| start + end)
+            .expect("cache command guard closes");
+        let block = src.get(start..end).expect("cache command block");
+
+        assert!(block.contains("||"), "{command} must be best-effort");
+        assert!(block.contains(warning), "{command} failure must warn");
+    }
+    let linux_start = src
+        .find("if [ \"$OS\" = \"linux\" ]; then")
+        .expect("Linux install block");
+    let linux_end = src[linux_start..]
+        .find("\nfi\n\n# Poppler")
+        .map(|end| linux_start + end)
+        .expect("Linux install block closes");
+    let icon_check = src.find("gtk-update-icon-cache").expect("icon refresh");
+    let desktop_check = src
+        .find("update-desktop-database")
+        .expect("database refresh");
+    assert!(linux_start < icon_check && desktop_check < linux_end);
+}
+
+#[test]
 fn the_installer_does_not_launch_a_client_it_did_not_install() {
     let src = script();
     let (head, _) = src

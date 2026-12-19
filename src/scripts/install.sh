@@ -366,6 +366,15 @@ if [ "$OS" = "linux" ]; then
     mkdir -p "$ICONS_DIR"
     install -m 644 "${TMPDIR}/opencrabs.png" "${ICONS_DIR}/opencrabs.png"
   fi
+
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 ||
+      warn "Could not refresh the hicolor icon cache; the desktop environment may update it later"
+  fi
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$APPS_DIR" >/dev/null 2>&1 ||
+      warn "Could not refresh the desktop database; the desktop environment may update it later"
+  fi
 fi
 
 # Poppler (pdftoppm) renders PDF pages to images so the agent can see scanned

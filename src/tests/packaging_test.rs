@@ -140,6 +140,23 @@ fn the_desktop_entry_declares_what_a_launcher_needs() {
 }
 
 #[test]
+fn linux_gui_app_id_matches_its_desktop_startup_class() {
+    let app = read("src/gui/app.rs");
+    let entry = read("packaging/linux/opencrabs-gui.desktop");
+
+    assert!(
+        app.contains("app_id: Some(\"opencrabs-gui\".into())"),
+        "the Linux window app_id must stay aligned with the desktop entry"
+    );
+    assert!(
+        entry
+            .lines()
+            .any(|line| line == "StartupWMClass=opencrabs-gui"),
+        "the GUI launcher StartupWMClass must match WindowOptions.app_id"
+    );
+}
+
+#[test]
 fn the_gui_desktop_entry_launches_the_window() {
     let entry = read("packaging/linux/opencrabs-gui.desktop");
 
