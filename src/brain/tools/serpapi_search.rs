@@ -61,6 +61,7 @@ impl SerpApiSearchTool {
         format!("{}/search", self.api_root.trim_end_matches('/'))
     }
 
+    #[cfg(test)]
     pub(crate) fn engine(&self) -> &str {
         &self.engine
     }
