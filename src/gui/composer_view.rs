@@ -260,10 +260,6 @@ pub(crate) fn composer_hint_for_tick(
     }
 }
 
-pub(crate) fn composer_hint_for(busy: bool, queued: usize, voice: bool) -> SharedString {
-    composer_hint_for_tick(busy, queued, voice, 0)
-}
-
 /// The same line with its id, for the card that can act on it (#3121).
 ///
 /// The window needs the id and not just the words: hiding a hint means

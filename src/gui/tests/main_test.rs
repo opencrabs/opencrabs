@@ -1,4 +1,4 @@
-use crate::composer_view::{composer_hint_for, queue_rows};
+use crate::composer_view::{composer_hint_for_tick, queue_rows};
 use crate::dashboard_messages::{MSG_MENU_TTL, msg_menu_expiry_due};
 use crate::dashboard_source::{DASHBOARD, production_half};
 use crate::directory_modal::directory_card_box;
@@ -2301,17 +2301,17 @@ fn the_card_never_repeats_the_fields_own_keys() {
 /// the one the window can actually serve (#3044, #3102).
 #[test]
 fn the_field_hint_names_the_two_keys_that_act_on_it() {
-    let busy = composer_hint_for(true, 0, true);
+    let busy = composer_hint_for_tick(true, 0, true, 0);
     assert_eq!(
         busy,
         "OpenCrabs is on it, hold tight. Send any follow up if need or press esc to stop."
     );
-    let ready = composer_hint_for(false, 0, true);
+    let ready = composer_hint_for_tick(false, 0, true, 0);
     assert!(
         ready.contains("ctrl+alt+r") && ready.contains("same key to send"),
         "a configured window names the chord and what it does: {ready}"
     );
-    let cold = composer_hint_for(false, 0, false);
+    let cold = composer_hint_for_tick(false, 0, false, 0);
     assert!(
         cold.contains("/voice") && cold.contains("settings"),
         "an unconfigured window names the settings screen for what it is: {cold}"

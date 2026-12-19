@@ -1,7 +1,7 @@
 //! The composer's busy/queued hint line (#3334).
 
 use crate::composer_view::{
-    BUSY_COMPOSER_COPY, busy_composer_copy, composer_hint_for, composer_hint_for_tick,
+    BUSY_COMPOSER_COPY, busy_composer_copy, composer_hint_for_tick,
 };
 
 /// The queued hint names both Esc presses (#3334): one Esc sends the
@@ -9,7 +9,7 @@ use crate::composer_view::{
 /// queue waited, teaching the operator the wrong contract.
 #[test]
 fn the_queued_hint_says_the_first_esc_sends_and_the_second_stops() {
-    let queued = composer_hint_for(true, 2, false);
+    let queued = composer_hint_for_tick(true, 2, false, 0);
     assert!(
         queued.contains("esc sends") && queued.contains("x2 stops"),
         "a queued line names both presses: {queued}"
@@ -18,7 +18,7 @@ fn the_queued_hint_says_the_first_esc_sends_and_the_second_stops() {
         !queued.contains("esc stops"),
         "one Esc is not a stop while a queue waits, the #3334 lie: {queued}"
     );
-    let busy = composer_hint_for(true, 1, false);
+    let busy = composer_hint_for_tick(true, 1, false, 0);
     assert!(
         busy.contains("esc sends") && busy.contains("x2 stops"),
         "with queued work the hint preserves the two-press contract: {busy}"
