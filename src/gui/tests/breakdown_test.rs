@@ -1,0 +1,74 @@
+//! The cache price breakdown follows the live theme, and Esc inside it returns
+//! to the Usage dashboard rather than Chat (#3499). Source pins in the
+//! dashboard's existing style: the panel is themed and rem-based with its data
+//! strings intact, and the detail-Esc guard sits ahead of the screen chord.
+
+const BREAKDOWN: &str = include_str!("../breakdown.rs");
+const KEYS: &str = include_str!("../dashboard_keys.rs");
+
+#[test]
+fn breakdown_panel_is_themed_and_rem_based() {
+    assert!(
+        BREAKDOWN.contains("palette::current()"),
+        "colours come from the live palette, not fixed hex"
+    );
+    assert!(
+        BREAKDOWN.contains("theme::text"),
+        "text uses the shared rem-sized helper"
+    );
+    assert!(
+        BREAKDOWN.contains("rems("),
+        "layout is rem-based so window zoom reaches it"
+    );
+    for legacy in ["0x1a1a1a", "0xf0f0f0", "0x909090", "0x4f8f6f", "0x606060"] {
+        assert!(
+            !BREAKDOWN.contains(legacy),
+            "hardcoded colour {legacy} must be gone"
+        );
+    }
+    assert!(
+        !BREAKDOWN.contains("px("),
+        "no fixed pixel sizing remains in the panel"
+    );
+}
+
+#[test]
+fn breakdown_keeps_the_view_model_strings() {
+    for field in [
+        "cached_str",
+        "read_str",
+        "full_rate_str",
+        "saved_str",
+        "footnote1",
+        "footnote2",
+    ] {
+        assert!(
+            BREAKDOWN.contains(field),
+            "the panel still reads the view model's {field}"
+        );
+    }
+    assert!(
+        BREAKDOWN.contains("input::advertises(dash, key)"),
+        "footer hints stay gated by the shared advertises rule"
+    );
+}
+
+#[test]
+fn esc_in_the_cache_detail_stays_on_usage() {
+    let guard = KEYS
+        .find("self.dash.cache_detail_open = false;")
+        .expect("the detail-Esc guard closes cache_detail_open");
+    let chord = KEYS
+        .find("let screen_action = screen_chord")
+        .expect("the screen chord still exists");
+    assert!(
+        guard < chord,
+        "the detail-Esc guard must answer before the screen chord leaves Usage"
+    );
+    // The guard is scoped to the Usage screen, the open detail, and Esc, so it
+    // cannot swallow Esc on another screen or with the detail closed.
+    let condition = &KEYS[guard.saturating_sub(200)..guard];
+    assert!(condition.contains("self.screen == Screen::Usage"));
+    assert!(condition.contains("self.dash.cache_detail_open"));
+    assert!(condition.contains("ev.keystroke.key == \"escape\""));
+}

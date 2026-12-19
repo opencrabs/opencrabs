@@ -2,62 +2,89 @@
 //!
 //! Labels are render-side strings; which of them show comes from
 //! [`input::advertises`], so a key the handler ignores is never advertised
-//! and the footer cannot promise a dead key.
+//! and the footer cannot promise a dead key. Colours and lengths follow the
+//! live palette and the rem scale like the rest of the dashboard, so `/theme`
+//! and window zoom reach this panel too.
 
-use gpui::{Div, div, prelude::*, px, rgb};
+use gpui::{Div, SharedString, div, prelude::*, rems, rgb};
 
+use crate::palette;
+use crate::theme::{self, Size};
 use opencrabs::ui_core::keys::UiKey;
 use opencrabs::ui_core::usage::input::{self, DashboardState};
 use opencrabs::ui_core::usage::view_model::CacheView;
 
-fn text(s: impl Into<String>, size_px: f32, color: u32) -> Div {
-    div()
-        .text_size(px(size_px))
-        .text_color(rgb(color))
-        .child(div().child(s.into()))
+fn text(s: impl Into<SharedString>, size: Size, color: u32) -> Div {
+    theme::text(s, size, color)
 }
 
-/// The breakdown the Enter key opens on the Cache card: TOTAL row, per-model
-/// rows, footnotes. Every cell is the view model's own formatted string.
+/// One labelled amount: a faint caption over the value. The caller picks the
+/// value's ink, so `saved` keeps the semantic green while the rest read in the
+/// palette's normal text.
+fn metric(label: &str, value: &str, size: Size, color: u32) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(rems(0.1))
+        .child(text(
+            label.to_string(),
+            Size::Xs,
+            palette::current().text_faint,
+        ))
+        .child(text(value.to_string(), size, color))
+}
+
+/// The breakdown the Enter key opens on the Cache card: a totals panel, one
+/// card per model, then the footnotes. Every value is the view model's own
+/// formatted string; this only chooses how they are laid out and coloured.
 pub fn panel(cache: Option<&CacheView>) -> Div {
-    let mut body =
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(text("Cache price breakdown", 16.0, 0xf0f0f0));
+    let shown = palette::current();
+    let mut body = div().flex().flex_col().w_full().gap(rems(0.75)).child(text(
+        "Cache price breakdown",
+        Size::Sm,
+        shown.text_title,
+    ));
 
     let Some(c) = cache else {
-        body = body.child(text(
+        return body.child(text(
             "no cache data recorded for this period",
-            12.0,
-            0x808080,
+            Size::Xs,
+            shown.text_faint,
         ));
-        return body;
     };
 
+    // Totals: one themed panel, the four amounts as labelled cells that wrap
+    // instead of clipping at a narrow width or high zoom.
     body = body.child(
         div()
             .flex()
             .flex_row()
             .flex_wrap()
-            .gap_3()
-            .child(text(
-                format!("cached  {}", c.total.cached_str),
-                12.0,
-                0x909090,
+            .gap(rems(1.25))
+            .bg(rgb(shown.panel))
+            .border_1()
+            .border_color(rgb(shown.track))
+            .rounded_md()
+            .p(rems(1.0))
+            .child(metric(
+                "cached",
+                &c.total.cached_str,
+                Size::Sm,
+                shown.text_strong,
             ))
-            .child(text(format!("read  {}", c.total.read_str), 12.0, 0x909090))
-            .child(text(
-                format!("full rate  {}", c.total.full_rate_str),
-                12.0,
-                0x909090,
+            .child(metric(
+                "read",
+                &c.total.read_str,
+                Size::Sm,
+                shown.text_strong,
             ))
-            .child(text(
-                format!("saved  {}", c.total.saved_str),
-                13.0,
-                0x4f8f6f,
-            )),
+            .child(metric(
+                "full rate",
+                &c.total.full_rate_str,
+                Size::Sm,
+                shown.text_strong,
+            ))
+            .child(metric("saved", &c.total.saved_str, Size::Sm, shown.green)),
     );
 
     for m in &c.models {
@@ -65,25 +92,33 @@ pub fn panel(cache: Option<&CacheView>) -> Div {
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
-                .bg(rgb(0x1a1a1a))
+                .gap(rems(0.35))
+                .bg(rgb(shown.panel_hi))
                 .rounded_md()
-                .p_3()
-                .child(text(m.model.clone(), 13.0, 0xe8e8e8))
-                .child(text(
-                    format!(
-                        "{} cached  ·  {} read  ·  {} full rate  ·  {} saved",
-                        m.cached_str, m.read_str, m.full_rate_str, m.saved_str
-                    ),
-                    12.0,
-                    0x909090,
-                )),
+                .p(rems(0.75))
+                .child(text(m.model.clone(), Size::Sm, shown.text_strong))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(rems(1.0))
+                        .child(metric("cached", &m.cached_str, Size::Xs, shown.text_normal))
+                        .child(metric("read", &m.read_str, Size::Xs, shown.text_normal))
+                        .child(metric(
+                            "full rate",
+                            &m.full_rate_str,
+                            Size::Xs,
+                            shown.text_normal,
+                        ))
+                        .child(metric("saved", &m.saved_str, Size::Xs, shown.green)),
+                ),
         );
     }
 
     body = body
-        .child(text(c.footnote1.clone(), 11.0, 0x606060))
-        .child(text(c.footnote2.clone(), 11.0, 0x606060));
+        .child(text(c.footnote1.clone(), Size::Xs, shown.text_faint))
+        .child(text(c.footnote2.clone(), Size::Xs, shown.text_faint));
     body
 }
 
@@ -101,10 +136,10 @@ pub fn footer(dash: &DashboardState) -> Div {
         ("m month", UiKey::Char('m')),
         ("a all time", UiKey::Char('a')),
     ];
-    let mut bar = div().flex().flex_row().flex_wrap().gap_3();
+    let mut bar = div().flex().flex_row().flex_wrap().gap(rems(0.75));
     for (label, key) in hints {
         if input::advertises(dash, key) {
-            bar = bar.child(text(label, 11.0, 0x707070));
+            bar = bar.child(text(label, Size::Xs, palette::current().text_muted));
         }
     }
     bar

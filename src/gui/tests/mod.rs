@@ -5,6 +5,8 @@
 //! live here rather than in `src/tests/` because that tree belongs to the
 //! library, which cannot see the window at all.
 
+// The cache breakdown is themed and its Esc returns to Usage (#3499).
+mod breakdown_test;
 mod command_palette_test;
 mod composer_draft_test;
 // A Finder drop puts a folder path in the composer as text (#3491).
