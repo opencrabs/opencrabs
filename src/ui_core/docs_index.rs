@@ -25,11 +25,17 @@
 //! answers, exactly the behavior before this module existed.
 
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 use elasticlunr::lang::{self, English};
 use elasticlunr::Language;
 use serde::Deserialize;
+
+use super::docs::DOCS_BASE;
+use super::remote_cache;
 
 /// One section the live index matched. The path is the sitemap's spelling
 /// (leading slash, fragment kept) so `super::docs::url` composes it and the
@@ -383,6 +389,168 @@ pub fn search(query: &str) -> Vec<DocsHit> {
     loaded().map(|index| index.search(query)).unwrap_or_default()
 }
 
+/// The page whose HTML names the hashed index bundle. Every mdBook page
+/// carries the same two variables; the Seeker's own page is the honest pick.
+const SEEKER_PAGE: &str = "features/seeker.html";
+
+/// A handshake that cannot finish in this window is a dead host, not a wait.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The whole bundle is ~3.5MB; a minute covers a slow line without holding
+/// the background thread hostage.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// At most one refresh attempt per this window, so a failing site is not
+/// hammered on every Seeker open.
+const RETRY_INTERVAL: Duration = Duration::from_secs(600);
+
+/// Start the background refresh if one is due. Fire-and-forget: the caller
+/// (the palette opening) never waits, and every failure inside lands in the
+/// log, not on the user. Tests never reach the network (#3426 pattern).
+pub fn kick_refresh() {
+    if cfg!(test) {
+        return;
+    }
+    static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+    static LAST_ATTEMPT: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST_ATTEMPT.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| t.elapsed() < RETRY_INTERVAL) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
+    if IN_FLIGHT
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    let home = crate::config::opencrabs_home();
+    let spawned = std::thread::Builder::new()
+        .name("docs-index-refresh".to_string())
+        .spawn(move || {
+            match try_refresh(&home) {
+                Ok(name) => tracing::info!("live docs index ready: {name}"),
+                Err(reason) => tracing::debug!("live docs index refresh skipped: {reason}"),
+            }
+            IN_FLIGHT.store(false, Ordering::SeqCst);
+        });
+    if let Err(e) = spawned {
+        IN_FLIGHT.store(false, Ordering::SeqCst);
+        tracing::warn!("docs index refresh thread failed to spawn: {e}");
+    }
+}
+
+/// One refresh: page, hash, cache-or-download, parse, swap. The hash in the
+/// filename is the version contract: while the site publishes the same name,
+/// the loaded or cached copy stands and nothing is downloaded.
+fn try_refresh(home: &Path) -> Result<String, String> {
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(FETCH_TIMEOUT)
+        .build()
+        .map_err(|e| format!("client build: {e}"))?;
+    let page_url = format!("{DOCS_BASE}/{SEEKER_PAGE}");
+    let html = client
+        .get(&page_url)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .and_then(|r| r.text())
+        .map_err(|e| format!("seeker page: {e}"))?;
+    let index_path = parse_seeker_html(&html).ok_or("no searchindex_js in the page")?;
+    let url = resolve_index_url(&page_url, &index_path).ok_or("unresolvable index path")?;
+    let filename = url
+        .rsplit('/')
+        .next()
+        .ok_or("empty index filename")?
+        .to_string();
+    if hash_unchanged(loaded().as_deref(), &filename) {
+        return Ok(filename);
+    }
+    // A restart finds the bundle on disk: same hash, no download. A corrupt
+    // cache file parses to None and self-heals through the download below.
+    if let Some(index) = load_cached(home, &filename) {
+        let name = index.source_name().to_string();
+        set_loaded(Some(Arc::new(index)));
+        return Ok(name);
+    }
+    let bytes = client
+        .get(&url)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .and_then(|r| r.bytes())
+        .map_err(|e| format!("index download: {e}"))?;
+    let js = String::from_utf8(bytes.to_vec()).map_err(|e| format!("index utf8: {e}"))?;
+    let index = DocsIndex::parse(&js, &filename).ok_or("index parse failed")?;
+    if let Err(e) = remote_cache::store(home, DOCS_BASE, Path::new(&filename), js.as_bytes()) {
+        // The in-memory copy still answers; only the next restart re-fetches.
+        tracing::debug!("docs index cache write failed: {e}");
+    }
+    set_loaded(Some(Arc::new(index)));
+    Ok(filename)
+}
+
+/// Read the cached bundle for one hashed filename, if it parses.
+fn load_cached(home: &Path, filename: &str) -> Option<DocsIndex> {
+    let path = remote_cache::cache_path(home, DOCS_BASE, Path::new(filename));
+    let js = std::fs::read_to_string(path).ok()?;
+    DocsIndex::parse(&js, filename)
+}
+
+/// The hash contract: while the site publishes the same filename, the loaded
+/// copy stands. A new hash means a redeploy, so the bundle is fetched again.
+fn hash_unchanged(loaded: Option<&DocsIndex>, filename: &str) -> bool {
+    loaded.is_some_and(|index| index.source_name() == filename)
+}
+
+/// The page names the bundle as `window.path_to_searchindex_js = "...";`.
+/// Take the quoted value, whichever quote style the page uses.
+fn parse_seeker_html(html: &str) -> Option<String> {
+    let at = html.find("path_to_searchindex_js")?;
+    let rest = &html[at..];
+    let eq = rest.find('=')?;
+    let rest = rest[eq + 1..].trim_start();
+    let quote = rest.chars().next()?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    let end = rest[1..].find(quote)?;
+    Some(rest[1..1 + end].to_string())
+}
+
+/// Resolve the bundle path against the page URL, the way the browser does:
+/// full URLs stand, root-relative paths keep the origin, and `..`/`.` walk
+/// the page's directory. mdBook publishes `../searchindex-<hash>.js` from
+/// every page, so the common case lands at the book root.
+fn resolve_index_url(page_url: &str, index_path: &str) -> Option<String> {
+    if index_path.starts_with("https://") || index_path.starts_with("http://") {
+        return Some(index_path.to_string());
+    }
+    let scheme_end = page_url.find("://")? + 3;
+    let host_end = page_url[scheme_end..]
+        .find('/')
+        .map(|i| scheme_end + i)
+        .unwrap_or(page_url.len());
+    let origin = &page_url[..host_end];
+    if index_path.starts_with('/') {
+        return Some(format!("{origin}{index_path}"));
+    }
+    let page_path = &page_url[host_end..];
+    let dir = page_path.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
+    let mut segments: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
+    for seg in index_path.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            s => segments.push(s),
+        }
+    }
+    Some(format!("{origin}/{}", segments.join("/")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,5 +760,87 @@ mod tests {
     #[test]
     fn the_source_name_rides_along_for_the_hash_skip() {
         assert_eq!(fixture().source_name(), "searchindex-test.js");
+    }
+
+    #[test]
+    fn the_hash_skip_compares_filenames_not_contents() {
+        let index = fixture();
+        assert!(hash_unchanged(Some(&index), "searchindex-test.js"));
+        assert!(!hash_unchanged(Some(&index), "searchindex-newhash.js"));
+        assert!(!hash_unchanged(None, "searchindex-test.js"));
+    }
+
+    #[test]
+    fn the_page_names_the_bundle_in_either_quote_style() {
+        let html =
+            r#"<script>window.path_to_searchindex_js = "../searchindex-f874eefc.js";</script>"#;
+        assert_eq!(
+            parse_seeker_html(html).as_deref(),
+            Some("../searchindex-f874eefc.js")
+        );
+        let html = "var path_to_searchindex_js = 'searchindex-abc123.js';";
+        assert_eq!(
+            parse_seeker_html(html).as_deref(),
+            Some("searchindex-abc123.js")
+        );
+        assert_eq!(parse_seeker_html("<html>no variable here</html>"), None);
+        assert_eq!(parse_seeker_html("path_to_searchindex_js = 42;"), None);
+    }
+
+    #[test]
+    fn the_index_path_resolves_like_the_browser() {
+        let page = "https://docs.opencrabs.com/features/seeker.html";
+        assert_eq!(
+            resolve_index_url(page, "../searchindex-f874eefc.js").as_deref(),
+            Some("https://docs.opencrabs.com/searchindex-f874eefc.js")
+        );
+        assert_eq!(
+            resolve_index_url(page, "./searchindex.js").as_deref(),
+            Some("https://docs.opencrabs.com/features/searchindex.js")
+        );
+        assert_eq!(
+            resolve_index_url(page, "searchindex.js").as_deref(),
+            Some("https://docs.opencrabs.com/features/searchindex.js")
+        );
+        assert_eq!(
+            resolve_index_url(page, "/searchindex.js").as_deref(),
+            Some("https://docs.opencrabs.com/searchindex.js")
+        );
+        assert_eq!(
+            resolve_index_url(page, "https://cdn.example.com/searchindex.js").as_deref(),
+            Some("https://cdn.example.com/searchindex.js")
+        );
+        // ".." above the root stays at the root, never a broken URL.
+        assert_eq!(
+            resolve_index_url(page, "../../../searchindex.js").as_deref(),
+            Some("https://docs.opencrabs.com/searchindex.js")
+        );
+    }
+
+    #[test]
+    fn the_disk_cache_loads_and_corruption_falls_through() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let name = "searchindex-test.js";
+        // Missing cache: None, so the refresh downloads.
+        assert!(load_cached(home.path(), name).is_none());
+        // A stored bundle loads and carries its hash name.
+        remote_cache::store(
+            home.path(),
+            DOCS_BASE,
+            Path::new(name),
+            bundle(&fixture_value().to_string()).as_bytes(),
+        )
+        .expect("store");
+        let index = load_cached(home.path(), name).expect("cached bundle parses");
+        assert_eq!(index.source_name(), name);
+        assert_eq!(
+            index.search("remote access")[0].path,
+            "/features/desktop-app.html#remote-crabs"
+        );
+        // A corrupt file is None, so the refresh re-downloads instead of
+        // serving garbage.
+        let path = remote_cache::cache_path(home.path(), DOCS_BASE, Path::new(name));
+        std::fs::write(&path, b"corrupted").expect("overwrite");
+        assert!(load_cached(home.path(), name).is_none());
     }
 }
