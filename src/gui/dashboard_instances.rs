@@ -4944,13 +4944,15 @@ impl Dashboard {
                 }
                 row_el
                     .child(
-                        div()
-                            .flex_none()
-                            .cursor_pointer()
-                            .text_size(rems(0.75))
-                            .text_color(rgb(tick_color))
-                            .on_click(tick_click)
-                            .child(SharedString::from(tick)),
+                        button(
+                            ElementId::Name(format!("cowork-tick-{row}-{topic:?}").into()),
+                            tick_click,
+                        )
+                        .flex_none()
+                        .cursor_pointer()
+                        .text_size(rems(0.75))
+                        .text_color(rgb(tick_color))
+                        .child(SharedString::from(tick)),
                     )
                     .child(
                         div()
