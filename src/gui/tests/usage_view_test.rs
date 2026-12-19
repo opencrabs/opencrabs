@@ -3,8 +3,8 @@
 //! the shared dashboard key tests rather than a second input path.
 
 use crate::usage_view::{
-    KPI_TITLES, chart_heights, chart_rows, chart_tones, model_table, more_label, project_table,
-    visible_rows,
+    KPI_TITLES, chart_heights, chart_rows, chart_tones, day_tooltip_line, model_table, more_label,
+    project_table, visible_rows,
 };
 use opencrabs::ui_core::usage::view_model::{
     DailyRow, ModelRow, ModelVariantRow, ProjectRow, RemainderRow, SummaryView, UsageViewModel,
@@ -98,6 +98,46 @@ fn chart_heights_fill_the_plot_at_the_charted_peak() {
 fn chart_heights_keep_a_sliver_for_days_without_tokens() {
     let rows = vec![day(1, 0, 0.0, 0), day(2, 0, 0.0, 0)];
     assert_eq!(chart_heights(&rows, 12.0), vec![0.2, 0.2]);
+}
+
+#[test]
+fn a_daily_column_reads_its_own_date_tokens_and_calls() {
+    // The chart drew fourteen bars and no per-day amount anywhere (#3498).
+    let mut row = day(14, 201_200_000, 12.5, 37);
+    row.tokens_str = "201.2M".into();
+    assert_eq!(day_tooltip_line(&row), "12-14 · 201.2M tokens · 37 calls");
+    // Cost stays out of the line: a day row carries no estimate flag, so a
+    // printed cost could look exact while being an estimate.
+    assert!(!day_tooltip_line(&row).contains('$'));
+}
+
+#[test]
+fn a_day_without_tokens_still_has_a_hover_line() {
+    // Its bar is a 0.2rem sliver, so the hover line is the only way to read it.
+    let row = day(3, 0, 0.0, 0);
+    assert_eq!(day_tooltip_line(&row), "12-03 · 0 tokens · 0 calls");
+}
+
+#[test]
+fn every_daily_column_is_a_tooltip_target_and_the_peak_is_readable() {
+    let source = include_str!("../usage_view.rs");
+    let chart = source
+        .split("fn daily_chart_card(")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .expect("daily_chart_card() lives in usage_view.rs");
+    // The id comes first, because gpui only tracks a tooltip on a stateful
+    // element. Both sit on the column rather than the bar, so a day with no
+    // tokens can still be hovered.
+    let (_before, column) = chart
+        .split_once(".id((\"usage-day\", index))")
+        .expect("every daily column has a stable id");
+    assert!(column.contains(".tooltip(move |_window, cx| crate::hint::note_tooltip("));
+    assert!(chart.contains("day_tooltip_line(row)"));
+    // The one amount readable without a mouse is no longer a faint Xs line.
+    assert!(chart.contains(
+        "format!(\"peak {} · {}\", peak.short_date, peak.tokens_str),\n        Size::Sm,\n        palette::current().text_normal,"
+    ));
 }
 
 #[test]

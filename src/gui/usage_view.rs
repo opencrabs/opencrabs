@@ -193,6 +193,18 @@ pub(crate) fn chart_heights(rows: &[DailyRow], plot_height: f32) -> Vec<f32> {
         .collect()
 }
 
+/// What one daily column says on hover: the date, the tokens its bar stands
+/// for and the calls behind them (#3498).
+///
+/// Cost is deliberately absent. A day row carries a bare cost and no estimate
+/// flag, so a tooltip would print an estimated day as if it were exact.
+pub(crate) fn day_tooltip_line(row: &DailyRow) -> String {
+    format!(
+        "{} · {} tokens · {} calls",
+        row.short_date, row.tokens_str, row.calls
+    )
+}
+
 /// Daily Activity: oldest to newest, capped before painting. The busy chart
 /// is a chart, not the fourteen-row ledger the old window repeated under the
 /// summary.
@@ -211,13 +223,7 @@ fn daily_chart_card(rows: &[DailyRow], older_count: usize) -> Div {
         .gap(rems(0.35))
         .h(rems(CHART_HEIGHT_REM));
     for ((index, row), height) in rows.iter().enumerate().zip(heights) {
-        // One line per day: the date, the tokens the bar stands for and how
-        // many calls made them. Cost stays out because a day row carries no
-        // estimate flag, so a priced-looking number could be an estimate.
-        let tip = SharedString::from(format!(
-            "{} · {} tokens · {} calls",
-            row.short_date, row.tokens_str, row.calls
-        ));
+        let tip = SharedString::from(day_tooltip_line(row));
         let column = div()
             // The id and the tooltip belong to the whole column, not to the
             // bar: a day with no tokens is a 0.2rem sliver nobody could hit,
