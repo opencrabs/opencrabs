@@ -44,6 +44,7 @@ pub mod firecrawl_search;
 pub mod keenable_search;
 pub mod notebook;
 pub mod pdf_to_images;
+pub mod serpapi_search;
 pub mod serper_search;
 pub(crate) mod sources_footer;
 pub mod vba_modules;

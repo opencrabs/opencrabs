@@ -41,6 +41,7 @@ const PARAM_ALIASES: &[(&str, &str, &str)] = &[
     ("brave_search", "pattern", "query"),
     ("keenable_search", "pattern", "query"),
     ("firecrawl_search", "pattern", "query"),
+    ("serpapi_search", "pattern", "query"),
     ("memory_search", "pattern", "query"),
 ];
 

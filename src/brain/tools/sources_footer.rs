@@ -21,6 +21,7 @@ pub(crate) const SEARCH_TOOLS: &[&str] = &[
     "serper_search",
     "keenable_search",
     "firecrawl_search",
+    "serpapi_search",
 ];
 
 /// Bounded footer: five links max, in engine-result order, first engine wins.

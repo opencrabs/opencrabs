@@ -246,7 +246,8 @@ async fn timeout_is_an_execution_error() {
 }
 
 fn fanout_tool(firecrawl: Option<FirecrawlSearchTool>, ddg_base: &str) -> WebSearchTool {
-    WebSearchTool::new(None, None, None, None, firecrawl.map(Arc::new)).with_ddg_base_url(ddg_base)
+    WebSearchTool::new(None, None, None, None, firecrawl.map(Arc::new), None)
+        .with_ddg_base_url(ddg_base)
 }
 
 #[tokio::test]

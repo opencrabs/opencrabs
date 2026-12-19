@@ -162,3 +162,7 @@ api_key = ""
 [providers.web_search.firecrawl]
 # Required. Get a key from: https://www.firecrawl.dev/app/api-keys
 api_key = ""
+
+[providers.web_search.serpapi]
+# Required. Get a key from: https://serpapi.com/manage-api-key
+api_key = ""

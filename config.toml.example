@@ -913,6 +913,14 @@ enabled = false
 [providers.web_search.firecrawl]
 enabled = false
 
+# SerpApi (#3192): Google/Bing/Yahoo/DuckDuckGo SERP via serpapi.com, 250 free
+# searches/month. Flip enabled = true AND put the key in keys.toml
+# ([providers.web_search.serpapi] api_key = "..."). engine is optional and
+# defaults to "google"; set engine = "bing" (or another) for a different SERP.
+[providers.web_search.serpapi]
+enabled = false
+# engine = "google"
+
 # ========================================
 # Memory / Embeddings
 # ========================================

@@ -3319,6 +3319,11 @@ pub struct WebSearchProviders {
     /// Firecrawl search configuration (#3191). Off unless enabled with a key.
     #[serde(default)]
     pub firecrawl: Option<ProviderConfig>,
+
+    /// SerpApi search configuration (#3192). Off unless enabled with a key.
+    /// `engine` picks the SERP backend (default "google").
+    #[serde(default)]
+    pub serpapi: Option<ProviderConfig>,
 }
 
 /// Image provider configurations (e.g. Gemini for generation/vision)
@@ -3420,6 +3425,12 @@ pub struct ProviderConfig {
     /// Endpoint type for providers with multiple API modes (e.g. zhipu: "api" or "coding")
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endpoint_type: Option<String>,
+
+    /// Search engine for SerpApi (`[providers.web_search.serpapi]`): which SERP
+    /// backend to query, e.g. "google" (default), "bing", "yahoo", "duckduckgo".
+    /// Unset means "google". Only meaningful for SerpApi (#3192).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
 
     /// Which route an [OI]-compatible provider speaks: `auto`, `chat`, or
     /// `responses`. Unset means `auto`, which resolves by provider kind (the

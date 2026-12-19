@@ -114,7 +114,7 @@ fn test_keenable_schema_declares_optional_objective() {
 
 #[test]
 fn test_non_keenable_schema_has_no_objective() {
-    let schema = WebSearchTool::new(None, None, None, None, None).input_schema();
+    let schema = WebSearchTool::new(None, None, None, None, None, None).input_schema();
     assert!(
         schema.pointer("/properties/objective").is_none(),
         "web_search must not gain the keenable-only objective argument"
@@ -386,7 +386,8 @@ async fn timeout_is_an_execution_error() {
 }
 
 fn fanout_tool(keenable: Option<KeenableSearchTool>, ddg_base: &str) -> WebSearchTool {
-    WebSearchTool::new(None, None, None, keenable.map(Arc::new), None).with_ddg_base_url(ddg_base)
+    WebSearchTool::new(None, None, None, keenable.map(Arc::new), None, None)
+        .with_ddg_base_url(ddg_base)
 }
 
 #[tokio::test]

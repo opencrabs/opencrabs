@@ -24,7 +24,8 @@ pub(crate) fn register_config_dependent_tools(
         analyze_video::AnalyzeVideoTool, brave_search::BraveSearchTool, exa_search::ExaSearchTool,
         firecrawl_search::FirecrawlSearchTool, generate_image::GenerateImageTool,
         keenable_search::KeenableSearchTool, provider_vision::ProviderVisionTool,
-        serper_search::SerperSearchTool, web_search::WebSearchTool,
+        serpapi_search::SerpApiSearchTool, serper_search::SerperSearchTool,
+        web_search::WebSearchTool,
     };
 
     // EXA: always available (free via MCP; direct API when a key is set).
@@ -91,7 +92,7 @@ pub(crate) fn register_config_dependent_tools(
         None
     };
 
-    // Firecrawl: same contract as Brave/Serper — `enabled = true` AND a
+    // Firecrawl: same contract as Brave/Serper, `enabled = true` AND a
     // non-empty key (#3191). Key required, no keyless mode.
     let firecrawl_tool = if let Some(firecrawl_cfg) = config
         .providers
@@ -109,15 +110,38 @@ pub(crate) fn register_config_dependent_tools(
         None
     };
 
+    // SerpApi: `enabled = true` AND a non-empty key (#3192). Key required.
+    // engine picks the SERP backend, defaulting to google when unset.
+    let serpapi_tool = if let Some(serpapi_cfg) = config
+        .providers
+        .web_search
+        .as_ref()
+        .and_then(|ws| ws.serpapi.as_ref())
+        && serpapi_cfg.enabled
+        && let Some(serpapi_key) = serpapi_cfg.api_key.clone().filter(|k| !k.is_empty())
+    {
+        let engine = serpapi_cfg
+            .engine
+            .clone()
+            .unwrap_or_else(|| "google".to_string());
+        let st = Arc::new(SerpApiSearchTool::new(serpapi_key, engine));
+        registry.register(st.clone());
+        Some(st)
+    } else {
+        registry.unregister("serpapi_search");
+        None
+    };
+
     // Re-register web_search with engine references so it fans out to
-    // DDG + Exa (+ Brave, + Serper, + Keenable, + Firecrawl) in parallel
-    // instead of DDG-only.
+    // DDG + Exa (+ Brave, + Serper, + Keenable, + Firecrawl, + SerpApi) in
+    // parallel instead of DDG-only.
     registry.register(Arc::new(WebSearchTool::new(
         Some(exa_tool),
         brave_tool,
         serper_tool,
         keenable_tool,
         firecrawl_tool,
+        serpapi_tool,
     )));
 
     // Image generation — per-request chain (session provider →
