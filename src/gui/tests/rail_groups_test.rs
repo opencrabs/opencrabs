@@ -10,7 +10,7 @@
 //! They sat inline in the module until the layout guard caught them (#3062):
 //! the desktop's tests live in this directory, one file per concern.
 
-use crate::dashboard_instances::{group_fold, group_fold_store, still_rows};
+use crate::dashboard_instances::{group_fold, group_fold_store, still_after_swap, still_rows};
 use crate::rail_activity;
 use crate::rail_view;
 use crate::sessions;
@@ -123,4 +123,24 @@ fn the_still_keeps_the_facts_and_drops_every_live_signal() {
         !kids[0].mark.ring && kids[0].mark.badge.is_none(),
         "no topic claims work in a still"
     );
+}
+
+/// A switch away from this crab when the local rail is empty must not store an
+/// empty still (#3496): the card then painted `this crab 0` with no rows and
+/// hid the "switch back to load its sessions" notice.
+#[test]
+fn an_empty_local_slice_never_becomes_a_still() {
+    let id = uuid::Uuid::new_v4();
+    let good = still_rows(&[live_row(id)]);
+    assert!(
+        still_after_swap(None, &[]).is_none(),
+        "an empty first sight leaves no still and lets the card say so"
+    );
+    let kept = still_after_swap(Some(good.clone()), &[]).expect("the good still is kept");
+    assert_eq!(kept.len(), 1, "a folded card does not wipe the list");
+    assert_eq!(kept[0].card.id, id, "and it is the previous list");
+    let fresh = still_after_swap(Some(good), &[live_row(uuid::Uuid::new_v4())])
+        .expect("a non-empty slice replaces the still");
+    assert_eq!(fresh.len(), 1);
+    assert!(!fresh[0].flags.selected, "the replacement is still sanitized");
 }

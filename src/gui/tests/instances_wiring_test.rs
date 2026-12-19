@@ -1250,3 +1250,39 @@ fn the_swap_back_reopens_through_the_open_door() {
         "the reopen must go through the open path that restores turn and draft"
     );
 }
+
+/// A remote split must keep a one-click way home (#3496): with every pane
+/// showing only `close pane`, returning to this crab required closing all of
+/// them and then pressing `disconnect` on the last.
+#[test]
+fn a_split_panel_offers_a_way_home_even_with_several_panes() {
+    let panel = include_str!("../remote_panel.rs");
+    let view = fn_body(panel, "pub(crate) fn view(").expect("the panel view");
+    assert!(
+        view.contains("id(\"remote-home\")"),
+        "the banner must carry a home action: {view}"
+    );
+    assert!(
+        view.contains(".when(frame.closes_pane"),
+        "it stands in a split, where `close pane` replaced `disconnect`"
+    );
+    assert!(
+        view.contains(".on_click(on_home)") && view.contains("\"this crab\""),
+        "and it is labelled `this crab`: {view}"
+    );
+    let dash = include_str!("../dashboard_instances.rs");
+    let leaf = fn_body(dash, "fn remote_leaf_element(").expect("the remote leaf");
+    assert!(
+        leaf.contains("let home = cx.listener"),
+        "the leaf listens for the home click: {leaf}"
+    );
+    assert!(
+        leaf.contains("move |ev, window, app| home(ev, window, app)"),
+        "and hands it to the panel banner"
+    );
+    let home = leaf.split("let home = cx.listener").nth(1);
+    assert!(
+        home.is_some_and(|tail| tail.contains("this.instance_disconnect(cx)")),
+        "the home action leaves the crab through instance_disconnect: {leaf}"
+    );
+}

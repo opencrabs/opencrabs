@@ -443,12 +443,22 @@ fn the_local_card_survives_a_remote_switch_as_a_still() {
         .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
         .expect("the switch");
     assert!(
-        switch.contains("still_rows(slice)"),
+        switch.contains("still_after_swap(self.local_rail_snapshot.take(), slice)"),
         "the local rail is stilled on the way out: {switch}"
     );
     assert!(
-        switch.contains("self.local_rail_snapshot = Some("),
-        "and the still is kept for this machine's card"
+        !switch.contains("self.local_rail_snapshot.is_none()"),
+        "an empty slice is never stored as a still (#3496): {switch}"
+    );
+    let instances = CRABS;
+    let helper = instances
+        .split("pub(crate) fn still_after_swap(")
+        .nth(1)
+        .and_then(|tail| tail.split("\npub(crate) fn ").next())
+        .expect("the still helper");
+    assert!(
+        helper.contains("Some(still_rows(slice))") && helper.contains("if slice.is_empty()"),
+        "only a non-empty slice replaces the still: {helper}"
     );
     assert!(
         switch.contains("insert(old.host_id, RemoteState::Ready(sessions, parents))"),
