@@ -387,3 +387,39 @@ fn pdf_text_extract_includes_page_count_header() {
         ),
     }
 }
+
+// #3379: an unknown-format attachment must not be discarded. The bytes are
+// saved to temp and the path is surfaced in the notice so the agent can hash,
+// forward or store it with explicit tools. The parser allowlist stays intact:
+// the file is still Unsupported (never parsed), it just exists on disk now.
+#[test]
+fn classify_unknown_format_saves_the_bytes_and_returns_the_path() {
+    let bytes = b"\x00\x01\x02k9s-binary-payload";
+    match classify_file(bytes, "application/octet-stream", "config.k9s") {
+        FileContent::Unsupported(msg) => {
+            assert!(msg.contains("config.k9s"), "notice must name the file: {msg}");
+            assert!(
+                msg.contains("unsupported format"),
+                "still unsupported, never parsed: {msg}"
+            );
+            assert!(
+                msg.contains("Original saved at:"),
+                "notice must surface the saved path (#3379): {msg}"
+            );
+            // The surfaced path must be real and hold the exact bytes, not a
+            // discard. This is the whole point of #3379: recoverability.
+            let path = msg
+                .split("Original saved at: ")
+                .nth(1)
+                .and_then(|rest| rest.split(". Bytes were not parsed").next())
+                .expect("a path after the marker (#3379)");
+            let saved = std::fs::read(path.trim()).expect("saved file readable (#3379)");
+            assert_eq!(saved, bytes.to_vec(), "saved bytes must match the attachment");
+            let _ = std::fs::remove_file(path.trim());
+        }
+        other => panic!(
+            "expected Unsupported, got {:?}",
+            std::mem::discriminant(&other)
+        ),
+    }
+}
