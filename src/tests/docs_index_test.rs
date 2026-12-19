@@ -7,7 +7,7 @@
 use crate::tests::DOCS_INDEX_LIVE_LOCK;
 use crate::ui_core::docs::DOCS_BASE;
 use crate::ui_core::docs_index::{
-    DocsIndex, DocsHit, hash_unchanged, load_cached, parse_seeker_html, resolve_index_url, search,
+    DocsHit, DocsIndex, hash_unchanged, load_cached, parse_seeker_html, resolve_index_url, search,
     set_loaded, unescape_js,
 };
 use crate::ui_core::remote_cache;
@@ -145,7 +145,10 @@ fn or_unions_the_stems() {
     let hits = fixture().search("remot connect");
     assert_eq!(hits.len(), 2);
     assert!(hits.iter().any(|h| h.path.ends_with("#remote-crabs")));
-    assert!(hits.iter().any(|h| h.path.ends_with("#connecting-two-agents")));
+    assert!(
+        hits.iter()
+            .any(|h| h.path.ends_with("#connecting-two-agents"))
+    );
 }
 
 #[test]
@@ -181,7 +184,9 @@ fn the_published_limit_caps_the_hits() {
 
 #[test]
 fn no_loaded_index_means_no_hits_not_an_error() {
-    let _lock = DOCS_INDEX_LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = DOCS_INDEX_LIVE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     set_loaded(None);
     assert!(search("remote access").is_empty());
 }
@@ -230,8 +235,7 @@ fn the_hash_skip_compares_filenames_not_contents() {
 
 #[test]
 fn the_page_names_the_bundle_in_either_quote_style() {
-    let html =
-        r#"<script>window.path_to_searchindex_js = "../searchindex-f874eefc.js";</script>"#;
+    let html = r#"<script>window.path_to_searchindex_js = "../searchindex-f874eefc.js";</script>"#;
     assert_eq!(
         parse_seeker_html(html).as_deref(),
         Some("../searchindex-f874eefc.js")

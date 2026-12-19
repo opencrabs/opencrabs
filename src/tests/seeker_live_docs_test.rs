@@ -75,16 +75,16 @@ fn live_fixture(count: usize) -> Arc<DocsIndex> {
         "window.search = Object.assign(window.search, JSON.parse('{}'));",
         value.to_string().replace('\\', "\\\\").replace('\'', "\\'")
     );
-    Arc::new(
-        DocsIndex::parse(&bundle, "searchindex-palette-test.js").expect("live fixture parses"),
-    )
+    Arc::new(DocsIndex::parse(&bundle, "searchindex-palette-test.js").expect("live fixture parses"))
 }
 
 /// The issue's repro at the card level: a query the catalogue misses
 /// grows a live section row that deep-links to the exact section.
 #[test]
 fn a_live_section_row_answers_a_query_the_catalogue_misses() {
-    let _lock = DOCS_INDEX_LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = DOCS_INDEX_LIVE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     docs_index::set_loaded(Some(live_fixture(1)));
     let mut state = PaletteState::new(vec![unrelated_docs_row()]);
     state.insert_text("zqxv");
@@ -108,7 +108,9 @@ fn a_live_section_row_answers_a_query_the_catalogue_misses() {
 /// A catalogue row already carrying the same URL is not duplicated.
 #[test]
 fn a_live_hit_already_in_the_catalogue_is_not_duplicated() {
-    let _lock = DOCS_INDEX_LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = DOCS_INDEX_LIVE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     docs_index::set_loaded(Some(live_fixture(1)));
     let catalogue = PaletteItem::new(
         "Section 0",
@@ -129,7 +131,9 @@ fn a_live_hit_already_in_the_catalogue_is_not_duplicated() {
 /// best rank first.
 #[test]
 fn the_merge_caps_live_rows() {
-    let _lock = DOCS_INDEX_LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = DOCS_INDEX_LIVE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     docs_index::set_loaded(Some(live_fixture(12)));
     let mut state = PaletteState::new(Vec::new());
     state.insert_text("zqxv");
@@ -147,7 +151,9 @@ fn the_merge_caps_live_rows() {
 /// all. The fallback needs no error path.
 #[test]
 fn no_index_leaves_the_offline_card_untouched() {
-    let _lock = DOCS_INDEX_LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = DOCS_INDEX_LIVE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     docs_index::set_loaded(None);
     let mut state = PaletteState::new(vec![unrelated_docs_row()]);
     state.insert_text("zqxv");
@@ -160,7 +166,9 @@ fn no_index_leaves_the_offline_card_untouched() {
 /// live rows; the Docs chip does.
 #[test]
 fn the_merge_respects_the_card_mode() {
-    let _lock = DOCS_INDEX_LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = DOCS_INDEX_LIVE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     docs_index::set_loaded(Some(live_fixture(1)));
     let has_live = |rows: &[PaletteRow]| {
         rows.iter()
@@ -191,7 +199,9 @@ fn the_merge_respects_the_card_mode() {
 /// subtitle-only catalogue match, and the sort orders them that way.
 #[test]
 fn live_hits_share_the_catalogue_score_bands() {
-    let _lock = DOCS_INDEX_LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = DOCS_INDEX_LIVE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     docs_index::set_loaded(Some(live_fixture(1)));
     let subtitle_only = PaletteItem::new(
         "Unrelated",

@@ -2655,12 +2655,16 @@ mod tests {
         );
         assert_eq!(
             armed("daemon troubleshooting"),
-            Some(PaletteAction::OpenDocs("/getting-started/troubleshooting.html".to_string())),
+            Some(PaletteAction::OpenDocs(
+                "/getting-started/troubleshooting.html".to_string()
+            )),
             "a daemon problem is a troubleshooting page"
         );
         assert_eq!(
             armed("automation every morning"),
-            Some(PaletteAction::OpenDocs("/features/cron-jobs.html".to_string())),
+            Some(PaletteAction::OpenDocs(
+                "/features/cron-jobs.html".to_string()
+            )),
             "a daily automation is the cron page"
         );
         let trello = titles("trello");
@@ -2775,17 +2779,23 @@ mod tests {
 
         assert_eq!(
             armed("daemon trouble"),
-            Some(PaletteAction::OpenDocs("/getting-started/troubleshooting.html".to_string())),
+            Some(PaletteAction::OpenDocs(
+                "/getting-started/troubleshooting.html".to_string()
+            )),
             "the short form from the report has to land on troubleshooting"
         );
         assert_eq!(
             armed("automation"),
-            Some(PaletteAction::OpenDocs("/features/cron-jobs.html".to_string())),
+            Some(PaletteAction::OpenDocs(
+                "/features/cron-jobs.html".to_string()
+            )),
             "the single word automation is the cron page"
         );
         assert_eq!(
             armed("browser automation"),
-            Some(PaletteAction::OpenDocs("/features/browser.html".to_string())),
+            Some(PaletteAction::OpenDocs(
+                "/features/browser.html".to_string()
+            )),
             "naming the browser makes the more specific page win"
         );
         let official = |path: &str| format!("{}{}", crate::ui_core::docs::DOCS_BASE, path);

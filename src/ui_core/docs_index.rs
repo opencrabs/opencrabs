@@ -30,8 +30,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
-use elasticlunr::lang::{self, English};
 use elasticlunr::Language;
+use elasticlunr::lang::{self, English};
 use serde::Deserialize;
 
 use super::docs::DOCS_BASE;
@@ -386,7 +386,9 @@ pub fn set_loaded(index: Option<Arc<DocsIndex>>) {
 /// Query the loaded index. No index, no hits: the caller's catalogue tier
 /// is the fallback and needs no error path.
 pub fn search(query: &str) -> Vec<DocsHit> {
-    loaded().map(|index| index.search(query)).unwrap_or_default()
+    loaded()
+        .map(|index| index.search(query))
+        .unwrap_or_default()
 }
 
 /// The page whose HTML names the hashed index bundle. Every mdBook page
