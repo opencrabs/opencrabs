@@ -236,10 +236,12 @@ impl Dashboard {
             if let Some(home) = frame.groups.as_ref().and_then(|g| g.first()) {
                 let slice = &frame.rows[home.row_start..home.row_start + home.row_len];
                 // A folded home card paints no rows: keep the last still then,
-                // rather than replace a good list with an empty one.
-                if !slice.is_empty() || self.local_rail_snapshot.is_none() {
-                    self.local_rail_snapshot = Some(still_rows(slice));
-                }
+                // rather than replace a good list with an empty one. An empty
+                // first sight is not a still either (#3496): storing it painted
+                // the home card as `this crab 0` with no rows and hid the
+                // switch-back notice.
+                self.local_rail_snapshot =
+                    still_after_swap(self.local_rail_snapshot.take(), slice);
             }
         }
         // Leaving a paired crab: its freshly fetched list seeds the group
@@ -2944,6 +2946,12 @@ impl Dashboard {
             Some(id) => this.close_remote_leaf(id, cx),
             None => this.instance_disconnect(cx),
         });
+        // The way home from a split (#3496): leaving the crab is one click,
+        // not one per pane. The split is already persisted per host, so the
+        // next visit restores it.
+        let home = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+            this.instance_disconnect(cx);
+        });
         // Borrowed after the frame is built: `state` is not `Clone`, and cloning
         // 200 KB of rows per paint to satisfy a frame field would be a worse bug
         // than the divergence this panel is fixing. `None` when no session is
@@ -2967,6 +2975,7 @@ impl Dashboard {
             editor,
             move |ev, window, app| send(ev, window, app),
             move |ev, window, app| close(ev, window, app),
+            move |ev, window, app| home(ev, window, app),
             move |ev, window, app| stop(ev, window, app),
             approval,
             queue,
@@ -5861,6 +5870,24 @@ pub(crate) fn group_fold_store(
         folds.remove(&key);
     } else {
         folds.insert(key, folded);
+    }
+}
+
+/// The still to keep after swapping away from this crab (#3496).
+///
+/// A slice empty at the switch (the rail was closed, or a filter hid every
+/// row) is not a still: replacing a good list with it, or storing an empty one
+/// when there was none, painted the home card as `this crab 0` with no rows
+/// and suppressed the switch-back notice. Keeping `None` is the honest answer
+/// and the card says so.
+pub(crate) fn still_after_swap(
+    current: Option<Vec<rail_view::RailRow>>,
+    slice: &[rail_view::RailRow],
+) -> Option<Vec<rail_view::RailRow>> {
+    if slice.is_empty() {
+        current
+    } else {
+        Some(still_rows(slice))
     }
 }
 
