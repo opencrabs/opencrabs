@@ -142,5 +142,8 @@ fn an_empty_local_slice_never_becomes_a_still() {
     let fresh = still_after_swap(Some(good), &[live_row(uuid::Uuid::new_v4())])
         .expect("a non-empty slice replaces the still");
     assert_eq!(fresh.len(), 1);
-    assert!(!fresh[0].flags.selected, "the replacement is still sanitized");
+    assert!(
+        !fresh[0].flags.selected,
+        "the replacement is still sanitized"
+    );
 }
