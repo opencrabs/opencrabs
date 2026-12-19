@@ -755,7 +755,7 @@ fn activities_card(rows: &[ActivityRow]) -> Div {
     body
 }
 
-fn band_color(b: HitBand) -> u32 {
+pub(crate) fn band_color(b: HitBand) -> u32 {
     match b {
         HitBand::High => palette::current().green,
         HitBand::Mid => palette::current().amber,

@@ -114,3 +114,20 @@ fn model_cards_wrap_in_a_responsive_grid() {
         "cards may shrink below their content"
     );
 }
+
+#[test]
+fn each_model_card_paints_its_cache_hit_percentage() {
+    assert!(
+        BREAKDOWN.contains("format!(\"{:.0}%\", m.hit_pct)"),
+        "the card header shows the model's cache hit rate"
+    );
+    assert!(
+        BREAKDOWN.contains("band_color(m.band)"),
+        "the rate wears the same semantic band colour as the cache card"
+    );
+    const USAGE: &str = include_str!("../usage_view.rs");
+    assert!(
+        USAGE.contains("pub(crate) fn band_color"),
+        "band_color is shared with the breakdown panel"
+    );
+}

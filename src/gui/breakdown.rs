@@ -104,7 +104,23 @@ pub fn panel(cache: Option<&CacheView>) -> Div {
                 .bg(rgb(shown.panel_hi))
                 .rounded_md()
                 .p(rems(0.75))
-                .child(text(m.model.clone(), Size::Sm, shown.text_strong))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(rems(0.5))
+                        .child(text(m.model.clone(), Size::Sm, shown.text_strong).min_w_0())
+                        .child(
+                            text(
+                                format!("{:.0}%", m.hit_pct),
+                                Size::Sm,
+                                super::usage_view::band_color(m.band),
+                            )
+                            .flex_shrink_0(),
+                        ),
+                )
                 .child(
                     div()
                         .flex()
