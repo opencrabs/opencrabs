@@ -1,8 +1,6 @@
 //! The composer's busy/queued hint line (#3334).
 
-use crate::composer_view::{
-    BUSY_COMPOSER_COPY, busy_composer_copy, composer_hint_for_tick,
-};
+use crate::composer_view::{BUSY_COMPOSER_COPY, busy_composer_copy, composer_hint_for_tick};
 
 /// The queued hint names both Esc presses (#3334): one Esc sends the
 /// queue, the second stops. The old string claimed "esc stops" while a
