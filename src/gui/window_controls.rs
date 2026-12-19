@@ -16,7 +16,7 @@ use gpui::{
     prelude::*, rgb,
 };
 #[cfg(target_os = "linux")]
-use gpui::{CursorStyle, ResizeEdge, Tiling};
+use gpui::{CursorStyle, Tiling};
 /// The window's own `match` names the controls, so the type is re-exported
 /// rather than reached through the library path at every use.
 pub use opencrabs::ui_core::window_controls::Control;
