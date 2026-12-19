@@ -4,6 +4,7 @@
 
 use super::error::{Result, ToolError, expand_tilde};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
+use crate::brain::agent::ProgressEvent;
 use crate::brain::agent::service::background_tasks::ProbeOutcome;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -570,7 +571,11 @@ impl Tool for BashTool {
                     Err(e) => return Ok(ToolResult::error(format!("Sudo prompt failed: {}", e))),
                 }
             } else {
-                None // No callback — run normally (will fail if password needed)
+                // No dialog on this surface (#3418): make the password wall
+                // visible where the human is looking, then run normally.
+                // The failure itself carries the remedy text for the model.
+                signal_sudo_password_needed(context, &input.command);
+                None
             }
         } else {
             None
@@ -2003,6 +2008,45 @@ pub(crate) fn sudo_failure_remedy(is_root: bool) -> &'static str {
          no sudoers change is needed. Drop the sudo prefix from the command."
     } else {
         sudo_access_hint_cached()
+    }
+}
+
+/// The notice a dialog-less surface shows when sudo wants a password
+/// (#3418). Names the command, the account and euid the process runs as,
+/// and reuses the shared remedy so every surface reads the same fix
+/// instead of a second wording that can drift.
+pub(crate) fn sudo_signal_text(command: &str) -> String {
+    let euid = crate::utils::process::effective_uid()
+        .map(|id| format!(" (euid {id})"))
+        .unwrap_or_default();
+    format!(
+        "Sudo needs a password for `{command}` and this surface has no password \
+         dialog, so the prompt is invisible here. Running as {}{euid}. {}",
+        sudo_account_name(),
+        sudo_access_hint_cached()
+    )
+}
+
+/// Make the password wall visible on a surface with no dialog (#3418).
+///
+/// The tool result already carries the remedy, but only the model reads
+/// that. This pushes the same fact where the human is looking: a system
+/// notice through the progress bridge (channels render it as a message,
+/// the GUI as an amber notice) and a warn line for the daemon log. The
+/// TUI never reaches this: it has the dialog. A surface with no progress
+/// bridge still gets the log line and the remedy in the tool result.
+fn signal_sudo_password_needed(context: &ToolExecutionContext, command: &str) {
+    let message = sudo_signal_text(command);
+    tracing::warn!(
+        target: "sudo",
+        command,
+        "sudo needs a password but this surface has no dialog; signalling the user"
+    );
+    if let Some(cb) = context.progress_callback.as_ref() {
+        cb(
+            context.session_id,
+            ProgressEvent::SelfHealingAlert { message },
+        );
     }
 }
 
