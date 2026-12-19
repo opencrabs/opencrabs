@@ -19,7 +19,7 @@
 use std::{cell::RefCell, collections::HashSet};
 
 use crate::palette;
-use gpui::{Context, Div, Stateful, div, prelude::*, relative, rems, rgb};
+use gpui::{Context, Div, SharedString, Stateful, div, prelude::*, relative, rems, rgb};
 
 use opencrabs::ui_core::usage::view_model::{
     ActivityRow, DAILY_CHART_CAP, DailyRow, HitBand, MODEL_CARD_CAP, ModelRow, PROJECT_CARD_CAP,
@@ -211,7 +211,18 @@ fn daily_chart_card(rows: &[DailyRow], older_count: usize) -> Div {
         .gap(rems(0.35))
         .h(rems(CHART_HEIGHT_REM));
     for ((index, row), height) in rows.iter().enumerate().zip(heights) {
+        // One line per day: the date, the tokens the bar stands for and how
+        // many calls made them. Cost stays out because a day row carries no
+        // estimate flag, so a priced-looking number could be an estimate.
+        let tip = SharedString::from(format!(
+            "{} · {} tokens · {} calls",
+            row.short_date, row.tokens_str, row.calls
+        ));
         let column = div()
+            // The id and the tooltip belong to the whole column, not to the
+            // bar: a day with no tokens is a 0.2rem sliver nobody could hit,
+            // and gpui only tracks a tooltip on a stateful element (#3498).
+            .id(("usage-day", index))
             .flex()
             .flex_col()
             .items_center()
@@ -221,6 +232,7 @@ fn daily_chart_card(rows: &[DailyRow], older_count: usize) -> Div {
             .flex_grow()
             .flex_shrink()
             .min_w_0()
+            .tooltip(move |_window, cx| crate::hint::note_tooltip(tip.clone(), cx))
             .child(
                 div()
                     .w_full()

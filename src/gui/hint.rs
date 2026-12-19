@@ -1,4 +1,6 @@
-//! The hover hint the two microphones share (#3044).
+//! The hover hint the two microphones share (#3044), and through
+//! [`note_tooltip`] the same quiet line for any element, such as the usage
+//! chart's daily columns (#3498).
 //!
 //! gpui builds a tooltip from any view, so one small view carries the line for
 //! both surfaces: the composer's microphone and the Seeker's. It reads the same
@@ -67,5 +69,13 @@ impl Render for Hint {
 /// an `App`: the view is created on the first hover and dropped when the mouse
 /// leaves, so no entity outlives the hint.
 pub(crate) fn mic_tooltip(text: SharedString, cx: &mut App) -> AnyView {
+    note_tooltip(text, cx)
+}
+
+/// The same quiet hint for any text, not only a microphone.
+///
+/// The usage chart's daily columns read their date, tokens and calls through
+/// this (#3498): one line, the window's own colours, and no second palette.
+pub(crate) fn note_tooltip(text: SharedString, cx: &mut App) -> AnyView {
     AnyView::from(cx.new(|_| Hint { text }))
 }
