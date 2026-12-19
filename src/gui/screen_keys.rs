@@ -53,6 +53,28 @@ pub struct ChordMods {
     pub alt: bool,
 }
 
+/// The painted order of the six focusable Usage cards: the chart/cache row
+/// left to right, then the secondary row left to right. The indices stay the
+/// shared contract's numbers (0 daily, 1 projects, 2 models, 3 tools,
+/// 4 activities, 5 cache); only the desktop traversal walks this ring, because
+/// the shared index+1 order skipped the cache card beside the chart (#3503).
+pub(crate) const USAGE_FOCUS_RING: [usize; 6] = [0, 5, 1, 2, 3, 4];
+
+/// One Tab (forward) or Shift+Tab (back) step around [`USAGE_FOCUS_RING`],
+/// wrapping at both ends. An index outside the ring starts at its head.
+pub(crate) fn usage_ring_step(focused: usize, forward: bool) -> usize {
+    let at = USAGE_FOCUS_RING
+        .iter()
+        .position(|&card| card == focused)
+        .unwrap_or(0);
+    let next = if forward {
+        at + 1
+    } else {
+        at + USAGE_FOCUS_RING.len() - 1
+    };
+    USAGE_FOCUS_RING[next % USAGE_FOCUS_RING.len()]
+}
+
 /// The action a key takes on the screen showing now, or `None` when the key
 /// belongs to someone else.
 ///

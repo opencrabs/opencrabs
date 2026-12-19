@@ -1294,6 +1294,19 @@ impl Dashboard {
             self.mission_control_key(ev, cx);
             return;
         }
+        // Tab walks the painted grid, not the shared index ring: the chart and
+        // cache share row two, so the shared index+1 left the chart and landed
+        // on row three, skipping the cache card beside it (#3503). Every other
+        // key, and the TUI's own card order, stay with the shared decide.
+        if !self.dash.cache_detail_open {
+            let key = translate_key(ev);
+            if matches!(key, UiKey::Tab | UiKey::BackTab) {
+                self.dash.focused_card =
+                    crate::screen_keys::usage_ring_step(self.dash.focused_card, key == UiKey::Tab);
+                cx.notify();
+                return;
+            }
+        }
         match input::decide(&mut self.dash, translate_key(ev)) {
             UsageKeyOutcome::Consumed => cx.notify(),
             UsageKeyOutcome::Period(period) => self.set_usage_period(period, cx),
