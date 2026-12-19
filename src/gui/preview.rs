@@ -70,6 +70,15 @@ impl Preview {
         }
     }
 
+    /// Whether the reader offers an edit (#3506). Only a file has text to
+    /// hand the editor: a picture and a clip are not text, and a message
+    /// has no file behind it. A file that turns out to be binary still gets
+    /// the action, because the editor opens it read-only the way `!vi`
+    /// does, and that is its call to make once the bytes are in.
+    pub fn can_edit(&self) -> bool {
+        self.kind == PreviewKind::File
+    }
+
     /// Open `path`, deciding the kind from its extension.
     pub fn of(path: PathBuf) -> Self {
         let kind = kind_of(&path);
@@ -176,6 +185,32 @@ pub fn reveal_command(path: &Path) -> Vec<String> {
             .unwrap_or(target);
         vec!["xdg-open".to_string(), parent]
     }
+}
+
+/// What the built-in editor is asked for when the reader's `edit` is clicked
+/// (#3506): the shown file, the way `!vi <file>` would have named it. No
+/// editor was typed here, and the program is the word the dialog's title
+/// prints, so it says what happened instead of naming one the user never
+/// chose. A relative path is pinned first: the reader read it against the
+/// process's own directory, and the editor would otherwise ask a
+/// conversation's directory, which may be another one.
+pub fn edit_command(path: &Path) -> opencrabs::ui_core::bang::EditorCommand {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    opencrabs::ui_core::bang::EditorCommand {
+        program: "edit".to_string(),
+        path: Some(path.to_string_lossy().into_owned()),
+        line: None,
+        read_only: false,
+        flags: Vec::new(),
+    }
+}
+
+/// Whether `path` is a copy a paired crab sent over. Those land under
+/// `remote_cache/<host>/` in the profile home (#3321). A copy is a cache
+/// entry and not the host's file: the editor would save the cache and the
+/// crab would never see the change, so the reader offers no edit for one.
+pub fn is_fetched_copy(path: &Path, home: &Path) -> bool {
+    path.starts_with(home.join(opencrabs::ui_core::remote_cache::CACHE_DIR))
 }
 
 /// A byte count a person can read. Binary units, one decimal below ten so
@@ -513,8 +548,10 @@ pub fn launch(command: &[String]) {
     }
 }
 
-/// The two file actions, shared by all three kinds so they are always in the
-/// same place: open the file in its application, or show it in its folder.
+/// The file actions, shared by all three kinds so they are always in the
+/// same place: edit the file in the built-in editor (#3506), open it in its
+/// application, or show it in its folder. `edit` is `None` where there is
+/// nothing to edit: a picture, a clip, or a copy a paired crab sent over.
 /// `can_open` is false when the file is gone: opening nothing is a dead
 /// button, so reveal, which shows the folder it used to be in, is the only
 /// action left.
@@ -523,8 +560,12 @@ pub fn actions_row(
     can_open: bool,
     open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     reveal: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    edit: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
 ) -> AnyElement {
     let mut row = div().flex().flex_row().justify_end().gap_2();
+    if let Some(edit) = edit {
+        row = row.child(action_button("preview-edit", "edit", edit));
+    }
     if can_open {
         row = row.child(action_button("preview-open", open_label, open));
     }
@@ -964,6 +1005,53 @@ mod tests {
         assert_eq!(preview.name(), "screenshot.png");
         assert_eq!(preview.extension(), "png");
         assert_eq!(preview.path, p("screenshot.png"));
+    }
+
+    /// The edit action is for what has text to hand over (#3506): a file,
+    /// never a picture, a clip, or a message, which has no file at all.
+    #[test]
+    fn a_file_can_be_edited_and_nothing_else_can() {
+        assert!(Preview::of(p("notes.md")).can_edit());
+        assert!(Preview::of(p("sheet.pdf")).can_edit());
+        assert!(!Preview::of(p("shot.png")).can_edit());
+        assert!(!Preview::of(p("clip.mov")).can_edit());
+        assert!(!Preview::message("a long reply".into()).can_edit());
+    }
+
+    /// The reader's edit asks the editor for the shown file, editable, with
+    /// no line and no flags (#3506): nothing was typed, so nothing is
+    /// carried over from a command the user never wrote.
+    #[test]
+    fn the_edit_command_names_the_file_and_asks_for_a_writable_buffer() {
+        let command = edit_command(&p("notes.md"));
+        assert_eq!(command.program, "edit");
+        assert!(
+            command.path.as_deref().is_some_and(|path| {
+                Path::new(path).is_absolute() && path.ends_with("notes.md")
+            })
+        );
+        assert_eq!(command.line, None);
+        assert!(!command.read_only);
+        assert!(command.flags.is_empty());
+    }
+
+    /// A copy a paired crab sent over lives under the profile's cache and
+    /// is not the crab's file (#3506): editing it would save the cache.
+    #[test]
+    fn a_fetched_copy_is_recognised_by_its_cache_directory() {
+        let home = p("home");
+        let copy = home
+            .join("remote_cache")
+            .join("crab-1a2b3c4d")
+            .join("ab12cd34-notes.md");
+        assert!(is_fetched_copy(&copy, &home));
+        // The user's own files are not in the cache, even when a folder
+        // happens to be named like one.
+        assert!(!is_fetched_copy(
+            &home.join("projects").join("remote_cache.md"),
+            &home,
+        ));
+        assert!(!is_fetched_copy(&p("notes.md"), &home));
     }
 
     #[test]

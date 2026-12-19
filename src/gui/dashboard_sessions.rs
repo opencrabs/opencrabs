@@ -872,6 +872,18 @@ impl Dashboard {
         self.preview_document = None;
     }
 
+    /// The reader's `edit` (#3506): hand the shown file to the built-in
+    /// editor and take the reader down. It is the editor `!vi` opens, so a
+    /// clicked file gets the same rich document, the same edit face and the
+    /// same `cmd-s`, and the reader stops being a dead end for a file that
+    /// has text in it. The reader closes first: two overlays up at once
+    /// would leave the editor's keys answering a scrim behind it.
+    fn edit_previewed_file(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        logging::info(&format!("preview: edit {}", path.display()));
+        self.close_preview();
+        self.open_editor(None, preview::edit_command(&path), cx);
+    }
+
     /// Read a long message in the document reader (#3053). When the window has
     /// written the row's markdown to the conversation's project files, the
     /// reader opens THAT file (#3064): the card on the row names it, so reading
@@ -954,11 +966,26 @@ impl Dashboard {
                     preview::launch(&preview::reveal_command(&path));
                 })
             };
+            let edit_file = {
+                let path = path.clone();
+                cx.listener(move |this, _ev, _window, cx| {
+                    this.edit_previewed_file(path.clone(), cx);
+                })
+            };
+            // The editor is offered for a file this machine holds, in a
+            // conversation it can open in (#3506). A copy a paired crab sent
+            // over is a cache entry (#3321): saved, it would change the
+            // cache and never reach the crab's own file.
+            let can_edit = open.can_edit()
+                && open.path.exists()
+                && self.chat_state.session().is_some()
+                && !preview::is_fetched_copy(&open.path, &opencrabs::config::opencrabs_home());
             Some(preview::actions_row(
                 open.open_label(),
                 open.path.exists(),
                 open_file,
                 reveal_file,
+                can_edit.then_some(edit_file),
             ))
         };
         let wheel = cx.listener(|this, ev: &ScrollWheelEvent, _window, cx| {

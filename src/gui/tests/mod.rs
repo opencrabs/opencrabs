@@ -32,6 +32,8 @@ mod onboard_voice_flow_test;
 mod onboard_voice_test;
 mod plan_strip_test;
 mod pool_door_test;
+// The reader's edit hands the file to the built-in editor (#3506).
+mod preview_edit_test;
 mod prompt_files_test;
 mod working_state_test;
 // Each crab is a collapsible session card in the rail (#3411).
