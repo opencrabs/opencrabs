@@ -15,6 +15,15 @@ pub static HOME_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// returning the same answer twice, must take THIS lock.
 pub static MODEL_CACHE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Process-wide lock for tests that read or mutate the live docs index
+/// global (`ui_core::docs_index::LIVE`). The seeker merge tests load a
+/// fixture index, the fallback test clears it, and the ranking proptest
+/// paints twice and compares: without THIS lock a swap between two paints
+/// (or between a load and a query) fails a test neither side caused (#3471).
+/// Every writer of that global, and every test whose rows depend on it
+/// staying put, must take this lock.
+pub static DOCS_INDEX_LIVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub mod a2a_agent_card_test;
 pub mod a2a_context_continuity_test;
 pub mod a2a_debate_test;
@@ -348,6 +357,7 @@ pub mod doc_gen_pdf_test;
 pub mod doc_gen_pptx_test;
 pub mod doc_gen_xlsx_test;
 pub mod docs_heartbeat_witness_test;
+pub mod docs_index_test;
 pub mod docs_provider_timeout_witness_test;
 pub mod doctor_db_snapshot_test;
 pub mod doctor_fix_test;
