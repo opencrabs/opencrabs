@@ -175,7 +175,10 @@ fn office_text_sync_returns_pptx_text_without_metadata() {
 fn office_text_sync_returns_docx_text() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("doc.docx");
-    write_zip(&path, &[("word/document.xml", &docx_xml(&["Sync docx body"]))]);
+    write_zip(
+        &path,
+        &[("word/document.xml", &docx_xml(&["Sync docx body"]))],
+    );
     let text = office_text_sync(&path).expect("docx extracts");
     assert!(text.contains("Sync docx body"), "{text}");
 }
