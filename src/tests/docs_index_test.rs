@@ -29,7 +29,7 @@ fn insert(node: &mut Value, stem: &str, id: &str, tf: f64) {
 fn trie(leaves: &[(&str, &str, f64)]) -> Value {
     let mut root = json!({ "docs": {} });
     for (stem, id, tf) in leaves {
-        insert(&mut root, stem, id, tf);
+        insert(&mut root, stem, id, *tf);
     }
     root
 }
