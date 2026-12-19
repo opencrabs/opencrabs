@@ -569,3 +569,83 @@ fn the_readme_documents_the_client_and_launch_flags() {
          list it, so the only way to find it is to read the script"
     );
 }
+
+// #3421: the shipped Linux binary links libasound.so.2 (and libgomp, libstdc++,
+// OpenSSL 3) at load time, so a minimal VPS exits 127 before the agent can run.
+// The installer used to install only poppler and then tell the user to "run it
+// again". It must install the runtime set CI already checks with, before launch.
+#[test]
+fn the_installer_installs_the_linux_runtime_libraries_the_binary_needs() {
+    let src = script();
+    let start = src
+        .find("install_runtime_libs() {")
+        .expect("installer must define a runtime-library step (#3421)");
+    let body = src
+        .get(start..)
+        .and_then(|tail| tail.find("\n}\n"))
+        .and_then(|end| src.get(start..start + end))
+        .expect("runtime-library step closes");
+    // The exact set check-linux-asset-starts.sh installs on ubuntu:24.04.
+    for pkg in ["libgomp1", "libstdc++6", "libssl3t64", "libasound2t64"] {
+        assert!(
+            body.contains(pkg),
+            "the runtime step must install {pkg}: it is in the shipped binary's \
+             NEEDED list, so without it every command exits 127 (#3421)"
+        );
+    }
+    assert!(
+        body.contains("sudo apt-get install libgomp1 libstdc++6 libssl3t64 libasound2t64"),
+        "a failed install must print the exact apt command, not leave the user \
+         with a binary that will not start (#3421)"
+    );
+    // It must run in the default deps path, before the binary is launched.
+    let call = src
+        .find("  install_runtime_libs\n  install_poppler")
+        .expect("the deps path must call the runtime step");
+    let launch = src.find("Starting OpenCrabs...").expect("launch step");
+    assert!(
+        call < launch,
+        "the runtime libraries must be installed before the binary is launched, \
+         or the first launch still exits 127 (#3421)"
+    );
+}
+
+// #3421: a first-launch exit 127 is the loader refusing a missing NEEDED
+// library. The generic "run it again" is useless; the installer must capture
+// the loader message and name the package that provides the missing .so.
+#[test]
+fn a_loader_failure_names_the_missing_library_and_its_package() {
+    let src = script();
+    assert!(
+        src.contains(r#"[ "$launch_status" -eq 127 ]"#),
+        "the hand-off must special-case exit 127, the loader's missing-library \
+         status (#3421)"
+    );
+    assert!(
+        src.contains("error while loading shared libraries"),
+        "the installer must parse the loader's missing-library message (#3421)"
+    );
+    assert!(
+        src.contains("libasound.so.*) pkg_apt=\"libasound2t64\""),
+        "a missing libasound.so.2 must name libasound2t64, the package that \
+         provides it on Ubuntu 24.04 (#3421)"
+    );
+}
+
+// #3421: the README runtime section claimed libasound.so.2 was absent from the
+// binary's NEEDED list. objdump -p on the published v0.6.2 asset proves it is
+// present. The docs must agree with the artifact and with the installer.
+#[test]
+fn the_readme_runtime_section_matches_the_shipped_binarys_needed_list() {
+    let readme = fs::read_to_string("README.md").expect("README.md readable");
+    assert!(
+        readme.contains("sudo apt-get install libgomp1 libstdc++6 libssl3t64 libasound2t64"),
+        "the README runtime apt line must install the full NEEDED set, including \
+         libasound2t64 (#3421)"
+    );
+    assert!(
+        !readme.contains("ALSA is not: `libasound.so.2` does not appear"),
+        "the README must not claim libasound.so.2 is absent: it is in the \
+         shipped binary's NEEDED list (#3421)"
+    );
+}

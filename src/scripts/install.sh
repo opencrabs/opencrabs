@@ -236,6 +236,8 @@ if [ "$DRY_RUN" -eq 1 ]; then
     info "Dry run: would land OpenCrabs Desktop.app in ${APP_DIR}"
   [ "$OS" = "linux" ] && [ "$CLIENT" != "terminal" ] &&
     info "Dry run: would install opencrabs-gui and its launcher entry"
+  [ "$WITH_DEPS" -eq 1 ] && [ "$OS" = "linux" ] &&
+    info "Dry run: would also install the Linux runtime libraries (libgomp, libstdc++, OpenSSL 3, ALSA)"
   [ "$WITH_DEPS" -eq 1 ] && info "Dry run: would also make sure poppler (pdftoppm) is present"
   [ "$WITH_PATH_ENTRY" -eq 1 ] &&
     info "Dry run: would add ${INSTALL_DIR} to your shell startup file if it is not already on PATH"
@@ -407,10 +409,43 @@ install_poppler() {
   fi
 }
 
+# The shipped Linux binary links these at load time (objdump -p NEEDED on the
+# release asset): libgomp.so.1, libstdc++.so.6, libssl.so.3/libcrypto.so.3 and
+# libasound.so.2. A minimal/VPS image has none of them, so the loader refuses to
+# start the binary and every command exits 127. Install the same set CI checks
+# with (scripts/check-linux-asset-starts.sh). Best effort and opt-out like
+# poppler: on failure print the exact command instead of leaving the user with a
+# binary that will not run. macOS and Windows need nothing here.
+install_runtime_libs() {
+  [ "$OS" = "linux" ] || return 0
+  info "Installing Linux runtime libraries the binary links at load time..."
+  if command -v apt-get >/dev/null 2>&1; then
+    if ! {
+      as_root env DEBIAN_FRONTEND=noninteractive apt-get update -qq &&
+        as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y libgomp1 libstdc++6 libssl3t64 libasound2t64
+    }; then
+      warn "Could not install the runtime libraries. Run this yourself, then start opencrabs:"
+      warn "  sudo apt-get install libgomp1 libstdc++6 libssl3t64 libasound2t64"
+    fi
+  elif command -v dnf >/dev/null 2>&1; then
+    as_root dnf install -y libgomp openssl-libs alsa-lib libstdc++ ||
+      warn "Could not install the runtime libraries. Run: sudo dnf install libgomp openssl-libs alsa-lib libstdc++"
+  elif command -v pacman >/dev/null 2>&1; then
+    as_root pacman -S --noconfirm --needed gcc-libs openssl alsa-lib ||
+      warn "Could not install the runtime libraries. Run: sudo pacman -S gcc-libs openssl alsa-lib"
+  else
+    warn "No supported package manager detected (apt/dnf/pacman). The binary needs libgomp, libstdc++, OpenSSL 3 and ALSA (libasound.so.2):"
+    warn "  Debian/Ubuntu: sudo apt-get install libgomp1 libstdc++6 libssl3t64 libasound2t64"
+    warn "  Fedora/RHEL:   sudo dnf install libgomp openssl-libs alsa-lib libstdc++"
+    warn "  Arch:          sudo pacman -S gcc-libs openssl alsa-lib"
+  fi
+}
+
 if [ "$WITH_DEPS" -eq 1 ]; then
+  install_runtime_libs
   install_poppler
 else
-  info "Skipped poppler (--no-deps), so PDF page rendering needs it installed by hand"
+  info "Skipped runtime libraries and poppler (--no-deps). On Linux the binary needs libgomp, libstdc++, OpenSSL 3 and ALSA installed by hand, and PDF rendering needs poppler"
 fi
 
 case ":${PATH}:" in
@@ -488,6 +523,36 @@ else
   # and gives the user their prompt back when they quit.
   launch_status=0
   "${INSTALL_DIR}/opencrabs" </dev/tty || launch_status=$?
-  [ "$launch_status" -eq 0 ] ||
-    warn "OpenCrabs exited with status ${launch_status}. Run 'opencrabs' to try again."
+  if [ "$launch_status" -ne 0 ]; then
+    if [ "$launch_status" -eq 127 ] && [ "$OS" = "linux" ]; then
+      # 127 here is the loader refusing a missing NEEDED library, not a crash.
+      # Probe with --version (no TUI, fails fast) to capture the loader message
+      # and name the package, instead of the useless "run it again". The probe
+      # itself exits 127, so guard it: set -e would otherwise kill the script.
+      loader_err="$("${INSTALL_DIR}/opencrabs" --version 2>&1 >/dev/null || true)"
+      missing_so="$(printf '%s\n' "$loader_err" | sed -n 's/.*error while loading shared libraries: \([^:]*\):.*/\1/p' | head -n1 || true)"
+      if [ -n "$missing_so" ]; then
+        warn "OpenCrabs cannot start: the loader is missing ${missing_so}."
+        case "$missing_so" in
+          libasound.so.*) pkg_apt="libasound2t64"; pkg_dnf="alsa-lib"; pkg_pacman="alsa-lib" ;;
+          libgomp.so.*) pkg_apt="libgomp1"; pkg_dnf="libgomp"; pkg_pacman="gcc-libs" ;;
+          libstdc++.so.*) pkg_apt="libstdc++6"; pkg_dnf="libstdc++"; pkg_pacman="gcc-libs" ;;
+          libssl.so.* | libcrypto.so.*) pkg_apt="libssl3t64"; pkg_dnf="openssl-libs"; pkg_pacman="openssl" ;;
+          *) pkg_apt=""; pkg_dnf=""; pkg_pacman="" ;;
+        esac
+        if [ -n "$pkg_apt" ]; then
+          warn "Install it, then run 'opencrabs':"
+          command -v apt-get >/dev/null 2>&1 && warn "  sudo apt-get install ${pkg_apt}"
+          command -v dnf >/dev/null 2>&1 && warn "  sudo dnf install ${pkg_dnf}"
+          command -v pacman >/dev/null 2>&1 && warn "  sudo pacman -S ${pkg_pacman}"
+        else
+          warn "Install the package that provides ${missing_so}, then run 'opencrabs'."
+        fi
+      else
+        warn "OpenCrabs exited with status ${launch_status}. Run 'opencrabs' to try again."
+      fi
+    else
+      warn "OpenCrabs exited with status ${launch_status}. Run 'opencrabs' to try again."
+    fi
+  fi
 fi

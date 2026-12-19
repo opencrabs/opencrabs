@@ -151,7 +151,7 @@ OpenCrabs runs as **one binary on your terminal**, with a **desktop app** beside
 | | **OpenCrabs** (Rust) | **Node.js Frameworks** (e.g. Open Claw) |
 |---|---|---|
 | **Binary size** | **105–126 MB** for the terminal binary and **107–138 MB** for the desktop app on Linux and macOS, 145 MB and 148 MB on Windows (v0.6.2 release archives) | **1 GB+** `node_modules` with hundreds of transitive packages |
-| **Runtime** | Nothing to install on macOS. On Linux the terminal binary needs `libgomp1` and OpenSSL 3, and the desktop window needs a display and a Vulkan driver. On Windows, keep the four DLLs from the archive beside the executables | Requires Node.js runtime + npm install |
+| **Runtime** | Nothing to install on macOS. On Linux the terminal binary needs `libgomp1`, `libstdc++6`, OpenSSL 3 (`libssl3t64`) and ALSA (`libasound2t64`), and the desktop window needs a display and a Vulkan driver. On Windows, keep the four DLLs from the archive beside the executables | Requires Node.js runtime + npm install |
 | **Attack surface** | Zero network listeners by default. Outbound HTTPS only. The A2A gateway, the daemon health port and the drop agent open a port only when you turn them on | Server infrastructure: open ports, auth layers, middleware |
 | **API key security** | Keys on your machine only. `zeroize` clears them from RAM on drop, `[REDACTED]` in all debug output | Keys in env vars or config. GC doesn't guarantee memory clearing. Heap dumps can leak secrets |
 | **Data residency** | 100% local — SQLite DB, embeddings, brain files, all in `~/.opencrabs/` | Server-side storage, potential multi-tenant data, network transit |
@@ -2406,13 +2406,13 @@ Then just type `opencrabs` to start. The onboarding wizard handles everything on
 > **Linux runtime dependencies:** The pre-built binary links against system libraries that may not be installed on minimal/VPS images:
 > ```bash
 > # Debian/Ubuntu
-> sudo apt-get install libgomp1 libssl3t64
+> sudo apt-get install libgomp1 libstdc++6 libssl3t64 libasound2t64
 > # Fedora/RHEL
-> sudo dnf install libgomp openssl-libs
+> sudo dnf install libgomp openssl-libs alsa-lib libstdc++
 > # Arch
-> sudo pacman -S gcc-libs openssl
+> sudo pacman -S gcc-libs openssl alsa-lib
 > ```
-> `libgomp1` is required for the binary to start at all: it is a hard link-time dependency of the local embedding engine (`llama-cpp-2`), and without it every command fails with `error while loading shared libraries: libgomp.so.1`. OpenSSL 3 is a hard dependency as well: `libssl.so.3` and `libcrypto.so.3` are in the shipped binary's `NEEDED` list (checked with `objdump -p` on the linux-amd64 archive), which Ubuntu 24.04 and newer package as `libssl3t64`. ALSA is not: `libasound.so.2` does not appear in that list, so `apt-get install libasound2` is not needed and the virtual-package trap there no longer applies. macOS binaries have no extra prerequisites. The Windows zip carries its four MSVC runtime DLLs beside the exes, so it needs no vc_redist install either, provided you keep the archive layout.
+> `libgomp1` is required for the binary to start at all: it is a hard link-time dependency of the local embedding engine (`llama-cpp-2`), and without it every command fails with `error while loading shared libraries: libgomp.so.1`. OpenSSL 3 is a hard dependency as well: `libssl.so.3` and `libcrypto.so.3` are in the shipped binary's `NEEDED` list (checked with `objdump -p` on the linux-amd64 archive), which Ubuntu 24.04 and newer package as `libssl3t64`. ALSA is a hard dependency too: `libasound.so.2` is in that same `NEEDED` list, because the default build links `local-stt` (via `rodio`), which opens ALSA at load time, so the loader refuses to start the binary without it. On Ubuntu 24.04 and newer install `libasound2t64` (`libasound2` is a virtual package there); on older releases it is `libasound2`. `libstdc++6` is needed as well. The one-line installer installs this whole set automatically on Linux. macOS binaries have no extra prerequisites. The Windows zip carries its four MSVC runtime DLLs beside the exes, so it needs no vc_redist install either, provided you keep the archive layout.
 >
 > **Local TTS (Piper or Kokoro) additionally requires Python 3 with the `venv` module:**
 > ```bash
