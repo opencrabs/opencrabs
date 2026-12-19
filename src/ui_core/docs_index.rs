@@ -1,7 +1,7 @@
 //! The live docs search index: the site's own vocabulary, not a frozen
 //! keyword list (#3471).
 //!
-//! The compiled catalogue in [`super::docs`] answers instantly and offline,
+//! The compiled catalogue in [`crate::ui_core::docs`] answers instantly and offline,
 //! but its keywords are hand-written, so a query phrased outside them misses
 //! ("remote access" found nothing while the docs' own text says "remote").
 //! The docs site publishes a full mdBook search index built from that text.
@@ -34,11 +34,11 @@ use elasticlunr::Language;
 use elasticlunr::lang::{self, English};
 use serde::Deserialize;
 
-use super::docs::DOCS_BASE;
-use super::remote_cache;
+use crate::ui_core::docs::DOCS_BASE;
+use crate::ui_core::remote_cache;
 
 /// One section the live index matched. The path is the sitemap's spelling
-/// (leading slash, fragment kept) so `super::docs::url` composes it and the
+/// (leading slash, fragment kept) so `crate::ui_core::docs::url` composes it and the
 /// row deep-links to the exact section, not just the page.
 #[derive(Clone, Debug)]
 pub struct DocsHit {
