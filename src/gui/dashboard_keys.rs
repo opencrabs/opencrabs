@@ -314,6 +314,19 @@ impl Dashboard {
             cx.notify();
             return;
         }
+        // Esc inside the cache price breakdown closes only that detail and
+        // stays on Usage. The screen chord below maps Esc on Usage to
+        // LeaveUsage, so without this guard it fired first and dropped the
+        // reader back to Chat with the breakdown still notionally open. The
+        // grid's own Esc (detail closed) still leaves for Chat as before.
+        if self.screen == Screen::Usage
+            && self.dash.cache_detail_open
+            && ev.keystroke.key == "escape"
+        {
+            self.dash.cache_detail_open = false;
+            cx.notify();
+            return;
+        }
         let screen_action = screen_chord(&ev.keystroke.key, mods, self.screen);
         // The screen chords are answered by one pure table and they must work
         // while typing, so they sit before the editor focus gate: the editor
