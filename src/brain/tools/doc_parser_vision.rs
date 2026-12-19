@@ -16,7 +16,7 @@ use super::doc_parser_pdf::{
 };
 use super::error::{Result, ToolError};
 use super::provider_vision::ProviderVisionTool;
-use super::r#trait::{Tool, ToolExecutionContext};
+use super::r#trait::{Tool, ToolExecutionContext, ToolResult};
 use crate::config::Config;
 use crate::utils::file_extract::is_vision_available;
 use crate::utils::pdf_graphics::load_document;
@@ -29,6 +29,16 @@ use std::time::Duration;
 /// it and sends every page to vision. A scanned book keeps the text reader
 /// busy for minutes on pages that are going to vision anyway.
 const LAYER_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long one page's vision read may take before `read_page` stops waiting
+/// and keeps the render (#3387). A detached or headless provider call can hang
+/// forever; without this bound one stuck page wedges the whole document and
+/// the agent sits in Running until it is killed.
+const VISION_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How long one page may take to render before `read_page` gives up on it.
+/// The render is local CPU work; a minute is generous for a single page.
+const RENDER_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How many visual pages are read at once (#3392).
 ///
@@ -281,15 +291,34 @@ async fn read_page(
         .to_string_lossy()
         .to_string();
     let path_owned = path.to_path_buf();
-    let image = tokio::task::spawn_blocking(move || {
-        crate::utils::pdf_vision::render_pdf_page(
-            path_owned.to_str().unwrap_or_default(),
-            page,
-            &page_dir,
-        )
-    })
+    // The render is local CPU work, but a stuck pdfium call must not wedge the
+    // document either (#3387). Stop waiting on timeout; the thread runs out on
+    // its own, like the text layer above.
+    let image = match tokio::time::timeout(
+        RENDER_TIMEOUT,
+        tokio::task::spawn_blocking(move || {
+            crate::utils::pdf_vision::render_pdf_page(
+                path_owned.to_str().unwrap_or_default(),
+                page,
+                &page_dir,
+            )
+        }),
+    )
     .await
-    .unwrap_or_else(|error| Err(format!("the render task failed: {error}")));
+    {
+        Ok(joined) => joined.unwrap_or_else(|error| Err(format!("the render task failed: {error}"))),
+        Err(_) => {
+            tracing::warn!(
+                "[PDF Read] page {page} of {} not rendered within {} s",
+                path.display(),
+                RENDER_TIMEOUT.as_secs()
+            );
+            Err(format!(
+                "the page render timed out after {} s",
+                RENDER_TIMEOUT.as_secs()
+            ))
+        }
+    };
 
     let image = match image {
         Ok(image) => image,
@@ -315,9 +344,26 @@ async fn read_page(
         "image": image.to_string_lossy(),
         "question": prompt,
     });
-    match tool.execute(input, context).await {
-        Ok(result) if result.success => VisionRead::Read(result.output),
-        Ok(result) => {
+    read_rendered_bounded(tool.execute(input, context), image, page, VISION_TIMEOUT).await
+}
+
+/// Read a rendered page through vision, bounded by `bound`. A detached or
+/// headless provider call can hang forever; without a bound one stuck page
+/// wedges the whole document (#3387). On timeout the render is kept and the
+/// page comes back `Unread`. Generic over the execute future so the timeout
+/// path is testable without a live provider.
+async fn read_rendered_bounded<F>(
+    execute: F,
+    image: PathBuf,
+    page: usize,
+    bound: Duration,
+) -> VisionRead
+where
+    F: std::future::Future<Output = Result<ToolResult>>,
+{
+    match tokio::time::timeout(bound, execute).await {
+        Ok(Ok(result)) if result.success => VisionRead::Read(result.output),
+        Ok(Ok(result)) => {
             let error = result
                 .error
                 .unwrap_or_else(|| "the vision call returned nothing".to_string());
@@ -327,10 +373,20 @@ async fn read_page(
                 rendered: Some(image),
             }
         }
-        Err(error) => {
+        Ok(Err(error)) => {
             tracing::warn!("[PDF Read] page {page} was not read by vision: {error}");
             VisionRead::Unread {
                 error: format!("the vision call failed: {error}"),
+                rendered: Some(image),
+            }
+        }
+        Err(_) => {
+            tracing::warn!(
+                "[PDF Read] page {page} vision read not finished within {} s, keeping the render",
+                bound.as_secs()
+            );
+            VisionRead::Unread {
+                error: format!("the vision read timed out after {} s", bound.as_secs()),
                 rendered: Some(image),
             }
         }
@@ -355,7 +411,11 @@ mod tests {
     use super::super::doc_parser_pdf::{
         MAX_VISION_PAGES, PageOutcome, PagePlan, PdfMode, ReadPlan,
     };
-    use super::{VISION_CONCURRENCY, plan_outcomes, run_ordered};
+    use super::{
+        ToolResult, VISION_CONCURRENCY, VisionRead, plan_outcomes, read_rendered_bounded,
+        run_ordered,
+    };
+    use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -458,5 +518,31 @@ mod tests {
             Some(PageOutcome::Text { page: 3, .. })
         ));
         assert!(placed[1].is_none() && placed[3].is_none());
+    }
+
+    /// A vision read that never comes back is bounded: the page degrades to
+    /// Unread keeping its render, instead of wedging the whole call (#3387).
+    #[tokio::test]
+    async fn a_hanging_vision_read_degrades_to_unread_keeping_the_render() {
+        let image = PathBuf::from("/tmp/page_0001.png");
+        let never = std::future::pending::<super::Result<ToolResult>>();
+        let read = read_rendered_bounded(never, image.clone(), 1, Duration::from_millis(5)).await;
+        match read {
+            VisionRead::Unread { error, rendered } => {
+                assert!(error.contains("timed out"), "{error}");
+                assert_eq!(rendered, Some(image));
+            }
+            other => panic!("a hanging read should degrade to Unread, got {other:?}"),
+        }
+    }
+
+    /// A read that finishes in time still maps through: success becomes Read,
+    /// so the bound did not change the happy path (#3387).
+    #[tokio::test]
+    async fn a_vision_read_that_finishes_in_time_still_maps_through() {
+        let image = PathBuf::from("/tmp/page_0001.png");
+        let done = async { Ok::<_, super::ToolError>(ToolResult::success("the page says hello".to_string())) };
+        let read = read_rendered_bounded(done, image, 1, Duration::from_secs(5)).await;
+        assert_eq!(read, VisionRead::Read("the page says hello".to_string()));
     }
 }
