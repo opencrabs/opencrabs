@@ -17,8 +17,9 @@ use crate::brain::tools::Tool;
 use crate::brain::tools::ToolExecutionContext;
 use crate::brain::tools::bash::{
     BashTool, SudoPlatform, find_sudo_invocations, inject_sudo_password_flags,
-    looks_like_sudo_password_failure, sudo_access_hint, sudo_access_hint_cached, sudo_account_name,
-    sudo_passwordless_state,
+    invalidate_sudo_probe, looks_like_sudo_password_failure, sudo_access_hint,
+    sudo_access_hint_cached, sudo_account_name, sudo_dialog_wanted, sudo_failure_remedy,
+    sudo_passwordless_state, sudo_signal_text,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -45,6 +46,21 @@ fn counting_context(session: Uuid) -> (ToolExecutionContext, Arc<AtomicUsize>) {
         Box::pin(async { Ok(None) })
     }));
     (context, calls)
+}
+
+/// A context with no sudo dialog and a progress sink that records every
+/// system notice, so a test can assert what the human would actually see
+/// on a channel or in the GUI (#3418).
+fn notice_context(session: Uuid) -> (ToolExecutionContext, Arc<std::sync::Mutex<Vec<String>>>) {
+    let notices: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = notices.clone();
+    let mut context = ToolExecutionContext::new(session).with_auto_approve(true);
+    context.progress_callback = Some(Arc::new(move |_session, event| {
+        if let crate::brain::agent::ProgressEvent::SelfHealingAlert { message } = event {
+            sink.lock().expect("notice sink is poisoned").push(message);
+        }
+    }));
+    (context, notices)
 }
 
 async fn run(command: &str, context: &ToolExecutionContext) {
@@ -318,4 +334,175 @@ fn sudo_access_hint_only_fires_for_a_password_wall() {
         "sudo: /etc/sudoers.d/opencrabs: syntax error near line 1"
     ));
     assert!(!looks_like_sudo_password_failure("cat: nope: No such file"));
+}
+
+// ── the root short-circuit (#3420) ───────────────────────────────────
+// Root never gets the dialog: sudo does not authenticate root, and a root
+// container may ship no sudo at all, which the probe reads as "will
+// prompt". `is_root` is injected, so both branches run on a non-root CI
+// host without gating any test on the runner being root.
+
+#[test]
+fn sudo_root_short_circuits_the_dialog_before_the_probe() {
+    // A plain prompting sudo: the non-root branch wants the dialog.
+    let invocations = find_sudo_invocations("sudo systemctl restart nginx");
+    assert!(
+        sudo_dialog_wanted(false, &invocations),
+        "an unprivileged user with a prompting sudo still gets the dialog"
+    );
+    assert!(
+        !sudo_dialog_wanted(true, &invocations),
+        "root is never asked for a password, even when the probe would say 'will prompt'"
+    );
+}
+
+#[test]
+fn sudo_root_short_circuit_keeps_the_non_root_rules() {
+    let never = find_sudo_invocations("sudo -n true");
+    assert!(
+        !sudo_dialog_wanted(false, &never),
+        "-n still fails instead of prompting for an unprivileged user"
+    );
+    assert!(!sudo_dialog_wanted(true, &never));
+    assert!(
+        !sudo_dialog_wanted(false, &[]),
+        "no sudo invocation, no dialog"
+    );
+    assert!(!sudo_dialog_wanted(true, &[]));
+}
+
+#[test]
+fn sudo_root_gets_no_sudoers_remedy() {
+    let remedy = sudo_failure_remedy(true);
+    assert!(
+        !remedy.contains("NOPASSWD") && !remedy.contains("sudoers.d"),
+        "the sudoers rule is pointless under root and the %sudo fallback is over-broad: {remedy}"
+    );
+    assert!(
+        remedy.to_lowercase().contains("drop the sudo prefix"),
+        "the root remedy is to run the command without sudo: {remedy}"
+    );
+    assert_eq!(
+        sudo_failure_remedy(false),
+        sudo_access_hint_cached(),
+        "an unprivileged user keeps the one-time sudoers fix"
+    );
+}
+
+// ── probe cache invalidation (#3419) ─────────────────────────────────
+// The cache is host state, and host state changes mid-run. A completed
+// run that contradicts the cached answer drops it, so the next call
+// re-probes. Evidence is injected at the function boundary, so no test
+// depends on the host's real sudo state.
+
+#[test]
+fn sudo_cache_invalidates_a_stale_passwordless_on_a_password_wall() {
+    let session = Uuid::new_v4();
+    seed_probe(session, true);
+    invalidate_sudo_probe(session, false, "sudo: a password is required");
+    assert!(
+        sudo_passwordless_state()
+            .read()
+            .expect("sudo probe cache is poisoned")
+            .get(&session)
+            .is_none(),
+        "sudo -k or an expired timestamp contradicts the cached 'nothing to ask'"
+    );
+}
+
+#[test]
+fn sudo_cache_invalidates_a_stale_prompt_needed_on_success() {
+    let session = Uuid::new_v4();
+    seed_probe(session, false);
+    invalidate_sudo_probe(session, true, "");
+    assert!(
+        sudo_passwordless_state()
+            .read()
+            .expect("sudo probe cache is poisoned")
+            .get(&session)
+            .is_none(),
+        "a success while the cache says 'will prompt' means the NOPASSWD fix landed"
+    );
+}
+
+#[test]
+fn sudo_cache_keeps_an_answer_the_run_agrees_with() {
+    let session = Uuid::new_v4();
+    seed_probe(session, true);
+    invalidate_sudo_probe(session, true, "");
+    assert_eq!(
+        sudo_passwordless_state()
+            .read()
+            .expect("sudo probe cache is poisoned")
+            .get(&session),
+        Some(&true),
+        "a success agrees with the cached 'nothing to ask'"
+    );
+    seed_probe(session, false);
+    invalidate_sudo_probe(session, false, "cat: nope: No such file");
+    assert_eq!(
+        sudo_passwordless_state()
+            .read()
+            .expect("sudo probe cache is poisoned")
+            .get(&session),
+        Some(&false),
+        "an ordinary failure is not a password wall, so the answer stands"
+    );
+}
+
+// ── the visible signal on dialog-less surfaces (#3418) ───────────────
+// A channel, the GUI and the daemon have no password dialog. The wall
+// must still reach the human: a system notice through the progress
+// bridge, naming the command, the account and the shared fix. The sink
+// is injected, so no test depends on a real channel being wired.
+
+#[test]
+fn sudo_signal_text_names_the_command_account_and_fix() {
+    let text = sudo_signal_text("sudo systemctl restart nginx");
+    assert!(text.contains("sudo systemctl restart nginx"), "{text}");
+    assert!(text.contains(&sudo_account_name()), "{text}");
+    assert!(
+        text.contains(sudo_access_hint_cached()),
+        "the notice reuses the shared remedy instead of duplicating it: {text}"
+    );
+    #[cfg(unix)]
+    assert!(text.contains("euid"), "the notice names the euid: {text}");
+}
+
+#[tokio::test]
+async fn sudo_signal_fires_on_a_surface_with_no_dialog() {
+    let session = Uuid::new_v4();
+    seed_probe(session, false);
+    let (context, notices) = notice_context(session);
+    assert!(context.sudo_callback.is_none());
+
+    run("sudo true", &context).await;
+
+    let notices = notices.lock().expect("notice sink is poisoned");
+    assert_eq!(
+        notices.len(),
+        1,
+        "one visible signal, not just a text append"
+    );
+    assert!(notices[0].contains("sudo true"), "{}", notices[0]);
+    assert!(notices[0].contains(&sudo_account_name()), "{}", notices[0]);
+    assert!(
+        notices[0].contains(sudo_access_hint_cached()),
+        "{}",
+        notices[0]
+    );
+}
+
+#[tokio::test]
+async fn sudo_signal_stays_quiet_when_there_is_nothing_to_ask() {
+    let session = Uuid::new_v4();
+    seed_probe(session, true);
+    let (context, notices) = notice_context(session);
+
+    run("sudo true", &context).await;
+
+    assert!(
+        notices.lock().expect("notice sink is poisoned").is_empty(),
+        "a passwordless host has no wall to signal"
+    );
 }

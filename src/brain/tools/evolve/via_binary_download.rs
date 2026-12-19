@@ -48,7 +48,7 @@ impl EvolveTool {
         // Only an operator who explicitly set evolve_allow_root=false is
         // refused here, with a note on what to do. The checksum verification
         // below is the real integrity gate and runs regardless.
-        if super::verify::running_as_root()
+        if crate::utils::process::running_as_root()
             && !crate::config::Config::current().agent.evolve_allow_root
         {
             return Ok(ToolResult::error(

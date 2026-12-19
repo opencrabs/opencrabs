@@ -164,6 +164,9 @@ fn a_new_thread_is_born_busy() {
 /// The voice reply reports from its own clone, so the arm where the job never
 /// reached a worker can still clear the card. Sending from the moved `sink`
 /// there does not compile, and the bug it hides is a card stuck on "speaking".
+/// That arm reports `VoiceReplyFailed`, which takes the segment off the card and
+/// says why (#3482); `VoiceReplyDone` clears it silently. Either keeps the card
+/// off "speaking" (#3092).
 #[test]
 fn the_voice_reply_clones_the_sink_before_the_spawn() {
     let body = fn_body(AGENT_BRIDGE, "pub fn spawn_speak_reply(");
@@ -174,8 +177,16 @@ fn the_voice_reply_clones_the_sink_before_the_spawn() {
         .find("spawn_worker(\"gui-voice-reply\"")
         .expect("the voice reply runs on the lane");
     assert!(clone < spawn, "the clone has to exist before the closure");
+    // Pin the failure arm itself, not the whole body: the worker closure also
+    // sends `VoiceReplyFailed`, so a body-wide check would pass even if the arm
+    // that never reached a worker forgot to clear the card.
+    let arm_at = body
+        .find("if let Err(e) = spawned {")
+        .expect("the spawn-failure arm exists");
+    let failure_arm = body.get(arm_at..).expect("the failure arm is in the body");
     assert!(
-        body.contains("TurnEvent::VoiceReplyDone"),
+        failure_arm.contains("sink.send(TurnEvent::VoiceReplyFailed")
+            || failure_arm.contains("sink.send(TurnEvent::VoiceReplyDone"),
         "a job that never reached a worker still has to clear the card"
     );
 }

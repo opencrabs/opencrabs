@@ -3175,26 +3175,18 @@ impl Render for Dashboard {
                     cx.notify();
                 },
             ))
-            // The drop itself: every path that is a real file becomes a chip
-            // in the input, through the same attach path the paperclip uses.
+            // The drop itself: files become chips and a folder becomes its
+            // local path as text, in the composer the keyboard owns (#3491).
             .on_drop::<ExternalPaths>(cx.listener(|this, ev: &ExternalPaths, window, cx| {
                 let paths = ev.paths().to_vec();
                 this.drag_seen = None;
-                // A dropped file belongs to the composer the keyboard owns,
-                // which in a split is the focused pane's own field (#2610).
+                // A drop belongs to the composer the keyboard owns, which in a
+                // split is the focused pane's own field (#2610).
                 let composer = this.composer_entity(cx);
-                let added = composer.update(cx, |editor, cx| {
-                    let added = editor.attach_paths(paths);
-                    if added > 0 {
-                        cx.notify();
-                        // A drop is a request to type, so the caret goes
-                        // to the input rather than leaving the window with
-                        // no focused element.
-                        editor.focus_handle.focus(window);
-                    }
-                    added
+                let changed = composer.update(cx, |editor, cx| {
+                    editor.attach_dropped_paths(paths, window, cx)
                 });
-                if added > 0 {
+                if changed {
                     cx.notify();
                 }
             }))
@@ -4066,6 +4058,10 @@ impl Render for Dashboard {
                 window_controls::Control::Maximize => window.zoom_window(),
                 window_controls::Control::Close => cx.quit(),
             }));
+        #[cfg(target_os = "linux")]
+        if let Some(resize_overlay) = window_controls::resize_overlay(decorations, window) {
+            root = root.child(resize_overlay);
+        }
         if let Some(cluster) = window_controls::cluster(decorations, on_control) {
             root = root.child(cluster);
         }

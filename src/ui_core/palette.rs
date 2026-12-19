@@ -448,10 +448,12 @@ pub enum PaletteAction {
     /// instruction, so the work happens in the conversation the user is
     /// already in and the config write goes through the normal gate (#2462).
     SetupChannel(Channel),
-    /// A documentation page, held as the path the sitemap publishes. The
-    /// frontends compose the URL with `ui_core::docs::url`, so the host lives
-    /// in one place.
-    OpenDocs(&'static str),
+    /// A documentation page or section, held as the path the sitemap
+    /// publishes. Live index hits keep their `#section` fragment (#3471).
+    /// Owned because live hits arrive as runtime strings, not compiled-in
+    /// literals. The frontends compose the URL with `ui_core::docs::url`, so
+    /// the host lives in one place.
+    OpenDocs(String),
     /// The miss row's action: start a fresh session and send the typed text
     /// as its first request (#2482). The frontend funnels it through its own
     /// submit seam, so no second session-creation path exists.
@@ -821,9 +823,10 @@ fn score_normalized(query: &NormalizedQuery, item: &PaletteItem) -> Option<u16> 
         }
         total = total.saturating_add(best?);
     }
-    if let PaletteAction::OpenDocs(path) = item.action
+    if let PaletteAction::OpenDocs(path) = &item.action
         && DOC_INTENT_PRIORITIES.iter().any(|(intent, priority_path)| {
-            path == *priority_path && query.groups().iter().flatten().any(|token| token == intent)
+            path.as_str() == *priority_path
+                && query.groups().iter().flatten().any(|token| token == intent)
         })
     {
         total = total.saturating_add(400);
@@ -897,6 +900,11 @@ pub struct PaletteState {
 /// rendered: the card is a launcher, not a catalogue.
 pub const MAX_ROWS: usize = 60;
 
+/// How many live docs sections one query may add (#3471). The site's index
+/// answers with up to 20 hits; the card keeps the best few and the
+/// catalogue keeps every row it already had.
+pub(crate) const LIVE_DOCS_MAX: usize = 8;
+
 /// Rows one Seeker page shows (#2520): the results card clips at 480px,
 /// which fits about seven rows. Arrows, the wheel and PageUp/PageDown all
 /// pass it as the move_by page, and the GUI prints exactly this slice of
@@ -910,6 +918,9 @@ pub const IDLE_REVEAL_DELAY: Duration = Duration::from_secs(3);
 
 impl PaletteState {
     pub fn new(items: Vec<PaletteItem>) -> Self {
+        // Opening the card is the moment the live docs index may be missing
+        // or stale: kick the background refresh, never wait on it (#3471).
+        crate::ui_core::docs_index::kick_refresh();
         Self {
             field: TextField::new(),
             cursor: None,
@@ -1227,6 +1238,37 @@ impl PaletteState {
                 score_normalized(&normalized, &item).map(|score| PaletteRow { item, score })
             })
             .collect();
+        // Live docs sections join the typed card (#3471): the catalogue
+        // knows pages, the site's own index knows the section inside the
+        // page. The floor puts a hit in the keyword band, above subtitle
+        // and description matches but never above a title match; a hit
+        // whose own title matches keeps the higher score. No index loaded
+        // means no hits, and the card stays exactly what it was offline.
+        if !idle
+            && self.pick.is_none()
+            && matches!(self.kind_filter, None | Some(PaletteKind::Docs))
+        {
+            for (rank, hit) in crate::ui_core::docs_index::search(self.field.text())
+                .iter()
+                .take(LIVE_DOCS_MAX)
+                .enumerate()
+            {
+                if rows.iter().any(|row| {
+                    matches!(&row.item.action, PaletteAction::OpenDocs(path) if path == &hit.path)
+                }) {
+                    continue;
+                }
+                let item = PaletteItem::new(
+                    hit.title.clone(),
+                    hit.breadcrumbs.clone(),
+                    PaletteKind::Docs,
+                    PaletteAction::OpenDocs(hit.path.clone()),
+                );
+                let floor = 700 + ((LIVE_DOCS_MAX - rank) as u16) * 4;
+                let score = score_normalized(&normalized, &item).unwrap_or(0).max(floor);
+                rows.push(PaletteRow { item, score });
+            }
+        }
         // Which kind rank decides: the typed card ranks actions first, the
         // idle card leads with destinations (#2491).
         let kind_rank = |k: PaletteKind| if idle { k.idle_rank() } else { k.rank() };
@@ -1416,13 +1458,13 @@ mod tests {
             (
                 PaletteAction::OpenSurface(Surface::Themes),
                 "/help Themes: choose the palette",
-                PaletteAction::OpenDocs("/features/themes.html"),
+                PaletteAction::OpenDocs("/features/themes.html".to_string()),
             )
         } else {
             (
                 PaletteAction::OpenSurface(Surface::Sessions),
                 "/help List sessions",
-                PaletteAction::OpenDocs("/features/sessions.html"),
+                PaletteAction::OpenDocs("/features/sessions.html".to_string()),
             )
         };
         assert!(
@@ -1523,7 +1565,7 @@ mod tests {
                 ("gst", PaletteAction::OpenSession(1)),
                 (
                     "trbl",
-                    PaletteAction::OpenDocs("/getting-started/troubleshooting.html"),
+                    PaletteAction::OpenDocs("/getting-started/troubleshooting.html".to_string()),
                 ),
                 ("/whisper", PaletteAction::RunSlash("/whisper")),
                 (
@@ -1550,8 +1592,9 @@ mod tests {
                     channel.name()
                 );
                 assert!(
-                    rows.iter()
-                        .any(|row| row.item.action == PaletteAction::OpenDocs(channel.doc_path())),
+                    rows.iter().any(|row| {
+                        row.item.action == PaletteAction::OpenDocs(channel.doc_path().to_string())
+                    }),
                     "{client:?} missed {} docs: {rows:?}",
                     channel.name()
                 );
@@ -1714,7 +1757,7 @@ mod tests {
             "Unrelated",
             "keyboard bindings",
             PaletteKind::Docs,
-            PaletteAction::OpenDocs("/features/themes.html"),
+            PaletteAction::OpenDocs("/features/themes.html".to_string()),
         );
         assert!(score("keyboard", &row).is_some());
         assert!(score("bindings", &row).is_some());
@@ -2613,13 +2656,15 @@ mod tests {
         assert_eq!(
             armed("daemon troubleshooting"),
             Some(PaletteAction::OpenDocs(
-                "/getting-started/troubleshooting.html"
+                "/getting-started/troubleshooting.html".to_string()
             )),
             "a daemon problem is a troubleshooting page"
         );
         assert_eq!(
             armed("automation every morning"),
-            Some(PaletteAction::OpenDocs("/features/cron-jobs.html")),
+            Some(PaletteAction::OpenDocs(
+                "/features/cron-jobs.html".to_string()
+            )),
             "a daily automation is the cron page"
         );
         let trello = titles("trello");
@@ -2697,7 +2742,7 @@ mod tests {
                 "{name} has to reach its setup row: {found:?}"
             );
             assert!(
-                found.contains(&PaletteAction::OpenDocs(channel.doc_path())),
+                found.contains(&PaletteAction::OpenDocs(channel.doc_path().to_string())),
                 "{name} has to reach its docs page next to the setup row: {found:?}"
             );
         }
@@ -2735,18 +2780,22 @@ mod tests {
         assert_eq!(
             armed("daemon trouble"),
             Some(PaletteAction::OpenDocs(
-                "/getting-started/troubleshooting.html"
+                "/getting-started/troubleshooting.html".to_string()
             )),
             "the short form from the report has to land on troubleshooting"
         );
         assert_eq!(
             armed("automation"),
-            Some(PaletteAction::OpenDocs("/features/cron-jobs.html")),
+            Some(PaletteAction::OpenDocs(
+                "/features/cron-jobs.html".to_string()
+            )),
             "the single word automation is the cron page"
         );
         assert_eq!(
             armed("browser automation"),
-            Some(PaletteAction::OpenDocs("/features/browser.html")),
+            Some(PaletteAction::OpenDocs(
+                "/features/browser.html".to_string()
+            )),
             "naming the browser makes the more specific page win"
         );
         let official = |path: &str| format!("{}{}", crate::ui_core::docs::DOCS_BASE, path);
@@ -3135,6 +3184,12 @@ mod tests {
                 item("keyboard bindings", PaletteKind::Docs),
             ]);
             state.insert_text(&query);
+            // The live docs merge (#3471) reads a global that the merge
+            // tests swap under a lock: hold it across both paints so a
+            // random query cannot see the index change mid-comparison.
+            let _lock = crate::tests::DOCS_INDEX_LIVE_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             let first = state.visible();
             let second = state.visible();
             assert_eq!(first, second);

@@ -30,6 +30,27 @@ pub(crate) fn maximized(gpui: bool) -> bool {
     gpui
 }
 
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn rgba_to_argb_icon(width: u32, height: u32, rgba: &[u8]) -> Vec<u32> {
+    let mut icon = Vec::with_capacity(rgba.len() / 4 + 2);
+    icon.extend([width, height]);
+    icon.extend(rgba.as_chunks::<4>().0.iter().map(|pixel| {
+        (u32::from(pixel[3]) << 24)
+            | (u32::from(pixel[0]) << 16)
+            | (u32::from(pixel[1]) << 8)
+            | u32::from(pixel[2])
+    }));
+    icon
+}
+
+#[cfg(target_os = "linux")]
+fn window_icon_data() -> Option<Vec<u32>> {
+    let image = image::load_from_memory(crate::icon::LOGO_PNG).ok()?;
+    let rgba = image.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    Some(rgba_to_argb_icon(width, height, rgba.as_raw()))
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn maximized(gpui: bool) -> bool {
     use std::cell::RefCell;
@@ -47,11 +68,14 @@ pub(crate) fn maximized(gpui: bool) -> bool {
 
 #[cfg(target_os = "linux")]
 mod platform {
-    use super::{state_is_maximized, x11_session};
+    use super::{state_is_maximized, window_icon_data, x11_session};
     use std::time::{Duration, Instant};
     use x11rb::connection::Connection;
-    use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, GetPropertyReply, Window};
+    use x11rb::protocol::xproto::{
+        Atom, AtomEnum, ConnectionExt as _, GetPropertyReply, PropMode, Window,
+    };
     use x11rb::rust_connection::RustConnection;
+    use x11rb::wrapper::ConnectionExt as _;
 
     const PROPERTY_POLL: Duration = Duration::from_millis(100);
     const CONNECT_RETRY: Duration = Duration::from_secs(1);
@@ -62,6 +86,7 @@ mod platform {
         connect_attempted_at: Option<Instant>,
         polled_at: Option<Instant>,
         last_state: Option<bool>,
+        icon_set: bool,
     }
 
     impl Probe {
@@ -75,6 +100,7 @@ mod platform {
                 connect_attempted_at: None,
                 polled_at: None,
                 last_state: None,
+                icon_set: false,
             }
         }
 
@@ -114,6 +140,12 @@ mod platform {
                     window
                 }
             };
+            if !self.icon_set {
+                if let Some(icon) = window_icon_data() {
+                    connection.set_icon(window, &icon);
+                    self.icon_set = true;
+                }
+            }
             connection.maximized(window)
         }
     }
@@ -179,6 +211,21 @@ mod platform {
             // the same window. The pair avoids adopting another client.
             self.property(window, AtomEnum::WM_NAME.into(), AtomEnum::STRING, 64)
                 .is_some_and(|reply| reply.value.as_slice() == b"OpenCrabs")
+        }
+
+        fn set_icon(&self, window: Window, icon: &[u32]) {
+            let Some(atom) = intern(&self.connection, "_NET_WM_ICON") else {
+                return;
+            };
+            if let Ok(cookie) = self.connection.change_property32(
+                PropMode::REPLACE,
+                window,
+                atom,
+                AtomEnum::CARDINAL,
+                icon,
+            ) {
+                let _ = cookie.check();
+            }
         }
 
         fn maximized(&self, window: Window) -> Option<bool> {

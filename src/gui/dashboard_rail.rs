@@ -648,11 +648,21 @@ impl Dashboard {
         }
     }
 
-    /// The closed rail is deliberately cheap: no cached frame, rows or menus,
-    /// only the real mark and the same toggle action the expanded header uses.
+    /// The closed rail is deliberately cheap: no session rows or menus, only
+    /// the real mark, the same toggle action the expanded header uses, and
+    /// the strip gate (#3347) so the logo can be the crabs' door.
     pub(crate) fn collapsed_rail_element(&self, cx: &mut Context<Self>) -> AnyElement {
         let open_rail = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
             this.toggle_rail(cx);
+        });
+        let open_crabs = cx.listener(|this, _ev: &ClickEvent, _window, cx| {
+            // One press opens the rail and unfolds the crabs under the brand
+            // row (#3347): the thin column has no room for the list itself
+            // (#3250). A list left open before the collapse stays open.
+            this.toggle_rail(cx);
+            if !this.crab_list_open {
+                this.toggle_crab_list(cx);
+            }
         });
         sessions::collapsed_rail(
             rail_view::header_button(
@@ -660,6 +670,8 @@ impl Dashboard {
                 sessions::sidebar_icon(1.0, palette::current().text_muted),
             )
             .on_click(open_rail),
+            self.crab_list_frame().as_ref(),
+            open_crabs,
         )
         .into_any_element()
     }

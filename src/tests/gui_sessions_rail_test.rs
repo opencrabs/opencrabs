@@ -443,6 +443,63 @@ fn collapsed_rail_keeps_the_logo_above_a_working_reopen_button() {
     assert!(root.contains("root = root.child(rail);"));
 }
 
+/// #3347: with the strip gate on, the collapsed logo is the crabs' door,
+/// not a bare drag handle: wrapped like the brand row's logo (#3250) and
+/// carrying the press that opens the rail and unfolds the list. The column
+/// keeps its own handle (#3014), and the gate off keeps the bare mark.
+#[test]
+fn collapsed_rail_logo_is_a_crab_door_when_the_gate_is_on() {
+    let rail = block(
+        SESSIONS,
+        "pub fn collapsed_rail(",
+        "/// A compact brand header",
+    );
+    assert!(
+        rail.contains("crabs: Option<&crate::instance_strip::StripFrame>"),
+        "the collapsed column takes the strip frame: None is the gate off"
+    );
+    let door = block(rail, "Some(_) =>", "None =>");
+    assert!(
+        door.contains("window_controls::inside_drag_handle("),
+        "the door's press stops at the logo instead of moving the window"
+    );
+    assert!(
+        door.contains(".on_click(crab_door)"),
+        "the wrapped logo carries the open click"
+    );
+    assert!(
+        door.contains("icon::banner_logo()"),
+        "same mark as the brand row"
+    );
+    assert!(
+        rail.contains("window_controls::drag_handle(column)"),
+        "#3014 stays: the column is still the window's handle"
+    );
+    let bare = block(rail, "None =>", "};");
+    assert!(
+        bare.contains("icon::banner_logo()") && !bare.contains("inside_drag_handle"),
+        "the gate off keeps the bare decorative logo"
+    );
+
+    let element = block(
+        DASH_RAIL,
+        "pub(crate) fn collapsed_rail_element",
+        "/// The rail column",
+    );
+    assert!(
+        element.contains("self.crab_list_frame()"),
+        "the door reads the same gate the brand row reads"
+    );
+    assert!(
+        element.contains("this.toggle_rail(cx)") && element.contains("this.toggle_crab_list(cx)"),
+        "one press opens the rail and unfolds the crabs under the brand row"
+    );
+    assert!(
+        element.contains("if !this.crab_list_open"),
+        "a list left open before the collapse stays open instead of folding"
+    );
+}
+
 #[test]
 fn adjacent_layouts_subtract_the_actual_collapsed_rail_width() {
     let width = block(

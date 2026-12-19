@@ -101,6 +101,11 @@ toml_edit = "0.25"
 # list can drift (CONFIG_SECTIONS and KNOWN_TOP_LEVEL_KEYS both had already).
 serde_ignored = "0.1"
 
+# The live docs search index (#3471) is built by mdBook with this exact crate
+# version, so its English pipeline is the only query processor with guaranteed
+# stemmer parity. Default features only: regex/serde/serde_json, already here.
+elasticlunr-rs = "3.1.0"
+
 # Configuration
 dirs = "6.0"
 

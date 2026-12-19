@@ -852,7 +852,7 @@ impl Dashboard {
                 cx.notify();
             }
             PaletteAction::OpenDocs(path) => {
-                let url = docs::url(path);
+                let url = docs::url(&path);
                 preview::launch(&preview::url_command(&url));
             }
             PaletteAction::Calc { answer } => {

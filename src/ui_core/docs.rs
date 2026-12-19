@@ -416,7 +416,7 @@ pub fn items() -> Vec<PaletteItem> {
                 page.title,
                 breadcrumb(page.path),
                 PaletteKind::Docs,
-                PaletteAction::OpenDocs(page.path),
+                PaletteAction::OpenDocs(page.path.to_string()),
             );
             row.keywords = page.keywords.to_string();
             row
@@ -577,7 +577,7 @@ mod tests {
         for (row, page) in rows.iter().zip(pages()) {
             assert_eq!(row.kind, PaletteKind::Docs);
             assert_eq!(row.title, page.title);
-            assert_eq!(row.action, PaletteAction::OpenDocs(page.path));
+            assert_eq!(row.action, PaletteAction::OpenDocs(page.path.to_string()));
         }
     }
 
@@ -592,7 +592,7 @@ mod tests {
         let top = state.visible().into_iter().next().expect("a match");
         assert_eq!(
             top.item.action,
-            PaletteAction::OpenDocs("/channels/telegram.html")
+            PaletteAction::OpenDocs("/channels/telegram.html".to_string())
         );
 
         let mut state = PaletteState::new(items());
@@ -602,7 +602,7 @@ mod tests {
         let top = state.visible().into_iter().next().expect("a match");
         assert_eq!(
             top.item.action,
-            PaletteAction::OpenDocs("/features/voice.html")
+            PaletteAction::OpenDocs("/features/voice.html".to_string())
         );
     }
 }

@@ -15,6 +15,15 @@ pub static HOME_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// returning the same answer twice, must take THIS lock.
 pub static MODEL_CACHE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Process-wide lock for tests that read or mutate the live docs index
+/// global (`ui_core::docs_index::LIVE`). The seeker merge tests load a
+/// fixture index, the fallback test clears it, and the ranking proptest
+/// paints twice and compares: without THIS lock a swap between two paints
+/// (or between a load and a query) fails a test neither side caused (#3471).
+/// Every writer of that global, and every test whose rows depend on it
+/// staying put, must take this lock.
+pub static DOCS_INDEX_LIVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub mod a2a_agent_card_test;
 pub mod a2a_context_continuity_test;
 pub mod a2a_debate_test;
@@ -348,6 +357,7 @@ pub mod doc_gen_pdf_test;
 pub mod doc_gen_pptx_test;
 pub mod doc_gen_xlsx_test;
 pub mod docs_heartbeat_witness_test;
+pub mod docs_index_test;
 pub mod docs_provider_timeout_witness_test;
 pub mod doctor_db_snapshot_test;
 pub mod doctor_fix_test;
@@ -639,6 +649,7 @@ pub mod secret_hygiene_oc05_test;
 pub mod seeker_calc_test;
 pub mod seeker_chip_test;
 pub mod seeker_editing_test;
+pub mod seeker_live_docs_test;
 pub mod seeker_nbsp_test;
 pub mod seen_skills_test;
 #[cfg(target_os = "linux")]
@@ -745,6 +756,7 @@ pub mod custom_provider_stream_missing_id_test;
 pub mod custom_provider_test;
 pub mod daemon_health_test;
 pub mod doc_parser_page_range_test;
+pub mod doc_parser_vision_timeout_test;
 pub mod dynamic_tool_coerce_test;
 pub mod dynamic_tool_parse_error_test;
 pub mod empty_answer_nudge_test;
@@ -1107,6 +1119,7 @@ pub mod stt_fallback_chain_test;
 pub mod system_continuation_test;
 pub mod telegram_reply_context_recovery_test;
 pub mod telegram_reply_media_2121_test;
+pub mod tts_failure_surface_test;
 pub mod tts_fallback_chain_test;
 pub mod voice_openai_compatible_test;
 pub mod voice_voicebox_test;

@@ -1272,6 +1272,17 @@ impl Dashboard {
             // window's own fields, so the borrow the pane scan takes has to end
             // before it runs.
             let pane_busy = self.pane_states.values().any(|pane| pane.read(cx).busy);
+            let remote_busy = (self.instance_remote_open()
+                && self
+                    .remote_transcript
+                    .as_ref()
+                    .is_some_and(|transcript| transcript.following.is_some()))
+                || self.remote_split.as_ref().is_some_and(|split| {
+                    split
+                        .parked
+                        .values()
+                        .any(|leaf| leaf.transcript.following.is_some())
+                });
             let rail_live = self.rail_animating(cx);
             // The rail moves on its own clock now (#2933): it asks for its own
             // repaint, on its own cadence, and the window is not notified, so a
@@ -1281,6 +1292,7 @@ impl Dashboard {
                 self.rail_tick(cx);
             }
             if self.turn.busy
+                || remote_busy
                 || pane_busy
                 // A clip being made is work in flight with no event to carry
                 // it (#3092): the card's speaking segment has to keep blinking
@@ -1305,6 +1317,9 @@ impl Dashboard {
                 // long as synthesis does.
                 let waiting_clip = !self.voice_pending.is_empty();
                 self.composer.anim_tick = self.composer.anim_tick.wrapping_add(1);
+                if busy_repaint_due(self.composer.anim_tick) {
+                    self.sync_composer_hint(cx);
+                }
                 if waiting_clip || busy_repaint_due(self.composer.anim_tick) {
                     cx.notify();
                 }
@@ -2544,6 +2559,11 @@ impl Dashboard {
                     if self.voice_pending.remove(&session) {
                         cx.notify();
                     }
+                }
+                agent_bridge::TurnEvent::VoiceReplyFailed { session, text } => {
+                    self.voice_pending.remove(&session);
+                    self.push_session_notice(session, text, cx);
+                    cx.notify();
                 }
                 // The spoken reply for a voice turn is on disk and its marker
                 // is in the assistant row (#3044). The `Done` that settled the

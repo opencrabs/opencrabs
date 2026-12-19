@@ -227,9 +227,30 @@ pub(crate) fn voice_ready() -> bool {
 /// `/voice` is the STT/TTS settings screen, not a switch that turns a mic on,
 /// so the cold line names it as setup rather than as the way to record
 /// (#3102). Recording itself has two doors, the chord and the mic button.
-pub(crate) fn composer_hint_for(busy: bool, queued: usize, voice: bool) -> SharedString {
+pub(crate) const BUSY_COMPOSER_COPY: [&str; 3] = [
+    "OpenCrabs is on it, hold tight. Send any follow up if need or press esc to stop.",
+    "OpenCrabs is working through your request.",
+    "Still working. Your follow up is welcome.",
+];
+
+/// Busy-only copy changes every four seconds at the 20 Hz poll cadence.
+pub(crate) fn busy_composer_copy(busy: bool, queued: usize, tick: u64) -> Option<&'static str> {
+    if !busy || queued > 0 {
+        return None;
+    }
+    Some(BUSY_COMPOSER_COPY[((tick / 80) as usize) % BUSY_COMPOSER_COPY.len()])
+}
+
+pub(crate) fn composer_hint_for_tick(
+    busy: bool,
+    queued: usize,
+    voice: bool,
+    tick: u64,
+) -> SharedString {
+    if let Some(copy) = busy_composer_copy(busy, queued, tick) {
+        return SharedString::from(copy);
+    }
     match (busy, queued) {
-        (true, 0) => SharedString::from("esc stops · typing queues"),
         (true, n) => SharedString::from(format!("queued {n} · ↑ recalls · esc sends · x2 stops")),
         (false, 0) if voice => {
             SharedString::from("Talk to the crab… · ctrl+alt+r to record, same key to send")

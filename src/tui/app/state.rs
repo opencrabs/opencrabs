@@ -3833,6 +3833,9 @@ impl App {
                 }
             }
             TuiEvent::PiperDownloadComplete(result) => {
+                let mut failure_notice = None;
+                #[cfg(feature = "local-tts")]
+                let sender = self.event_sender();
                 if let Some(ref mut wizard) = self.onboarding {
                     wizard.tts_voice_download_progress = None;
                     match result {
@@ -3845,7 +3848,14 @@ impl App {
                                     crate::channels::voice::local_tts::preview_voice(&voice_id)
                                         .await
                                 {
-                                    tracing::warn!("Voice preview failed: {}", e);
+                                    tracing::error!("Voice preview failed: {e:#}");
+                                    let detail = format!("{e:#}");
+                                    let text =
+                                        crate::channels::voice::format_tts_runtime_error(&detail);
+                                    let _ = sender.send(TuiEvent::SystemMessage {
+                                        session_id: Uuid::nil(),
+                                        text,
+                                    });
                                 }
                             });
                         }
@@ -3855,9 +3865,15 @@ impl App {
                             wizard.tts_voice_download_error = None;
                         }
                         Err(e) => {
-                            wizard.tts_voice_download_error = Some(e);
+                            tracing::error!("Local TTS setup failed: {e}");
+                            let clean = crate::channels::voice::format_tts_setup_error(&e);
+                            wizard.tts_voice_download_error = Some(clean.clone());
+                            failure_notice = Some(format!("Local TTS setup failed: {clean}"));
                         }
                     }
+                }
+                if let Some(notice) = failure_notice {
+                    self.push_system_message(notice);
                 }
             }
             TuiEvent::SudoPasswordRequested(request) => {
@@ -4388,7 +4404,7 @@ impl App {
                 // browser would freeze the event loop. A launcher that exits
                 // non-zero reports back through the same event the file
                 // opener uses (#2170).
-                let url = crate::ui_core::docs::url(path);
+                let url = crate::ui_core::docs::url(&path);
                 let label = url.clone();
                 let tx = self.event_sender();
                 let opened = crate::tui::launcher::open_url(&url, move |detail| {

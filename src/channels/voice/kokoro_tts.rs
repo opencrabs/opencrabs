@@ -483,22 +483,22 @@ pub async fn setup_kokoro_venv(
         .arg(&venv_dir)
         .output()
         .await
-        .context("Failed to create Python venv — is python3 installed?")?;
+        .map_err(|error| {
+            let detail = format!("Failed to create Python venv: {error:#}");
+            tracing::error!("Kokoro venv setup failed: {detail}");
+            anyhow::anyhow!(
+                "{}\nDetails: {detail}",
+                crate::channels::voice::format_tts_setup_error(&detail)
+            )
+        })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let hint = if stderr.contains("ensurepip") || stderr.contains("No module named") {
-            if cfg!(target_os = "linux") {
-                "\n\nFix: install the venv module with:\n  sudo apt install python3-venv   # Debian/Ubuntu\n  sudo dnf install python3        # Fedora"
-            } else if cfg!(target_os = "macos") {
-                "\n\nFix: reinstall Python with:\n  brew install python3"
-            } else {
-                "\n\nFix: install Python 3 with the venv module included."
-            }
-        } else {
-            ""
-        };
-        anyhow::bail!("python3 -m venv failed: {stderr}{hint}");
+        tracing::error!("Kokoro venv setup failed: {stderr}");
+        let clean = crate::channels::voice::format_tts_setup_error(&format!(
+            "python3 -m venv failed: {stderr}"
+        ));
+        anyhow::bail!("{clean}\nDetails: {stderr}");
     }
 
     let _ = progress_tx.send(SetupProgress {
@@ -521,7 +521,11 @@ pub async fn setup_kokoro_venv(
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("pip install kokoro-onnx failed: {stderr}");
+        tracing::error!("Kokoro package installation failed: {stderr}");
+        let clean = crate::channels::voice::format_tts_setup_error(&format!(
+            "pip install kokoro-onnx failed: {stderr}"
+        ));
+        anyhow::bail!("{clean}\nDetails: {stderr}");
     }
 
     // pip exiting zero does not mean the venv can import the package. A setup

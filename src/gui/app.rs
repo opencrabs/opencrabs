@@ -339,6 +339,8 @@ pub(crate) fn run() {
                 window_decorations: Some(window_platform::current()),
                 #[cfg(not(target_os = "linux"))]
                 window_decorations: None,
+                #[cfg(target_os = "linux")]
+                app_id: Some("opencrabs-gui".into()),
                 ..Default::default()
             },
             |window, cx| {

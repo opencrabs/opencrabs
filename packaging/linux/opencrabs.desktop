@@ -5,6 +5,8 @@ GenericName=AI Agent
 Comment=AI agent for the terminal
 Exec=opencrabs
 Icon=opencrabs
+# Terminal windows use the user's terminal emulator WM_CLASS, not this launcher.
+StartupWMClass=opencrabs-gui
 Terminal=true
 Categories=Development;
 Keywords=ai;agent;terminal;cli;

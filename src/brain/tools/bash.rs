@@ -4,6 +4,7 @@
 
 use super::error::{Result, ToolError, expand_tilde};
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
+use crate::brain::agent::ProgressEvent;
 use crate::brain::agent::service::background_tasks::ProbeOutcome;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -549,27 +550,38 @@ impl Tool for BashTool {
         }
 
         // Request the sudo password only when sudo will really prompt (#2157).
-        // Three things make the dialog pointless, and each one used to open it
-        // anyway: the invocation already carries `-n` (sudo fails instead of
-        // asking), a passwordless rule covers the user, or the credential is
-        // still cached. A dialog over a prompt that never appears leaves the
-        // turn waiting until the surface times out, which is the dead turn in
-        // the report. All three checks are cheap; the wait is not.
-        let sudo_password = if sudo_invocations.iter().any(|i| !i.never_prompts) {
-            if sudo_needs_no_password(context.session_id).await {
-                None
-            } else if let Some(ref callback) = context.sudo_callback {
-                match callback(input.command.clone()).await {
-                    Ok(Some(password)) => Some(password),
-                    Ok(None) => return Ok(ToolResult::error("Sudo cancelled by user".to_string())),
-                    Err(e) => return Ok(ToolResult::error(format!("Sudo prompt failed: {}", e))),
+        // Four things make the dialog pointless, and each one used to open it
+        // anyway: the process already runs as root (sudo never authenticates
+        // root, and a root container may ship no sudo binary at all, #3420),
+        // the invocation already carries `-n` (sudo fails instead of asking),
+        // a passwordless rule covers the user, or the credential is still
+        // cached. A dialog over a prompt that never appears leaves the turn
+        // waiting until the surface times out, which is the dead turn in the
+        // report. All four checks are cheap; the wait is not.
+        let sudo_password =
+            if sudo_dialog_wanted(crate::utils::process::running_as_root(), &sudo_invocations) {
+                if sudo_needs_no_password(context.session_id).await {
+                    None
+                } else if let Some(ref callback) = context.sudo_callback {
+                    match callback(input.command.clone()).await {
+                        Ok(Some(password)) => Some(password),
+                        Ok(None) => {
+                            return Ok(ToolResult::error("Sudo cancelled by user".to_string()));
+                        }
+                        Err(e) => {
+                            return Ok(ToolResult::error(format!("Sudo prompt failed: {}", e)));
+                        }
+                    }
+                } else {
+                    // No dialog on this surface (#3418): make the password wall
+                    // visible where the human is looking, then run normally.
+                    // The failure itself carries the remedy text for the model.
+                    signal_sudo_password_needed(context, &input.command);
+                    None
                 }
             } else {
-                None // No callback — run normally (will fail if password needed)
-            }
-        } else {
-            None
-        };
+                None
+            };
 
         // #3219: the process-group anchor for work this call leaves running.
         // Every spawn below calls `setsid()`, so the shell it starts is its own
@@ -1033,6 +1045,14 @@ fn finish_inline(
         result_text = "(no matches found)".to_string();
     }
 
+    // #3419: a completed sudo run is evidence about the host's credential
+    // state. Drop the cached probe answer when the run contradicts it, so
+    // the next call re-probes instead of carrying the process-start answer
+    // for the whole session.
+    if is_sudo {
+        invalidate_sudo_probe(context.session_id, success, &stderr);
+    }
+
     // A surface with no dialog (a channel, the daemon) cannot answer sudo's
     // prompt, so the command dies on "a password is required" and the turn
     // ends with nowhere to go. Name the one-time fix in the error instead of
@@ -1043,7 +1063,7 @@ fn finish_inline(
         && looks_like_sudo_password_failure(&stderr)
     {
         result_text.push_str("\n\n");
-        result_text.push_str(sudo_access_hint_cached());
+        result_text.push_str(sudo_failure_remedy(crate::utils::process::running_as_root()));
     }
 
     // Record the outcome so a follow-up call with the exact same
@@ -1977,6 +1997,61 @@ pub(crate) fn sudo_access_hint_cached() -> &'static str {
     HINT.get_or_init(|| sudo_access_hint(SudoPlatform::current(), &sudo_account_name()))
 }
 
+/// The remedy appended when sudo dies on its password wall (#3420).
+///
+/// Root gets no sudoers advice: it never needs a password, and under root
+/// `sudo_account_name()` often falls back to `%sudo`, so the standard hint
+/// would hand the whole sudo group passwordless root. The correct advice
+/// for a root process is to drop the `sudo` prefix. `is_root` is a
+/// parameter so both texts are testable on a non-root CI host.
+pub(crate) fn sudo_failure_remedy(is_root: bool) -> &'static str {
+    if is_root {
+        "This process already runs as root, so sudo has nothing to ask for and \
+         no sudoers change is needed. Drop the sudo prefix from the command."
+    } else {
+        sudo_access_hint_cached()
+    }
+}
+
+/// The notice a dialog-less surface shows when sudo wants a password
+/// (#3418). Names the command, the account and euid the process runs as,
+/// and reuses the shared remedy so every surface reads the same fix
+/// instead of a second wording that can drift.
+pub(crate) fn sudo_signal_text(command: &str) -> String {
+    let euid = crate::utils::process::effective_uid()
+        .map(|id| format!(" (euid {id})"))
+        .unwrap_or_default();
+    format!(
+        "Sudo needs a password for `{command}` and this surface has no password \
+         dialog, so the prompt is invisible here. Running as {}{euid}. {}",
+        sudo_account_name(),
+        sudo_access_hint_cached()
+    )
+}
+
+/// Make the password wall visible on a surface with no dialog (#3418).
+///
+/// The tool result already carries the remedy, but only the model reads
+/// that. This pushes the same fact where the human is looking: a system
+/// notice through the progress bridge (channels render it as a message,
+/// the GUI as an amber notice) and a warn line for the daemon log. The
+/// TUI never reaches this: it has the dialog. A surface with no progress
+/// bridge still gets the log line and the remedy in the tool result.
+fn signal_sudo_password_needed(context: &ToolExecutionContext, command: &str) {
+    let message = sudo_signal_text(command);
+    tracing::warn!(
+        target: "sudo",
+        command,
+        "sudo needs a password but this surface has no dialog; signalling the user"
+    );
+    if let Some(cb) = context.progress_callback.as_ref() {
+        cb(
+            context.session_id,
+            ProgressEvent::SelfHealingAlert { message },
+        );
+    }
+}
+
 /// True when sudo refused to run because it had no way to ask for a password.
 ///
 /// These are the lines sudo prints when nothing can answer its prompt: no
@@ -1996,21 +2071,56 @@ pub(crate) fn looks_like_sudo_password_failure(stderr: &str) -> bool {
 
 /// Per-session answer to "will sudo ask for anything?" (#2157).
 ///
-/// Keyed by session like `recent_bash_state`: the answer depends on the host's
-/// sudoers rules and the credential timestamp, neither of which changes per
-/// turn. `sudo -k` mid-session is the one way to make it stale, and the failure
-/// then is sudo's own "a password is required", which the agent can read.
+/// Keyed by session like `recent_bash_state`. The answer is host state
+/// (sudoers rules, credential timestamp) and humans change it mid-run, so
+/// the entry is not process-lifetime: `invalidate_sudo_probe` drops it
+/// whenever a completed run contradicts it (#3419), and the next call
+/// re-probes.
 pub(crate) fn sudo_passwordless_state() -> &'static RwLock<HashMap<Uuid, bool>> {
     static STATE: OnceLock<RwLock<HashMap<Uuid, bool>>> = OnceLock::new();
     STATE.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
+/// Drop the cached probe answer when a completed sudo run contradicts it
+/// (#3419).
+///
+/// Two contradictions, one per direction: a password-wall failure means a
+/// cached "nothing to ask" went stale (`sudo -k`, an expired credential
+/// timestamp, a removed rule), and a success while the cache says "will
+/// prompt" means the credential is now cached or a NOPASSWD rule landed.
+/// Either way the next call re-probes, so the remedy the dialog recommends
+/// lands without a session restart. A run that agrees with the cache keeps
+/// it: the probe costs a process spawn and nothing new was learned.
+pub(crate) fn invalidate_sudo_probe(session_id: Uuid, success: bool, stderr: &str) {
+    let cached = sudo_passwordless_state()
+        .read()
+        .ok()
+        .and_then(|state| state.get(&session_id).copied());
+    let contradicted = (!success && looks_like_sudo_password_failure(stderr))
+        || (success && cached == Some(false));
+    if contradicted && let Ok(mut state) = sudo_passwordless_state().write() {
+        state.remove(&session_id);
+    }
+}
+
+/// Whether the sudo password machinery should run at all (#3420).
+///
+/// Root is the first out: sudo does not authenticate root, so there is no
+/// password to ask for, and a root container may ship no sudo binary at all,
+/// which the probe below reads as "will prompt". `is_root` is a parameter,
+/// not a `geteuid()` call here, so both branches are testable on a non-root
+/// CI host.
+pub(crate) fn sudo_dialog_wanted(is_root: bool, invocations: &[SudoInvocation]) -> bool {
+    !is_root && invocations.iter().any(|i| !i.never_prompts)
+}
+
 /// True when sudo has nothing to ask for, so no dialog is needed.
 ///
-/// Probed once per session with `sudo -n -v`, which validates without ever
-/// prompting: exit 0 means the credential is cached or a passwordless rule
-/// applies. Cached because the probe costs a process spawn and its answer
-/// cannot change between turns.
+/// Probed with `sudo -n -v`, which validates without ever prompting: exit 0
+/// means the credential is cached or a passwordless rule applies. Cached
+/// because the probe costs a process spawn; the entry is dropped when a run
+/// contradicts it (#3419), so the answer tracks the host instead of freezing
+/// at the first probe.
 async fn sudo_needs_no_password(session_id: Uuid) -> bool {
     if let Ok(state) = sudo_passwordless_state().read()
         && let Some(known) = state.get(&session_id)

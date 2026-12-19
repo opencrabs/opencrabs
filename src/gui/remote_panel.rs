@@ -527,15 +527,6 @@ pub(crate) fn view(
         .when(frame.running, |d| {
             d.child(
                 div()
-                    .flex_none()
-                    .text_size(rems(0.625))
-                    .text_color(rgb(p.accent))
-                    .child(SharedString::from("the other crab is working…")),
-            )
-        })
-        .when(frame.running, |d| {
-            d.child(
-                div()
                     .id("remote-stop")
                     .flex_none()
                     .px_2()

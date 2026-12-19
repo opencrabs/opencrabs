@@ -415,9 +415,22 @@ pub fn process_file_with_vision(
         return FileContent::Text(format!("[File: {filename}]\n```\n{truncated}\n```"));
     }
 
-    FileContent::Unsupported(format!(
-        "[File received: {filename} ({effective}) — unsupported format]"
-    ))
+    // Unknown format: never parse it (the allowlist stays intact), but never
+    // discard the bytes either. Save the original to temp so the agent can
+    // hash, forward or store it with explicit tools (#3379). Mirrors the PDF
+    // path, which always keeps the original for follow-up.
+    match save_to_temp(bytes, filename) {
+        Ok(path) => FileContent::Unsupported(format!(
+            "[File received: {filename} ({effective}) — unsupported format. \
+             Original saved at: {}. Bytes were not parsed; parse or forward it \
+             with explicit tools if needed.]",
+            path.display()
+        )),
+        Err(e) => FileContent::Unsupported(format!(
+            "[File received: {filename} ({effective}) — unsupported format, \
+             and saving the original failed: {e}]"
+        )),
+    }
 }
 
 /// Minimum chars / page for a PDF to count as "text-rich". Below
@@ -653,9 +666,20 @@ pub fn classify_file(bytes: &[u8], mime: &str, filename: &str) -> FileContent {
         return FileContent::Text(format!("[File: {filename}]\n```\n{truncated}\n```"));
     }
 
-    FileContent::Unsupported(format!(
-        "[File received: {filename} ({effective}) — unsupported format]"
-    ))
+    // Unknown format: keep the bytes recoverable even though we do not parse
+    // them (#3379). Same save-to-temp path as process_file_with_vision.
+    match save_to_temp(bytes, filename) {
+        Ok(path) => FileContent::Unsupported(format!(
+            "[File received: {filename} ({effective}) — unsupported format. \
+             Original saved at: {}. Bytes were not parsed; parse or forward it \
+             with explicit tools if needed.]",
+            path.display()
+        )),
+        Err(e) => FileContent::Unsupported(format!(
+            "[File received: {filename} ({effective}) — unsupported format, \
+             and saving the original failed: {e}]"
+        )),
+    }
 }
 
 /// Extract and process files from a ZIP archive.

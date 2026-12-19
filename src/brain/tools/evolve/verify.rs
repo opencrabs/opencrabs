@@ -242,17 +242,3 @@ pub(crate) fn asset_basename(url: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
         .map(str::to_string)
 }
-
-/// True when the current process runs as root (euid 0). Unix only; false
-/// elsewhere, where this specific root-swap concern does not arise.
-pub(super) fn running_as_root() -> bool {
-    #[cfg(unix)]
-    {
-        // SAFETY: geteuid() always succeeds and has no preconditions.
-        unsafe { libc::geteuid() == 0 }
-    }
-    #[cfg(not(unix))]
-    {
-        false
-    }
-}

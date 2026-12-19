@@ -240,7 +240,7 @@ fn a_seeker_row_under_a_remote_acts_on_the_crab_or_is_not_listed() {
         PaletteAction::OpenSurface(Surface::Help),
         PaletteAction::OpenSidebar,
         PaletteAction::CloseSidebar,
-        PaletteAction::OpenDocs("/docs"),
+        PaletteAction::OpenDocs("/docs".to_string()),
         PaletteAction::Calc {
             answer: "4".to_string(),
         },

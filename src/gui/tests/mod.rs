@@ -7,6 +7,8 @@
 
 mod command_palette_test;
 mod composer_draft_test;
+// A Finder drop puts a folder path in the composer as text (#3491).
+mod composer_drop_test;
 mod composer_orb_test;
 mod composer_prompt_test;
 mod composer_view_test;
@@ -29,6 +31,7 @@ mod onboard_voice_test;
 mod plan_strip_test;
 mod pool_door_test;
 mod prompt_files_test;
+mod working_state_test;
 // Each crab is a collapsible session card in the rail (#3411).
 mod rail_groups_test;
 // Forward and Select on a paired crab's rows, between its sessions (#3412).

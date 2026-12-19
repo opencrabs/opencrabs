@@ -205,6 +205,34 @@ impl Attachment {
     }
 }
 
+/// Sort a Finder drop into the files that become chips and the folders whose
+/// paths become text (#3491). A path that is neither, one that vanished
+/// mid-drag, is ignored: a chip or a reference to nowhere would lie.
+pub(crate) fn split_drop_paths(
+    paths: impl IntoIterator<Item = PathBuf>,
+) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    for path in paths {
+        if path.is_file() {
+            files.push(path);
+        } else if path.is_dir() {
+            dirs.push(path);
+        }
+    }
+    (files, dirs)
+}
+
+/// The text a folder drop inserts: each folder's local path, plain, the way a
+/// path reads in chat history. Multiple folders are space-separated so each
+/// stays a distinct reference (#3491).
+pub(crate) fn folder_reference_text(dirs: &[PathBuf]) -> String {
+    dirs.iter()
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The text that actually goes to the agent: what was typed plus one marker
 /// per attachment, the format `tui/app/input.rs` sends. Attachments without
 /// typed text still send, because the markers are the message.
@@ -1391,6 +1419,34 @@ impl Editor {
             added += 1;
         }
         added
+    }
+
+    /// A Finder drop on the composer (#3491): real files become attachment
+    /// chips, and a folder becomes its local path as plain text so the user
+    /// can reference a directory the agent can then read. A folder is not a
+    /// file `from_path` would accept, so before this it vanished on drop.
+    /// Returns whether the field changed, so the caller repaints; the caret
+    /// goes back to the field on any change, the same as a file drop.
+    pub fn attach_dropped_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (files, dirs) = split_drop_paths(paths);
+        let added = self.attach_paths(files);
+        let text = folder_reference_text(&dirs);
+        let inserted = !text.is_empty();
+        if inserted {
+            // The same door paste uses: insert at the caret, notify the draft.
+            self.replace_text_in_range(None, &text, window, cx);
+        }
+        let changed = added > 0 || inserted;
+        if changed {
+            cx.notify();
+            self.focus_handle.focus(window);
+        }
+        changed
     }
 
     fn take_attachments(&mut self) -> Vec<Attachment> {
