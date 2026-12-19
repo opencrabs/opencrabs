@@ -30,9 +30,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Unified web search tool. Fans out to DDG + Exa (+ Brave, + Serper,
-/// + Keenable, + Firecrawl, + SerpApi when configured) in parallel and merges
-/// results.
+/// Unified web search tool. Fans out to DDG and Exa, plus Brave, Serper,
+/// Keenable, Firecrawl and SerpApi when configured, in parallel and merges
+/// the results.
 #[derive(Default)]
 pub struct WebSearchTool {
     exa: Option<Arc<ExaSearchTool>>,
