@@ -397,7 +397,10 @@ fn classify_unknown_format_saves_the_bytes_and_returns_the_path() {
     let bytes = b"\x00\x01\x02k9s-binary-payload";
     match classify_file(bytes, "application/octet-stream", "config.k9s") {
         FileContent::Unsupported(msg) => {
-            assert!(msg.contains("config.k9s"), "notice must name the file: {msg}");
+            assert!(
+                msg.contains("config.k9s"),
+                "notice must name the file: {msg}"
+            );
             assert!(
                 msg.contains("unsupported format"),
                 "still unsupported, never parsed: {msg}"
@@ -414,7 +417,11 @@ fn classify_unknown_format_saves_the_bytes_and_returns_the_path() {
                 .and_then(|rest| rest.split(". Bytes were not parsed").next())
                 .expect("a path after the marker (#3379)");
             let saved = std::fs::read(path.trim()).expect("saved file readable (#3379)");
-            assert_eq!(saved, bytes.to_vec(), "saved bytes must match the attachment");
+            assert_eq!(
+                saved,
+                bytes.to_vec(),
+                "saved bytes must match the attachment"
+            );
             let _ = std::fs::remove_file(path.trim());
         }
         other => panic!(

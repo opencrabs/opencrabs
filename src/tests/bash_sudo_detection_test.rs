@@ -431,14 +431,20 @@ fn sudo_cache_keeps_an_answer_the_run_agrees_with() {
     seed_probe(session, true);
     invalidate_sudo_probe(session, true, "");
     assert_eq!(
-        sudo_passwordless_state().read().expect("sudo probe cache is poisoned").get(&session),
+        sudo_passwordless_state()
+            .read()
+            .expect("sudo probe cache is poisoned")
+            .get(&session),
         Some(&true),
         "a success agrees with the cached 'nothing to ask'"
     );
     seed_probe(session, false);
     invalidate_sudo_probe(session, false, "cat: nope: No such file");
     assert_eq!(
-        sudo_passwordless_state().read().expect("sudo probe cache is poisoned").get(&session),
+        sudo_passwordless_state()
+            .read()
+            .expect("sudo probe cache is poisoned")
+            .get(&session),
         Some(&false),
         "an ordinary failure is not a password wall, so the answer stands"
     );
@@ -473,7 +479,11 @@ async fn sudo_signal_fires_on_a_surface_with_no_dialog() {
     run("sudo true", &context).await;
 
     let notices = notices.lock().expect("notice sink is poisoned");
-    assert_eq!(notices.len(), 1, "one visible signal, not just a text append");
+    assert_eq!(
+        notices.len(),
+        1,
+        "one visible signal, not just a text append"
+    );
     assert!(notices[0].contains("sudo true"), "{}", notices[0]);
     assert!(notices[0].contains(&sudo_account_name()), "{}", notices[0]);
     assert!(

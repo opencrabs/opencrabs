@@ -558,28 +558,30 @@ impl Tool for BashTool {
         // cached. A dialog over a prompt that never appears leaves the turn
         // waiting until the surface times out, which is the dead turn in the
         // report. All four checks are cheap; the wait is not.
-        let sudo_password = if sudo_dialog_wanted(
-            crate::utils::process::running_as_root(),
-            &sudo_invocations,
-        ) {
-            if sudo_needs_no_password(context.session_id).await {
-                None
-            } else if let Some(ref callback) = context.sudo_callback {
-                match callback(input.command.clone()).await {
-                    Ok(Some(password)) => Some(password),
-                    Ok(None) => return Ok(ToolResult::error("Sudo cancelled by user".to_string())),
-                    Err(e) => return Ok(ToolResult::error(format!("Sudo prompt failed: {}", e))),
+        let sudo_password =
+            if sudo_dialog_wanted(crate::utils::process::running_as_root(), &sudo_invocations) {
+                if sudo_needs_no_password(context.session_id).await {
+                    None
+                } else if let Some(ref callback) = context.sudo_callback {
+                    match callback(input.command.clone()).await {
+                        Ok(Some(password)) => Some(password),
+                        Ok(None) => {
+                            return Ok(ToolResult::error("Sudo cancelled by user".to_string()));
+                        }
+                        Err(e) => {
+                            return Ok(ToolResult::error(format!("Sudo prompt failed: {}", e)));
+                        }
+                    }
+                } else {
+                    // No dialog on this surface (#3418): make the password wall
+                    // visible where the human is looking, then run normally.
+                    // The failure itself carries the remedy text for the model.
+                    signal_sudo_password_needed(context, &input.command);
+                    None
                 }
             } else {
-                // No dialog on this surface (#3418): make the password wall
-                // visible where the human is looking, then run normally.
-                // The failure itself carries the remedy text for the model.
-                signal_sudo_password_needed(context, &input.command);
                 None
-            }
-        } else {
-            None
-        };
+            };
 
         // #3219: the process-group anchor for work this call leaves running.
         // Every spawn below calls `setsid()`, so the shell it starts is its own
@@ -2096,9 +2098,7 @@ pub(crate) fn invalidate_sudo_probe(session_id: Uuid, success: bool, stderr: &st
         .and_then(|state| state.get(&session_id).copied());
     let contradicted = (!success && looks_like_sudo_password_failure(stderr))
         || (success && cached == Some(false));
-    if contradicted
-        && let Ok(mut state) = sudo_passwordless_state().write()
-    {
+    if contradicted && let Ok(mut state) = sudo_passwordless_state().write() {
         state.remove(&session_id);
     }
 }

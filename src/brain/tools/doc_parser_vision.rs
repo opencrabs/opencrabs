@@ -306,7 +306,9 @@ async fn read_page(
     )
     .await
     {
-        Ok(joined) => joined.unwrap_or_else(|error| Err(format!("the render task failed: {error}"))),
+        Ok(joined) => {
+            joined.unwrap_or_else(|error| Err(format!("the render task failed: {error}")))
+        }
         Err(_) => {
             tracing::warn!(
                 "[PDF Read] page {page} of {} not rendered within {} s",
@@ -541,7 +543,9 @@ mod tests {
     #[tokio::test]
     async fn a_vision_read_that_finishes_in_time_still_maps_through() {
         let image = PathBuf::from("/tmp/page_0001.png");
-        let done = async { Ok::<_, super::ToolError>(ToolResult::success("the page says hello".to_string())) };
+        let done = async {
+            Ok::<_, super::ToolError>(ToolResult::success("the page says hello".to_string()))
+        };
         let read = read_rendered_bounded(done, image, 1, Duration::from_secs(5)).await;
         assert_eq!(read, VisionRead::Read("the page says hello".to_string()));
     }
