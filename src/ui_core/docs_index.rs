@@ -530,7 +530,8 @@ pub(crate) fn resolve_index_url(page_url: &str, index_path: &str) -> Option<Stri
         return Some(index_path.to_string());
     }
     let scheme_end = page_url.find("://")? + 3;
-    let host_end = page_url.get(scheme_end..)?
+    let host_end = page_url
+        .get(scheme_end..)?
         .find('/')
         .map(|i| scheme_end + i)
         .unwrap_or(page_url.len());
