@@ -2646,9 +2646,37 @@ pub fn rail(
 
 /// The closed rail keeps the brand and its reopen button in the same thin
 /// column, without resolving any session rows or filter chrome (#2982).
-pub fn collapsed_rail(toggle: Stateful<Div>) -> Stateful<Div> {
+///
+/// `crabs` is the strip frame the window resolved: `Some` with
+/// `[gui] instance_rail` on, and then the logo is the door into the crabs
+/// (#3347), the same wrapped press the brand row's logo carries (#3250).
+/// A bare logo in this column is only a drag handle. `crab_door` is that
+/// press: it opens the rail and unfolds the list under the brand row. The
+/// arrow and the list stay out of the 2 rem column (#3250).
+pub fn collapsed_rail(
+    toggle: Stateful<Div>,
+    crabs: Option<&crate::instance_strip::StripFrame>,
+    crab_door: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let logo = match crabs {
+        Some(_) => window_controls::inside_drag_handle(div().id("collapsed-rail-crab-logo"))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(rems(RAIL_MARK_REMS))
+            .rounded_sm()
+            .cursor_pointer()
+            .hover(|d| d.bg(rgb(palette::current().panel_hi)))
+            .on_click(crab_door)
+            .child(icon::banner_logo())
+            .into_any_element(),
+        None => icon::banner_logo().into_any_element(),
+    };
     // The thin column is still the window's handle (#3014): hiding the
     // sidebar must not take away the only place the window is moved from.
+    // The door stops its own press above, so a click on it never starts a
+    // window move.
     let column = div()
         .id("session-rail-collapsed")
         .flex()
@@ -2662,7 +2690,7 @@ pub fn collapsed_rail(toggle: Stateful<Div>) -> Stateful<Div> {
         .bg(rgb(palette::current().panel))
         .border_r_1()
         .border_color(rgb(palette::current().panel_hi))
-        .child(icon::banner_logo())
+        .child(logo)
         .child(toggle);
     window_controls::drag_handle(column)
 }
