@@ -20,12 +20,13 @@ pub(crate) const SEARCH_TOOLS: &[&str] = &[
     "brave_search",
     "serper_search",
     "keenable_search",
+    "firecrawl_search",
 ];
 
 /// Bounded footer: five links max, in engine-result order, first engine wins.
 pub(crate) const MAX_SOURCES: usize = 5;
 
-/// True when `name` is one of the four search engines whose outputs are
+/// True when `name` is one of the search engines whose outputs are
 /// harvested into the footer.
 pub(crate) fn is_search_tool(name: &str) -> bool {
     SEARCH_TOOLS.contains(&name)

@@ -765,6 +765,15 @@ pub(crate) fn merge_provider_keys(
             let entry = base_ws.keenable.get_or_insert_with(ProviderConfig::default);
             entry.api_key = Some(key);
         }
+        if let Some(firecrawl) = ws.firecrawl
+            && let Some(key) = firecrawl.api_key
+            && !key.is_empty()
+        {
+            let entry = base_ws
+                .firecrawl
+                .get_or_insert_with(ProviderConfig::default);
+            entry.api_key = Some(key);
+        }
     }
     // Merge image provider keys (e.g. [providers.image.gemini])
     if let Some(img) = keys.image {

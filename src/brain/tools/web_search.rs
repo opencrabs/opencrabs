@@ -1,8 +1,9 @@
 //! Web Search Tool (Unified)
 //!
-//! Single search entry point that fans out to DuckDuckGo, Exa, Brave, and
-//! Serper in parallel, merges results, and returns the best combined set.
-//! The agent calls one tool and never thinks about which engine answered.
+//! Single search entry point that fans out to DuckDuckGo, Exa, Brave,
+//! Serper, Keenable, and Firecrawl in parallel, merges results, and returns
+//! the best combined set. The agent calls one tool and never thinks about
+//! which engine answered.
 //!
 //! Engines:
 //! - **DuckDuckGo** (always available, free, captcha-prone)
@@ -10,6 +11,7 @@
 //! - **Brave** (requires `BRAVE_API_KEY`, registered only when configured)
 //! - **Serper** (Google SERP, requires configured key, #1731)
 //! - **Keenable** (optional, keyless public endpoint or keyed API, #2939)
+//! - **Firecrawl** (optional, requires configured key, #3191)
 //!
 //! DDG captcha detection (HTTP 202 + structural form heuristic) silently
 //! drops DDG from the result pool instead of surfacing an error.
@@ -17,6 +19,7 @@
 use super::brave_search::BraveSearchTool;
 use super::error::{Result, ToolError};
 use super::exa_search::ExaSearchTool;
+use super::firecrawl_search::FirecrawlSearchTool;
 use super::keenable_search::KeenableSearchTool;
 use super::serper_search::SerperSearchTool;
 use super::r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};
@@ -26,13 +29,14 @@ use serde_json::Value;
 use std::sync::Arc;
 
 /// Unified web search tool. Fans out to DDG + Exa (+ Brave, + Serper,
-/// + Keenable when configured) in parallel and merges results.
+/// + Keenable, + Firecrawl when configured) in parallel and merges results.
 #[derive(Default)]
 pub struct WebSearchTool {
     exa: Option<Arc<ExaSearchTool>>,
     brave: Option<Arc<BraveSearchTool>>,
     serper: Option<Arc<SerperSearchTool>>,
     keenable: Option<Arc<KeenableSearchTool>>,
+    firecrawl: Option<Arc<FirecrawlSearchTool>>,
     /// Test seam so fan-out tests can mock DuckDuckGo Lite without a network call.
     #[cfg(test)]
     ddg_base_url: Option<String>,
@@ -46,12 +50,14 @@ impl WebSearchTool {
         brave: Option<Arc<BraveSearchTool>>,
         serper: Option<Arc<SerperSearchTool>>,
         keenable: Option<Arc<KeenableSearchTool>>,
+        firecrawl: Option<Arc<FirecrawlSearchTool>>,
     ) -> Self {
         Self {
             exa,
             brave,
             serper,
             keenable,
+            firecrawl,
             #[cfg(test)]
             ddg_base_url: None,
         }
@@ -176,8 +182,8 @@ impl Tool for WebSearchTool {
 
     fn description(&self) -> &str {
         "Search the internet for real-time information. Fans out to \
-         DuckDuckGo, Exa, Brave, Serper (Google, when configured), and Keenable in \
-         parallel and returns merged, deduplicated results. \
+         DuckDuckGo, Exa, Brave, Serper (Google, when configured), Keenable, and \
+         Firecrawl in parallel and returns merged, deduplicated results. \
          \n\nDEFAULT web-research tool — use this for any \"find me info \
          about X\" / \"what's the latest Y\" / \"check the docs for Z\" \
          request unless the user explicitly asks for browser interaction. \
@@ -241,6 +247,7 @@ impl Tool for WebSearchTool {
             && self.brave.is_none()
             && self.serper.is_none()
             && self.keenable.is_none()
+            && self.firecrawl.is_none()
         {
             return self.search_ddg(&parsed.query, parsed.max_results).await;
         }
@@ -282,8 +289,22 @@ impl Tool for WebSearchTool {
             }
         };
 
-        let (ddg_res, exa_res, brave_res, serper_res, keenable_res) =
-            tokio::join!(ddg_fut, exa_fut, brave_fut, serper_fut, keenable_fut);
+        let firecrawl_input = input.clone();
+        let firecrawl_fut = async {
+            match &self.firecrawl {
+                Some(firecrawl) => Some(firecrawl.execute(firecrawl_input, context).await),
+                None => None,
+            }
+        };
+
+        let (ddg_res, exa_res, brave_res, serper_res, keenable_res, firecrawl_res) = tokio::join!(
+            ddg_fut,
+            exa_fut,
+            brave_fut,
+            serper_fut,
+            keenable_fut,
+            firecrawl_fut
+        );
 
         // Collect successful outputs. DDG errors (captcha, rate limit)
         // are silently dropped; the other engines fill the gap.
@@ -318,6 +339,12 @@ impl Tool for WebSearchTool {
         }
 
         if let Some(Ok(r)) = keenable_res
+            && r.success
+        {
+            sections.push(r.output);
+        }
+
+        if let Some(Ok(r)) = firecrawl_res
             && r.success
         {
             sections.push(r.output);

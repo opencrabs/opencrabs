@@ -3315,6 +3315,10 @@ pub struct WebSearchProviders {
     /// Keenable search configuration (#2939). Off unless enabled; a key is optional.
     #[serde(default)]
     pub keenable: Option<ProviderConfig>,
+
+    /// Firecrawl search configuration (#3191). Off unless enabled with a key.
+    #[serde(default)]
+    pub firecrawl: Option<ProviderConfig>,
 }
 
 /// Image provider configurations (e.g. Gemini for generation/vision)

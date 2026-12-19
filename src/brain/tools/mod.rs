@@ -40,6 +40,7 @@ pub mod doc_parser;
 pub mod doc_parser_pdf;
 pub mod doc_parser_vision;
 pub mod exa_search;
+pub mod firecrawl_search;
 pub mod keenable_search;
 pub mod notebook;
 pub mod pdf_to_images;

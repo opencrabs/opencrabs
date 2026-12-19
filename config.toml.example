@@ -907,6 +907,12 @@ enabled = false
 # Keyless public endpoint works with no key. For higher limits put an API
 # key in keys.toml: [providers.web_search.keenable] api_key = "..."
 
+# Firecrawl (#3191): paid per-query web search. Flip enabled = true AND put
+# the key in keys.toml ([providers.web_search.firecrawl] api_key = "...") to
+# add Firecrawl results to the web_search fan-out. Key required, no keyless mode.
+[providers.web_search.firecrawl]
+enabled = false
+
 # ========================================
 # Memory / Embeddings
 # ========================================

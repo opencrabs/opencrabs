@@ -141,6 +141,7 @@ pub mod brain_tools_edit_notfound_test;
 pub mod brain_tools_error_test;
 pub mod brain_tools_exa_search_test;
 pub mod brain_tools_expand_tilde_test;
+pub mod brain_tools_firecrawl_search_test;
 pub mod brain_tools_fuzzy_test;
 pub mod brain_tools_hashline_hash_test;
 pub mod brain_tools_hashline_types_test;

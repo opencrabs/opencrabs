@@ -22,9 +22,9 @@ pub(crate) fn register_config_dependent_tools(
 ) {
     use crate::brain::tools::{
         analyze_video::AnalyzeVideoTool, brave_search::BraveSearchTool, exa_search::ExaSearchTool,
-        generate_image::GenerateImageTool, keenable_search::KeenableSearchTool,
-        provider_vision::ProviderVisionTool, serper_search::SerperSearchTool,
-        web_search::WebSearchTool,
+        firecrawl_search::FirecrawlSearchTool, generate_image::GenerateImageTool,
+        keenable_search::KeenableSearchTool, provider_vision::ProviderVisionTool,
+        serper_search::SerperSearchTool, web_search::WebSearchTool,
     };
 
     // EXA: always available (free via MCP; direct API when a key is set).
@@ -91,13 +91,33 @@ pub(crate) fn register_config_dependent_tools(
         None
     };
 
+    // Firecrawl: same contract as Brave/Serper — `enabled = true` AND a
+    // non-empty key (#3191). Key required, no keyless mode.
+    let firecrawl_tool = if let Some(firecrawl_cfg) = config
+        .providers
+        .web_search
+        .as_ref()
+        .and_then(|ws| ws.firecrawl.as_ref())
+        && firecrawl_cfg.enabled
+        && let Some(firecrawl_key) = firecrawl_cfg.api_key.clone().filter(|k| !k.is_empty())
+    {
+        let ft = Arc::new(FirecrawlSearchTool::new(firecrawl_key));
+        registry.register(ft.clone());
+        Some(ft)
+    } else {
+        registry.unregister("firecrawl_search");
+        None
+    };
+
     // Re-register web_search with engine references so it fans out to
-    // DDG + Exa (+ Brave, + Serper, + Keenable) in parallel instead of DDG-only.
+    // DDG + Exa (+ Brave, + Serper, + Keenable, + Firecrawl) in parallel
+    // instead of DDG-only.
     registry.register(Arc::new(WebSearchTool::new(
         Some(exa_tool),
         brave_tool,
         serper_tool,
         keenable_tool,
+        firecrawl_tool,
     )));
 
     // Image generation — per-request chain (session provider →
