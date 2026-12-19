@@ -3,8 +3,8 @@
 //! the shared dashboard key tests rather than a second input path.
 
 use crate::usage_view::{
-    KPI_TITLES, chart_heights, chart_rows, chart_tones, day_tooltip_line, model_table, more_label,
-    project_table, visible_rows,
+    KPI_TITLES, chart_heights, chart_rows, chart_scale, chart_tones, day_tooltip_line, model_table,
+    more_label, project_table, visible_rows,
 };
 use opencrabs::ui_core::usage::view_model::{
     DailyRow, ModelRow, ModelVariantRow, ProjectRow, RemainderRow, SummaryView, UsageViewModel,
@@ -80,14 +80,30 @@ fn legacy_daily_rows_are_reversed_and_capped_for_an_older_host() {
 }
 
 #[test]
-fn chart_heights_fill_the_plot_at_the_charted_peak() {
-    // Ratios come from a longer period whose busiest day sits outside the
-    // chart, so the charted peak must still reach the full plot height.
+fn chart_heights_read_against_the_meter_axis() {
+    // The meter tops out one round step above the window peak (400 -> 500),
+    // so a bar's height is its tokens over that axis, not over the peak.
     let rows = vec![
         day(1, 100, 1.0, 1),
         day(2, 200, 2.0, 2),
         day(3, 400, 4.0, 4),
     ];
+    assert_eq!(chart_scale(&rows), (500, 100));
+    let heights = chart_heights(&rows, 12.0);
+    for (actual, expected) in heights.iter().zip([2.4_f32, 4.8, 9.6]) {
+        assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
+    }
+}
+
+#[test]
+fn ratio_only_rows_keep_the_old_peak_rescale_and_no_meter() {
+    // An older host sends bar ratios without absolute token counts: there is
+    // nothing to measure, so the chart keeps its window-peak shape.
+    let mut rows = vec![day(1, 0, 0.0, 1), day(2, 0, 0.0, 2), day(3, 0, 0.0, 3)];
+    for (row, ratio) in rows.iter_mut().zip([0.25, 0.5, 1.0]) {
+        row.bar_ratio = ratio;
+    }
+    assert_eq!(chart_scale(&rows), (0, 0));
     let heights = chart_heights(&rows, 12.0);
     for (actual, expected) in heights.iter().zip([3.0_f32, 6.0, 12.0]) {
         assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
@@ -281,4 +297,42 @@ fn renderer_pins_keep_focus_enter_warnings_and_numeric_alignment() {
     assert!(source.contains("Enter: full cache-price breakdown"));
     assert!(source.contains("vm.summary.unpriced_marker.as_deref()"));
     assert!(!source.contains("#[cfg(test)]"));
+}
+
+#[test]
+fn the_meter_axis_stays_round_and_keeps_headroom() {
+    let peak = |tokens: i64| vec![day(1, tokens, 0.0, 1)];
+    assert_eq!(chart_scale(&peak(300_000_000)), (400_000_000, 100_000_000));
+    assert_eq!(chart_scale(&peak(200_000_000)), (250_000_000, 50_000_000));
+    assert_eq!(chart_scale(&peak(1_200)), (1_500, 500));
+    assert_eq!(chart_scale(&peak(0)), (0, 0));
+    assert_eq!(chart_scale(&[]), (0, 0));
+}
+
+#[test]
+fn the_meter_is_additive_and_paints_round_ticks_on_the_right() {
+    let source = include_str!("../usage_view.rs");
+    let meter = source
+        .split("fn chart_meter(")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .expect("chart_meter() lives in usage_view.rs");
+    assert!(meter.contains("compact_tokens(tick)"));
+    assert!(meter.contains(".justify_between()"));
+    assert!(meter.contains("palette::current().text_faint"));
+    assert!(meter.contains("rems(CHART_LABEL_SPACE_REM)"));
+    assert!(!meter.contains("px("));
+    assert!(!meter.contains("0x"));
+    let chart = source
+        .split("fn daily_chart_card(")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .expect("daily_chart_card() lives in usage_view.rs");
+    // Added, not swapped in: the meter hangs off the same chart row, and the
+    // peak caption plus the hover line stay exactly where #3498 put them.
+    assert!(chart.contains(
+        "if axis > 0 {\n        chart = chart.child(chart_meter(axis, step, plot_height));\n    }"
+    ));
+    assert!(chart.contains("format!(\"peak {} · {}\", peak.short_date, peak.tokens_str)"));
+    assert!(chart.contains("day_tooltip_line(row)"));
 }

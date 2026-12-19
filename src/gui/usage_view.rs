@@ -27,6 +27,7 @@ use opencrabs::ui_core::usage::view_model::{
 };
 
 use crate::theme::{self, Size};
+use opencrabs::ui_core::hints::compact_tokens;
 
 /// A card's preferred column width. Two fit abreast in the default 980px
 /// window; below that they wrap to one.
@@ -175,11 +176,48 @@ fn chart_color(index: usize, len: usize) -> u32 {
     }
 }
 
-/// Bar heights in rem for the charted days, the charted busiest day at
-/// `plot_height`. Ratios arrive against the whole period's busiest day, which
-/// can sit outside the chart, so they are rescaled to the window. A day with
-/// no tokens keeps a sliver so its column still reads as present.
+/// The chart's absolute scale: a round tick step and an axis top one step
+/// above the window's busiest day, so the tallest bar keeps headroom and the
+/// meter's ticks stay round (a 300M peak reads against a 400M top) (#3502).
+/// `(0, 0)` when no row carries an absolute token count: an older host sends
+/// ratios only, and there is nothing to measure.
+pub(crate) fn chart_scale(rows: &[DailyRow]) -> (u64, u64) {
+    let peak = rows.iter().map(|row| row.tokens.max(0)).max().unwrap_or(0) as u64;
+    if peak == 0 {
+        return (0, 0);
+    }
+    let step = nice_step(peak.div_ceil(4));
+    ((peak / step + 1) * step, step)
+}
+
+/// Round a raw tick size up to 1, 2, 5 or 10 times a power of ten, so a meter
+/// never prints ticks like 75M or 300k.
+fn nice_step(raw: u64) -> u64 {
+    let mut magnitude = 1u64;
+    while magnitude * 10 <= raw {
+        magnitude *= 10;
+    }
+    for multiple in [1, 2, 5, 10] {
+        if multiple * magnitude >= raw {
+            return multiple * magnitude;
+        }
+    }
+    10 * magnitude
+}
+
+/// Bar heights in rem for the charted days, read against the meter's axis so
+/// a bar's size says how many tokens its day used (#3502). A day with no
+/// tokens keeps a sliver so its column still reads as present. Rows without
+/// an absolute token count (older host) fall back to the window-peak rescale
+/// the chart used before the meter existed.
 pub(crate) fn chart_heights(rows: &[DailyRow], plot_height: f32) -> Vec<f32> {
+    let (axis, _) = chart_scale(rows);
+    if axis > 0 {
+        return rows
+            .iter()
+            .map(|row| ((row.tokens.max(0) as f64 / axis as f64) as f32 * plot_height).max(0.2))
+            .collect();
+    }
     let chart_peak = rows.iter().map(|row| row.bar_ratio).fold(0.0, f64::max);
     rows.iter()
         .map(|row| {
@@ -203,6 +241,38 @@ pub(crate) fn day_tooltip_line(row: &DailyRow) -> String {
         "{} · {} tokens · {} calls",
         row.short_date, row.tokens_str, row.calls
     )
+}
+
+/// The right-side meter: round token ticks from the axis top down to zero,
+/// spread over exactly the plot area so a bar's height reads against them
+/// (#3502). The spacer under the ticks matches the date labels under the
+/// columns, which keeps the zero tick on the baseline.
+fn chart_meter(axis: u64, step: u64, plot_height: f32) -> Div {
+    let mut ticks = div()
+        .flex()
+        .flex_col()
+        .justify_between()
+        .items_end()
+        .h(rems(plot_height));
+    let mut tick = axis;
+    loop {
+        ticks = ticks.child(text(
+            compact_tokens(tick),
+            Size::Xs,
+            palette::current().text_faint,
+        ));
+        if tick == 0 {
+            break;
+        }
+        tick = tick.saturating_sub(step);
+    }
+    div()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .h(rems(CHART_HEIGHT_REM))
+        .child(ticks)
+        .child(div().h(rems(CHART_LABEL_SPACE_REM)))
 }
 
 /// Daily Activity: oldest to newest, capped before painting. The busy chart
@@ -256,6 +326,10 @@ fn daily_chart_card(rows: &[DailyRow], older_count: usize) -> Div {
                 .truncate(),
             );
         chart = chart.child(column);
+    }
+    let (axis, step) = chart_scale(rows);
+    if axis > 0 {
+        chart = chart.child(chart_meter(axis, step, plot_height));
     }
     body = body.child(chart).child(
         div()
