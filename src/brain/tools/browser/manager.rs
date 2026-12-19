@@ -982,24 +982,22 @@ fn resolve_profile_dir(candidate: &BrowserCandidate) -> Option<PathBuf> {
 
 /// Check if a profile directory is locked by a running browser instance.
 pub(crate) fn is_profile_locked(profile_dir: &std::path::Path) -> bool {
-    // Chrome-family browsers create a "SingletonLock" or "lockfile" when running
-    let lock = profile_dir.join("SingletonLock");
-    if lock.exists() {
-        return true;
-    }
-    // Some browsers use "Lock" instead
-    let lock2 = profile_dir.join("Lock");
-    if lock2.exists() {
-        return true;
-    }
-    // macOS: check for SingletonSocket too
-    profile_dir.join("SingletonSocket").exists()
+    LOCK_FILES
+        .iter()
+        .any(|name| profile_dir.join(name).exists())
 }
 
 /// Names of the lock artefacts Chrome writes under `--user-data-dir`.
 /// Kept as a module-level constant so the test module can exercise the
 /// exact same list.
-pub(crate) const LOCK_FILES: &[&str] = &["SingletonLock", "SingletonSocket", "Lock"];
+///
+/// Windows is the odd one out: Chromium's `ProcessSingleton` creates
+/// `<user_data_dir>\lockfile` (`kLockfile` in
+/// `chrome/browser/process_singleton_win.cc`), not the Unix/macOS
+/// `SingletonLock` / `SingletonSocket` pair. Missing it made a running
+/// Chrome look unlocked: the launch raced the live profile, Chrome handed
+/// off to the existing instance and exited, CDP never came up.
+pub(crate) const LOCK_FILES: &[&str] = &["SingletonLock", "SingletonSocket", "Lock", "lockfile"];
 
 /// Stealth JavaScript registered via CDP's
 /// `Page.addScriptToEvaluateOnNewDocument` so Chrome runs it on every
