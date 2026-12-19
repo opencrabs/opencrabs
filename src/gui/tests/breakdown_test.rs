@@ -67,7 +67,7 @@ fn esc_in_the_cache_detail_stays_on_usage() {
     );
     // The guard is scoped to the Usage screen, the open detail, and Esc, so it
     // cannot swallow Esc on another screen or with the detail closed.
-    let condition = &KEYS[guard.saturating_sub(200)..guard];
+    let condition = &KEYS[KEYS.floor_char_boundary(guard.saturating_sub(200))..guard];
     assert!(condition.contains("self.screen == Screen::Usage"));
     assert!(condition.contains("self.dash.cache_detail_open"));
     assert!(condition.contains("ev.keystroke.key == \"escape\""));
