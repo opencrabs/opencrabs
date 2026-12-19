@@ -183,9 +183,9 @@ impl DocsIndex {
 fn extract_json(js: &str) -> Option<String> {
     const OPEN: &str = "JSON.parse('";
     let start = js.find(OPEN)? + OPEN.len();
-    let rest = &js[start..];
+    let rest = js.get(start..)?;
     let end = rest.rfind("')")?;
-    Some(unescape_js(&rest[..end]))
+    Some(unescape_js(rest.get(..end)?))
 }
 
 /// Evaluate the JS single-quoted string literal the way the browser does
@@ -510,15 +510,15 @@ pub(crate) fn hash_unchanged(loaded: Option<&DocsIndex>, filename: &str) -> bool
 /// Take the quoted value, whichever quote style the page uses.
 pub(crate) fn parse_seeker_html(html: &str) -> Option<String> {
     let at = html.find("path_to_searchindex_js")?;
-    let rest = &html[at..];
+    let rest = html.get(at..)?;
     let eq = rest.find('=')?;
-    let rest = rest[eq + 1..].trim_start();
+    let rest = rest.get(eq + 1..)?.trim_start();
     let quote = rest.chars().next()?;
     if quote != '"' && quote != '\'' {
         return None;
     }
-    let end = rest[1..].find(quote)?;
-    Some(rest[1..1 + end].to_string())
+    let end = rest.get(1..)?.find(quote)?;
+    Some(rest.get(1..1 + end)?.to_string())
 }
 
 /// Resolve the bundle path against the page URL, the way the browser does:
@@ -530,15 +530,15 @@ pub(crate) fn resolve_index_url(page_url: &str, index_path: &str) -> Option<Stri
         return Some(index_path.to_string());
     }
     let scheme_end = page_url.find("://")? + 3;
-    let host_end = page_url[scheme_end..]
+    let host_end = page_url.get(scheme_end..)?
         .find('/')
         .map(|i| scheme_end + i)
         .unwrap_or(page_url.len());
-    let origin = &page_url[..host_end];
+    let origin = page_url.get(..host_end)?;
     if index_path.starts_with('/') {
         return Some(format!("{origin}{index_path}"));
     }
-    let page_path = &page_url[host_end..];
+    let page_path = page_url.get(host_end..)?;
     let dir = page_path.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
     let mut segments: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
     for seg in index_path.split('/') {

@@ -21,7 +21,7 @@ fn insert(node: &mut Value, stem: &str, id: &str, tf: f64) {
         None => node["docs"][id] = json!({ "tf": tf }),
         Some(ch) => {
             let key = ch.to_string();
-            insert(&mut node[key.clone()], &stem[ch.len_utf8()..], id, tf);
+            insert(&mut node[key.clone()], stem.get(ch.len_utf8()..).unwrap_or(""), id, tf);
         }
     }
 }
