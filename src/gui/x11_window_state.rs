@@ -34,7 +34,7 @@ pub(crate) fn maximized(gpui: bool) -> bool {
 pub(crate) fn rgba_to_argb_icon(width: u32, height: u32, rgba: &[u8]) -> Vec<u32> {
     let mut icon = Vec::with_capacity(rgba.len() / 4 + 2);
     icon.extend([width, height]);
-    icon.extend(rgba.chunks_exact(4).map(|pixel| {
+    icon.extend(rgba.as_chunks::<4>().0.iter().map(|pixel| {
         (u32::from(pixel[3]) << 24)
             | (u32::from(pixel[0]) << 16)
             | (u32::from(pixel[1]) << 8)
