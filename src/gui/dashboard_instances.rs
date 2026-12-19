@@ -4835,26 +4835,37 @@ impl Dashboard {
             .map(|(i, &(row_index, topic_index))| {
                 let row = &pick.rows[row_index];
                 let cursor_row = i == pick.cursor;
-                let toggle = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+                // A session with topics expands on a click anywhere on its
+                // row (#3505): the teeny chevron used to be the only fold
+                // target while the row itself toggled the pick. The pick
+                // gesture moves to the tick; rows with nothing to fold keep
+                // the row-click toggle. One listener branches inside because
+                // gpui if/else arms unify strictly.
+                let expandable = topic_index.is_none() && !row.topics.is_empty();
+                let open = pick.expanded.contains(&row.id);
+                let row_click = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+                    if expandable {
+                        this.instance_cowork_fold_at(i, !open, cx);
+                    } else {
+                        this.instance_cowork_toggle_at(i, cx);
+                    }
+                });
+                let tick_click = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
+                    // The tick toggles the pick only; the row beneath it
+                    // would fold the topics on the same click.
+                    cx.stop_propagation();
                     this.instance_cowork_toggle_at(i, cx);
                 });
-                // Session rows carry a disclosure when they have topics to
-                // fold; a click there folds instead of toggling, so the
-                // arrow and the checkbox stay two gestures (#3452).
-                let disclosure = if topic_index.is_none() && !row.topics.is_empty() {
-                    let open = pick.expanded.contains(&row.id);
-                    let fold = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
-                        this.instance_cowork_fold_at(i, !open, cx);
-                    });
+                // The chevron is an affordance, not a target: the whole row
+                // answers the click now.
+                let disclosure = if expandable {
                     Some(
                         div()
                             .id(SharedString::from(format!("cowork-fold-{i}")))
                             .flex_none()
-                            .w(rems(1.0))
-                            .text_size(rems(0.75))
+                            .w(rems(1.25))
+                            .text_size(rems(0.875))
                             .text_color(rgb(shown.text_faint))
-                            .cursor_pointer()
-                            .on_click(fold)
                             .child(SharedString::from(if open { "▾" } else { "▸" })),
                     )
                 } else if topic_index.is_none() {
@@ -4864,7 +4875,7 @@ impl Dashboard {
                             // Stateful<Div>, gpui if/else arms unify strictly.
                             .id(SharedString::from(format!("cowork-space-{i}")))
                             .flex_none()
-                            .w(rems(1.0))
+                            .w(rems(1.25))
                             .child(SharedString::from(" ")),
                     )
                 } else {
@@ -4919,7 +4930,7 @@ impl Dashboard {
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(shown.panel_hi)).border_color(rgb(shown.track)))
                     .ml(rems(if topic_index.is_some() { 1.25 } else { 0.0 }))
-                    .on_click(toggle);
+                    .on_click(row_click);
                 let row_el = if cursor_row {
                     row_el
                         .bg(rgb(shown.panel_hi))
@@ -4935,8 +4946,10 @@ impl Dashboard {
                     .child(
                         div()
                             .flex_none()
+                            .cursor_pointer()
                             .text_size(rems(0.75))
                             .text_color(rgb(tick_color))
+                            .on_click(tick_click)
                             .child(SharedString::from(tick)),
                     )
                     .child(
@@ -4976,6 +4989,15 @@ impl Dashboard {
             shown.text_faint,
         )
         .into_any_element());
+        body.push(
+            line(
+                "click a session to fold its topics open or shut; click a tick to pick it"
+                    .to_string(),
+                0.6875,
+                shown.text_faint,
+            )
+            .into_any_element(),
+        );
         if pick.rows.is_empty() {
             body.push(
                 line(
