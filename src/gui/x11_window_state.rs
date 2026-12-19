@@ -140,11 +140,11 @@ mod platform {
                     window
                 }
             };
-            if !self.icon_set {
-                if let Some(icon) = window_icon_data() {
-                    connection.set_icon(window, &icon);
-                    self.icon_set = true;
-                }
+            if !self.icon_set
+                && let Some(icon) = window_icon_data()
+            {
+                connection.set_icon(window, &icon);
+                self.icon_set = true;
             }
             connection.maximized(window)
         }
