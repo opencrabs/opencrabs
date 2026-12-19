@@ -113,3 +113,26 @@ fn a_file_that_is_not_text_opens_read_only() {
         "an empty buffer needs a save-as prompt before it can save"
     );
 }
+
+/// The reader's `edit` opens the raw face at once (#3506). The click was the
+/// ask to edit, so a dialog that came up as a document would wait for a
+/// second click on the header toggle before the first keystroke could land.
+#[test]
+fn an_edit_request_opens_on_the_raw_face() {
+    let src = production_half();
+    let empty = src
+        .find("fn empty(command: &EditorCommand")
+        .expect("the dialog no longer builds itself from the command");
+    let body = &src[empty..];
+    let end = body
+        .find("fn scroll_to_caret(")
+        .expect("the dialog's constructor lost the method after it");
+    let empty = &body[..end];
+    let ask = empty
+        .find("if command.edit {")
+        .expect("the constructor ignores whether the command asked to edit");
+    let raw = empty
+        .find("EditorMode::RawEdit")
+        .expect("the constructor never opens the raw face");
+    assert!(ask < raw, "the raw face must hang on the ask to edit");
+}

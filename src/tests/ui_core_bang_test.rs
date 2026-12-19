@@ -30,6 +30,7 @@ fn a_bare_editor_is_an_empty_buffer() {
     assert_eq!(cmd.path, None);
     assert_eq!(cmd.line, None);
     assert!(!cmd.read_only);
+    assert!(!cmd.edit);
 }
 
 #[test]

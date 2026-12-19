@@ -193,7 +193,9 @@ pub fn reveal_command(path: &Path) -> Vec<String> {
 /// prints, so it says what happened instead of naming one the user never
 /// chose. A relative path is pinned first: the reader read it against the
 /// process's own directory, and the editor would otherwise ask a
-/// conversation's directory, which may be another one.
+/// conversation's directory, which may be another one. It asks for the raw
+/// face: the click was the ask to edit, and the dialog coming up as a
+/// document to be clicked again is a detour.
 pub fn edit_command(path: &Path) -> opencrabs::ui_core::bang::EditorCommand {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     opencrabs::ui_core::bang::EditorCommand {
@@ -201,6 +203,7 @@ pub fn edit_command(path: &Path) -> opencrabs::ui_core::bang::EditorCommand {
         path: Some(path.to_string_lossy().into_owned()),
         line: None,
         read_only: false,
+        edit: true,
         flags: Vec::new(),
     }
 }
@@ -1018,9 +1021,9 @@ mod tests {
         assert!(!Preview::message("a long reply".into()).can_edit());
     }
 
-    /// The reader's edit asks the editor for the shown file, editable, with
-    /// no line and no flags (#3506): nothing was typed, so nothing is
-    /// carried over from a command the user never wrote.
+    /// The reader's edit asks the editor for the shown file, editable and on
+    /// the raw face, with no line and no flags (#3506): nothing was typed,
+    /// so nothing is carried over from a command the user never wrote.
     #[test]
     fn the_edit_command_names_the_file_and_asks_for_a_writable_buffer() {
         let command = edit_command(&p("notes.md"));
@@ -1032,6 +1035,7 @@ mod tests {
         );
         assert_eq!(command.line, None);
         assert!(!command.read_only);
+        assert!(command.edit);
         assert!(command.flags.is_empty());
     }
 

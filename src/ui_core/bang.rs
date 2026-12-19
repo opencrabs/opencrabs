@@ -34,6 +34,9 @@ const EDITORS: &[&str] = &[
 /// (`+N` to jump to a line, `-R` to open read-only). Anything else the user
 /// typed is kept in `flags` so the dialog can show it rather than silently
 /// swallowing it.
+///
+/// The document reader's `edit` builds one for a file nobody typed a command
+/// for (#3506), and sets `edit` so the buffer opens on the raw face.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditorCommand {
     /// The editor's program, as typed (`vi`, `nano`, ...).
@@ -44,6 +47,11 @@ pub struct EditorCommand {
     pub line: Option<u32>,
     /// Whether the buffer opens read-only (`-R`).
     pub read_only: bool,
+    /// Whether the buffer opens on the raw text rather than the document
+    /// face. A typed command never asks for it. The reader's `edit` does:
+    /// that click was the ask, so a second one on the header is a detour
+    /// (#3506).
+    pub edit: bool,
     /// The flags the window does not act on, kept for display.
     pub flags: Vec<String>,
 }
@@ -145,6 +153,7 @@ pub fn editor_command(cmd: &str) -> Option<EditorCommand> {
         path,
         line,
         read_only,
+        edit: false,
         flags,
     })
 }

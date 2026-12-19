@@ -143,6 +143,14 @@ pub(crate) struct EditorDialog {
 
 impl EditorDialog {
     fn empty(command: &EditorCommand, path: Option<PathBuf>) -> Self {
+        // A command that came in asking to edit opens on the raw face. The
+        // reader's `edit` is that ask: the user already clicked (#3506), and
+        // the dialog coming up as a document would cost a second click.
+        let mode = if command.edit {
+            EditorMode::RawEdit
+        } else {
+            EditorMode::RichPreview
+        };
         Self {
             program: command.program.clone(),
             path,
@@ -162,7 +170,7 @@ impl EditorDialog {
             confirm_discard: false,
             status: None,
             generation: 0,
-            mode: EditorMode::RichPreview,
+            mode,
             raw_scroll: 1,
             hit_grid: Arc::new(Mutex::new(None)),
             rich_scroll: ScrollHandle::new(),
