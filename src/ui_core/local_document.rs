@@ -88,6 +88,10 @@ pub const TEXT_EXTENSIONS: &[&str] = &[
 pub enum DocumentKind {
     Markdown,
     PlainText,
+    /// A binary Office archive (docx/pptx/xlsx/...) whose text the reader
+    /// extracts through the shared brain core instead of reading as UTF-8
+    /// (#3487).
+    Office,
 }
 
 impl DocumentKind {
@@ -97,12 +101,25 @@ impl DocumentKind {
         let extension = raw.to_str()?;
         if extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown") {
             Some(Self::Markdown)
+        } else if is_office_extension(extension) {
+            Some(Self::Office)
         } else if is_text_extension(extension) {
             Some(Self::PlainText)
         } else {
             None
         }
     }
+}
+
+/// Office archive extensions the document reader extracts (#3487). The list
+/// lives here so of_path is the one answer for "does this open in the reader";
+/// the extraction itself stays in brain::tools::doc_parser, so ui_core gains
+/// no byte-slice site.
+fn is_office_extension(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "docx" | "doc" | "pptx" | "xlsx" | "xlsm" | "xlsb" | "xls" | "ods"
+    )
 }
 
 /// The list writes each extension with its dot, because the terminal matches a
@@ -128,6 +145,8 @@ pub enum DocumentLoadError {
     Io(String),
     NotAFile,
     InvalidUtf8,
+    /// An Office archive opened but its text could not be extracted (#3487).
+    Extraction(String),
 }
 
 impl fmt::Display for DocumentLoadError {
@@ -136,6 +155,7 @@ impl fmt::Display for DocumentLoadError {
             Self::Io(message) => write!(f, "{message}"),
             Self::NotAFile => f.write_str("the path is not a regular file"),
             Self::InvalidUtf8 => f.write_str("the file is not valid UTF-8 text"),
+            Self::Extraction(message) => write!(f, "{message}"),
         }
     }
 }
@@ -154,6 +174,20 @@ pub fn load_with_limits(
         .map_err(|error| DocumentLoadError::Io(error.to_string()))?;
     if !metadata.is_file() {
         return Err(DocumentLoadError::NotAFile);
+    }
+
+    // Office files are binary archives, not UTF-8: extract their text through
+    // the shared brain core, then apply the same character cap (#3487). The
+    // extraction runs on the caller's background executor, off the UI thread.
+    if DocumentKind::of_path(path) == Some(DocumentKind::Office) {
+        let mut text = crate::brain::tools::doc_parser::office_text_sync(path)
+            .map_err(|error| DocumentLoadError::Extraction(error.to_string()))?;
+        let mut truncated = false;
+        if let Some((end, _)) = text.char_indices().nth(max_chars) {
+            text.truncate(end);
+            truncated = true;
+        }
+        return Ok(LoadedDocument { text, truncated });
     }
 
     let mut bytes = Vec::new();

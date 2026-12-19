@@ -96,11 +96,13 @@ pub fn parse_text(text: &str, flow: markdown::MdFlow) -> ParsedDocument {
 }
 
 /// Markdown documents reflow like a reply; plain text keeps the breaks the
-/// author typed, because those breaks are the only structure it has.
+/// author typed, because those breaks are the only structure it has. Office
+/// text is extracted with its own slide/sheet headers and breaks, so it keeps
+/// them verbatim too rather than being reinterpreted as markdown (#3487).
 fn flow_for(kind: DocumentKind) -> markdown::MdFlow {
     match kind {
         DocumentKind::Markdown => markdown::MdFlow::Prose,
-        DocumentKind::PlainText => markdown::MdFlow::Verbatim,
+        DocumentKind::PlainText | DocumentKind::Office => markdown::MdFlow::Verbatim,
     }
 }
 

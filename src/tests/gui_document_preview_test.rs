@@ -61,11 +61,34 @@ fn a_dotfile_on_the_list_previews_by_its_whole_name() {
     );
 }
 
-/// A wider list must not let a binary in (#3462): pictures, documents and a
-/// name without an extension stay out.
+/// Office archives open in the reader as Office, case-insensitively (#3487).
+#[test]
+fn office_archives_preview_as_office() {
+    for name in [
+        "deck.pptx",
+        "doc.docx",
+        "legacy.doc",
+        "sheet.xlsx",
+        "macro.xlsm",
+        "binary.xlsb",
+        "old.xls",
+        "calc.ods",
+        "DECK.PPTX",
+    ] {
+        assert_eq!(
+            DocumentKind::of_path(std::path::Path::new(name)),
+            Some(DocumentKind::Office),
+            "{name} must open in the document reader"
+        );
+    }
+}
+
+/// A wider list must not let a binary in as TEXT (#3462): pictures, a pdf and
+/// a name without an extension stay out. Office archives are binary too, but
+/// the reader extracts them, so they preview as Office rather than None (#3487).
 #[test]
 fn binary_and_unlisted_files_stay_out_of_the_preview() {
-    for name in ["photo.png", "sheet.pdf", "sheet.xlsx", "README"] {
+    for name in ["photo.png", "sheet.pdf", "README"] {
         assert_eq!(
             DocumentKind::of_path(std::path::Path::new(name)),
             None,

@@ -1068,6 +1068,7 @@ pub mod tui_unconsumed_queue_test;
 pub mod tui_user_themes_test;
 pub mod ui_core_bang_test;
 pub mod ui_core_copy_select_test;
+pub mod ui_core_local_document_office_test;
 pub mod ui_core_message_select_test;
 pub mod ui_core_purity_test;
 pub mod ui_core_rail_test;
