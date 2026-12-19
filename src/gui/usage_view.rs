@@ -260,11 +260,13 @@ fn daily_chart_card(rows: &[DailyRow], older_count: usize) -> Div {
     );
     // The peak annotation lives on its own caption line, not inside a 2rem
     // column where it would force that column wider than its neighbours and
-    // clip the chart at narrow widths or high zoom.
+    // clip the chart at narrow widths or high zoom. It is the one amount the
+    // card prints without a mouse, so it reads at caption size in the normal
+    // ink instead of the faint Xs line that hid it (#3498).
     body = body.child(text(
         format!("peak {} · {}", peak.short_date, peak.tokens_str),
-        Size::Xs,
-        palette::current().text_muted,
+        Size::Sm,
+        palette::current().text_normal,
     ));
     if older_count > 0 {
         body = body.child(text(
