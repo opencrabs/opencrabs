@@ -549,13 +549,18 @@ impl Tool for BashTool {
         }
 
         // Request the sudo password only when sudo will really prompt (#2157).
-        // Three things make the dialog pointless, and each one used to open it
-        // anyway: the invocation already carries `-n` (sudo fails instead of
-        // asking), a passwordless rule covers the user, or the credential is
-        // still cached. A dialog over a prompt that never appears leaves the
-        // turn waiting until the surface times out, which is the dead turn in
-        // the report. All three checks are cheap; the wait is not.
-        let sudo_password = if sudo_invocations.iter().any(|i| !i.never_prompts) {
+        // Four things make the dialog pointless, and each one used to open it
+        // anyway: the process already runs as root (sudo never authenticates
+        // root, and a root container may ship no sudo binary at all, #3420),
+        // the invocation already carries `-n` (sudo fails instead of asking),
+        // a passwordless rule covers the user, or the credential is still
+        // cached. A dialog over a prompt that never appears leaves the turn
+        // waiting until the surface times out, which is the dead turn in the
+        // report. All four checks are cheap; the wait is not.
+        let sudo_password = if sudo_dialog_wanted(
+            crate::utils::process::running_as_root(),
+            &sudo_invocations,
+        ) {
             if sudo_needs_no_password(context.session_id).await {
                 None
             } else if let Some(ref callback) = context.sudo_callback {
@@ -1043,7 +1048,7 @@ fn finish_inline(
         && looks_like_sudo_password_failure(&stderr)
     {
         result_text.push_str("\n\n");
-        result_text.push_str(sudo_access_hint_cached());
+        result_text.push_str(sudo_failure_remedy(crate::utils::process::running_as_root()));
     }
 
     // Record the outcome so a follow-up call with the exact same
@@ -1977,6 +1982,22 @@ pub(crate) fn sudo_access_hint_cached() -> &'static str {
     HINT.get_or_init(|| sudo_access_hint(SudoPlatform::current(), &sudo_account_name()))
 }
 
+/// The remedy appended when sudo dies on its password wall (#3420).
+///
+/// Root gets no sudoers advice: it never needs a password, and under root
+/// `sudo_account_name()` often falls back to `%sudo`, so the standard hint
+/// would hand the whole sudo group passwordless root. The correct advice
+/// for a root process is to drop the `sudo` prefix. `is_root` is a
+/// parameter so both texts are testable on a non-root CI host.
+pub(crate) fn sudo_failure_remedy(is_root: bool) -> &'static str {
+    if is_root {
+        "This process already runs as root, so sudo has nothing to ask for and \
+         no sudoers change is needed. Drop the sudo prefix from the command."
+    } else {
+        sudo_access_hint_cached()
+    }
+}
+
 /// True when sudo refused to run because it had no way to ask for a password.
 ///
 /// These are the lines sudo prints when nothing can answer its prompt: no
@@ -2003,6 +2024,17 @@ pub(crate) fn looks_like_sudo_password_failure(stderr: &str) -> bool {
 pub(crate) fn sudo_passwordless_state() -> &'static RwLock<HashMap<Uuid, bool>> {
     static STATE: OnceLock<RwLock<HashMap<Uuid, bool>>> = OnceLock::new();
     STATE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Whether the sudo password machinery should run at all (#3420).
+///
+/// Root is the first out: sudo does not authenticate root, so there is no
+/// password to ask for, and a root container may ship no sudo binary at all,
+/// which the probe below reads as "will prompt". `is_root` is a parameter,
+/// not a `geteuid()` call here, so both branches are testable on a non-root
+/// CI host.
+pub(crate) fn sudo_dialog_wanted(is_root: bool, invocations: &[SudoInvocation]) -> bool {
+    !is_root && invocations.iter().any(|i| !i.never_prompts)
 }
 
 /// True when sudo has nothing to ask for, so no dialog is needed.

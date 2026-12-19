@@ -2458,11 +2458,9 @@ pub(crate) fn build_systemd_unit(
 /// (`/etc/systemd/system`, plain `systemctl`) instead of a user unit, because a
 /// user unit needs a running per-user systemd + D-Bus session that a headless
 /// VPS SSH session lacks ("Failed to connect to bus").
+/// Shared with the sudo decision and the evolve root-swap check (#3420).
 #[cfg(target_os = "linux")]
-pub(crate) fn running_as_root() -> bool {
-    // SAFETY: geteuid() always succeeds and has no preconditions.
-    unsafe { libc::geteuid() == 0 }
-}
+pub(crate) use crate::utils::process::running_as_root;
 
 /// Core probe logic with explicit paths for testability.
 /// Returns `true` for system scope, `false` for user scope.

@@ -18,7 +18,7 @@ use crate::brain::tools::ToolExecutionContext;
 use crate::brain::tools::bash::{
     BashTool, SudoPlatform, find_sudo_invocations, inject_sudo_password_flags,
     looks_like_sudo_password_failure, sudo_access_hint, sudo_access_hint_cached, sudo_account_name,
-    sudo_passwordless_state,
+    sudo_dialog_wanted, sudo_failure_remedy, sudo_passwordless_state,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -318,4 +318,57 @@ fn sudo_access_hint_only_fires_for_a_password_wall() {
         "sudo: /etc/sudoers.d/opencrabs: syntax error near line 1"
     ));
     assert!(!looks_like_sudo_password_failure("cat: nope: No such file"));
+}
+
+// ── the root short-circuit (#3420) ───────────────────────────────────
+// Root never gets the dialog: sudo does not authenticate root, and a root
+// container may ship no sudo at all, which the probe reads as "will
+// prompt". `is_root` is injected, so both branches run on a non-root CI
+// host without gating any test on the runner being root.
+
+#[test]
+fn sudo_root_short_circuits_the_dialog_before_the_probe() {
+    // A plain prompting sudo: the non-root branch wants the dialog.
+    let invocations = find_sudo_invocations("sudo systemctl restart nginx");
+    assert!(
+        sudo_dialog_wanted(false, &invocations),
+        "an unprivileged user with a prompting sudo still gets the dialog"
+    );
+    assert!(
+        !sudo_dialog_wanted(true, &invocations),
+        "root is never asked for a password, even when the probe would say 'will prompt'"
+    );
+}
+
+#[test]
+fn sudo_root_short_circuit_keeps_the_non_root_rules() {
+    let never = find_sudo_invocations("sudo -n true");
+    assert!(
+        !sudo_dialog_wanted(false, &never),
+        "-n still fails instead of prompting for an unprivileged user"
+    );
+    assert!(!sudo_dialog_wanted(true, &never));
+    assert!(
+        !sudo_dialog_wanted(false, &[]),
+        "no sudo invocation, no dialog"
+    );
+    assert!(!sudo_dialog_wanted(true, &[]));
+}
+
+#[test]
+fn sudo_root_gets_no_sudoers_remedy() {
+    let remedy = sudo_failure_remedy(true);
+    assert!(
+        !remedy.contains("NOPASSWD") && !remedy.contains("sudoers.d"),
+        "the sudoers rule is pointless under root and the %sudo fallback is over-broad: {remedy}"
+    );
+    assert!(
+        remedy.to_lowercase().contains("drop the sudo prefix"),
+        "the root remedy is to run the command without sudo: {remedy}"
+    );
+    assert_eq!(
+        sudo_failure_remedy(false),
+        sudo_access_hint_cached(),
+        "an unprivileged user keeps the one-time sudoers fix"
+    );
 }
