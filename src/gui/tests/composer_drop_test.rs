@@ -31,7 +31,7 @@ fn a_folder_becomes_its_plain_local_path() {
     let folder = temp.path().join("project");
     std::fs::create_dir(&folder).expect("make the folder");
     assert_eq!(
-        folder_reference_text(&[folder.clone()]),
+        folder_reference_text(std::slice::from_ref(&folder)),
         folder.display().to_string(),
         "the text is the path itself, no marker and no quotes"
     );
