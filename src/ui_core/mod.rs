@@ -28,6 +28,7 @@ pub mod crab_source;
 // host's tree instead of this machine's (#3312).
 pub mod directory_list;
 pub mod docs;
+pub mod docs_index;
 // The text behind the built-in editor the bang operator opens (#3163).
 pub mod editor_buffer;
 pub mod help_keys;
