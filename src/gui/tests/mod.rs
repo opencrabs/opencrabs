@@ -7,6 +7,8 @@
 
 mod command_palette_test;
 mod composer_draft_test;
+// A Finder drop puts a folder path in the composer as text (#3491).
+mod composer_drop_test;
 mod composer_orb_test;
 mod composer_prompt_test;
 mod composer_view_test;
