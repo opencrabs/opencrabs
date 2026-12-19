@@ -4404,7 +4404,7 @@ impl App {
                 // browser would freeze the event loop. A launcher that exits
                 // non-zero reports back through the same event the file
                 // opener uses (#2170).
-                let url = crate::ui_core::docs::url(path);
+                let url = crate::ui_core::docs::url(&path);
                 let label = url.clone();
                 let tx = self.event_sender();
                 let opened = crate::tui::launcher::open_url(&url, move |detail| {

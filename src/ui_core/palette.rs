@@ -448,10 +448,12 @@ pub enum PaletteAction {
     /// instruction, so the work happens in the conversation the user is
     /// already in and the config write goes through the normal gate (#2462).
     SetupChannel(Channel),
-    /// A documentation page, held as the path the sitemap publishes. The
-    /// frontends compose the URL with `ui_core::docs::url`, so the host lives
-    /// in one place.
-    OpenDocs(&'static str),
+    /// A documentation page or section, held as the path the sitemap
+    /// publishes. Live index hits keep their `#section` fragment (#3471).
+    /// Owned because live hits arrive as runtime strings, not compiled-in
+    /// literals. The frontends compose the URL with `ui_core::docs::url`, so
+    /// the host lives in one place.
+    OpenDocs(String),
     /// The miss row's action: start a fresh session and send the typed text
     /// as its first request (#2482). The frontend funnels it through its own
     /// submit seam, so no second session-creation path exists.
@@ -821,9 +823,10 @@ fn score_normalized(query: &NormalizedQuery, item: &PaletteItem) -> Option<u16> 
         }
         total = total.saturating_add(best?);
     }
-    if let PaletteAction::OpenDocs(path) = item.action
+    if let PaletteAction::OpenDocs(path) = &item.action
         && DOC_INTENT_PRIORITIES.iter().any(|(intent, priority_path)| {
-            path == *priority_path && query.groups().iter().flatten().any(|token| token == intent)
+            path.as_str() == *priority_path
+                && query.groups().iter().flatten().any(|token| token == intent)
         })
     {
         total = total.saturating_add(400);
@@ -1416,13 +1419,13 @@ mod tests {
             (
                 PaletteAction::OpenSurface(Surface::Themes),
                 "/help Themes: choose the palette",
-                PaletteAction::OpenDocs("/features/themes.html"),
+                PaletteAction::OpenDocs("/features/themes.html".to_string()),
             )
         } else {
             (
                 PaletteAction::OpenSurface(Surface::Sessions),
                 "/help List sessions",
-                PaletteAction::OpenDocs("/features/sessions.html"),
+                PaletteAction::OpenDocs("/features/sessions.html".to_string()),
             )
         };
         assert!(
@@ -1523,7 +1526,7 @@ mod tests {
                 ("gst", PaletteAction::OpenSession(1)),
                 (
                     "trbl",
-                    PaletteAction::OpenDocs("/getting-started/troubleshooting.html"),
+                    PaletteAction::OpenDocs("/getting-started/troubleshooting.html".to_string()),
                 ),
                 ("/whisper", PaletteAction::RunSlash("/whisper")),
                 (
@@ -1550,8 +1553,9 @@ mod tests {
                     channel.name()
                 );
                 assert!(
-                    rows.iter()
-                        .any(|row| row.item.action == PaletteAction::OpenDocs(channel.doc_path())),
+                    rows.iter().any(|row| {
+                        row.item.action == PaletteAction::OpenDocs(channel.doc_path().to_string())
+                    }),
                     "{client:?} missed {} docs: {rows:?}",
                     channel.name()
                 );
@@ -1714,7 +1718,7 @@ mod tests {
             "Unrelated",
             "keyboard bindings",
             PaletteKind::Docs,
-            PaletteAction::OpenDocs("/features/themes.html"),
+            PaletteAction::OpenDocs("/features/themes.html".to_string()),
         );
         assert!(score("keyboard", &row).is_some());
         assert!(score("bindings", &row).is_some());
@@ -2612,14 +2616,12 @@ mod tests {
         );
         assert_eq!(
             armed("daemon troubleshooting"),
-            Some(PaletteAction::OpenDocs(
-                "/getting-started/troubleshooting.html"
-            )),
+            Some(PaletteAction::OpenDocs("/getting-started/troubleshooting.html".to_string())),
             "a daemon problem is a troubleshooting page"
         );
         assert_eq!(
             armed("automation every morning"),
-            Some(PaletteAction::OpenDocs("/features/cron-jobs.html")),
+            Some(PaletteAction::OpenDocs("/features/cron-jobs.html".to_string())),
             "a daily automation is the cron page"
         );
         let trello = titles("trello");
@@ -2697,7 +2699,7 @@ mod tests {
                 "{name} has to reach its setup row: {found:?}"
             );
             assert!(
-                found.contains(&PaletteAction::OpenDocs(channel.doc_path())),
+                found.contains(&PaletteAction::OpenDocs(channel.doc_path().to_string())),
                 "{name} has to reach its docs page next to the setup row: {found:?}"
             );
         }
@@ -2734,19 +2736,17 @@ mod tests {
 
         assert_eq!(
             armed("daemon trouble"),
-            Some(PaletteAction::OpenDocs(
-                "/getting-started/troubleshooting.html"
-            )),
+            Some(PaletteAction::OpenDocs("/getting-started/troubleshooting.html".to_string())),
             "the short form from the report has to land on troubleshooting"
         );
         assert_eq!(
             armed("automation"),
-            Some(PaletteAction::OpenDocs("/features/cron-jobs.html")),
+            Some(PaletteAction::OpenDocs("/features/cron-jobs.html".to_string())),
             "the single word automation is the cron page"
         );
         assert_eq!(
             armed("browser automation"),
-            Some(PaletteAction::OpenDocs("/features/browser.html")),
+            Some(PaletteAction::OpenDocs("/features/browser.html".to_string())),
             "naming the browser makes the more specific page win"
         );
         let official = |path: &str| format!("{}{}", crate::ui_core::docs::DOCS_BASE, path);
