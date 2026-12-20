@@ -1031,13 +1031,25 @@ pub struct PlanIndex {
     /// Sessions with at least one retired plan under a root's `archive/`.
     archived: HashSet<Uuid>,
     swept_at: Option<Instant>,
-    docs: HashMap<PathBuf, (SystemTime, CachedPlan)>,
+    docs: HashMap<PathBuf, (PlanStamp, CachedPlan)>,
     /// The last `stat` of each session's plan file, and when it was read. The
     /// rail asks two questions about the same file every frame (does the row
     /// ring, and how far along is its bar), and a plan file does not move
     /// twice in a fifth of a second, so the second question reuses the first
     /// answer instead of walking the filesystem again (#2817).
-    stamps: HashMap<Uuid, (Instant, SystemTime)>,
+    stamps: HashMap<Uuid, (Instant, PlanStamp)>,
+}
+
+/// What one `stat` of a plan file says about it: when it was last written
+/// and how long it is. The mtime alone is not a version: Linux stamps it from
+/// the coarse kernel clock, so two writes inside one tick (a few ms) carry
+/// the same mtime, and a cache keyed on it kept the first write's parse until
+/// the next write (#3528). The length rides the same `stat`, so telling the
+/// two writes apart costs no extra syscall.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanStamp {
+    pub mtime: SystemTime,
+    pub len: u64,
 }
 
 /// How long a resolved stamp is reused before the file is stat'ed again.
@@ -1134,22 +1146,22 @@ impl PlanIndex {
         }
     }
 
-    /// Parse the plan at `path`, or hand back the cached one. The mtime is
-    /// the key, so a rewritten plan reclassifies on the next ask and an
-    /// untouched one costs a `stat`, not a parse.
-    fn cache_at(&mut self, path: &Path, mtime: SystemTime) -> &CachedPlan {
-        let cached = matches!(self.docs.get(path), Some((at, _)) if *at == mtime);
+    /// Parse the plan at `path`, or hand back the cached one. The stamp
+    /// (mtime and length) is the key, so a rewritten plan reclassifies on the
+    /// next ask and an untouched one costs a `stat`, not a parse.
+    fn cache_at(&mut self, path: &Path, stamp: PlanStamp) -> &CachedPlan {
+        let cached = matches!(self.docs.get(path), Some((at, _)) if *at == stamp);
         if !cached {
             let doc = read_plan_cached(path);
-            self.docs.insert(path.to_path_buf(), (mtime, doc));
+            self.docs.insert(path.to_path_buf(), (stamp, doc));
         }
         &self.docs[path].1
     }
 
     /// The parsed live document at `path`, or the cached one. Terminal and
     /// unreadable files hand back `None`: they hold nothing to draw.
-    pub fn doc_at(&mut self, path: &Path, mtime: SystemTime) -> Option<&PlanDocument> {
-        match self.cache_at(path, mtime) {
+    pub fn doc_at(&mut self, path: &Path, stamp: PlanStamp) -> Option<&PlanDocument> {
+        match self.cache_at(path, stamp) {
             CachedPlan::Doc(doc) => Some(doc),
             _ => None,
         }
@@ -1161,7 +1173,7 @@ impl PlanIndex {
     /// costs one `stat`. Every question about a session's plan resolves
     /// through here, so they can never disagree about which file is this
     /// session's plan.
-    pub fn resolve(&mut self, session: Uuid, now: Instant) -> Option<(PathBuf, SystemTime)> {
+    pub fn resolve(&mut self, session: Uuid, now: Instant) -> Option<(PathBuf, PlanStamp)> {
         if !self.paths.contains_key(&session) {
             let due = self
                 .swept_at
@@ -1174,7 +1186,7 @@ impl PlanIndex {
         let stamp = match self.stamps.get(&session) {
             Some((at, stamp)) if now.duration_since(*at) < STAT_TTL => *stamp,
             _ => {
-                let stamp = mtime(&path)?;
+                let stamp = plan_stamp(&path)?;
                 self.stamps.insert(session, (now, stamp));
                 stamp
             }
@@ -1223,6 +1235,14 @@ fn default_plan_roots() -> Vec<PathBuf> {
 
 fn mtime(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).ok()?.modified().ok()
+}
+
+fn plan_stamp(path: &Path) -> Option<PlanStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some(PlanStamp {
+        mtime: meta.modified().ok()?,
+        len: meta.len(),
+    })
 }
 
 #[cfg(test)]

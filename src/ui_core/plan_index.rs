@@ -75,12 +75,12 @@ impl PlanIndex {
             // lived.
             PlanStatus::Editing => {
                 let fresh = SystemTime::now()
-                    .duration_since(stamp)
+                    .duration_since(stamp.mtime)
                     .is_ok_and(|age| age < FRESH_WINDOW);
                 (live || fresh).then_some(PlanEvidence {
                     ready: true,
                     running: false,
-                    stamp,
+                    stamp: stamp.mtime,
                 })
             }
             PlanStatus::Active => {
@@ -96,12 +96,12 @@ impl PlanIndex {
                 // file alone would animate for months-old corpses, so the file
                 // has to be recent or the turn has to be live here.
                 let fresh = SystemTime::now()
-                    .duration_since(stamp)
+                    .duration_since(stamp.mtime)
                     .is_ok_and(|age| age < FRESH_WINDOW);
                 (live || fresh).then_some(PlanEvidence {
                     ready: false,
                     running: true,
-                    stamp,
+                    stamp: stamp.mtime,
                 })
             }
         }
