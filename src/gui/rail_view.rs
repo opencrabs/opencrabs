@@ -657,19 +657,27 @@ impl RailView {
                 .badge
                 .map(|badge| rail_activity::glyph(badge, phase));
             let link = self.dashboard.clone();
+            // The chip belongs to its card's crab (#3516): the pick and the
+            // menu route on the row's host, never on the crab the window holds.
             let open = {
                 let link = link.clone();
+                let host = row.host.clone();
                 cx.listener(move |_rail, _ev: &ClickEvent, _window, cx| {
                     cx.stop_propagation();
-                    link.act(cx, move |dash, cx| dash.rail_chip_pick(kid_id, cx));
+                    let host = host.clone();
+                    link.act(cx, move |dash, cx| dash.rail_chip_pick(kid_id, host, cx));
                 })
             };
             let ask = {
                 let link = link.clone();
+                let host = row.host.clone();
                 cx.listener(move |_rail, ev: &MouseDownEvent, _window, cx| {
                     cx.stop_propagation();
                     let at = ev.position;
-                    link.act(cx, move |dash, cx| dash.rail_chip_menu(kid_id, at, cx));
+                    let host = host.clone();
+                    link.act(cx, move |dash, cx| {
+                        dash.rail_chip_menu(kid_id, host, at, cx)
+                    });
                 })
             };
             let chip =

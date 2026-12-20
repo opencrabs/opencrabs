@@ -1121,10 +1121,18 @@ impl Dashboard {
     /// A chip sits inside its parent's row, so the press gives the card its
     /// height the same way a row's does (#2742), and the caret comes back from
     /// here rather than from the window root (#2798).
-    pub(crate) fn rail_chip_menu(&mut self, id: Uuid, at: Point<Pixels>, cx: &mut Context<Self>) {
+    ///
+    /// The chip's crab is its card's (#3516): a paired card carries chips too
+    /// (#3393), so the menu routes on the row's host like a card's own menu.
+    pub(crate) fn rail_chip_menu(
+        &mut self,
+        id: Uuid,
+        host: Option<String>,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         self.sessions.rail_menu = Some(id);
-        // Topic chips only exist on this machine's cards (#3411).
-        self.rail_menu_host = None;
+        self.rail_menu_host = host;
         self.rail_menu_at = Some(at);
         self.rail_hands_back();
         cx.notify();
@@ -1144,17 +1152,42 @@ impl Dashboard {
     /// The strip that offered the chip folds here (#3020): it is a picker, and
     /// the pick is what it was opened for.
     ///
-    /// Under a paired crab the chip is one of that crab's topics (#3393), so
-    /// the pick is a fetch there, like a picked row, never a local open of an
-    /// id this window has never seen.
-    pub(crate) fn rail_chip_pick(&mut self, id: Uuid, cx: &mut Context<Self>) {
+    /// The chip routes on its card's crab, the way a row does (#3516). Under
+    /// a paired crab it is one of that crab's topics (#3393), so the pick is a
+    /// fetch there, never a local open of an id this window has never seen. A
+    /// chip on this crab's card picked while a remote holds the window goes
+    /// home first: routing on the window instead asked the remote for a topic
+    /// that only exists here, and the click did nothing.
+    pub(crate) fn rail_chip_pick(
+        &mut self,
+        id: Uuid,
+        host: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.close_rail_filter(cx);
         self.rail_fold_chip_strips();
-        if self.instance_remote_open() {
-            self.open_remote_session_by_id(id, cx);
-            return;
+        match host {
+            // The held crab's topic goes through the door the Seeker's card
+            // uses (#3311). Another crab's is taken first, and its title is
+            // read off that crab's card, since the window held none of it.
+            Some(host)
+                if self.instance_remote.as_ref().map(|r| r.host_id.as_str())
+                    == Some(host.as_str()) =>
+            {
+                self.open_remote_session_by_id(id, cx);
+            }
+            Some(host) => {
+                self.crab_switch(Some(&host), cx);
+                let title = self.remote_group_title(&host, id).unwrap_or_default();
+                self.open_remote_session(id, title, cx);
+            }
+            None => {
+                if self.instance_remote_open() {
+                    self.crab_switch(None, cx);
+                }
+                self.pick_or_open(id, cx);
+            }
         }
-        self.pick_or_open(id, cx);
     }
 
     /// A left press on a card: the start of the slide that opens its menu.
