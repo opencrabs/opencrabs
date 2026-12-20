@@ -43,7 +43,7 @@ fn the_old_in_screen_provider_column_is_gone() {
 #[test]
 fn the_modal_mounts_at_root_beside_the_picker() {
     let (_, layer) = RENDER
-        .split_once("root = root.child(self.models_modal(cx));")
+        .split_once("root = root.child(self.models_modal(window, cx));")
         .expect("the picker's root mount exists");
     let (mount, _) = layer
         .split_once("root = root.child(self.projects_modal(cx));")
