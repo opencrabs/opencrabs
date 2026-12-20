@@ -938,3 +938,192 @@ fn the_strip_reads_the_design_and_keys_its_cache_on_it() {
         "readiness is the command's test, not a second guess: {refresh}"
     );
 }
+
+/// #3514: which taps the approval card offers is one decision, made from the
+/// two facts that decide it. No session means there is nothing to send a
+/// command through. A blocker is what `/execute` would answer, so Approve is
+/// withheld. Anything else is a plan an Approve approves.
+#[test]
+fn the_card_offers_approve_only_where_execute_answers() {
+    use crate::plan_strip::{ApprovalTaps, approval_taps};
+    use opencrabs::utils::plan_mode::ApproveBlocker;
+
+    let blocker = ApproveBlocker {
+        refusal: "Plan not ready to approve: the design is the scaffold.".to_string(),
+        brief: "`**Problem:**` needs non-empty text after the label (+3 more)".to_string(),
+    };
+    assert_eq!(approval_taps(true, None), ApprovalTaps::Both);
+    assert_eq!(approval_taps(true, Some(&blocker)), ApprovalTaps::Blocked);
+    assert_eq!(approval_taps(false, None), ApprovalTaps::None);
+    assert_eq!(
+        approval_taps(false, Some(&blocker)),
+        ApprovalTaps::None,
+        "no session beats a blocker: there is nothing to send either command through"
+    );
+}
+
+/// #3514: the hint names `/execute`, so it is only true while an Approve goes
+/// through. A blocked card carries the blocker's brief instead, and never
+/// sends the reader to a command that will refuse.
+#[test]
+fn a_blocked_card_says_why_instead_of_naming_execute() {
+    use crate::plan_strip::{APPROVE_HINT, ApprovalTaps, NOT_READY, approval_tail};
+    use opencrabs::utils::plan_mode::ApproveBlocker;
+
+    let blocker = ApproveBlocker {
+        refusal: "Plan not ready to approve: the design is the scaffold.".to_string(),
+        brief: "`**Problem:**` needs non-empty text after the label (+3 more)".to_string(),
+    };
+    let hint = vec![(LineKind::Next, APPROVE_HINT.to_string())];
+    assert_eq!(approval_tail(ApprovalTaps::Both, None), hint);
+    assert_eq!(
+        approval_tail(ApprovalTaps::None, None),
+        hint,
+        "a card with no session still names the two commands"
+    );
+    let blocked = approval_tail(ApprovalTaps::Blocked, Some(&blocker));
+    assert_eq!(
+        blocked,
+        vec![(
+            LineKind::Next,
+            format!("{NOT_READY}: `**Problem:**` needs non-empty text after the label (+3 more)"),
+        )],
+        "the line is the blocker's brief: the command's own answer, cut to one line"
+    );
+    assert!(
+        blocked[0].1.starts_with(NOT_READY) && !blocked[0].1.contains("/execute"),
+        "the line leads with the state and never names the command that refuses: {:?}",
+        blocked
+    );
+}
+
+/// #3514: the card drew both taps on `status == Editing` alone. The chip row
+/// and the width budget both follow `approval_taps` now, so an unconditional
+/// Approve cannot come back through either.
+#[test]
+fn the_editing_view_draws_its_chips_and_its_width_from_the_taps() {
+    let src = include_str!("../plan_strip.rs");
+    let body = src
+        .split("pub fn editing_view(")
+        .nth(1)
+        .and_then(|rest| rest.split("/// The plan as a split pane draws it").next())
+        .expect("the editing view body");
+    assert!(
+        body.contains("approval_taps(actions.is_some(), self.blocker())"),
+        "the taps are decided once, from the session and the blocker: {body}"
+    );
+    assert!(
+        body.contains("approval_tail(taps, self.blocker())"),
+        "the line under the rows follows the same decision: {body}"
+    );
+
+    // The budget runs from its first row to the column it sizes.
+    let budget = body
+        .split("let mut widths")
+        .nth(1)
+        .and_then(|rest| rest.split("let mut col").next())
+        .expect("the width budget");
+    assert_eq!(
+        budget.matches("APPROVE_LABEL").count(),
+        1,
+        "Approve is budgeted once: {budget}"
+    );
+    assert!(
+        budget
+            .split("APPROVE_LABEL")
+            .next()
+            .unwrap_or_default()
+            .contains("ApprovalTaps::Both =>"),
+        "and that once sits behind Both: {budget}"
+    );
+    assert_eq!(
+        budget.matches("DISCARD_LABEL").count(),
+        2,
+        "Discard is budgeted for both decisions that draw it: {budget}"
+    );
+    assert!(
+        budget
+            .split("DISCARD_LABEL")
+            .nth(1)
+            .and_then(|rest| rest.split("DISCARD_LABEL").next())
+            .unwrap_or_default()
+            .contains("ApprovalTaps::Blocked =>"),
+        "a blocked plan's card is as wide as its one chip: {budget}"
+    );
+
+    // The chip row: nothing without a session, Approve only behind Both,
+    // Discard wherever there is a decision.
+    let row = body
+        .split("if let Some(actions) = actions {")
+        .nth(1)
+        .and_then(|rest| rest.split("Some(col)").next())
+        .expect("the chip row");
+    assert!(
+        row.contains("if taps != ApprovalTaps::None {"),
+        "a card with no session offers no chip: {row}"
+    );
+    assert!(
+        row.split("APPROVE_LABEL")
+            .next()
+            .unwrap_or_default()
+            .contains("if taps == ApprovalTaps::Both {"),
+        "the Approve chip sits behind its gate: {row}"
+    );
+    assert_eq!(
+        row.matches("actions.on_approve").count(),
+        1,
+        "one Approve chip: {row}"
+    );
+    assert_eq!(
+        row.matches("actions.on_discard").count(),
+        1,
+        "one Discard chip: {row}"
+    );
+}
+
+/// #3514, end to end on the strip's own state: a plan whose design is still
+/// the scaffold withholds Approve and says why. The design finished, with the
+/// plan file never rewritten, the same card offers both taps under the hint.
+#[test]
+fn the_card_follows_the_strip_from_blocked_to_ready() {
+    use crate::plan_strip::{APPROVE_HINT, ApprovalTaps, NOT_READY, approval_tail, approval_taps};
+
+    let dir = tempfile::tempdir().expect("temporary plan directory");
+    let json = dir.path().join(".opencrabs_plan_card.json");
+    let md = dir.path().join(".opencrabs_plan_card.md");
+    let mut plan = PlanDocument::new(uuid::Uuid::new_v4(), "Ship the card".to_string());
+    plan.status = PlanStatus::Editing;
+    std::fs::write(&json, serde_json::to_string(&plan).unwrap()).unwrap();
+    std::fs::write(
+        &md,
+        opencrabs::utils::plan_files::design_scaffold("Ship the card"),
+    )
+    .unwrap();
+
+    let mut strip = crate::plan_strip::PlanStripState::default();
+    strip.set_path(Some(json.clone()));
+    let card = |strip: &crate::plan_strip::PlanStripState| {
+        let taps = approval_taps(true, strip.blocker());
+        (taps, approval_tail(taps, strip.blocker()))
+    };
+    let (taps, lines) = card(&strip);
+    assert_eq!(
+        taps,
+        ApprovalTaps::Blocked,
+        "a scaffold has nothing to approve"
+    );
+    assert!(
+        lines[0].1.starts_with(NOT_READY),
+        "and the card says what is missing instead of naming /execute: {:?}",
+        lines
+    );
+
+    std::fs::write(&md, filled_design()).unwrap();
+    strip.refresh();
+    let (taps, lines) = card(&strip);
+    assert_eq!(taps, ApprovalTaps::Both, "a finished design approves");
+    assert_eq!(
+        lines[0].1, APPROVE_HINT,
+        "and the hint, which names /execute, is true again"
+    );
+}

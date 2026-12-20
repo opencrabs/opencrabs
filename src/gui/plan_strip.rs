@@ -302,18 +302,27 @@ impl PlanStripState {
     ///
     /// `actions` is `None` only when the caller has no session to send through:
     /// the card still names the plan and the commands, it just offers no tap.
+    ///
+    /// Approve is offered only where it goes through (#3514). The taps follow
+    /// [`approval_taps`], which reads the blocker `/execute` would answer
+    /// with, so a plan the command refuses says why instead of offering a
+    /// tap that would be refused.
     pub fn editing_view(&self, actions: Option<&PlanActions>, window: &Window) -> Option<Div> {
         let plan = self.doc.as_ref()?;
         if !matches!(plan.status, PlanStatus::Editing) {
             return None;
         }
-        let mut lines = editing_lines(plan).into_iter();
-        let head = lines.next().map(|(_, line)| line).unwrap_or_default();
-        let tail: Vec<(LineKind, String)> = lines.collect();
+        let taps = approval_taps(actions.is_some(), self.blocker());
+        let head = editing_lines(plan)
+            .into_iter()
+            .next()
+            .map(|(_, line)| line)
+            .unwrap_or_default();
+        let tail = approval_tail(taps, self.blocker());
         // The card is as wide as the widest thing it draws (#3124): the head
-        // row, every visible task, the two command lines, and the two chips at
-        // the bottom. Anything narrower would cut the row it was measured
-        // from; anything wider is surface the card never fills.
+        // row, every visible task, the line under them, and the chips it
+        // offers. Anything narrower would cut the row it was measured from;
+        // anything wider is surface the card never fills.
         let mut widths = vec![if plan.tasks.is_empty() {
             line_width(window, &head, card_text_size(window))
         } else {
@@ -325,12 +334,14 @@ impl PlanStripState {
         for (_, line) in &tail {
             widths.push(line_width(window, line, card_text_size(window)));
         }
-        if actions.is_some() {
-            widths.push(
+        match taps {
+            ApprovalTaps::Both => widths.push(
                 action_chip_width(window, APPROVE_LABEL)
                     + ROW_GAP
                     + action_chip_width(window, DISCARD_LABEL),
-            );
+            ),
+            ApprovalTaps::Blocked => widths.push(action_chip_width(window, DISCARD_LABEL)),
+            ApprovalTaps::None => {}
         }
         let mut col = div()
             .flex()
@@ -362,23 +373,24 @@ impl PlanStripState {
             };
             col = col.child(card_line(line, color));
         }
+        // Each tap is drawn where its command answers (#3514): Approve only
+        // when it goes through, Discard wherever there is a decision to make.
         if let Some(actions) = actions {
-            col = col.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap_2()
-                    .child(action_chip(
+            if taps != ApprovalTaps::None {
+                let mut row = div().flex().flex_row().gap_2();
+                if taps == ApprovalTaps::Both {
+                    row = row.child(action_chip(
                         format!("plan-approve-{}", plan.id),
                         APPROVE_LABEL,
                         actions.on_approve.clone(),
-                    ))
-                    .child(action_chip(
-                        format!("plan-discard-{}", plan.id),
-                        DISCARD_LABEL,
-                        actions.on_discard.clone(),
-                    )),
-            );
+                    ));
+                }
+                col = col.child(row.child(action_chip(
+                    format!("plan-discard-{}", plan.id),
+                    DISCARD_LABEL,
+                    actions.on_discard.clone(),
+                )));
+            }
         }
         Some(col)
     }
@@ -615,7 +627,8 @@ const DISCARD_LABEL: &str = "🗑️ Discard";
 pub const APPROVE_HINT: &str = "Approve with /execute, or discard with /discard.";
 
 /// The lines the approval card prints, split out of the view so the copy is
-/// testable without a frame (#2755).
+/// testable without a frame (#2755). The last one is the hint, which the card
+/// swaps for the reason wherever Approve would be refused ([`approval_tail`]).
 ///
 /// A plan that already carries its checklist says how much of it is done, not
 /// just how many rows it has. "6 tasks" told the reader the size of the plan
@@ -634,6 +647,60 @@ pub fn editing_lines(plan: &PlanDocument) -> Vec<(LineKind, String)> {
         (LineKind::Title, header),
         (LineKind::Next, APPROVE_HINT.to_string()),
     ]
+}
+
+/// Which taps the approval card offers (#3514).
+///
+/// The card drew Approve and Discard on `status == Editing` alone. Editing is
+/// also the state a plan sits in while its design is still the scaffold
+/// `plan init` wrote, so the window offered an Approve that `/execute` then
+/// refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalTaps {
+    /// No session to send a command through: the card names the plan and
+    /// the commands, and offers no tap.
+    None,
+    /// `/execute` would refuse: the card says why, and offers Discard only.
+    Blocked,
+    /// `/execute` goes through: both taps.
+    Both,
+}
+
+/// The taps the approval card offers for a plan as it stands (#3514).
+///
+/// Pure, so the rule is testable without a frame. No session means there is
+/// nothing to send through. A blocker is the reason `/execute` would refuse,
+/// so Approve is withheld and Discard stays: that command always answers.
+/// Anything else is a plan an Approve approves.
+pub fn approval_taps(session: bool, blocked: Option<&ApproveBlocker>) -> ApprovalTaps {
+    if !session {
+        ApprovalTaps::None
+    } else if blocked.is_some() {
+        ApprovalTaps::Blocked
+    } else {
+        ApprovalTaps::Both
+    }
+}
+
+/// What the card says in place of the hint while Approve would be refused.
+pub const NOT_READY: &str = "Not ready to approve";
+
+/// The line the approval card prints under the plan it names (#3514).
+///
+/// The hint names `/execute`, so it is only true while an Approve goes
+/// through. Where one would be refused the card carries the blocker's brief
+/// instead: the first gap in the design and a count, which is the answer the
+/// command gives, cut to one line.
+pub fn approval_tail(
+    taps: ApprovalTaps,
+    blocker: Option<&ApproveBlocker>,
+) -> Vec<(LineKind, String)> {
+    let line = match (taps, blocker) {
+        (ApprovalTaps::Blocked, Some(blocker)) => format!("{NOT_READY}: {}", blocker.brief),
+        (ApprovalTaps::Blocked, None) => format!("{NOT_READY}."),
+        _ => APPROVE_HINT.to_string(),
+    };
+    vec![(LineKind::Next, line)]
 }
 
 /// One tap on the approval card. The id comes from the plan, so two strips
