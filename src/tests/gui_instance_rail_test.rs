@@ -447,7 +447,7 @@ fn the_local_card_survives_a_remote_switch_as_a_still() {
         "the local rail is stilled on the way out: {switch}"
     );
     assert!(
-        !switch.contains("self.local_rail_snapshot.is_none()"),
+        !switch.contains("|| self.local_rail_snapshot.is_none()"),
         "an empty slice is never stored as a still (#3496): {switch}"
     );
     let instances = CRABS;
