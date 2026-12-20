@@ -142,7 +142,116 @@ fn the_grid_collapses_on_a_narrow_window() {
         "the window never tells the screen how wide it is"
     );
     assert!(
-        GUI_MAIN.contains("root = root.child(help_screen(&view))"),
+        GUI_MAIN.contains("root = root.child(help_screen(&view, cx))"),
         "the help screen is not attached to the render"
+    );
+}
+
+/// The search box (#3511): the filter always worked on `/`, but nothing on
+/// screen showed it. The header now mounts a real field where the crab was,
+/// and the footer's old `/ query` chip is gone because the box owns the query.
+#[test]
+fn the_header_mounts_the_search_box() {
+    assert!(
+        HELP_VIEW.contains("fn search_box("),
+        "the search box painter is gone"
+    );
+    let header = HELP_VIEW
+        .split_once("let header = ")
+        .expect("the help header moved")
+        .1;
+    let header = header
+        .split_once("let mut body = ")
+        .expect("the help header lost its end")
+        .0;
+    assert!(
+        header.contains("search_box(view.filter.as_deref(), view.narrow, shown)"),
+        "the header must mount the search box with the live query"
+    );
+    assert!(
+        !HELP_VIEW.contains("\"🦀\""),
+        "the crab is back in the header where the search box belongs"
+    );
+    assert!(
+        !HELP_VIEW.contains("format!(\"/ {filter}\")"),
+        "the footer prints the old / query chip again"
+    );
+}
+
+/// Clicking the box arms the filter through the one door the `/` key uses,
+/// and the screen takes the `cx` that click needs (#3511).
+#[test]
+fn the_search_box_arms_the_filter_on_click() {
+    assert!(
+        HELP_VIEW.contains("pub(crate) fn help_screen("),
+        "help_screen moved or lost its visibility"
+    );
+    assert!(
+        HELP_VIEW.contains("cx: &mut Context<crate::Dashboard>"),
+        "help_screen must take cx so the box can take a click"
+    );
+    assert!(
+        HELP_VIEW.contains("this.arm_help_filter(cx)"),
+        "the box click must arm the filter through the one door"
+    );
+    let screens = include_str!("../gui/dashboard_screens.rs");
+    assert!(
+        screens.contains("pub(crate) fn arm_help_filter("),
+        "the one arm door is gone from dashboard_screens"
+    );
+}
+
+/// A reader who opens the reference and types a letter is answered: the
+/// first printable character arms the search and lands in the query, the
+/// same rule the sessions rail already follows (#2812, #3511).
+#[test]
+fn a_typed_letter_on_the_help_screen_arms_the_search() {
+    let keys = include_str!("../gui/dashboard_keys.rs");
+    let block = keys
+        .split_once("if self.help_open {")
+        .expect("the help key block moved")
+        .1;
+    let block = block
+        .split_once("// A warning that stopped a pick has one answer")
+        .expect("the help key block lost its end")
+        .0;
+    assert!(
+        block.contains("self.arm_help_filter(cx);"),
+        "the slash key must arm the search through the one door"
+    );
+    assert!(
+        block.contains("ks.key != \"escape\""),
+        "Esc must be named out of the type-ahead or it would arm the filter"
+    );
+    assert!(
+        block.contains("filter.push(ch);"),
+        "the letter that armed the search must also land in it"
+    );
+    assert!(
+        block.contains("!ks.modifiers.platform && !ks.modifiers.control"),
+        "cmd and ctrl chords must not type into the search"
+    );
+    assert!(
+        block.contains("self.help_scroll.set_offset(gpui::point(px(0.0), px(0.0)))"),
+        "every query change must scroll the body back to the top"
+    );
+}
+
+/// The screen prints why it is empty: a query that matches nothing names
+/// itself, and the footer's Esc label stops promising close while the first
+/// Esc clears (#3511).
+#[test]
+fn the_empty_state_and_the_esc_label_are_wired() {
+    assert!(
+        HELP_VIEW.contains("no_match_line(query)"),
+        "the body must print the no-match line"
+    );
+    assert!(
+        HELP_VIEW.contains("esc_label(view.filter.as_deref())"),
+        "the footer must label Esc from the filter's state"
+    );
+    assert!(
+        HELP_VIEW.contains("SEARCH_PLACEHOLDER"),
+        "the idle box must print its placeholder"
     );
 }

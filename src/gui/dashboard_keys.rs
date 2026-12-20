@@ -64,12 +64,7 @@ impl Dashboard {
             let m = &ev.keystroke.modifiers;
             logging::debug(&format!(
                 "tab key={} shift={} alt={} ctrl={} platform={} screen={:?}",
-                ev.keystroke.key,
-                m.shift,
-                m.alt,
-                m.control,
-                m.platform,
-                self.screen
+                ev.keystroke.key, m.shift, m.alt, m.control, m.platform, self.screen
             ));
         }
         // The visible preview gets every key before any screen-level owner.
@@ -614,6 +609,7 @@ impl Dashboard {
                 match ks.key.as_str() {
                     "backspace" => {
                         filter.pop();
+                        self.help_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
                         cx.notify();
                         return;
                     }
@@ -624,15 +620,32 @@ impl Dashboard {
                             && !ks.modifiers.control
                         {
                             filter.push(ch);
+                            self.help_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
                             cx.notify();
                             return;
                         }
                     }
                 }
-            } else if ks.key == "/" && !ks.modifiers.platform && !ks.modifiers.control {
-                self.help_filter = Some(String::new());
-                cx.notify();
-                return;
+            } else if !ks.modifiers.platform && !ks.modifiers.control && ks.key != "escape" {
+                // `/` arms the search, and so does any printable letter: a
+                // reader who opens the reference and types "voice" should be
+                // answered, not ignored (#3511). The letter lands in the
+                // query, so the first key is never lost.
+                if ks.key == "/" {
+                    self.arm_help_filter(cx);
+                    return;
+                }
+                if let Some(ch) = ks.key_char.as_deref().and_then(|s| s.chars().next())
+                    && !ch.is_control()
+                {
+                    self.arm_help_filter(cx);
+                    if let Some(filter) = self.help_filter.as_mut() {
+                        filter.push(ch);
+                        self.help_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+                    }
+                    cx.notify();
+                    return;
+                }
             }
         }
         // A warning that stopped a pick has one answer, so it owns the

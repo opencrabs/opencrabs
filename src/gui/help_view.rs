@@ -15,7 +15,9 @@
 //! hairline border and the same concentric radius, so the reference reads as
 //! part of the window instead of a config dump.
 
-use gpui::{Div, IntoElement, ScrollHandle, SharedString, div, prelude::*, px, rems, rgb};
+use gpui::{
+    Context, Div, IntoElement, ScrollHandle, SharedString, Stateful, div, prelude::*, px, rems, rgb,
+};
 use opencrabs::config::gui_theme::Palette;
 use opencrabs::ui_core::card::concentric_radius;
 use opencrabs::ui_core::commands::gui_help_commands;
@@ -387,9 +389,89 @@ pub(crate) fn header_counts(commands: usize, shortcuts: usize) -> String {
     format!("{commands} · {shortcuts}")
 }
 
+/// The placeholder the search box prints while no query is typed.
+pub(crate) const SEARCH_PLACEHOLDER: &str = "Search commands and shortcuts";
+
+/// The line the body prints when a query matches nothing: names the query so
+/// a reader sees what the screen failed to find.
+pub(crate) fn no_match_line(query: &str) -> String {
+    format!("No command or shortcut matches \"{query}\"")
+}
+
+/// The footer's Esc label: `clear` while a filter is armed, because that is
+/// what the first Esc does; `close` once the filter is gone.
+pub(crate) fn esc_label(filter: Option<&str>) -> &'static str {
+    if filter.is_some() { "clear" } else { "close" }
+}
+
+/// The search box: the same chrome as the models dialog's field, so it reads
+/// as one of the window's inputs and not a label painted on the header.
+///
+/// Idle it prints the placeholder in faint text on the panel fill. Armed, by
+/// `/`, a click or a typed letter, the border turns to the focus color and
+/// the query shows with a steady accent bar for a caret. Steady on purpose:
+/// a blinking caret is a timer that has to die with the screen (#2491).
+fn search_box(query: Option<&str>, narrow: bool, shown: Palette) -> Stateful<Div> {
+    let armed = query.is_some();
+    let mut field = div()
+        .id("help-search")
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_1p5()
+        .rounded(px(concentric_radius(12.0)))
+        .border_1()
+        .border_color(rgb(if armed { shown.focus } else { shown.track }))
+        .bg(rgb(if armed { shown.panel_hi } else { shown.panel }))
+        .cursor_pointer()
+        .child(crate::sessions::search_icon(1.0, shown.text_faint));
+    if narrow {
+        field = field.w_full();
+    } else {
+        field = field.w(rems(18.0)).flex_none();
+    }
+    match query {
+        Some(query) => {
+            field = field
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .text_color(rgb(shown.text_normal))
+                        .child(SharedString::from(query.to_string())),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(1.5))
+                        .h(px(14.0))
+                        .rounded(px(1.0))
+                        .bg(rgb(shown.accent)),
+                );
+        }
+        None => {
+            field = field.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .text_color(rgb(shown.text_faint))
+                    .child(SharedString::from(SEARCH_PLACEHOLDER)),
+            );
+        }
+    }
+    field
+}
+
 /// The frame: a header, the card grid, and one footer that names the keys
 /// that drive the screen. Esc is printed here once and nowhere else.
-pub(crate) fn help_screen(view: &HelpView<'_>) -> impl IntoElement {
+pub(crate) fn help_screen(
+    view: &HelpView<'_>,
+    cx: &mut Context<crate::Dashboard>,
+) -> impl IntoElement {
     let shown = palette::current();
     let groups = groups(view.filter.as_deref());
     let visible: Vec<&HelpGroup> = groups
@@ -463,21 +545,22 @@ pub(crate) fn help_screen(view: &HelpView<'_>) -> impl IntoElement {
         );
     }
 
-    let header = div()
-        .flex()
-        .flex_row()
-        .items_start()
-        .justify_between()
-        .px_6()
-        .pt_4()
-        .pb_3()
-        .child(title)
-        .child(
-            div()
-                .text_lg()
-                .text_color(rgb(shown.text_muted))
-                .child(SharedString::from("🦀")),
-        );
+    let header = if view.narrow {
+        div().flex().flex_col().gap_3().px_6().pt_4().pb_3()
+    } else {
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .justify_between()
+            .px_6()
+            .pt_4()
+            .pb_3()
+    };
+    let header = header.child(title).child(
+        search_box(view.filter.as_deref(), view.narrow, shown)
+            .on_click(cx.listener(|this, _ev, _window, cx| this.arm_help_filter(cx))),
+    );
 
     // Two columns, filled row-major: Global and Chat share the top row,
     // Input editing and Sessions the bottom one. A narrow window collapses to
@@ -488,6 +571,28 @@ pub(crate) fn help_screen(view: &HelpView<'_>) -> impl IntoElement {
     // one card across the full width, because a command needs room for its
     // description, and each hides itself when the filter empties it.
     let mut body = div().flex().flex_col().gap_4().px_6().pb_4();
+    // A query that emptied every card says so, once, instead of leaving a
+    // blank body with no reason.
+    if !query.is_empty() && command_total == 0 && total == 0 {
+        body = body.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .py_6()
+                .text_sm()
+                .text_color(rgb(shown.text_muted))
+                .child(SharedString::from(no_match_line(query)))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(shown.text_faint))
+                        .child(SharedString::from("esc clears")),
+                ),
+        );
+    }
     for (title, rows) in [
         ("COMMANDS", &commands),
         ("SKILLS", &skills),
@@ -566,16 +671,8 @@ pub(crate) fn help_screen(view: &HelpView<'_>) -> impl IntoElement {
                 .child(hint("↑↓", "scroll"))
                 .child(hint("pgup/pgdn", "page"))
                 .child(hint("/", "filter"))
-                .child(hint("esc", "close")),
+                .child(hint("esc", esc_label(view.filter.as_deref()))),
         );
-    if let Some(filter) = &view.filter {
-        footer = footer.child(
-            div()
-                .text_xs()
-                .text_color(rgb(shown.accent))
-                .child(SharedString::from(format!("/ {filter}"))),
-        );
-    }
 
     div()
         .id("help-screen")
@@ -652,6 +749,34 @@ mod tests {
             !command_matches(&row, "nonsense-zzz"),
             "a query that matches nothing hides the row"
         );
+    }
+
+    /// The no-match line names the query, so a reader sees what the screen
+    /// failed to find instead of a blank body (#3511).
+    #[test]
+    fn the_no_match_line_names_the_query() {
+        let line = no_match_line("zzzz");
+        assert!(
+            line.contains("\"zzzz\""),
+            "the line must quote the query: {line}"
+        );
+        assert!(
+            line.starts_with("No command or shortcut matches"),
+            "the line must say that nothing matched: {line}"
+        );
+    }
+
+    /// The footer's Esc label tells the truth: `clear` while a filter is
+    /// armed, because the first Esc clears it; `close` once idle (#3511).
+    #[test]
+    fn the_esc_label_clears_then_closes() {
+        assert_eq!(esc_label(Some("")), "clear", "an armed filter clears first");
+        assert_eq!(
+            esc_label(Some("voice")),
+            "clear",
+            "a typed query clears first"
+        );
+        assert_eq!(esc_label(None), "close", "with no filter Esc closes");
     }
 
     /// The command card lists what the window runs, and nothing it cannot:

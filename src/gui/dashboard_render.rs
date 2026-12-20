@@ -3781,7 +3781,7 @@ impl Render for Dashboard {
                 narrow: f32::from(window.viewport_size().width) < 760.0,
                 commands: &self.help_commands,
             };
-            root = root.child(help_screen(&view));
+            root = root.child(help_screen(&view, cx));
         }
         // One task's full output, over everything in the chat: it is where
         // the reader went to look, so nothing behind it takes a click.

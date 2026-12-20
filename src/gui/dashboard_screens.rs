@@ -1221,6 +1221,16 @@ impl Dashboard {
         self.cd_scroll.scroll_to_item(current);
     }
 
+    /// Arm the Help Center's search: the one door both the `/` key and a
+    /// click on the search box go through (#3511). Arming twice is a no-op,
+    /// so a click on an already armed box keeps the query.
+    pub(crate) fn arm_help_filter(&mut self, cx: &mut Context<Self>) {
+        if self.help_filter.is_none() {
+            self.help_filter = Some(String::new());
+            cx.notify();
+        }
+    }
+
     /// ctrl+h, or Cmd+? on a Mac: the key reference, the window's door to the
     /// rows the terminal prints via `/help` (#2320). It is read-only, so it
     /// can sit above every other affordance: closing it leaves the screen
