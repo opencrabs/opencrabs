@@ -653,7 +653,7 @@ pub(crate) fn help_screen(
             )
     };
 
-    let mut footer = div()
+    let footer = div()
         .flex()
         .flex_row()
         .items_center()
