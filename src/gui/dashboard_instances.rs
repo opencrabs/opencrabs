@@ -4864,8 +4864,8 @@ impl Dashboard {
                             .id(SharedString::from(format!("cowork-fold-{i}")))
                             .flex_none()
                             .w(rems(1.25))
-                            .text_size(rems(0.875))
-                            .text_color(rgb(shown.text_faint))
+                            .text_size(rems(1.125))
+                            .text_color(rgb(shown.accent))
                             .child(SharedString::from(if open { "▾" } else { "▸" })),
                     )
                 } else if topic_index.is_none() {
