@@ -2991,12 +2991,6 @@ impl Dashboard {
             Some(id) => this.close_remote_leaf(id, cx),
             None => this.instance_disconnect(cx),
         });
-        // The way home from a split (#3496): leaving the crab is one click,
-        // not one per pane. The split is already persisted per host, so the
-        // next visit restores it.
-        let home = cx.listener(move |this, _ev: &ClickEvent, _window, cx| {
-            this.instance_disconnect(cx);
-        });
         // Borrowed after the frame is built: `state` is not `Clone`, and cloning
         // 200 KB of rows per paint to satisfy a frame field would be a worse bug
         // than the divergence this panel is fixing. `None` when no session is
@@ -3020,7 +3014,6 @@ impl Dashboard {
             editor,
             move |ev, window, app| send(ev, window, app),
             move |ev, window, app| close(ev, window, app),
-            move |ev, window, app| home(ev, window, app),
             move |ev, window, app| stop(ev, window, app),
             approval,
             queue,
