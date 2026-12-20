@@ -2959,8 +2959,7 @@ impl App {
                 .iter()
                 .filter_map(|i| self.sessions.get(*i).map(|s| s.id))
                 .collect();
-            if let Some(target) =
-                jump::resolve_target(chord.scope, chord.position, &[], &rows)
+            if let Some(target) = jump::resolve_target(chord.scope, chord.position, &[], &rows)
                 && let Some(row) = rows.iter().position(|id| *id == target)
             {
                 // The cursor follows the jump, so the next Up/Down moves

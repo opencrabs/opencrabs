@@ -170,9 +170,8 @@ impl SessionsState {
     /// visible when one of its topics has approved work left (#3513); every
     /// other row still passes only on its own plan.
     pub fn visible(&self) -> impl Iterator<Item = &Session> {
-        let active_plan_parents = (self.rail_filter.plan == PlanFilter::Active).then(|| {
-            active_plan_parents(&self.parents, &self.plan_progress)
-        });
+        let active_plan_parents = (self.rail_filter.plan == PlanFilter::Active)
+            .then(|| active_plan_parents(&self.parents, &self.plan_progress));
         self.items.iter().filter(move |s| {
             let title = s.title.as_deref().unwrap_or("");
             let own_plan_matches = rail_filter_allows(

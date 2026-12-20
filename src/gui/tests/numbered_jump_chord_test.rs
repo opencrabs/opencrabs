@@ -66,7 +66,9 @@ fn a_plain_chord_with_topics_uses_the_topic_branch_and_never_the_session_door() 
 fn a_plain_chord_without_topics_is_claimed_and_inert() {
     let keys = on_key();
     assert!(
-        keys.contains("let has_topics = root.is_some_and(|root| self.sessions.has_live_topics(root));"),
+        keys.contains(
+            "let has_topics = root.is_some_and(|root| self.sessions.has_live_topics(root));"
+        ),
         "the window asks whether the open family has live topics"
     );
     assert!(

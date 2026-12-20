@@ -54,12 +54,7 @@ pub fn position_for_digit(digit: char) -> Option<usize> {
 /// composer and must never jump; letters, punctuation and the modifier-free
 /// number row are equally not jumps. Shift alone picks sessions, its absence
 /// picks topics, and no screen context may override that choice.
-pub fn resolve_chord(
-    control: bool,
-    command: bool,
-    shift: bool,
-    digit: char,
-) -> Option<JumpChord> {
+pub fn resolve_chord(control: bool, command: bool, shift: bool, digit: char) -> Option<JumpChord> {
     if !(control || command) {
         return None;
     }

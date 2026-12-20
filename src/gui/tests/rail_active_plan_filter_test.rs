@@ -37,11 +37,7 @@ fn a_topic_with_work_keeps_its_parent_visible_under_the_active_chip() {
         parents,
         ..Default::default()
     };
-    let (chat, topic, idle) = (
-        state.items[0].id,
-        state.items[1].id,
-        state.items[2].id,
-    );
+    let (chat, topic, idle) = (state.items[0].id, state.items[1].id, state.items[2].id);
     state.plan_progress.insert(topic, (2, 5));
     state.rail_filter = RailFilter {
         plan: PlanFilter::Active,
@@ -139,11 +135,7 @@ fn a_family_with_mixed_topics_shows_only_the_ones_with_work_left() {
         parents,
         ..Default::default()
     };
-    let (chat, busy, quiet) = (
-        state.items[0].id,
-        state.items[1].id,
-        state.items[2].id,
-    );
+    let (chat, busy, quiet) = (state.items[0].id, state.items[1].id, state.items[2].id);
     state.plan_progress.insert(chat, (1, 2));
     state.plan_progress.insert(busy, (0, 4));
     state.rail_filter = RailFilter {
