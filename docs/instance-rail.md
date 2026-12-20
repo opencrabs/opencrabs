@@ -48,7 +48,7 @@ the composer.
 | `session/previews` | `ids` | `{ previews: [{ sessionId, preview }] }`, one finished line per id the host can answer, capped at 200 |
 | `config/get` | none | `{ config: { section: { key: value } } }`, the settings table's keys only |
 | `channel/status` | none | `{ channels: ["Telegram"], ownership: "running" }`, the host's own chip |
-| `blob/upload` | `name`, `contentBase64` | `{ path }`, where THIS host wrote the file (`channel_attachments/a2a/`), behind `a2a:manage` |
+| `blob/upload` | `name`, `contentBase64` | `{ path }`, where THIS host wrote the file (`channel_attachments/a2a/`), behind `a2a:send` (#3476) |
 | `blob/fetch` | `session`, `path` | `{ name, size, contentBase64 }` for a file THAT session's rows named, `a2a:manage` |
 | `session/plan` | `session` | `{ plan }`, the host's own document for that session (already normalized by its loader), `null` when there is none |
 | `models/list` | optional `sessionId` | `{ provider, model, rows: [{ provider, providerName, model, current }] }` |

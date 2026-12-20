@@ -6,8 +6,8 @@
 //! | Scope        | Grants                                                  |
 //! |--------------|---------------------------------------------------------|
 //! | `a2a:read`   | `tasks/get`, `tasks/list`, `tasks/running`, `tasks/output`, `session/list`, `session/transcript`, `session/facts`, `session/plan`, `session/topics`, `session/previews`, `session/files`, `session/topic-info`, `channel/status`, `session/notify-status`, `config/get`, `models/list`, `models/discover`, `cwd/list` |
-//! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify`, `session/create`, `message/react` |
-//! | `a2a:manage` | `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/move`, `session/icon`, `session/pin`, `session/close`, `session/truncate-after`, `session/approval-answer`, `blob/upload`, `blob/fetch`, `voice/transcribe`, `voice/speak`, `config/set`, `config/remove`, `models/switch`, `cwd/set` |
+//! | `a2a:send`   | `message/send`, `message/stream`, `tasks/cancel`, `session/notify`, `session/create`, `message/react`, `blob/upload` |
+//! | `a2a:manage` | `session/rename`, `session/delete`, `session/topic-create`, `session/topic-attach`, `session/topics-set`, `session/topics-merge`, `session/move`, `session/icon`, `session/pin`, `session/close`, `session/truncate-after`, `session/approval-answer`, `blob/fetch`, `voice/transcribe`, `voice/speak`, `config/set`, `config/remove`, `models/switch`, `cwd/set` |
 //! | `a2a:cowork` | the `a2a:read` verb set, narrowed to the session selection the pairing code carries (#3447): `session/list` and `session/topics` filter to the picked ids, the per-session reads refuse an unpicked id |
 //!
 //! Rules:
@@ -115,7 +115,16 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         // conversation it may already write into. It destroys nothing (a
         // second toggle takes it back) and touches no other row, so it rides
         // the scope the message itself rides.
-        | "message/react" => Some(SCOPE_SEND),
+        | "message/react"
+        // #3476: an upload is the attachment half of a send the peer may
+        // already make. Without it a default `read,send` pairing could write
+        // into a conversation but not attach a file to it, and the marker
+        // named a path on the peer that this host cannot open. The write is
+        // fenced: capped at `MAX_UPLOAD_BYTES`, never empty, a sanitised name
+        // under `channel_attachments/a2a/` with a millisecond prefix, so it
+        // overwrites nothing and reads nothing back. `blob/fetch` reads the
+        // host's disk and stays `a2a:manage`.
+        | "blob/upload" => Some(SCOPE_SEND),
         "session/rename"
         | "session/delete"
         | "session/topic-create"
@@ -139,7 +148,6 @@ pub fn scope_for_method(method: &str) -> Option<&'static str> {
         // host data, the class `session/delete` sits in.
         | "session/truncate-after"
         | "session/approval-answer"
-        | "blob/upload"
         | "blob/fetch"
         // #3322: both write. A take lands in this host's attachment store and
         // a spoken reply appends its clip to this host's own row, which is
@@ -186,13 +194,18 @@ pub fn allows(granted: &[String], required: &str) -> bool {
 
 /// Whether `granted` may call `method`: the gate the server runs before any
 /// dispatch. An ungated method passes (the dispatcher answers it, or answers
-/// MethodNotFound). `session/create` takes `a2a:send` or `a2a:manage`: #3396
-/// moved it to `send`, and a manage-only pairing that held it before keeps it,
-/// so the move only ever widens.
+/// MethodNotFound). `session/create` and `blob/upload` take `a2a:send` or
+/// `a2a:manage`: #3396 and #3476 moved them to `send`, and a manage-only
+/// pairing that held them before keeps them, so each move only ever widens.
 pub fn method_allowed(granted: &[String], method: &str) -> bool {
     match scope_for_method(method) {
         None => true,
-        Some(_) if method == "session/create" && allows(granted, SCOPE_MANAGE) => true,
+        Some(_)
+            if matches!(method, "session/create" | "blob/upload")
+                && allows(granted, SCOPE_MANAGE) =>
+        {
+            true
+        }
         // Co-work (#3447): a cowork credential reads what `a2a:read` reads.
         // It grants nothing else, and WHERE it may look is enforced by the
         // selection gate in `a2a::server`, on top of this answer.
