@@ -98,11 +98,11 @@ impl PlanIndex {
                 // A design filled in beside an untouched plan file is still
                 // a new plan to read: the seen key and the freshness window
                 // both follow the later of the two files (#3514).
-                let ring_stamp = md_stamp.map_or(stamp, |md| md.max(stamp));
+                let ring_stamp = md_stamp.map_or(stamp.mtime, |md| md.max(stamp.mtime));
                 let approvable = design_approvable(
                     &mut self.approve_cache,
                     &path,
-                    stamp,
+                    stamp.mtime,
                     md_stamp,
                     md_meta.is_some(),
                     doc,
@@ -130,13 +130,13 @@ impl PlanIndex {
                 // file alone would animate for months-old corpses, so the file
                 // has to be recent or the turn has to be live here.
                 let fresh = SystemTime::now()
-                    .duration_since(stamp)
+                    .duration_since(stamp.mtime)
                     .is_ok_and(|age| age < FRESH_WINDOW);
                 (live || fresh).then_some(PlanEvidence {
                     ready: false,
                     approvable: false,
                     running: true,
-                    stamp,
+                    stamp: stamp.mtime,
                 })
             }
         }
