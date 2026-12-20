@@ -57,6 +57,21 @@ impl Dashboard {
         // key still reaches its normal owner, so Esc and page keys keep their
         // existing behavior instead of being swallowed by the marker (#2964).
         self.cancel_middle_scroll(cx);
+        // Receipt for the tab chords (#3510): the window log keeps the name and
+        // modifiers of every tab press, so a chord that never arrives shows as
+        // silence and one that arrives in an unexpected shape shows the shape.
+        if matches!(ev.keystroke.key.as_str(), "tab" | "backtab") {
+            let m = &ev.keystroke.modifiers;
+            logging::debug(&format!(
+                "tab key={} shift={} alt={} ctrl={} platform={} screen={:?}",
+                ev.keystroke.key,
+                m.shift,
+                m.alt,
+                m.control,
+                m.platform,
+                self.screen
+            ));
+        }
         // The visible preview gets every key before any screen-level owner.
         if self.preview.is_some() {
             self.preview_key(ev, window, cx);

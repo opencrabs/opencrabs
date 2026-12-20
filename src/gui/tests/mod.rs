@@ -62,6 +62,8 @@ mod session_restore_test;
 mod session_seed_test;
 mod settings_paste_test;
 mod share_address_test;
+// Shift+tab reverses where tab walks forward (#3510).
+mod shift_tab_test;
 mod sidebar_action_test;
 mod software_renderer_test;
 // New topic asked from inside a topic (#3380).

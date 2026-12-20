@@ -283,6 +283,9 @@ impl Dashboard {
             return;
         }
         match ks.key.as_str() {
+            // Shift+tab arrives as `tab` with the shift modifier on macOS
+            // (#3510); `backtab` stays for a platform that spells it so.
+            "tab" if ks.modifiers.shift => self.mc_nav.focus_prev(self.mc.as_ref()),
             "tab" | "l" => self.mc_nav.focus_next(self.mc.as_ref()),
             "backtab" | "h" => self.mc_nav.focus_prev(self.mc.as_ref()),
             "up" | "k" => self.mc_nav.move_selection(self.mc.as_ref(), -1),
@@ -515,7 +518,14 @@ impl Dashboard {
                 let card = CARDS[self.themes_card];
                 self.preview_card(card, cx);
             }
-            "right" | "down" | "tab" => {
+            "tab" => {
+                // Shift steps back the way left and up do (#3510).
+                let step = if ks.modifiers.shift { 3 } else { 1 };
+                self.themes_card = (self.themes_card + step) % 4;
+                let card = CARDS[self.themes_card];
+                self.preview_card(card, cx);
+            }
+            "right" | "down" => {
                 self.themes_card = (self.themes_card + 1) % 4;
                 let card = CARDS[self.themes_card];
                 self.preview_card(card, cx);

@@ -862,6 +862,8 @@ impl Dashboard {
         {
             let ob = self.onboard.as_mut().expect("checked above");
             match key.as_str() {
+                // Shift walks back, the way every other modal reads it (#3510).
+                "tab" if ev.keystroke.modifiers.shift => ob.focus_prev(),
                 "tab" => ob.focus_next(),
                 "enter" => {
                     // On the voice step Enter walks section by section and a
