@@ -118,8 +118,8 @@ fn every_stop_path_takes_the_freeze() {
         + DASHBOARD_KEYS.matches("live.stop();").count()
         + DASHBOARD_TURNS.matches("live.stop();").count();
     assert_eq!(
-        stops, 7,
-        "seven stop sites: `/stop` for the window and for a pane, Esc, the two \
-         edit stops, and the two settle arms"
+        stops, 9,
+        "nine stop sites: `/stop` for the window and for a pane, Esc, the two \
+         edit stops, the two discard stops, and the two settle arms"
     );
 }
