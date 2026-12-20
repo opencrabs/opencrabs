@@ -177,13 +177,11 @@ fn mc_analytics_cards(
 pub(crate) enum McRow {
     /// A compact label or status line.
     Line(String, u32),
-    /// A short readable preview. Wrap at word boundaries, never mid-word.
-    Preview(String),
     /// A proposal's identity. It owns the row instead of competing with meta.
     Title(String),
     /// The visual boundary between two proposals.
     ItemStart,
-    /// Source and age, subordinate to the proposal title and preview.
+    /// Source and age, subordinate to the proposal title.
     Meta(String),
     /// A label on the left, a value flush against the right. The label wraps
     /// rather than turning `read_file` into `read_` at a narrow width (#3469).
@@ -195,7 +193,6 @@ impl McRow {
         match self {
             Self::Line(_, color) | Self::Pair(_, _, color) => *color,
             Self::Title(_) => shown.text_title,
-            Self::Preview(_) => shown.text_muted,
             Self::Meta(_) | Self::ItemStart => shown.text_faint,
         }
     }
@@ -229,8 +226,12 @@ fn mc_panel(
         .w_full()
         .min_w_0()
         .min_h_0()
-        .gap_1()
-        .overflow_y_scroll();
+        .gap_1();
+    // Inbox selection is driven by Mission Control's key handler. A scrollable
+    // child captures Up/Down first, so keep the bounded inbox rows non-scrollable.
+    if id != "inbox" {
+        rows_view = rows_view.overflow_y_scroll();
+    }
     if rows.is_empty() {
         rows_view = rows_view.child(text(empty, Size::Xs, shown.text_faint));
     }
@@ -257,15 +258,6 @@ fn mc_panel(
                     .flex()
                     .flex_row()
                     .child(text(line, Size::Xs, color).flex_1().min_w_0().truncate());
-            }
-            McRow::Preview(preview) => {
-                cell = cell.child(
-                    text(preview, Size::Xs, color)
-                        .w_full()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .line_clamp(2),
-                );
             }
             McRow::Title(title) => {
                 cell = cell.child(
@@ -367,10 +359,6 @@ fn mc_inbox_panel(
             item.source,
             mc_relative_time(Some(item.created_at))
         )));
-        let preview = mission_control::preview_text(&item.summary);
-        if !preview.is_empty() {
-            rows.push(McRow::Preview(preview));
-        }
     }
     let focused = nav.panel == mission_control::Panel::Inbox;
     mc_panel(

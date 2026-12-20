@@ -232,13 +232,6 @@ impl Nav {
     }
 }
 
-/// A bounded, single-paragraph preview for a card. Newlines and repeated
-/// whitespace are layout signals in the full record, not in its summary.
-/// The full text remains untouched in the detail view (#3468, #3469).
-pub fn preview_text(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 /// The slice of rows to draw for a panel that can show fewer than it holds:
 /// `start` and `len` describe a window that keeps the selected row on screen,
 /// so `j` never walks past the bottom of the panel.

@@ -11,6 +11,9 @@ use crate::window_input::{QUIT_WINDOW, WHEEL_LINE_PX};
 use opencrabs::brain::mission_control::McAnalytics;
 use opencrabs::ui_core::hints::HintState;
 
+const MISSION_CONTROL_VIEW: &str = include_str!("../mission_control_view.rs");
+const DASHBOARD_SCREENS: &str = include_str!("../dashboard_screens.rs");
+
 /// The card's line, as the window paints it (#3102).
 ///
 /// The window reads the line with its id, because the card can be dismissed and
@@ -357,6 +360,42 @@ fn zoom_keys_need_the_chord_and_cover_in_out_and_reset() {
     assert_eq!(crate::zoom_step_for("0", rem, true), Some(BASE_REM));
     // A key that is not a zoom key stays a keystroke, chord or not.
     assert_eq!(crate::zoom_step_for("a", rem, true), None);
+}
+
+#[test]
+fn mission_inbox_rows_leave_arrow_keys_to_the_selection_handler() {
+    let panel = item_body(MISSION_CONTROL_VIEW, "fn mc_panel(");
+    let rows = panel
+        .split_once("let mut rows_view = div()")
+        .expect("the panel builds its rows")
+        .1
+        .split_once("if rows.is_empty()")
+        .expect("the rows are prepared before content is added")
+        .0;
+    assert!(
+        rows.contains("if id != \"inbox\"")
+            && rows.contains("rows_view = rows_view.overflow_y_scroll();"),
+        "the other panels may scroll, but the Inbox row child must not capture Up/Down"
+    );
+
+    let handler = item_body(DASHBOARD_SCREENS, "fn mission_control_key(");
+    assert!(handler.contains("\"up\" | \"k\" => self.mc_nav.move_selection"));
+    assert!(handler.contains("\"down\" | \"j\" => self.mc_nav.move_selection"));
+}
+
+#[test]
+fn mission_inbox_card_hides_summaries_until_enter_opens_the_detail() {
+    let panel = item_body(MISSION_CONTROL_VIEW, "fn mc_inbox_panel(");
+    assert!(
+        !panel.contains("item.summary") && !panel.contains("McRow::Preview"),
+        "the collapsed Inbox shows no proposal description"
+    );
+
+    let detail = item_body(MISSION_CONTROL_VIEW, "fn mc_inbox_detail(");
+    assert!(detail.contains("item.summary.split('\\n')"));
+    let handler = item_body(DASHBOARD_SCREENS, "fn mission_control_key(");
+    assert!(handler.contains("\"enter\" =>"));
+    assert!(handler.contains("self.mc_nav.open_detail(self.mc.as_ref());"));
 }
 
 #[test]
