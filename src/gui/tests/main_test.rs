@@ -4,7 +4,7 @@ use crate::dashboard_source::{DASHBOARD, production_half};
 use crate::directory_modal::directory_card_box;
 use crate::launch::{Launch, launch_intent, pick_initial_session, remember_open_session};
 use crate::overlays::cd_entries_for;
-use crate::pane_chrome::CHAT_MEASURE_PX;
+use crate::pane_chrome::CHAT_MEASURE_FRACTION;
 use crate::status::help_rows;
 use crate::topic_bar_view::topic_label;
 use crate::window_input::{QUIT_WINDOW, WHEEL_LINE_PX};
@@ -238,28 +238,33 @@ fn the_windows_own_turn_carries_the_retry_notice() {
     );
 }
 
-/// The conversation caps at a readable measure in a single pane, and any
-/// pane narrower than the cap draws at its own width (#2586).
+/// The single-pane conversation takes a proportion of its pane, so the
+/// measure is responsive at any resolution and never a fixed cap (#2586, #3532).
 #[test]
-fn chat_measure_caps_a_wide_single_pane_only() {
-    assert_eq!(crate::chat_measure(2192.0, false), CHAT_MEASURE_PX);
+fn chat_measure_scales_a_single_pane_proportionally() {
     assert_eq!(
-        crate::chat_measure(CHAT_MEASURE_PX + 1.0, false),
-        CHAT_MEASURE_PX
+        crate::chat_measure(2192.0, false),
+        2192.0 * CHAT_MEASURE_FRACTION
     );
-    assert_eq!(crate::chat_measure(CHAT_MEASURE_PX, false), CHAT_MEASURE_PX);
-    assert_eq!(crate::chat_measure(612.0, false), 612.0);
+    assert_eq!(
+        crate::chat_measure(1000.0, false),
+        1000.0 * CHAT_MEASURE_FRACTION
+    );
+    assert_eq!(
+        crate::chat_measure(612.0, false),
+        612.0 * CHAT_MEASURE_FRACTION
+    );
     assert_eq!(crate::chat_measure(0.0, false), 0.0);
 }
 
 /// A split window is exempt: a pane there takes the full span it is
-/// given, wide or narrow, so the cap can never narrow a pane (#2586).
+/// given, wide or narrow, so the proportion can never narrow a pane (#2586).
 #[test]
 fn chat_measure_leaves_a_split_pane_alone() {
     assert_eq!(crate::chat_measure(2192.0, true), 2192.0);
     assert_eq!(crate::chat_measure(996.0, true), 996.0);
     assert_eq!(crate::chat_measure(320.0, true), 320.0);
-    assert_eq!(crate::chat_measure(CHAT_MEASURE_PX, true), CHAT_MEASURE_PX);
+    assert_eq!(crate::chat_measure(760.0, true), 760.0);
 }
 
 /// The measure belongs to the single pane and to nothing else (#2586). A
@@ -275,7 +280,7 @@ fn no_measure_cap_reaches_a_split_pane() {
         .split_once(concat!("impl Render for ", "PaneView {"))
         .expect("the pane draws itself");
     assert!(
-        !rest.contains("chat_measure") && !rest.contains("CHAT_MEASURE_PX"),
+        !rest.contains("chat_measure") && !rest.contains("CHAT_MEASURE_FRACTION"),
         "a split pane draws at its own full width, never at the measure"
     );
 

@@ -515,23 +515,23 @@ pub(crate) fn split_pane_width(content: f32, stacked: bool, share: f32) -> f32 {
     }
 }
 
-/// The widest the conversation itself draws, in px (#2586). A line of body
-/// text past this is a wall: the eye travels too far back to the left margin
-/// to find the next one, so the transcript is centred inside a wide pane
-/// instead of stretching edge to edge. Any pane under this width draws at
-/// its own width, unchanged.
-pub(crate) const CHAT_MEASURE_PX: f32 = 760.0;
+/// The share of its pane the single-pane conversation draws at (#2586, #3532).
+/// A fixed pixel cap stayed thin on a wide, high-resolution window: the measure
+/// never grew, so the slack fell to the margins. A proportion is responsive at
+/// any resolution, the column scales with the pane, and the transcript stays
+/// centred inside it so a line of body text never runs edge to edge as a wall.
+pub(crate) const CHAT_MEASURE_FRACTION: f32 = 0.8;
 
 /// What the conversation draws at, given the pane it sits in and whether the
 /// window is split (#2586). A split window is exempt: every pane there takes
 /// its full span, however narrow, because a half-width pane is already the
-/// measure. The cap is for the single pane only, so it applies when `split`
-/// is false and never in a half of a split.
+/// measure. A single pane takes a proportion of its own width, so the measure
+/// is responsive at any resolution and never a fixed pixel cap (#3532).
 pub(crate) fn chat_measure(pane_width: f32, split: bool) -> f32 {
     if split {
         pane_width
     } else {
-        pane_width.min(CHAT_MEASURE_PX)
+        pane_width * CHAT_MEASURE_FRACTION
     }
 }
 
@@ -607,8 +607,7 @@ pub(crate) fn chat_measure_row(view: AnyElement, width: f32) -> AnyElement {
 /// The chat's chrome takes the conversation's measure (#2588, #2590), so the
 /// plan card, the strips, the popups, the composer and the footer all sit on
 /// the axis the text above them draws on. It is a no-op wherever the transcript
-/// itself is not capped, which covers every split pane and every window
-/// narrower than the measure.
+/// itself is not centred, which covers every split pane.
 pub(crate) fn central(view: AnyElement, centred: bool, measure: f32) -> AnyElement {
     if centred {
         chat_measure_row(view, measure)
