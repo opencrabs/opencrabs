@@ -100,3 +100,41 @@ fn excludes_are_respected_by_the_sweep() {
     assert_eq!(r1.indexed, 1, "only keep.md indexed");
     assert_eq!(r1.on_disk, 1);
 }
+
+/// A file added inside the previous pass's mtime tick leaves the directory
+/// mtime equal to the snapshot. It must still be indexed (#3530). The test
+/// pins the directory mtime back to the snapshot with `set_times`, so it does
+/// not depend on how coarse the clock is. Unix only: Windows cannot open a
+/// directory as a `File` to set its times.
+#[cfg(unix)]
+#[test]
+fn a_file_added_without_moving_the_dir_mtime_is_still_indexed() {
+    use std::fs::{File, FileTimes};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    // The store lives outside the swept root, so its own files never move
+    // the root's mtime.
+    let root = tmp.path().join("notes");
+    std::fs::create_dir(&root).expect("root");
+    std::fs::write(root.join("a.md"), "# a").expect("a.md");
+    let store = Store::open(&tmp.path().join("mem.db")).expect("store");
+
+    let roots = vec![md_root(&root)];
+    let excludes = vec![];
+
+    let (_r1, dirs1) = sweep_external_with(&store, &roots, &excludes, None);
+    let snapshot = *dirs1.get(&root).expect("root mtime recorded");
+
+    std::fs::write(root.join("b.md"), "# b").expect("b.md");
+    File::open(&root)
+        .and_then(|d| d.set_times(FileTimes::new().set_modified(snapshot)))
+        .expect("pin the root mtime to the snapshot");
+
+    let (r2, _dirs2) = sweep_external_with(&store, &roots, &excludes, Some(&dirs1));
+    assert_eq!(r2.indexed, 1, "b.md is new to the index, so it is read");
+    assert_eq!(
+        r2.reads, 1,
+        "a.md is known and its dir did not move: not read"
+    );
+    assert_eq!(r2.on_disk, 2);
+}
