@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 use uuid::Uuid;
 
 use crate::tui::plan::{PlanDocument, PlanStatus, TaskStatus};
-use crate::utils::plan_files::{md_path_for, plan_state};
+use crate::utils::plan_files::{PlanStamp, md_path_for, plan_state};
 use crate::utils::plan_mode::{DesignDoc, approve_blocker};
 
 pub use crate::utils::plan_files::{PLAN_PREFIX, PLAN_SUFFIX, SWEEP_EVERY};
@@ -47,7 +47,10 @@ pub struct PlanEvidence {
 
 /// The approve answer cached per design plan: the plan file's stamp, the
 /// design `.md`'s stamp when it exists, and whether `/execute` would go.
-type ApproveCache = HashMap<PathBuf, (SystemTime, Option<SystemTime>, bool)>;
+/// Both stamps carry the length beside the mtime: a scaffold and the filled
+/// design written inside one coarse kernel tick share an mtime, and keyed on
+/// it alone the cache kept answering "not approvable" (#3528).
+type ApproveCache = HashMap<PathBuf, (PlanStamp, Option<PlanStamp>, bool)>;
 
 /// The two paint answers both surfaces ask of the shared plan index.
 ///
@@ -94,15 +97,20 @@ impl PlanIndex {
             PlanStatus::Editing => {
                 let md_path = md_path_for(&path);
                 let md_meta = std::fs::metadata(&md_path).ok();
-                let md_stamp = md_meta.as_ref().and_then(|m| m.modified().ok());
+                let md_stamp = md_meta.as_ref().and_then(|m| {
+                    Some(PlanStamp {
+                        mtime: m.modified().ok()?,
+                        len: m.len(),
+                    })
+                });
                 // A design filled in beside an untouched plan file is still
                 // a new plan to read: the seen key and the freshness window
                 // both follow the later of the two files (#3514).
-                let ring_stamp = md_stamp.map_or(stamp.mtime, |md| md.max(stamp.mtime));
+                let ring_stamp = md_stamp.map_or(stamp.mtime, |md| md.mtime.max(stamp.mtime));
                 let approvable = design_approvable(
                     &mut self.approve_cache,
                     &path,
-                    stamp.mtime,
+                    stamp,
                     md_stamp,
                     md_meta.is_some(),
                     doc,
@@ -167,8 +175,8 @@ impl PlanIndex {
 fn design_approvable(
     cache: &mut ApproveCache,
     path: &Path,
-    json_stamp: SystemTime,
-    md_stamp: Option<SystemTime>,
+    json_stamp: PlanStamp,
+    md_stamp: Option<PlanStamp>,
     md_present: bool,
     doc: &PlanDocument,
 ) -> bool {
