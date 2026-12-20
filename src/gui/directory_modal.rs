@@ -277,6 +277,7 @@ impl Dashboard {
                 footer: Some(footer.into_any_element()),
                 width: card.width,
                 max_height: card.max_height,
+                fixed_height: None,
             },
             dismiss,
         )

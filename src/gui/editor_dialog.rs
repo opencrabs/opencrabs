@@ -896,6 +896,7 @@ pub(crate) fn overlay(
         footer: Some(modal_shell::footer(footer_text).into_any_element()),
         width,
         max_height: height,
+        fixed_height: None,
     };
     modal_shell::render(view, dismiss).into_any_element()
 }

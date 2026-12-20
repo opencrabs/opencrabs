@@ -3,38 +3,26 @@
 use super::*;
 use opencrabs::ui_core::card::concentric_radius;
 
-/// The card and its two columns, measured from the live window and the live
-/// rem instead of a desktop size. The scrim reserves `p_6` per side, 3rem
-/// in total, the same margin the directory card uses.
+/// The card, measured from the live window and the live rem instead of a
+/// desktop size. The scrim reserves `p_6` per side, 3rem in total, the same
+/// margin the directory card uses. The height is definite, not a cap: the
+/// shell then gives the body wrapper exactly what the real header and
+/// footer leave, so a body that fills the wrapper ends where the visible
+/// card ends and no scroll box loses its bottom edge to a clipped band.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ModelsCardBox {
     pub(crate) width: f32,
-    pub(crate) body_height: f32,
     pub(crate) max_height: f32,
 }
 
-/// Chrome budget in rem: card padding, both column gaps, the two header
-/// lines and the footer at its worst (count, fetching and error lines plus
-/// a hint row wrapped to two). The body row must fit what the card has left
-/// after this chrome at every zoom, because the shell shrinks the body
-/// wrapper and clips whatever the row paints past it: a row taller than
-/// that leftover hides the bottom of the provider scroll box, and the
-/// custom action row with it, where no scroll offset can reach.
-const CHROME_REM: f32 = 15.0;
 const WIDTH_REM: f32 = 55.0;
 const MAX_HEIGHT_REM: f32 = 38.75;
-const BODY_CAP_REM: f32 = 27.5;
 
 pub(crate) fn models_card_box(rem: f32, viewport_w: f32, viewport_h: f32) -> ModelsCardBox {
     let margin = 3.0 * rem;
     let width = (WIDTH_REM * rem).min((viewport_w - margin).max(0.0));
     let max_height = (MAX_HEIGHT_REM * rem).min((viewport_h - margin).max(0.0));
-    let body_height = (BODY_CAP_REM * rem).min((max_height - CHROME_REM * rem).max(0.0));
-    ModelsCardBox {
-        width,
-        body_height,
-        max_height,
-    }
+    ModelsCardBox { width, max_height }
 }
 
 impl Dashboard {
@@ -249,12 +237,13 @@ impl Dashboard {
             .flex_row()
             .gap_3()
             .w_full()
-            .h(px(card.body_height))
+            .h_full()
             .min_h_0()
-            // The row is sized by the card box and the picker is taller than
-            // that on a long catalogue, so the row itself must clip (#2918).
-            // Without this the list painted past the card's bottom edge and
-            // across its footer.
+            // The row fills the shell wrapper exactly. The wrapper is the
+            // only shrinker, and with a definite card height it equals the
+            // visible leftover, so the row clips its own columns at the
+            // visible edge instead of painting into a band the shell cuts
+            // off (#2918, and the cut card bottom that estimate left behind).
             .overflow_hidden()
             .child(
                 div()
@@ -273,7 +262,7 @@ impl Dashboard {
             )
             // A column flex parent, not a plain block: `picker.body` asks for
             // `flex_1`, and under a block parent that resolves against the
-            // content instead of the 440, so the inner scroll container had no
+            // content instead of the wrapper, so the inner scroll container had no
             // height to scroll in (#2918).
             .child(
                 div()
@@ -369,6 +358,7 @@ impl Dashboard {
                 footer: Some(footer.into_any_element()),
                 width: card.width,
                 max_height: card.max_height,
+                fixed_height: Some(card.max_height),
             },
             dismiss,
         )
@@ -505,6 +495,7 @@ impl Dashboard {
                 footer: None,
                 width: 560.0,
                 max_height: 520.0,
+                fixed_height: None,
             },
             dismiss,
         )

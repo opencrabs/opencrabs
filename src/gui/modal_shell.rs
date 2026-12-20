@@ -19,6 +19,11 @@ pub struct ModalView {
     pub footer: Option<AnyElement>,
     pub width: f32,
     pub max_height: f32,
+    /// Definite card height. Some makes the card exactly this tall, so the
+    /// shrinking body wrapper resolves to what the real header and footer
+    /// leave, and a body that fills the wrapper ends where the visible card
+    /// ends. None keeps the content-sized card capped by max_height.
+    pub fixed_height: Option<f32>,
 }
 
 /// The wash behind every modal (#2891).
@@ -118,14 +123,13 @@ pub fn render(
         .p_5()
         .w(px(view.width))
         .max_w(px(view.width))
-        .max_h(px(view.max_height))
         .rounded(px(CARD_RADIUS))
         .border_1()
         .border_color(ring())
         .bg(glass_fill(shown.panel))
         .child(header)
         // The body is the only row allowed to shrink. Without this a long
-        // body pushes past `max_h` and flex-shrink eats the header and the
+        // body pushes past the cap and flex-shrink eats the header and the
         // footer: the #3432 save review outgrew the card and its command
         // footer vanished underneath the summary.
         .child(
@@ -136,6 +140,13 @@ pub fn render(
                 .overflow_hidden()
                 .child(view.body),
         );
+    // A definite height makes the wrapper's leftover exact: the card no
+    // longer sizes to its content and then caps, so a body that fills the
+    // wrapper ends where the visible card ends, never in a clipped band.
+    let mut card = match view.fixed_height {
+        Some(height) => card.h(px(height)),
+        None => card.max_h(px(view.max_height)),
+    };
     if let Some(footer) = view.footer {
         card = card.child(
             div()

@@ -974,6 +974,7 @@ pub fn overlay(
             footer: Some(modal_shell::footer(footer.to_string()).into_any_element()),
             width,
             max_height: (viewport.1 - 48.0).max(160.0),
+            fixed_height: None,
         },
         close,
     )

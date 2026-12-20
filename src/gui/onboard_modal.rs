@@ -374,6 +374,7 @@ impl Dashboard {
                 footer: Some(footer.into_any_element()),
                 width: 880.0,
                 max_height: 620.0,
+                fixed_height: None,
             },
             dismiss,
         )

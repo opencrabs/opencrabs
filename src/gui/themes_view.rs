@@ -786,6 +786,7 @@ pub fn modal(
             ),
             width: 620.0,
             max_height: 840.0,
+            fixed_height: None,
         },
         dismiss,
     )

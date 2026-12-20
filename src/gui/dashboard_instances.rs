@@ -2095,6 +2095,7 @@ impl Dashboard {
                 ),
                 width: 26.0 * self.rem,
                 max_height: 26.0 * self.rem,
+                fixed_height: None,
             },
             dismiss,
         )
@@ -2363,6 +2364,7 @@ impl Dashboard {
                 ),
                 width: 26.0 * self.rem,
                 max_height: 16.0 * self.rem,
+                fixed_height: None,
             },
             dismiss,
         )
@@ -2592,6 +2594,7 @@ impl Dashboard {
                 // Tall enough for the two families the pack ships and the
                 // field above them; the grid scrolls past that (#3133).
                 max_height: 30.0 * self.rem,
+                fixed_height: None,
             },
             dismiss,
         )
@@ -4770,6 +4773,7 @@ impl Dashboard {
                 ),
                 width,
                 max_height,
+                fixed_height: None,
             },
             close,
         )
@@ -5139,6 +5143,7 @@ impl Dashboard {
                 footer: Some(hints.into_any_element()),
                 width,
                 max_height,
+                fixed_height: None,
             },
             close,
         )

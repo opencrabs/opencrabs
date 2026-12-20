@@ -1060,6 +1060,7 @@ pub(crate) fn confirm_voice_pick_overlay(
             footer: Some(actions.into_any_element()),
             width: 384.0,
             max_height: 320.0,
+            fixed_height: None,
         },
         dismiss,
     )
@@ -1154,6 +1155,7 @@ pub(crate) fn confirm_save_overlay(
             footer: Some(actions.into_any_element()),
             width: 448.0,
             max_height: 480.0,
+            fixed_height: None,
         },
         dismiss,
     )

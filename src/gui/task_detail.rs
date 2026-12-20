@@ -486,6 +486,7 @@ pub(crate) fn detail_modal(
             ),
             width,
             max_height: viewport.1 - 48.0,
+            fixed_height: None,
         },
         move |ev: &ClickEvent, window, app| close_door(ev, window, app),
     )
