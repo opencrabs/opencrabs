@@ -16,10 +16,12 @@ pub(crate) fn directory_card_box(rem: f32, viewport_w: f32, viewport_h: f32) -> 
     let margin = 3.0 * rem;
     let width = (42.0 * rem).min((viewport_w - margin).max(0.0));
     let max_height = (36.0 * rem).min((viewport_h - margin).max(0.0));
-    // Header, card padding, gaps and the wrapping footer take about 12rem.
-    // The list gets what remains and scrolls instead of pushing the card past
-    // the window on a short screen.
-    let body_height = (24.0 * rem).min((max_height - 12.0 * rem).max(0.0));
+    // Worst-case chrome: the two header lines, card padding, both gaps, the
+    // position line and the key hints wrapped to three lines on a narrow or
+    // zoomed card. Budgeting less lets the shell's shrinking wrapper clip the
+    // bottom of the list's scroll box, and the last entry then sits where no
+    // scroll offset can bring it on screen.
+    let body_height = (24.0 * rem).min((max_height - 14.0 * rem).max(0.0));
     DirectoryCardBox {
         width,
         body_height,

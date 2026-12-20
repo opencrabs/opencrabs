@@ -3549,7 +3549,8 @@ fn cd_card_is_compact_on_desktop_and_fits_smaller_windows() {
     let desktop = directory_card_box(16.0, 1920.0, 1080.0);
     assert_eq!(desktop.width, 42.0 * 16.0);
     assert_eq!(desktop.max_height, 36.0 * 16.0);
-    assert_eq!(desktop.body_height, 24.0 * 16.0);
+    // 22rem: the 36rem cap minus the worst-case chrome budget.
+    assert_eq!(desktop.body_height, 352.0);
 
     for (width, height) in [(980.0, 760.0), (700.0, 360.0), (480.0, 320.0)] {
         let card = directory_card_box(16.0, width, height);
@@ -3562,7 +3563,7 @@ fn cd_card_is_compact_on_desktop_and_fits_smaller_windows() {
             "card and scrim exceed a {height}px window"
         );
         assert!(card.body_height >= 0.0);
-        assert!(card.body_height + 192.0 <= card.max_height);
+        assert!(card.body_height + 224.0 <= card.max_height);
     }
 }
 
