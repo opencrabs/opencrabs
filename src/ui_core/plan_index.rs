@@ -367,7 +367,10 @@ mod tests {
             Some(TaskStatus::Pending),
             true,
         );
-        let evidence = index
+        // A fresh index: the one above already swept for the design session,
+        // and the sweep throttle would not re-scan for a plan seeded after it.
+        let mut checklist_index = PlanIndex::with_roots(vec![tmp.path().to_path_buf()]);
+        let evidence = checklist_index
             .evidence(checklist, false, Instant::now())
             .expect("a seeded checklist is evidence");
         assert!(
