@@ -3,8 +3,42 @@
 use super::*;
 use opencrabs::ui_core::card::concentric_radius;
 
+/// The card and its two columns, measured from the live window and the live
+/// rem instead of a desktop size. The scrim reserves `p_6` per side, 3rem
+/// in total, the same margin the directory card uses.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ModelsCardBox {
+    pub(crate) width: f32,
+    pub(crate) body_height: f32,
+    pub(crate) max_height: f32,
+}
+
+/// Chrome budget in rem: card padding, both column gaps, the two header
+/// lines and the footer at its worst (count, fetching and error lines plus
+/// a hint row wrapped to two). The body row must fit what the card has left
+/// after this chrome at every zoom, because the shell shrinks the body
+/// wrapper and clips whatever the row paints past it: a row taller than
+/// that leftover hides the bottom of the provider scroll box, and the
+/// custom action row with it, where no scroll offset can reach.
+const CHROME_REM: f32 = 15.0;
+const WIDTH_REM: f32 = 55.0;
+const MAX_HEIGHT_REM: f32 = 38.75;
+const BODY_CAP_REM: f32 = 27.5;
+
+pub(crate) fn models_card_box(rem: f32, viewport_w: f32, viewport_h: f32) -> ModelsCardBox {
+    let margin = 3.0 * rem;
+    let width = (WIDTH_REM * rem).min((viewport_w - margin).max(0.0));
+    let max_height = (MAX_HEIGHT_REM * rem).min((viewport_h - margin).max(0.0));
+    let body_height = (BODY_CAP_REM * rem).min((max_height - CHROME_REM * rem).max(0.0));
+    ModelsCardBox {
+        width,
+        body_height,
+        max_height,
+    }
+}
+
 impl Dashboard {
-    pub(crate) fn models_modal(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn models_modal(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         // The add-custom dialog owns the card while it is open (#3294): the
         // picker behind waits, the same way the wizard's quick jumps own
         // their screen.
@@ -12,6 +46,12 @@ impl Dashboard {
             return self.add_custom_modal(cx);
         }
         let shown = palette::current();
+        let viewport = window.viewport_size();
+        let card = models_card_box(
+            self.rem,
+            f32::from(viewport.width),
+            f32::from(viewport.height),
+        );
         let visible = models::filtered_rows(&self.models_rows, self.models_query.text());
         // The selected provider keeps its tile while the filter runs (#3183):
         // the tiles are built from the filtered rows, so typing a query that
@@ -152,13 +192,12 @@ impl Dashboard {
                 onboarding: false,
                 models_scroll: &self.models_scroll,
                 search_focused: true,
-                // Sized for the 440 body after the panel's padding, not for a
-                // terminal's 24 rows. A row is about 40px and the search field
-                // plus provider heading take the top of the panel, so eight
-                // rows stay visible. A larger window makes the list taller
-                // than its own body: the selection then walks off the visible
-                // area while the scroll offset stays put (#2918). With the
-                // window matched to the body, `visible_window` slides it.
+                // The fold window pages eight rows at a time, tuned for the
+                // body the card box budgets at the default zoom, not for a
+                // terminal's 24 rows. A taller body shows more rows than the
+                // window holds; the scroll box still brings the selection
+                // back into view (#2918), so the window sets the page
+                // distance, never the visible cut.
                 max_models: models::MAX_MODELS,
                 row_layout: opencrabs::ui_core::model_layout::ModelRowLayout::Stacked,
                 provider_label_width: 0.0,
@@ -210,17 +249,17 @@ impl Dashboard {
             .flex_row()
             .gap_3()
             .w_full()
-            .h(px(440.0))
+            .h(px(card.body_height))
             .min_h_0()
-            // The row is a fixed 440 and the picker is taller than that on a
-            // long catalogue, so the row itself must clip (#2918). Without
-            // this the list painted past the card's bottom edge and across
-            // its footer.
+            // The row is sized by the card box and the picker is taller than
+            // that on a long catalogue, so the row itself must clip (#2918).
+            // Without this the list painted past the card's bottom edge and
+            // across its footer.
             .overflow_hidden()
             .child(
                 div()
                     .id("models-providers")
-                    .w(px(180.0))
+                    .w(px(11.25 * self.rem))
                     .flex_none()
                     .h_full()
                     .min_h_0()
@@ -328,8 +367,8 @@ impl Dashboard {
                 header_close: true,
                 body: body.into_any_element(),
                 footer: Some(footer.into_any_element()),
-                width: 880.0,
-                max_height: 620.0,
+                width: card.width,
+                max_height: card.max_height,
             },
             dismiss,
         )

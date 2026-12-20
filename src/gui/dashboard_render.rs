@@ -4114,7 +4114,7 @@ impl Render for Dashboard {
             root = root.child(self.directory_modal(window, cx));
         }
         if self.screen == Screen::Models {
-            root = root.child(self.models_modal(cx));
+            root = root.child(self.models_modal(window, cx));
         }
         // The wizard's provider step rides the same window-level card
         // layer as the picker (#3294).
