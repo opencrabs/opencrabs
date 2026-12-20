@@ -192,8 +192,8 @@ fn the_arrows_preview_a_theme_and_only_enter_saves_it() {
     );
     assert_eq!(
         keys.matches("preview_card").count(),
-        2,
-        "both arrow directions repaint without saving"
+        3,
+        "both arrow directions and Tab repaint without saving"
     );
 }
 
