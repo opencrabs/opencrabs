@@ -844,7 +844,7 @@ fn filled_design() -> String {
      - **Intent:** gate the card on the test the command runs.\n\n\
      ## Implementation steps\n\
      1. Read the design beside the plan.\n\
-     2. Offer Approve only when it passes.\n"
+     2. Offer Approve only when it passes.\n".to_string()
 }
 
 /// #3514: the card drew Approve on `status == Editing` alone, so it offered
