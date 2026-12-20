@@ -398,3 +398,37 @@ fn a_remote_models_header_names_the_host_pair_or_a_dash() {
         "the crab branch is decided before the local bridge is read"
     );
 }
+
+/// #3518: in a narrow remote pane the session chip kept its full width
+/// (`flex_none`), the folder shrank to nothing and the rest of the identity
+/// overflowed its cell, under the Seeker pill: `combo ▾ · 📁 ~ ▾` painted as
+/// `comb⊔space · seek ▾`. The name truncates like the folder and the row
+/// clips. Read as source text: the row is a GUI paint.
+#[test]
+fn a_long_session_name_truncates_instead_of_running_under_the_seeker() {
+    let chrome = include_str!("../composer_chrome.rs");
+    let (_, row) = chrome
+        .split_once("pub(crate) fn identity_footer(")
+        .expect("the identity row exists");
+    let (identity, _) = row
+        .split_once(".id(\"seeker-hint\")")
+        .expect("the Seeker pill closes the row");
+    let (_, chip) = identity
+        .split_once("FooterPartKind::Sessions => div()")
+        .expect("the session chip has a paint arm of its own");
+    let (chip, _) = chip
+        .split_once(".child(label)")
+        .expect("the chip arm ends at its label");
+    assert!(
+        !chip.contains(".flex_none()"),
+        "a name that refuses to shrink pushes the row under the pill: {chip}"
+    );
+    assert!(
+        chip.contains(".min_w_0()") && chip.contains(".truncate()"),
+        "the name ends in an ellipsis inside its cell: {chip}"
+    );
+    assert!(
+        identity.contains(".overflow_hidden()"),
+        "the identity clips to its cell, so nothing paints past it"
+    );
+}

@@ -252,6 +252,10 @@ impl Dashboard {
                     .items_center()
                     .flex_1()
                     .min_w_0()
+                    // The identity clips to its own cell (#3518): what does
+                    // not fit ends in an ellipsis here, never under the
+                    // Seeker pill that closes the row.
+                    .overflow_hidden()
                     // Same 4 as the row's other labels: the
                     // truncated text starts and ends on the
                     // composer's column, not on the raw pad
@@ -293,9 +297,16 @@ impl Dashboard {
                                     // OPENS, never toggles: the ask
                                     // was a door to the switcher, not
                                     // a second close button.
+                                    //
+                                    // It truncates like the folder chip
+                                    // (#3518): a `flex_none` name kept its
+                                    // full width in a narrow pane, squeezed
+                                    // the folder to nothing and pushed the
+                                    // model under the Seeker pill.
                                     FooterPartKind::Sessions => div()
                                         .id(("footer-part", index))
-                                        .flex_none()
+                                        .min_w_0()
+                                        .truncate()
                                         .rounded_sm()
                                         .cursor_pointer()
                                         .hover(|d| d.bg(rgb(palette::current().panel_hi)))
