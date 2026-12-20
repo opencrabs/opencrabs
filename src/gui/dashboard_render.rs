@@ -4359,10 +4359,13 @@ impl Dashboard {
         if !split {
             let open = self.chat_session;
             let actions = open.map(|session| self.plan_actions(session, cx));
+            // While a turn runs here `/execute` refuses, so the card has
+            // nothing to press (#3514). The same test the command runs.
+            let busy = open.is_some_and(|session| self.running_here(session, cx));
             self.plan.refresh();
             let card = self
                 .plan
-                .editing_view(actions.as_ref(), window)
+                .editing_view(busy, actions.as_ref(), window)
                 .or_else(|| self.plan.view(window));
             if let Some(plan_view) = card {
                 rows.push(plan_view.into_any_element());

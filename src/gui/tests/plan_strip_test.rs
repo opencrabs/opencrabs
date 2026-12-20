@@ -256,7 +256,7 @@ fn the_approval_card_is_drawn_where_the_taps_can_be_pressed() {
         .and_then(|rest| rest.split("\n    fn ").next())
         .expect("panes body");
     assert!(
-        panes.contains("editing_view(Some(&actions), window)"),
+        panes.contains("editing_view(busy, Some(&actions), window)"),
         "a split pane draws the waiting plan, not just the running one"
     );
     // The unsplit card moved out of the strip block and into the
@@ -274,7 +274,7 @@ fn the_approval_card_is_drawn_where_the_taps_can_be_pressed() {
         })
         .expect("the trailing rows block");
     assert!(
-        unsplit.contains("editing_view(actions.as_ref(), window)"),
+        unsplit.contains("editing_view(busy, actions.as_ref(), window)"),
         "the unsplit window draws the waiting plan"
     );
 
@@ -940,9 +940,10 @@ fn the_strip_reads_the_design_and_keys_its_cache_on_it() {
 }
 
 /// #3514: which taps the approval card offers is one decision, made from the
-/// two facts that decide it. No session means there is nothing to send a
-/// command through. A blocker is what `/execute` would answer, so Approve is
-/// withheld. Anything else is a plan an Approve approves.
+/// three facts that settle it. No session means there is nothing to send a
+/// command through. A turn in flight is the first thing `/execute` answers,
+/// and it answers no. A blocker is the next reason it would refuse, so Approve
+/// is withheld. Anything else is a plan an Approve approves.
 #[test]
 fn the_card_offers_approve_only_where_execute_answers() {
     use crate::plan_strip::{ApprovalTaps, approval_taps};
@@ -952,13 +953,31 @@ fn the_card_offers_approve_only_where_execute_answers() {
         refusal: "Plan not ready to approve: the design is the scaffold.".to_string(),
         brief: "`**Problem:**` needs non-empty text after the label (+3 more)".to_string(),
     };
-    assert_eq!(approval_taps(true, None), ApprovalTaps::Both);
-    assert_eq!(approval_taps(true, Some(&blocker)), ApprovalTaps::Blocked);
-    assert_eq!(approval_taps(false, None), ApprovalTaps::None);
+    assert_eq!(approval_taps(true, None, false), ApprovalTaps::Both);
     assert_eq!(
-        approval_taps(false, Some(&blocker)),
+        approval_taps(true, Some(&blocker), false),
+        ApprovalTaps::Blocked
+    );
+    assert_eq!(approval_taps(false, None, false), ApprovalTaps::None);
+    assert_eq!(
+        approval_taps(false, Some(&blocker), false),
         ApprovalTaps::None,
         "no session beats a blocker: there is nothing to send either command through"
+    );
+    assert_eq!(
+        approval_taps(true, None, true),
+        ApprovalTaps::Drafting,
+        "a turn in flight is the first thing /execute answers, and it answers no"
+    );
+    assert_eq!(
+        approval_taps(true, Some(&blocker), true),
+        ApprovalTaps::Drafting,
+        "so it is the turn the card reports, not the design behind it"
+    );
+    assert_eq!(
+        approval_taps(false, None, true),
+        ApprovalTaps::None,
+        "and no session still beats a running turn"
     );
 }
 
@@ -1009,8 +1028,8 @@ fn the_editing_view_draws_its_chips_and_its_width_from_the_taps() {
         .and_then(|rest| rest.split("/// The plan as a split pane draws it").next())
         .expect("the editing view body");
     assert!(
-        body.contains("approval_taps(actions.is_some(), self.blocker())"),
-        "the taps are decided once, from the session and the blocker: {body}"
+        body.contains("approval_taps(actions.is_some(), self.blocker(), busy)"),
+        "the taps are decided once, from the session, the blocker and the turn: {body}"
     );
     assert!(
         body.contains("approval_tail(taps, self.blocker())"),
@@ -1051,16 +1070,21 @@ fn the_editing_view_draws_its_chips_and_its_width_from_the_taps() {
         "a blocked plan's card is as wide as its one chip: {budget}"
     );
 
-    // The chip row: nothing without a session, Approve only behind Both,
-    // Discard wherever there is a decision.
+    assert!(
+        budget.contains("ApprovalTaps::None | ApprovalTaps::Drafting => {}"),
+        "a card with nothing to press budgets no chip, a running turn included: {budget}"
+    );
+
+    // The chip row: nothing without a session or with a turn in flight,
+    // Approve only behind Both, Discard wherever there is a decision.
     let row = body
         .split("if let Some(actions) = actions {")
         .nth(1)
         .and_then(|rest| rest.split("Some(col)").next())
         .expect("the chip row");
     assert!(
-        row.contains("if taps != ApprovalTaps::None {"),
-        "a card with no session offers no chip: {row}"
+        row.contains("if matches!(taps, ApprovalTaps::Both | ApprovalTaps::Blocked) {"),
+        "a card with no session or a turn in flight offers no chip: {row}"
     );
     assert!(
         row.split("APPROVE_LABEL")
@@ -1103,7 +1127,7 @@ fn the_card_follows_the_strip_from_blocked_to_ready() {
     let mut strip = crate::plan_strip::PlanStripState::default();
     strip.set_path(Some(json.clone()));
     let card = |strip: &crate::plan_strip::PlanStripState| {
-        let taps = approval_taps(true, strip.blocker());
+        let taps = approval_taps(true, strip.blocker(), false);
         (taps, approval_tail(taps, strip.blocker()))
     };
     let (taps, lines) = card(&strip);
@@ -1126,4 +1150,89 @@ fn the_card_follows_the_strip_from_blocked_to_ready() {
         lines[0].1, APPROVE_HINT,
         "and the hint, which names /execute, is true again"
     );
+}
+
+/// #3514: while a turn runs in the conversation `/execute` refuses, so even a
+/// ready plan's card offers nothing and says why, in place of the hint that
+/// would send the reader to the command.
+#[test]
+fn a_running_turn_takes_both_taps_off_the_card() {
+    use crate::plan_strip::{
+        APPROVE_HINT, ApprovalTaps, DRAFTING_LINE, approval_tail, approval_taps,
+    };
+    use opencrabs::utils::plan_mode::ApproveBlocker;
+
+    // The plan itself is ready: idle, the same facts offer both taps.
+    assert_eq!(approval_taps(true, None, false), ApprovalTaps::Both);
+    assert_eq!(approval_taps(true, None, true), ApprovalTaps::Drafting);
+    let drafting = vec![(LineKind::Next, DRAFTING_LINE.to_string())];
+    assert_eq!(
+        approval_tail(ApprovalTaps::Drafting, None),
+        drafting,
+        "the card carries the one line about the turn"
+    );
+    assert!(
+        !DRAFTING_LINE.contains("/execute") && DRAFTING_LINE != APPROVE_HINT,
+        "the line never names the command that refuses: {DRAFTING_LINE}"
+    );
+
+    // A design that is not ready is still not ready under a running turn,
+    // but the turn is the first refusal, so it is the one the card reports.
+    let blocker = ApproveBlocker {
+        refusal: "Plan not ready to approve: the design is the scaffold.".to_string(),
+        brief: "`**Problem:**` needs non-empty text after the label (+3 more)".to_string(),
+    };
+    assert_eq!(
+        approval_tail(ApprovalTaps::Drafting, Some(&blocker)),
+        drafting,
+        "the turn outranks the design"
+    );
+}
+
+/// #3514: the card cannot see whether a turn is running, so every caller
+/// hands it that fact. The window's two cards ask `running_here`, the test
+/// `/execute` runs, and a pane's own card reads the turn the pane runs.
+#[test]
+fn every_caller_tells_the_card_whether_a_turn_is_running() {
+    let panes = include_str!("../dashboard_panes.rs");
+    let render = include_str!("../dashboard_render.rs");
+    let pane = include_str!("../pane_view.rs");
+    let chat_leaf = panes
+        .split("fn panes_body(")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    fn ").next())
+        .expect("panes body");
+    assert!(
+        chat_leaf.contains("let busy = self.running_here(*session, cx);")
+            && chat_leaf.contains("editing_view(busy, Some(&actions), window)"),
+        "the chat leaf of a split hands the card the command's own test: {chat_leaf}"
+    );
+    let unsplit = render
+        .split("fn chat_trailing(")
+        .nth(1)
+        .and_then(|rest| {
+            rest.split("/// One card, on the bubbles' own column")
+                .next()
+        })
+        .expect("the trailing rows block");
+    assert!(
+        unsplit.contains("let busy = open.is_some_and(|session| self.running_here(session, cx));")
+            && unsplit.contains("editing_view(busy, actions.as_ref(), window)"),
+        "the unsplit window hands the card the same test: {unsplit}"
+    );
+    assert!(
+        pane.contains(".editing_view(self.busy, Some(&actions), window)"),
+        "a pane's card reads the turn the pane itself runs: {pane}"
+    );
+    for (name, src) in [
+        ("dashboard_panes.rs", panes),
+        ("dashboard_render.rs", render),
+        ("pane_view.rs", pane),
+    ] {
+        assert!(
+            !src.contains("editing_view(Some(&actions), window)")
+                && !src.contains("editing_view(actions.as_ref(), window)"),
+            "{name} still has a caller on the old shape, with no turn to read"
+        );
+    }
 }

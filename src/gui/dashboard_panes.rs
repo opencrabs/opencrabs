@@ -1446,11 +1446,14 @@ impl Dashboard {
                 // A plan waiting on approval is the one card a pane must not
                 // lose in a split (#2755): it is the only place the tap lives.
                 let actions = self.plan_actions(*session, cx);
+                // While a turn runs here `/execute` refuses, so the card has
+                // nothing to press (#3514). The same test the command runs.
+                let busy = self.running_here(*session, cx);
                 let (plan_view, queued, editor) = {
                     self.plan.refresh();
                     (
                         self.plan
-                            .editing_view(Some(&actions), window)
+                            .editing_view(busy, Some(&actions), window)
                             .or_else(|| self.plan.pane_view(density, expanded, window)),
                         self.queued_for_strip(),
                         self.composer.editor.clone(),

@@ -337,10 +337,12 @@ impl PaneView {
         // thing the work belongs to, so it sits under the offers and scrolls
         // away with the history. A click trades the conversation's room for the
         // whole checklist, per pane (#2624). The handler stops the event so the
-        // press does not also hand the leaf the keyboard.
+        // press does not also hand the leaf the keyboard. While the pane's own
+        // turn runs `/execute` refuses, so the card has nothing to press
+        // (#3514).
         if let Some(view) = self
             .plan
-            .editing_view(Some(&actions), window)
+            .editing_view(self.busy, Some(&actions), window)
             .or_else(|| self.plan.pane_view(density, expanded, window))
         {
             let weak = self.window.clone();
