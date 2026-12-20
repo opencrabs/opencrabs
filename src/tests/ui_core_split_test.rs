@@ -240,13 +240,45 @@ fn a_shifted_tab_spelled_backtab_still_rotates_anticlockwise() {
 }
 
 #[test]
+fn ctrl_shift_tab_steps_back_on_every_platform() {
+    // macOS never hands `alt+shift+tab` to a window: the toolkit gives a tab
+    // with no character to the system input context first, and with alt held
+    // that context keeps the key. Control skips the context (#3519).
+    assert_eq!(
+        rotation_chord("tab", false, true, false, true),
+        Some(PaneRotation::Anticlockwise)
+    );
+    assert_eq!(
+        rotation_chord("backtab", false, true, false, false),
+        Some(PaneRotation::Anticlockwise)
+    );
+    // Only the shifted chord. ctrl+tab is not this chord, and the platform
+    // key is still the window manager's.
+    assert_eq!(rotation_chord("tab", false, true, false, false), None);
+    assert_eq!(rotation_chord("tab", false, true, true, true), None);
+}
+
+#[test]
+fn readme_names_the_chord_the_window_answers() {
+    // #3519: the desktop app on macOS never sees `alt+shift+tab`, so the
+    // split pane row has to name a chord that reaches the rotation there.
+    let readme = include_str!("../../README.md");
+    assert!(
+        readme.contains("`Ctrl+Shift+Tab` anticlockwise in the desktop app"),
+        "the split pane row names the chord the window answers"
+    );
+}
+
+#[test]
 fn tab_alone_and_the_other_modifiers_are_refused() {
     // Bare Tab belongs to the emoji picker, the follow-up suggestion and the
     // rail, which is the whole reason the chord carries Alt (#2580).
     assert_eq!(rotation_chord("tab", false, false, false, false), None);
-    // cmd+alt+tab is the window manager's and ctrl+alt+tab stays free.
+    // cmd+alt+tab is the window manager's and ctrl+alt+tab stays free, with
+    // or without shift.
     assert_eq!(rotation_chord("tab", true, false, true, false), None);
     assert_eq!(rotation_chord("tab", true, true, false, false), None);
+    assert_eq!(rotation_chord("tab", true, true, false, true), None);
     // Any other key with Alt is not this chord.
     assert_eq!(rotation_chord("x", true, false, false, false), None);
 }

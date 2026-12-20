@@ -121,18 +121,27 @@ pub fn chord_layout(
 pub enum PaneRotation {
     /// `alt+tab`: the next pane, in the order the eye reads.
     Clockwise,
-    /// `alt+shift+tab`: the pane before it.
+    /// The pane before it: `alt+shift+tab` where the platform delivers it,
+    /// and `ctrl+shift+tab` in the window on every platform (#3519).
     Anticlockwise,
 }
 
-/// The rotation chord for a keystroke, or None (#2580, #2579).
+/// The rotation chord for a keystroke, or None (#2580, #2579, #3519).
 ///
-/// Alt is the whole point of the chord. `Tab` alone belongs to the emoji
-/// picker, the follow-up suggestion and the rail, so rotating on it made the
-/// two fight for one keystroke in the window while the terminal had already
-/// moved to Alt (#2580). Control and the platform key are refused as well, so
-/// `cmd+alt+tab` stays the window manager's and `ctrl+alt+tab` stays free
-/// instead of rotating by accident.
+/// Alt is the whole point of the forward chord. `Tab` alone belongs to the
+/// emoji picker, the follow-up suggestion and the rail, so rotating on it
+/// made the two fight for one keystroke in the window while the terminal
+/// had already moved to Alt (#2580). The platform key is refused, so
+/// `cmd+alt+tab` stays the window manager's, and alt with control is
+/// refused too, so `ctrl+alt+tab` stays free instead of rotating by
+/// accident.
+///
+/// The step back has two spellings. `alt+shift+tab` is the one the terminal
+/// answers, and the window answers it wherever its platform delivers it. On
+/// macOS it never arrives: the window toolkit hands any tab without a
+/// character to the system input context first, and with alt held that
+/// context swallows the key (#3519). Control skips that context, so the
+/// window answers `ctrl+shift+tab` on every platform.
 ///
 /// Shift is read from the modifier, and a shifted tab is also accepted as
 /// `backtab`, because that is the spelling a terminal hands over once shift
@@ -144,12 +153,21 @@ pub fn rotation_chord(
     platform: bool,
     shift: bool,
 ) -> Option<PaneRotation> {
-    if !alt || control || platform {
+    // `cmd+alt+tab` is the window manager's, `ctrl+alt+tab` stays free, and
+    // any other key is not this chord.
+    if platform || (alt && control) || !matches!(key, "tab" | "backtab") {
         return None;
     }
-    match (key, shift) {
-        ("tab", false) => Some(PaneRotation::Clockwise),
-        ("tab", true) | ("backtab", _) => Some(PaneRotation::Anticlockwise),
+    // A shifted tab folded into the key is the `backtab` spelling (#2579).
+    let shifted = shift || key == "backtab";
+    match (alt, control, shifted) {
+        // `alt+tab`: the next pane, in the order the eye reads.
+        (true, false, false) => Some(PaneRotation::Clockwise),
+        // `alt+shift+tab`: the pane before it, where the platform delivers it.
+        (true, false, true) => Some(PaneRotation::Anticlockwise),
+        // `ctrl+shift+tab`: the same step back, on every platform (#3519).
+        (false, true, true) => Some(PaneRotation::Anticlockwise),
+        // `ctrl+tab` is not this chord, and neither is a lone shift.
         _ => None,
     }
 }

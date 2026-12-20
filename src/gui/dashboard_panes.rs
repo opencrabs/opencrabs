@@ -615,8 +615,9 @@ impl Dashboard {
         }
     }
 
-    /// Alt+Tab walks the caret to the next pane and Alt+Shift+Tab to the
-    /// previous one (#2580, #2579). Tab alone keeps every job it already had:
+    /// Alt+Tab walks the caret to the next pane, and Alt+Shift+Tab or
+    /// Ctrl+Shift+Tab to the previous one (#2580, #2579, #3519). Tab alone
+    /// keeps every job it already had:
     /// accepting the emoji picker and the follow-up suggestion, and walking to
     /// the rail. Binding rotation to the bare key made those two fight for one
     /// keystroke, which is why the terminal moved to Alt and the window

@@ -192,10 +192,10 @@ impl Dashboard {
                 self.begin_split(layout, cx);
                 return;
             }
-            // Alt+Tab rotates the caret between the panes and Alt+Shift+Tab
-            // the other way (#2580, #2579). It runs ahead of the composer gate
-            // so the chord works with the caret in the composer, and ahead of
-            // bare Tab, which keeps its own jobs.
+            // Alt+Tab rotates the caret between the panes, and Alt+Shift+Tab
+            // or Ctrl+Shift+Tab the other way (#2580, #2579, #3519). It runs
+            // ahead of the composer gate so the chord works with the caret in
+            // the composer, and ahead of bare Tab, which keeps its own jobs.
             if let Some(rotation) = rotation_chord(ks) {
                 self.cycle_pane_focus(rotation == split::PaneRotation::Clockwise, cx);
                 return;

@@ -433,8 +433,8 @@ pub(crate) fn split_chord(ks: &gpui::Keystroke) -> Option<split::Layout> {
     )
 }
 
-/// The chord that rotates the panes (#2580, #2579): `alt+tab` clockwise and
-/// `alt+shift+tab` anticlockwise.
+/// The chord that rotates the panes (#2580, #2579): `alt+tab` clockwise, then
+/// `alt+shift+tab` or `ctrl+shift+tab` anticlockwise (#3519).
 ///
 /// The window reads it through here rather than inline so the rule stays in
 /// one place, [`split::rotation_chord`], where `ctrl+alt+tab` and
