@@ -278,6 +278,59 @@ impl Dashboard {
                     cx.notify();
                 }
             }
+            C::Execute => {
+                let Some(session) = session else {
+                    self.turn
+                        .live
+                        .notices
+                        .push("No conversation is open. Type /new first.".to_string());
+                    cx.notify();
+                    return;
+                };
+                // Approve and /execute are refused while a turn runs, the
+                // terminal's rule (#3514): the seed turn an approve starts
+                // must not land over a turn still streaming into the same
+                // conversation. The same test the card's taps run.
+                if self.running_here(session, cx) {
+                    self.push_session_notice(
+                        session,
+                        "⛔ A turn is running. /execute and Approve are refused while \
+                         busy; try again when the turn finishes."
+                            .to_string(),
+                        cx,
+                    );
+                    return;
+                }
+                agent_bridge::spawn_text_command(
+                    self.db_path.clone(),
+                    session,
+                    text_commands::name(C::Execute).to_string(),
+                    arg,
+                    self.sink.clone(),
+                );
+                cx.notify();
+            }
+            C::Discard => {
+                let Some(session) = session else {
+                    self.turn
+                        .live
+                        .notices
+                        .push("No conversation is open. Type /new first.".to_string());
+                    cx.notify();
+                    return;
+                };
+                // The plan being thrown away may be the one the running turn
+                // is still working from, so the turn goes first (#3514).
+                self.stop_turn_for_discard(session, cx);
+                agent_bridge::spawn_text_command(
+                    self.db_path.clone(),
+                    session,
+                    text_commands::name(C::Discard).to_string(),
+                    arg,
+                    self.sink.clone(),
+                );
+                cx.notify();
+            }
             other => {
                 let Some(session) = session else {
                     self.turn
@@ -517,6 +570,41 @@ impl Dashboard {
             .push("Operation cancelled.".to_string());
         logging::info("turn cancelled by /stop");
         cx.notify();
+    }
+
+    /// `/discard` stops the turn still working from the plan it throws away
+    /// (#3514). The same two doors the edit stop takes: the window's turn
+    /// when it shows this conversation, and a split leaf running it either
+    /// way, because a row it appends would land under a plan that is gone.
+    fn stop_turn_for_discard(&mut self, session: Uuid, cx: &mut Context<Self>) {
+        let mut stopped = false;
+        if self.chat_state.session() == Some(session) && self.turn.busy {
+            if let Some(cancel) = self.turn.cancel.take() {
+                cancel.cancel();
+            }
+            self.turn.busy = false;
+            self.turn.live.thinking = false;
+            self.turn.live.stop();
+            stopped = true;
+        }
+        if let Some(pane) = self.pane_states.get(&session).cloned() {
+            let pane_stopped = pane.update(cx, |pane, cx| {
+                let Some(cancel) = pane.cancel.take() else {
+                    return false;
+                };
+                cancel.cancel();
+                pane.busy = false;
+                pane.live.thinking = false;
+                pane.live.stop();
+                cx.notify();
+                true
+            });
+            stopped |= pane_stopped;
+        }
+        if stopped {
+            logging::info(&format!("turn stopped for /discard in session {session}"));
+            self.push_session_notice(session, "⏹️ Cancelled the running turn.".to_string(), cx);
+        }
     }
 
     /// A slash that names a prompt runs as that prompt (#3198).

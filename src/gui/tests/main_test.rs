@@ -4480,3 +4480,75 @@ fn a_glued_tools_v2_tail_is_cut_and_the_head_survives() {
     assert_eq!(stripped, "what the actual fuck");
     assert!(!stripped.contains("tools-v2"));
 }
+
+/// #3514: `/execute` typed while a turn runs is refused with the terminal's
+/// words, on the session it was typed in, and the command only spawns once
+/// the gate says nothing is running here.
+#[test]
+fn execute_is_refused_while_a_turn_runs_here() {
+    let src = DASHBOARD;
+    let (_, after) = src
+        .split_once("C::Execute => {\n")
+        .expect("run_text_command handles Execute");
+    let (arm, _) = after.split_once("\n            }").unwrap_or((after, ""));
+    let gate = arm
+        .find("self.running_here(session, cx)")
+        .expect("the arm asks the same test the card's taps run");
+    assert!(
+        arm.contains("⛔ A turn is running. /execute and Approve are refused while"),
+        "the refusal is the terminal's sentence"
+    );
+    assert!(
+        arm.contains("self.push_session_notice("),
+        "the refusal lands on the session that typed it, pane or window"
+    );
+    let spawn = arm
+        .find("spawn_text_command(")
+        .expect("an idle /execute still spawns the command");
+    assert!(gate < spawn, "the gate stands before the spawn");
+}
+
+/// #3514: `/discard` stops the turn still working from the plan before the
+/// command that throws the plan away is spawned.
+#[test]
+fn discard_stops_the_turn_before_the_plan_goes() {
+    let src = DASHBOARD;
+    let (_, after) = src
+        .split_once("C::Discard => {\n")
+        .expect("run_text_command handles Discard");
+    let (arm, _) = after.split_once("\n            }").unwrap_or((after, ""));
+    let stop = arm
+        .find("self.stop_turn_for_discard(session, cx)")
+        .expect("the arm stops the turn first");
+    let spawn = arm
+        .find("spawn_text_command(")
+        .expect("the discard command still spawns");
+    assert!(stop < spawn, "the turn goes before the plan does");
+}
+
+/// #3514: the discard stop reaches both doors the edit stop reaches, the
+/// window's turn when it shows that conversation and a split leaf running it
+/// either way, and says so on the session it stopped.
+#[test]
+fn the_discard_stop_reaches_both_doors() {
+    let src = DASHBOARD;
+    let (_, after) = src
+        .split_once("fn stop_turn_for_discard(")
+        .expect("the discard stop is one function");
+    let (body, _) = after
+        .split_once("fn run_prompt_command(")
+        .unwrap_or((after, ""));
+    assert!(
+        body.contains("self.chat_state.session() == Some(session) && self.turn.busy")
+            && body.contains("pane_states.get(&session)"),
+        "both the window's turn and a split leaf running the same session stop"
+    );
+    assert!(
+        body.matches("cancel.cancel();").count() == 2,
+        "each of them cancels the turn it was running"
+    );
+    assert!(
+        body.contains("⏹️ Cancelled the running turn."),
+        "the stop is reported on the session it stopped"
+    );
+}
