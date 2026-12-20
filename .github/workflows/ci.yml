@@ -1283,8 +1283,13 @@ jobs:
     # The boot itself is bounded at 90s inside the script. This cap is for the
     # build, which is the only slow part: 16 GB of RAM on four cores is what
     # forced CARGO_BUILD_JOBS=1 on the test leg (#2699), and the same eviction
-    # applies here.
-    timeout-minutes: 60
+    # applies here. At one job the build does not fit in 60 minutes: every
+    # gui-boot run that reached the build between 16 and 19 Dec 2026 was cancelled at
+    # exactly 60m, inside "Build the desktop client", so the check never ran
+    # once (#3348). The Linux test leg, also at one job, takes ~47 minutes on
+    # a warm cache, and this build links the gui feature on top, so the cap
+    # matches the fork test leg's 180 instead of guessing a tighter number.
+    timeout-minutes: 180
     env:
       # One rustc at a time, for the reason above (#2699): two of our units
       # compiling together climb past 8 GB each and the VM dies before the job
