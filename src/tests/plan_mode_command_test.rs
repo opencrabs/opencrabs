@@ -13,8 +13,9 @@ use crate::utils::plan_files::{
     set_pre_init_editing,
 };
 use crate::utils::plan_mode::{
-    ApproveOutcome, CHECKLIST_APPROVED_RECEIPT, DESIGN_APPROVED_RECEIPT, discard, enter_plan_mode,
-    in_seed_window, seed_prompt, show_plan, try_approve, validate_for_approve,
+    ApproveOutcome, CHECKLIST_APPROVED_RECEIPT, DESIGN_APPROVED_RECEIPT, DesignDoc,
+    approve_blocker, discard, enter_plan_mode, in_seed_window, seed_prompt, show_plan, try_approve,
+    validate_for_approve,
 };
 use uuid::Uuid;
 
@@ -480,6 +481,170 @@ async fn plan_recovery_derives_from_state() {
             ApproveOutcome::SeedTurn { .. }
         ));
         assert_eq!(PlanRecovery::for_session(sid).await, PlanRecovery::Active);
+    })
+    .await;
+}
+
+#[test]
+fn approve_blocker_answers_for_every_plan_shape() {
+    // #3514: the desktop card drew Approve on `status == Editing` alone. The
+    // predicate is the test it draws by now: None means an idle /execute
+    // goes through, Some carries the sentence the command answers.
+    fn doc(body: &str, present: bool) -> DesignDoc<'_> {
+        DesignDoc {
+            path: std::path::Path::new("/plans/session.md"),
+            body,
+            present,
+        }
+    }
+    let sid = Uuid::new_v4();
+
+    // The scaffold `plan init` writes: Editing, no tasks, template unfilled.
+    let mut design = PlanDocument::new(sid, "Design".to_string());
+    design.pending_approval = true;
+    let scaffold = plan_files::design_scaffold("Design");
+    let blocker =
+        approve_blocker(&design, doc(&scaffold, true)).expect("a scaffold is not approvable");
+    let why = validate_for_approve(&scaffold).unwrap_err();
+    assert_eq!(
+        blocker.refusal,
+        format!("Plan not ready to approve: {why}. Fill the template in /plans/session.md first.")
+    );
+    assert_eq!(
+        blocker.brief, "`**Problem:**` needs non-empty text after the label (+3 more)",
+        "the card gets the first gap and a count, not the whole sentence"
+    );
+
+    // One gap: the card's line is the gap itself, no count.
+    let one_gap = GOLDEN_MD.replace("**Intent:**", "**Intent**");
+    let blocker = approve_blocker(&design, doc(&one_gap, true)).unwrap();
+    assert_eq!(
+        blocker.brief,
+        "`**Intent:**` needs non-empty text after the label"
+    );
+
+    // Empty document: no gap to name, so the validator's reason is the line.
+    let blocker = approve_blocker(&design, doc("  \n", true)).unwrap();
+    assert_eq!(blocker.brief, "the session plan .md is empty");
+    assert!(
+        blocker
+            .refusal
+            .starts_with("Plan not ready to approve: the session plan .md is empty"),
+        "got: {}",
+        blocker.refusal
+    );
+
+    // Filled design: ready.
+    assert_eq!(approve_blocker(&design, doc(GOLDEN_MD, true)), None);
+
+    // Checklist track: the tasks are the deliverable, there is no `.md`.
+    let mut checklist = PlanDocument::new(sid, "Checklist".to_string());
+    checklist.pending_approval = true;
+    checklist.add_task(PlanTask::new(
+        1,
+        "t".to_string(),
+        "d".to_string(),
+        TaskType::Edit,
+    ));
+    assert_eq!(approve_blocker(&checklist, doc("", false)), None);
+    assert_eq!(approve_blocker(&checklist, doc(&scaffold, true)), None);
+
+    // A checklist initialised with no tasks has nothing to approve yet.
+    let mut empty_checklist = PlanDocument::new(sid, "Empty".to_string());
+    empty_checklist.pending_approval = true;
+    let blocker = approve_blocker(&empty_checklist, doc("", false)).unwrap();
+    assert!(
+        blocker.refusal.contains("the session plan .md is empty"),
+        "got: {}",
+        blocker.refusal
+    );
+
+    // Legacy draft: Editing with no approval flag and no `.md` is no plan.
+    let legacy = PlanDocument::new(sid, "Legacy".to_string());
+    let blocker = approve_blocker(&legacy, doc("", false)).unwrap();
+    assert!(
+        blocker.refusal.starts_with("No plan to approve"),
+        "got: {}",
+        blocker.refusal
+    );
+
+    // Active checklist: /execute does not apply.
+    let mut active = PlanDocument::new(sid, "Active".to_string());
+    active.status = PlanStatus::Active;
+    active.add_task(PlanTask::new(
+        1,
+        "t".to_string(),
+        "d".to_string(),
+        TaskType::Edit,
+    ));
+    let blocker = approve_blocker(&active, doc("", false)).unwrap();
+    assert!(
+        blocker
+            .refusal
+            .starts_with("The checklist is already Active"),
+        "got: {}",
+        blocker.refusal
+    );
+
+    // Active with no tasks: the seed retry needs a frozen `.md` that passes.
+    let mut seeded = PlanDocument::new(sid, "Seeded".to_string());
+    seeded.status = PlanStatus::Active;
+    let blocker = approve_blocker(&seeded, doc("", false)).unwrap();
+    assert!(
+        blocker
+            .refusal
+            .starts_with("This checklist plan has no design document"),
+        "got: {}",
+        blocker.refusal
+    );
+    let blocker = approve_blocker(&seeded, doc("just prose", true)).unwrap();
+    assert!(
+        blocker.refusal.starts_with("Cannot retry the seed"),
+        "got: {}",
+        blocker.refusal
+    );
+    assert_eq!(approve_blocker(&seeded, doc(GOLDEN_MD, true)), None);
+}
+
+#[tokio::test]
+async fn approve_blocker_says_what_execute_answers() {
+    // #3514: one test for the card and the command. A refusal the card
+    // predicts is word for word the refusal /execute gives, and None means
+    // /execute goes through.
+    in_temp_home(async {
+        let sid = Uuid::new_v4();
+        make_post_init(sid, &plan_files::design_scaffold("Golden")).await;
+        let md_path = plan_md_path(sid).await;
+
+        let body = std::fs::read_to_string(&md_path).unwrap();
+        let plan = plan_files::load_plan(sid).await.unwrap();
+        let md = DesignDoc {
+            path: &md_path,
+            body: &body,
+            present: md_path.exists(),
+        };
+        let blocker = approve_blocker(&plan, md).expect("a scaffold is not approvable");
+        match try_approve(sid, ApprovalSource::User).await {
+            ApproveOutcome::Refused(msg) => assert_eq!(msg, blocker.refusal),
+            other => panic!("a scaffold approve should be refused, got {other:?}"),
+        }
+        assert_eq!(plan_mode_state(sid).await, PlanModeState::PostInitEditing);
+
+        // The model fills the template. The same predicate turns ready, and
+        // /execute agrees.
+        std::fs::write(&md_path, GOLDEN_MD).unwrap();
+        let body = std::fs::read_to_string(&md_path).unwrap();
+        let plan = plan_files::load_plan(sid).await.unwrap();
+        let md = DesignDoc {
+            path: &md_path,
+            body: &body,
+            present: md_path.exists(),
+        };
+        assert_eq!(approve_blocker(&plan, md), None);
+        assert!(matches!(
+            try_approve(sid, ApprovalSource::User).await,
+            ApproveOutcome::SeedTurn { .. }
+        ));
     })
     .await;
 }

@@ -9,7 +9,7 @@
 
 use crate::brain::goal::GoalManager;
 use crate::services::ServiceContext;
-use crate::tui::plan::{ApprovalSource, PlanStatus};
+use crate::tui::plan::{ApprovalSource, PlanDocument, PlanStatus};
 use crate::utils::plan_files::{self, PlanModeState};
 use uuid::Uuid;
 
@@ -94,6 +94,128 @@ pub const CHECKLIST_APPROVED_RECEIPT: &str =
 pub const DESIGN_APPROVED_RECEIPT: &str =
     "✅ Plan approved with /execute. Seeding the checklist from the design document.";
 
+/// Refusal for a session with no live plan.
+const NO_PLAN_TO_APPROVE: &str = "No plan to approve: this session has no live plan. Start one with /plan \
+     (design) or ask for a checklist.";
+
+/// Refusal for pre-init Plan mode, before `plan init` wrote anything.
+const NOTHING_APPROVABLE_YET: &str = "Nothing approvable yet: Plan mode is waiting for `plan init` to create \
+     the design document. Let the agent draft it first (or /discard to leave \
+     Plan mode).";
+
+/// Refusal for `/execute` on a checklist that already runs.
+const CHECKLIST_ALREADY_ACTIVE: &str = "The checklist is already Active: /execute is not applicable. \
+     Continue the checklist (or /discard to drop the plan).";
+
+/// Refusal for an Active plan with no `.md` to seed tasks from.
+const NO_DESIGN_TO_SEED: &str = "This checklist plan has no design document to seed from. \
+     Add tasks with the plan tool instead.";
+
+/// Why `/execute` or Approve would refuse this plan right now.
+///
+/// `refusal` is the sentence the approve command answers. `brief` is the
+/// same fact cut to one line, for a surface that draws the reason on a card
+/// instead of waiting for a tap that cannot succeed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApproveBlocker {
+    /// The exact text [`try_approve`] answers in this state.
+    pub refusal: String,
+    /// One line for a card.
+    pub brief: String,
+}
+
+/// The design `.md` beside a plan, as its reader last saw it.
+#[derive(Debug, Clone, Copy)]
+pub struct DesignDoc<'a> {
+    /// Where the template lives. The refusal names it, so the user knows
+    /// which file to fill.
+    pub path: &'a std::path::Path,
+    /// The file's text, empty when the file is missing or unreadable.
+    pub body: &'a str,
+    /// Whether the file is on disk. A legacy Editing plan with no
+    /// `pending_approval` flag counts as a plan only when this is set, the
+    /// same rule [`plan_files::plan_mode_state_of`] applies.
+    pub present: bool,
+}
+
+/// The one readiness test for Approve and `/execute`, so the surface that
+/// OFFERS the button and the command that HONORS it cannot disagree (#3514).
+///
+/// `None` when an idle approve goes through. `Some(blocker)` when it would
+/// refuse, carrying the sentence [`try_approve`] answers. Same rules:
+///
+/// - Editing plan with tasks (checklist track): ready. The checklist is the
+///   deliverable and nothing else is validated.
+/// - Editing plan without tasks (design track): ready when the design `.md`
+///   passes [`validate_for_approve`].
+/// - Active plan: ready only for the seed retry, an empty checklist under a
+///   frozen `.md` that still passes the validator.
+///
+/// Only the document is read, never the clock or a turn. A running turn is
+/// the caller's to refuse, exactly as it is for [`try_approve`].
+pub fn approve_blocker(plan: &PlanDocument, md: DesignDoc<'_>) -> Option<ApproveBlocker> {
+    match plan_files::plan_mode_state_of(Some(plan), md.present) {
+        PlanModeState::NoPlan => Some(blocked(NO_PLAN_TO_APPROVE, "No live plan.")),
+        PlanModeState::PreInitEditing => Some(blocked(
+            NOTHING_APPROVABLE_YET,
+            "Waiting for `plan init` to create the design document.",
+        )),
+        PlanModeState::PostInitEditing if !plan.tasks.is_empty() => None,
+        PlanModeState::PostInitEditing => design_not_ready(md.body, |why| {
+            format!(
+                "Plan not ready to approve: {why}. Fill the template in {} first.",
+                md.path.display()
+            )
+        }),
+        PlanModeState::Active if !plan.tasks.is_empty() => Some(blocked(
+            CHECKLIST_ALREADY_ACTIVE,
+            "The checklist is already running.",
+        )),
+        PlanModeState::Active if !md.present => Some(blocked(
+            NO_DESIGN_TO_SEED,
+            "No design document to seed tasks from.",
+        )),
+        PlanModeState::Active => design_not_ready(md.body, |why| {
+            format!(
+                "Cannot retry the seed: the frozen plan fails validation ({why}). \
+                 /discard and re-plan."
+            )
+        }),
+    }
+}
+
+/// A refusal with the same text for the command and the card.
+fn blocked(refusal: &str, brief: &str) -> ApproveBlocker {
+    ApproveBlocker {
+        refusal: refusal.to_string(),
+        brief: brief.to_string(),
+    }
+}
+
+/// A design `.md` that fails the validator. `refusal` builds the command's
+/// sentence around the validator's reason.
+fn design_not_ready(md_body: &str, refusal: impl FnOnce(&str) -> String) -> Option<ApproveBlocker> {
+    let why = validate_for_approve(md_body).err()?;
+    // The card gets the first gap and a count, not the validator's whole
+    // sentence: it lists every gap and runs long on a fresh scaffold.
+    let brief = if md_body.trim().is_empty() {
+        // An empty document lists every heading as missing. Its reason says
+        // it better than a count of five.
+        why.clone()
+    } else {
+        let mut gaps = plan_files::template_section_warnings(md_body);
+        match gaps.len() {
+            0 => why.clone(),
+            1 => gaps.remove(0),
+            n => format!("{} (+{} more)", gaps.remove(0), n - 1),
+        }
+    };
+    Some(ApproveBlocker {
+        refusal: refusal(&why),
+        brief,
+    })
+}
+
 /// Idle `/execute` / Approve. Allowed paths (locked):
 ///
 /// 1. Checklist approve (post-init Editing, `tasks` already present): the
@@ -110,17 +232,10 @@ pub const DESIGN_APPROVED_RECEIPT: &str =
 pub async fn try_approve(session_id: Uuid, source: ApprovalSource) -> ApproveOutcome {
     let md_path = plan_files::plan_md_path(session_id).await;
     match plan_files::plan_mode_state(session_id).await {
-        PlanModeState::NoPlan => ApproveOutcome::Refused(
-            "No plan to approve: this session has no live plan. Start one with /plan \
-             (design) or ask for a checklist."
-                .to_string(),
-        ),
-        PlanModeState::PreInitEditing => ApproveOutcome::Refused(
-            "Nothing approvable yet: Plan mode is waiting for `plan init` to create \
-             the design document. Let the agent draft it first (or /discard to leave \
-             Plan mode)."
-                .to_string(),
-        ),
+        PlanModeState::NoPlan => ApproveOutcome::Refused(NO_PLAN_TO_APPROVE.to_string()),
+        PlanModeState::PreInitEditing => {
+            ApproveOutcome::Refused(NOTHING_APPROVABLE_YET.to_string())
+        }
         PlanModeState::PostInitEditing => {
             let Some(mut plan) = plan_files::load_plan(session_id).await else {
                 return ApproveOutcome::Refused(
@@ -147,13 +262,18 @@ pub async fn try_approve(session_id: Uuid, source: ApprovalSource) -> ApproveOut
                 };
             }
             // Design track: no tasks yet, so the `.md` prose IS the plan.
-            // Validate it, approve, and seed tasks from its numbered steps.
+            // Approve only when it passes the validator, then seed tasks from
+            // its numbered steps. The test is the one the desktop card draws
+            // by, so an Approve that is offered is an Approve that works
+            // (#3514).
             let body = std::fs::read_to_string(&md_path).unwrap_or_default();
-            if let Err(why) = validate_for_approve(&body) {
-                return ApproveOutcome::Refused(format!(
-                    "Plan not ready to approve: {why}. Fill the template in {} first.",
-                    md_path.display()
-                ));
+            let md = DesignDoc {
+                path: &md_path,
+                body: &body,
+                present: md_path.exists(),
+            };
+            if let Some(blocker) = approve_blocker(&plan, md) {
+                return ApproveOutcome::Refused(blocker.refusal);
             }
             // First approve: Editing -> Active + approved_at + source.
             // The .md freezes automatically (the gate keys off Active status).
@@ -174,28 +294,18 @@ pub async fn try_approve(session_id: Uuid, source: ApprovalSource) -> ApproveOut
                     "Plan JSON is unreadable; cannot retry. /discard and start over.".to_string(),
                 );
             };
-            if !plan.tasks.is_empty() {
-                return ApproveOutcome::Refused(
-                    "The checklist is already Active: /execute is not applicable. \
-                     Continue the checklist (or /discard to drop the plan)."
-                        .to_string(),
-                );
-            }
-            if !md_path.exists() {
-                return ApproveOutcome::Refused(
-                    "This checklist plan has no design document to seed from. \
-                     Add tasks with the plan tool instead."
-                        .to_string(),
-                );
-            }
             // Empty-tasks seed retry: re-validate the frozen .md, then
-            // re-dispatch the seed turn. No status transition.
+            // re-dispatch the seed turn. No status transition. Every refusal
+            // on this path comes from the shared readiness test, so a card
+            // never offers a retry the command turns down (#3514).
             let body = std::fs::read_to_string(&md_path).unwrap_or_default();
-            if let Err(why) = validate_for_approve(&body) {
-                return ApproveOutcome::Refused(format!(
-                    "Cannot retry the seed: the frozen plan fails validation ({why}). \
-                     /discard and re-plan."
-                ));
+            let md = DesignDoc {
+                path: &md_path,
+                body: &body,
+                present: md_path.exists(),
+            };
+            if let Some(blocker) = approve_blocker(&plan, md) {
+                return ApproveOutcome::Refused(blocker.refusal);
             }
             ApproveOutcome::SeedTurn {
                 prompt: seed_prompt(&md_path),
