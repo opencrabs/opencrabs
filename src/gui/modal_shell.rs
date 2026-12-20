@@ -114,7 +114,7 @@ pub fn render(
                 .child("✕"),
         );
     }
-    let mut card = div()
+    let card = div()
         .id(SharedString::from(format!("{prefix}-card")))
         .on_click(|_ev, _window, cx| cx.stop_propagation())
         .flex()
