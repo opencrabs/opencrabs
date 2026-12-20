@@ -9,8 +9,9 @@
 //! Data comes from the plan file the agent's own plan tool writes, loaded
 //! through `opencrabs::utils::plan_files::load_plan_from_path` (the TUI's
 //! loader, so the legacy statuses are normalized the same way). Nothing is
-//! cached behind a fake model: the file's mtime and length are the cache key,
-//! and a rewitten plan redraws on the next frame.
+//! cached behind a fake model: the mtime and length of the plan file and of
+//! the design document beside it are the cache key, and a rewritten plan
+//! redraws on the next frame.
 
 use super::icon::disclosure_icon;
 use crate::palette;
@@ -20,6 +21,7 @@ use crate::transcript::{
 };
 use opencrabs::ui_core::card::{glass_fill, session_edge};
 use opencrabs::ui_core::plan_history::{COMPLETED_PLAN_FOOTER, CompletedPlanView};
+use std::path::Path;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -28,6 +30,7 @@ use gpui::{
     px, relative, rgb, rgba,
 };
 use opencrabs::tui::plan::{PlanDocument, PlanStatus, PlanTask, TaskStatus};
+use opencrabs::utils::plan_mode::{ApproveBlocker, DesignDoc, approve_blocker};
 
 /// The strip's state: the plan file it is showing, the stamp it last read,
 /// and the parsed document.
@@ -42,6 +45,10 @@ pub struct PlanStripState {
     /// the stale plan and the chime never rang for the task that settled. The
     /// length catches the common rewrite, a status that changes its name.
     stamp: Option<(SystemTime, u64)>,
+    /// The design `.md` beside the plan, the same two numbers (#3514). Whether
+    /// Approve answers is decided in that file, and it is written on its own:
+    /// a key without it kept offering a card the command refused.
+    design_stamp: Option<(SystemTime, u64)>,
     /// A plan that came over the wire from a paired crab (#3321): the key it
     /// was fetched for, and the document the host parsed. There is no file
     /// here to stat, so this is both the source and the cache.
@@ -49,6 +56,10 @@ pub struct PlanStripState {
     /// `None` means no plan for this session (or an unreadable one); the
     /// strip then draws nothing at all rather than an empty frame.
     doc: Option<PlanDocument>,
+    /// Why `/execute` would refuse the plan as last read, or `None` when it
+    /// would go through (#3514). The command's own test, run on the same two
+    /// files, so the card and the command cannot disagree.
+    blocker: Option<ApproveBlocker>,
 }
 
 /// The two taps a plan waiting on approval offers (#2755).
@@ -63,6 +74,22 @@ pub struct PlanActions {
     pub on_discard: ClickHandler,
 }
 
+/// What the strip last read from disk (#2805, #3514): the plan file's last
+/// write and length, and the design document's beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StripStamp {
+    /// The plan file.
+    pub plan: Option<(SystemTime, u64)>,
+    /// The design `.md` beside it.
+    pub design: Option<(SystemTime, u64)>,
+}
+
+/// A file's last write and length, or `None` when there is no file to stat.
+fn file_stamp_at(path: Option<&Path>) -> Option<(SystemTime, u64)> {
+    let meta = std::fs::metadata(path?).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
 impl PlanStripState {
     /// Point the strip at a session's plan file, or at nothing. A different
     /// path drops the cached document: the old plan is another session's.
@@ -75,7 +102,9 @@ impl PlanStripState {
         }
         self.path = path;
         self.stamp = None;
+        self.design_stamp = None;
         self.doc = None;
+        self.blocker = None;
         self.refresh();
     }
 
@@ -98,6 +127,11 @@ impl PlanStripState {
         }
         self.path = None;
         self.stamp = None;
+        self.design_stamp = None;
+        // The host owns a paired crab's design, so nothing here can say
+        // whether its Approve would answer. No blocker: the card offers what
+        // it offered before the gate existed.
+        self.blocker = None;
         self.doc = match self.remote.as_ref().and_then(|(_, plan)| plan.as_ref()) {
             Some(plan) => match serde_json::from_value::<PlanDocument>(plan.clone()) {
                 Ok(doc) => Some(doc),
@@ -116,38 +150,72 @@ impl PlanStripState {
         self.remote.is_some()
     }
 
-    /// Re-read the plan when its file moved. Called from the render path,
-    /// which is the only place that knows the frame is being built anyway;
-    /// the mtime and length are the cache key, so a rewritten plan redraws
-    /// next frame.
+    /// Re-read the plan when one of its two files moved. Called from the render
+    /// path, which is the only place that knows the frame is being built
+    /// anyway; the mtime and length of the plan and of the design beside it
+    /// are the cache key, so a rewritten plan redraws next frame, and so does
+    /// a finished design that never touched the plan file (#3514).
     pub fn refresh(&mut self) {
         // Nothing to stat: the document came over the wire and the panel reads
         // it again when it re-reads the host's conversation (#3321).
         if self.remote.is_some() {
             return;
         }
-        let stamp = self.path.as_ref().and_then(|p| {
-            let meta = std::fs::metadata(p).ok()?;
-            Some((meta.modified().ok()?, meta.len()))
-        });
-        if self.stamp == stamp && self.doc.is_some() {
+        let design_path = self
+            .path
+            .as_deref()
+            .map(opencrabs::utils::plan_files::md_path_for);
+        let design_stamp = file_stamp_at(design_path.as_deref());
+        let stamp = file_stamp_at(self.path.as_deref());
+        if self.stamp == stamp && self.design_stamp == design_stamp && self.doc.is_some() {
             return;
         }
         self.stamp = stamp;
+        self.design_stamp = design_stamp;
         self.doc = self
             .path
             .as_deref()
             .and_then(opencrabs::utils::plan_files::load_plan_from_path);
+        // The same test `/execute` runs, on the design that is on disk right
+        // now (#3514). Only an Editing plan carries the question; a design
+        // that is not there says so through `present`, and one that cannot
+        // be read reads as the empty body the command reads too.
+        self.blocker = match (self.doc.as_ref(), design_path.as_deref()) {
+            (Some(plan), Some(path)) if matches!(plan.status, PlanStatus::Editing) => {
+                let body = std::fs::read_to_string(path).unwrap_or_default();
+                approve_blocker(
+                    plan,
+                    DesignDoc {
+                        path,
+                        body: &body,
+                        present: design_stamp.is_some(),
+                    },
+                )
+            }
+            _ => None,
+        };
     }
 
-    /// The file's last write and length, the key this strip caches on (#2805).
+    /// What the strip last read from disk: the plan file's last write and
+    /// length, and the design document's beside it (#3514).
     ///
     /// A split pane is inserted through gpui's cached view path, so a pane that
     /// was not notified replays its last frame and never reaches `refresh` on
     /// its own. The walk refreshes the strip for it and compares this around
-    /// the call, which is how a rewritten plan still redraws the pane.
-    pub fn file_stamp(&self) -> Option<(SystemTime, u64)> {
-        self.stamp
+    /// the call, which is how a rewritten plan still redraws the pane, and how
+    /// a design written beside an untouched plan does too.
+    pub fn file_stamp(&self) -> StripStamp {
+        StripStamp {
+            plan: self.stamp,
+            design: self.design_stamp,
+        }
+    }
+
+    /// Why `/execute` would refuse the plan as last read, or `None` when the
+    /// command would go through (#3514). The card asks this before it offers
+    /// Approve, so a tap and the typed command give the same answer.
+    pub fn blocker(&self) -> Option<&ApproveBlocker> {
+        self.blocker.as_ref()
     }
 
     /// The plan this strip last read (#2691). The window's chime pass walks

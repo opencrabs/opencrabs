@@ -833,3 +833,108 @@ fn every_card_measures_the_size_its_rows_paint_at() {
         "the pane row centres its track and its count on one line: {pane}"
     );
 }
+
+/// A design document the validator accepts: every label has text after it
+/// and the steps are numbered.
+fn filled_design() -> String {
+    "# Ship the card\n\n\
+     ## Context\n\
+     - **Problem:** the card offered Approve before the plan could be approved.\n\
+     - **Target state:** Approve is offered only when /execute goes through.\n\
+     - **Intent:** gate the card on the test the command runs.\n\n\
+     ## Implementation steps\n\
+     1. Read the design beside the plan.\n\
+     2. Offer Approve only when it passes.\n"
+}
+
+/// #3514: the card drew Approve on `status == Editing` alone, so it offered
+/// the tap while `/execute` refused the very same plan. Whether the command
+/// answers is decided in the design `.md` beside the plan JSON, and that file
+/// is written on its own. This pins the strip's half of the fix: it reads the
+/// design, it keys its cache on both files, and a design written after the
+/// plan settled flips the answer with the plan file untouched.
+#[test]
+fn the_strip_reads_the_design_and_keys_its_cache_on_it() {
+    let dir = tempfile::tempdir().expect("temporary plan directory");
+    let json = dir.path().join(".opencrabs_plan_strip.json");
+    let md = dir.path().join(".opencrabs_plan_strip.md");
+    let mut plan = PlanDocument::new(uuid::Uuid::new_v4(), "Ship the card".to_string());
+    plan.status = PlanStatus::Editing;
+    std::fs::write(&json, serde_json::to_string(&plan).unwrap()).unwrap();
+    std::fs::write(
+        &md,
+        opencrabs::utils::plan_files::design_scaffold("Ship the card"),
+    )
+    .unwrap();
+
+    let mut strip = crate::plan_strip::PlanStripState::default();
+    strip.set_path(Some(json.clone()));
+    assert!(
+        strip.blocker().is_some(),
+        "a scaffold has nothing to approve yet: {:?}",
+        strip.blocker()
+    );
+    let scaffold_read = strip.file_stamp();
+    assert!(
+        scaffold_read.design.is_some(),
+        "the design is part of what the strip read"
+    );
+
+    // The design is finished. The plan file is not written again.
+    std::fs::write(&md, filled_design()).unwrap();
+    strip.refresh();
+    assert_eq!(
+        strip.blocker(),
+        None,
+        "a finished design is a plan /execute approves"
+    );
+    let design_read = strip.file_stamp();
+    assert_eq!(
+        design_read.plan, scaffold_read.plan,
+        "the plan file never moved"
+    );
+    assert_ne!(
+        design_read.design, scaffold_read.design,
+        "the design write is what the cache key caught"
+    );
+
+    // A design removed again is a draft with nothing to approve.
+    std::fs::remove_file(&md).unwrap();
+    strip.refresh();
+    assert!(
+        strip.blocker().is_some(),
+        "no design file, no approve: {:?}",
+        strip.blocker()
+    );
+    assert_eq!(strip.file_stamp().design, None);
+
+    // A paired crab's plan has no file here to read: the host answers
+    // /execute. Its card keeps the two taps it offered before the gate.
+    let mut remote = crate::plan_strip::PlanStripState::default();
+    remote.set_remote_document(Some((
+        "paired".to_string(),
+        Some(serde_json::to_value(&plan).unwrap()),
+    )));
+    assert_eq!(
+        remote.blocker(),
+        None,
+        "a paired crab's design is not this window's to judge"
+    );
+
+    // The refresh path carries both halves: the design is in the cache key,
+    // and the blocker is the command's own test.
+    let src = include_str!("../plan_strip.rs");
+    let refresh = src
+        .split("pub fn refresh(")
+        .nth(1)
+        .and_then(|rest| rest.split("pub fn file_stamp(").next())
+        .expect("the refresh body");
+    assert!(
+        refresh.contains("self.design_stamp == design_stamp"),
+        "a design rewrite alone re-reads the strip: {refresh}"
+    );
+    assert!(
+        refresh.contains("approve_blocker("),
+        "readiness is the command's test, not a second guess: {refresh}"
+    );
+}

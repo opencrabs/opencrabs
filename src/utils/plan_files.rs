@@ -785,7 +785,10 @@ fn remove_plan_files(json_path: &Path) {
     }
 }
 
-fn md_path_for(json_path: &Path) -> PathBuf {
+/// The design document beside a plan file: the same name, `.md` instead of
+/// `.json`. A reader that has the plan and needs its design derives it here,
+/// so both always agree on where the other lives.
+pub fn md_path_for(json_path: &Path) -> PathBuf {
     json_path.with_extension("md")
 }
 
