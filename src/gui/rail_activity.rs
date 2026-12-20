@@ -8,7 +8,7 @@
 //! |---|---|---|
 //! | braille spinner by the name | a turn is running right now | 80 ms |
 //! | still mark by the name | a plan holds a task in flight | none |
-//! | slow ring around the row | a plan is written and waits for approval | 2.4 s |
+//! | slow ring around the row | an approvable plan waits for the owner | 2.4 s |
 //!
 //! Only the spinner and the ring move, and [`Motion`] is the whole of what
 //! moves, so a tick can ask whether the next paint would differ instead of
@@ -294,7 +294,7 @@ pub use opencrabs::ui_core::plan_index::{PlanEvidence, PlanIndex};
 pub struct RowState {
     /// The spinner to draw, if any.
     pub badge: Option<Badge>,
-    /// The row rings: a plan waits for approval.
+    /// The row rings: an approvable plan waits for the owner (#3514).
     pub ring: bool,
 }
 
@@ -303,12 +303,15 @@ pub struct RowState {
 /// precedence twice and get two different answers.
 ///
 /// `seen` is whether the owner already opened this exact plan; a ring that has
-/// been read must not keep pulsing for attention.
+/// been read must not keep pulsing for attention. The ring follows the
+/// approve answer, not the plan's existence (#3514): a draft still being
+/// written is evidence the terminal reads, but the rail holds its ring until
+/// `/execute` would actually go through.
 pub fn row_state(live: bool, plan: Option<PlanEvidence>, seen: bool) -> RowState {
     let plan = plan.filter(|p| p.ready || p.running);
     RowState {
         badge: badge(live, plan.is_some_and(|p| p.running)),
-        ring: plan.is_some_and(|p| p.ready) && !seen,
+        ring: plan.is_some_and(|p| p.approvable) && !seen,
     }
 }
 
@@ -668,11 +671,13 @@ mod tests {
         let stamp = SystemTime::now();
         let ready = PlanEvidence {
             ready: true,
+            approvable: true,
             running: false,
             stamp,
         };
         let running = PlanEvidence {
             ready: false,
+            approvable: false,
             running: true,
             stamp,
         };
@@ -704,6 +709,48 @@ mod tests {
                 badge: None,
                 ring: false
             }
+        );
+    }
+
+    /// #3514: the ring follows the approve answer. A draft the owner cannot
+    /// approve yet is evidence, but it does not ring; once it is approvable
+    /// the ring comes back, and a plan already opened stays quiet.
+    #[test]
+    fn rail_badge_the_ring_waits_for_an_approvable_plan() {
+        let stamp = SystemTime::now();
+        let draft = PlanEvidence {
+            ready: true,
+            approvable: false,
+            running: false,
+            stamp,
+        };
+        assert_eq!(
+            row_state(false, Some(draft), false),
+            RowState {
+                badge: None,
+                ring: false
+            },
+            "a draft still being written does not ring"
+        );
+        let approvable = PlanEvidence {
+            approvable: true,
+            ..draft
+        };
+        assert_eq!(
+            row_state(false, Some(approvable), false),
+            RowState {
+                badge: None,
+                ring: true
+            },
+            "the same plan rings once /execute would go through"
+        );
+        assert_eq!(
+            row_state(false, Some(approvable), true),
+            RowState {
+                badge: None,
+                ring: false
+            },
+            "a plan already opened stays quiet"
         );
     }
 

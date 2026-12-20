@@ -11,12 +11,14 @@
 
 pub mod sweep;
 
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 use uuid::Uuid;
 
 use crate::tui::plan::{PlanDocument, PlanStatus, TaskStatus};
-use crate::utils::plan_files::plan_state;
+use crate::utils::plan_files::{md_path_for, plan_state};
+use crate::utils::plan_mode::{DesignDoc, approve_blocker};
 
 pub use crate::utils::plan_files::{PLAN_PREFIX, PLAN_SUFFIX, SWEEP_EVERY};
 
@@ -28,13 +30,24 @@ pub const FRESH_WINDOW: Duration = Duration::from_secs(30 * 60);
 pub struct PlanEvidence {
     /// Written and waiting for the owner: the row rings.
     pub ready: bool,
+    /// Whether `/execute` would go through right now: the plan passes the
+    /// same test the command runs (#3514). A draft still being written is
+    /// `ready` evidence but not approvable, so the rail holds its ring until
+    /// the plan can actually be approved. The terminal keeps reading `ready`.
+    pub approvable: bool,
     /// Approved, with a task in flight: the row spins.
     pub running: bool,
-    /// The file's own mtime, which is what "this plan" means for the ring's
-    /// seen key: a new plan in the same session writes a new stamp, so the
-    /// ring comes back for it even though the session id did not change.
+    /// The later mtime of the plan file and the design `.md` beside it,
+    /// which is what "this plan" means for the ring's seen key: a new plan
+    /// in the same session writes a new stamp, and so does a design filled
+    /// in beside an untouched plan file, so the ring comes back for it even
+    /// though the session id did not change.
     pub stamp: SystemTime,
 }
+
+/// The approve answer cached per design plan: the plan file's stamp, the
+/// design `.md`'s stamp when it exists, and whether `/execute` would go.
+type ApproveCache = HashMap<PathBuf, (SystemTime, Option<SystemTime>, bool)>;
 
 /// The two paint answers both surfaces ask of the shared plan index.
 ///
@@ -44,6 +57,9 @@ pub struct PlanEvidence {
 #[derive(Default)]
 pub struct PlanIndex {
     inner: crate::utils::plan_files::PlanIndex,
+    /// The approve answer per design plan, keyed on both files' stamps so
+    /// the rail's poll does not re-read the `.md` on every frame (#3514).
+    approve_cache: ApproveCache,
 }
 
 impl PlanIndex {
@@ -53,6 +69,7 @@ impl PlanIndex {
     pub fn with_roots(roots: Vec<PathBuf>) -> Self {
         Self {
             inner: crate::utils::plan_files::PlanIndex::with_roots(roots),
+            approve_cache: HashMap::new(),
         }
     }
 
@@ -67,20 +84,37 @@ impl PlanIndex {
         let doc = self.inner.doc_at(&path, stamp)?;
         match plan_state(doc, &path)? {
             // A design draft or a seeded checklist is written and waits for
-            // the owner: the row rings until it is opened. Nothing executes
-            // yet, so no spinner. The ring has the same freshness rule as the
-            // running badge below (#3106): a draft nobody opened for weeks is
-            // not waiting for the owner any more, and an unconditional ring
-            // pinned its topic into a folded strip for as long as the file
-            // lived.
+            // the owner. Nothing executes yet, so no spinner. The ring has
+            // the same freshness rule as the running badge below (#3106): a
+            // draft nobody opened for weeks is not waiting for the owner any
+            // more, and an unconditional ring pinned its topic into a folded
+            // strip for as long as the file lived. Whether the row actually
+            // rings is the approve answer (#3514): a draft still being
+            // written is evidence, but not a plan the owner can approve.
             PlanStatus::Editing => {
+                let md_path = md_path_for(&path);
+                let md_meta = std::fs::metadata(&md_path).ok();
+                let md_stamp = md_meta.as_ref().and_then(|m| m.modified().ok());
+                // A design filled in beside an untouched plan file is still
+                // a new plan to read: the seen key and the freshness window
+                // both follow the later of the two files (#3514).
+                let ring_stamp = md_stamp.map_or(stamp, |md| md.max(stamp));
+                let approvable = design_approvable(
+                    &mut self.approve_cache,
+                    &path,
+                    stamp,
+                    md_stamp,
+                    md_meta.is_some(),
+                    doc,
+                );
                 let fresh = SystemTime::now()
-                    .duration_since(stamp)
+                    .duration_since(ring_stamp)
                     .is_ok_and(|age| age < FRESH_WINDOW);
                 (live || fresh).then_some(PlanEvidence {
                     ready: true,
+                    approvable,
                     running: false,
-                    stamp,
+                    stamp: ring_stamp,
                 })
             }
             PlanStatus::Active => {
@@ -100,6 +134,7 @@ impl PlanIndex {
                     .is_ok_and(|age| age < FRESH_WINDOW);
                 (live || fresh).then_some(PlanEvidence {
                     ready: false,
+                    approvable: false,
                     running: true,
                     stamp,
                 })
@@ -122,6 +157,45 @@ impl PlanIndex {
         }
         Some(progress_counts(doc))
     }
+}
+
+/// Whether `/execute` would go through for this design, cached on both
+/// files' stamps so the rail's poll does not re-read the `.md` (#3514).
+///
+/// A free function over the cache alone: the parsed document is borrowed
+/// from the inner index, so a method on `Self` could not hold both at once.
+fn design_approvable(
+    cache: &mut ApproveCache,
+    path: &Path,
+    json_stamp: SystemTime,
+    md_stamp: Option<SystemTime>,
+    md_present: bool,
+    doc: &PlanDocument,
+) -> bool {
+    if let Some((json, md, yes)) = cache.get(path)
+        && *json == json_stamp
+        && *md == md_stamp
+    {
+        return *yes;
+    }
+    let md_path = md_path_for(path);
+    let body = std::fs::read_to_string(&md_path).unwrap_or_default();
+    let yes = approve_blocker(
+        doc,
+        DesignDoc {
+            path: &md_path,
+            body: &body,
+            present: md_present,
+        },
+    )
+    .is_none();
+    // One entry per plan path ever seen: a long-lived rail drops the table
+    // rather than growing it without bound, the same cap the seen marks use.
+    if cache.len() > 512 {
+        cache.clear();
+    }
+    cache.insert(path.to_path_buf(), (json_stamp, md_stamp, yes));
+    yes
 }
 
 /// How many tasks are finished, out of how many.
@@ -217,6 +291,89 @@ mod tests {
             .expect("a plan waiting for approval is evidence");
         assert!(evidence.ready);
         assert!(!evidence.running);
+    }
+
+    /// #3514: the rail's ring waits for a plan the owner can approve. A
+    /// design draft is evidence while it is being written, but only a filled
+    /// design (or a seeded checklist) is approvable, and a design write
+    /// beside an untouched plan file moves the seen key.
+    #[test]
+    fn plan_index_an_editing_plan_is_approvable_only_when_execute_would_go() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let session = sid(17);
+        let path = seed_plan(tmp.path(), session, PlanStatus::Editing, None, true);
+        let mut index = PlanIndex::with_roots(vec![tmp.path().to_path_buf()]);
+        let evidence = index
+            .evidence(session, false, Instant::now())
+            .expect("a waiting design is evidence");
+        assert!(evidence.ready);
+        assert!(
+            !evidence.approvable,
+            "a draft with no design cannot be approved"
+        );
+
+        // The scaffold the plan tool writes: sections present, text missing.
+        let md = path.with_extension("md");
+        std::fs::write(
+            &md,
+            "# T\n\n## Context\n- **Problem:**\n- **Target state:**\n- **Intent:**\n\n\
+## Implementation steps\n",
+        )
+        .expect("write design");
+        let evidence = index
+            .evidence(session, false, Instant::now())
+            .expect("the draft is still evidence");
+        assert!(
+            !evidence.approvable,
+            "the scaffold still fails the validator"
+        );
+
+        // Fill the design beside an untouched plan file: approvable, and the
+        // stamp follows the design write so a plan already opened rings again.
+        let json_stamp = std::fs::metadata(&path)
+            .expect("stat plan")
+            .modified()
+            .expect("mtime");
+        age_file(&path, Duration::from_secs(5));
+        std::fs::write(
+            &md,
+            "# Rail ring gate\n\n## Context\n\
+- **Problem:** The rail rings for a draft nobody can approve.\n\
+- **Target state:** Only an approvable plan rings.\n\
+- **Intent:** Ship the gate for the desktop rail.\n\n\
+## Implementation steps\n1. Add the approvable answer.\n\
+   - Done when: the ring follows it.\n",
+        )
+        .expect("fill design");
+        let evidence = index
+            .evidence(session, false, Instant::now())
+            .expect("the filled design is evidence");
+        assert!(evidence.ready);
+        assert!(
+            evidence.approvable,
+            "a filled design passes the same test /execute runs"
+        );
+        assert!(
+            evidence.stamp > json_stamp,
+            "the seen key follows the design write"
+        );
+
+        // A seeded checklist needs no design: its tasks are the plan.
+        let checklist = sid(18);
+        seed_plan(
+            tmp.path(),
+            checklist,
+            PlanStatus::Editing,
+            Some(TaskStatus::Pending),
+            true,
+        );
+        let evidence = index
+            .evidence(checklist, false, Instant::now())
+            .expect("a seeded checklist is evidence");
+        assert!(
+            evidence.approvable,
+            "a checklist with tasks is approvable without a design"
+        );
     }
 
     /// Push a file's mtime into the past by `by`.
