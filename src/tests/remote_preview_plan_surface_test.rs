@@ -241,8 +241,8 @@ fn the_strip_reads_the_host_document_and_stops_stat_ing() {
         .find("if self.remote.is_some()")
         .expect("refresh must stop for a remote document");
     let stat = refresh
-        .find("std::fs::metadata")
-        .expect("the stat is below");
+        .find("file_stamp_at")
+        .expect("the stat call is below");
     assert!(guard < stat, "the guard has to come before the stat");
     assert!(
         strip.contains("pub fn set_remote_document"),
