@@ -802,6 +802,7 @@ impl AgentService {
     /// - Discord channel: "Discord: #<channel>"
     /// - Slack channel: "Slack: #<channel>"
     /// - New Chat (exact match)
+    /// - A2A: "A2A: <first 60 chars of the message>" and "A2A: new session"
     ///
     /// Auto-titled sessions like "Telegram: Fix Bug Report [chat:456]" do NOT match
     /// these patterns, preventing auto-title from firing on every message.
@@ -809,6 +810,16 @@ impl AgentService {
         // Exact match for "New Chat"
         if title == "New Chat" {
             return true;
+        }
+
+        // A2A (#3517): the gateway stamps a session a peer opens without a
+        // context with the opening words (`a2a::handler::send` / `stream`) or
+        // "new session" (`slash`). That is a placeholder, not a name: left
+        // out of this list, the first turn never titled it and the row kept
+        // the cut sentence forever. `extract_channel_prefix` does not carry
+        // "A2A: " into the generated title, so this cannot re-fire on it.
+        if let Some(rest) = title.strip_prefix("A2A: ") {
+            return !rest.trim().is_empty();
         }
 
         // Telegram DM: "Telegram: DM <name> (<id>) [chat:<id>]"
