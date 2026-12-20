@@ -385,22 +385,22 @@ impl PlanStripState {
         // Each tap is drawn where its command answers (#3514): Approve only
         // when it goes through, Discard wherever there is a decision to make.
         // A turn in flight leaves the card with nothing to press.
-        if let Some(actions) = actions {
-            if matches!(taps, ApprovalTaps::Both | ApprovalTaps::Blocked) {
-                let mut row = div().flex().flex_row().gap_2();
-                if taps == ApprovalTaps::Both {
-                    row = row.child(action_chip(
-                        format!("plan-approve-{}", plan.id),
-                        APPROVE_LABEL,
-                        actions.on_approve.clone(),
-                    ));
-                }
-                col = col.child(row.child(action_chip(
-                    format!("plan-discard-{}", plan.id),
-                    DISCARD_LABEL,
-                    actions.on_discard.clone(),
-                )));
+        if let Some(actions) = actions
+            && matches!(taps, ApprovalTaps::Both | ApprovalTaps::Blocked)
+        {
+            let mut row = div().flex().flex_row().gap_2();
+            if taps == ApprovalTaps::Both {
+                row = row.child(action_chip(
+                    format!("plan-approve-{}", plan.id),
+                    APPROVE_LABEL,
+                    actions.on_approve.clone(),
+                ));
             }
+            col = col.child(row.child(action_chip(
+                format!("plan-discard-{}", plan.id),
+                DISCARD_LABEL,
+                actions.on_discard.clone(),
+            )));
         }
         Some(col)
     }
