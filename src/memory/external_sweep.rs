@@ -11,7 +11,7 @@
 use super::db::Store;
 use super::external::{ResolvedRoot, excluded, resolve_roots};
 use super::{COLLECTION_EXTERNAL, external_excludes};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex as StdMutex;
 use std::time::SystemTime;
@@ -58,6 +58,7 @@ fn sweep_root(
     root: &ResolvedRoot,
     excludes: &[glob::Pattern],
     prior_dirs: &HashMap<PathBuf, SystemTime>,
+    known: &HashSet<String>,
     new_dirs: &mut HashMap<PathBuf, SystemTime>,
     on_disk: &mut BTreeSet<String>,
     report: &mut SweepReport,
@@ -98,7 +99,12 @@ fn sweep_root(
             {
                 let key = path.to_string_lossy().to_string();
                 on_disk.insert(key.clone());
-                if dir_changed {
+                // An unchanged dir mtime does not prove the file was seen:
+                // Linux stamps mtime from the coarse kernel clock, so a file
+                // added inside the previous pass's tick leaves the dir mtime
+                // equal to the snapshot (#3530). A file the index does not
+                // know yet is read regardless.
+                if dir_changed || !known.contains(&key) {
                     report.reads += 1;
                     match std::fs::read_to_string(&path) {
                         Ok(body) if !body.trim().is_empty() => {
@@ -144,6 +150,10 @@ pub(crate) fn sweep_external_with(
     let mut new_dirs = HashMap::new();
     let mut on_disk = BTreeSet::new();
     let mut report = SweepReport::default();
+    // What the index already holds. The walk reads any file missing from it,
+    // and the prune below drops anything in it that is no longer on disk.
+    let db_paths = store.get_active_document_paths(COLLECTION_EXTERNAL).ok();
+    let known: HashSet<String> = db_paths.iter().flatten().cloned().collect();
 
     for root in roots {
         sweep_root(
@@ -151,6 +161,7 @@ pub(crate) fn sweep_external_with(
             root,
             excludes,
             prior,
+            &known,
             &mut new_dirs,
             &mut on_disk,
             &mut report,
@@ -159,8 +170,8 @@ pub(crate) fn sweep_external_with(
 
     // Prune anything indexed that is no longer on disk under a configured
     // root: deleted files, removed config paths, repointed root symlinks.
-    if let Ok(db_paths) = store.get_active_document_paths(COLLECTION_EXTERNAL) {
-        for db_path in &db_paths {
+    if let Some(db_paths) = &db_paths {
+        for db_path in db_paths {
             if !on_disk.contains(db_path) {
                 let _ = store.deactivate_document(COLLECTION_EXTERNAL, db_path);
                 report.pruned += 1;
