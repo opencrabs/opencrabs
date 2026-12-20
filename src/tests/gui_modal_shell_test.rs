@@ -26,7 +26,7 @@ fn shared_modal_close_is_a_compact_right_edge_glyph() {
     let close = shell
         .split("if view.header_close {")
         .nth(1)
-        .and_then(|tail| tail.split("let mut card =").next())
+        .and_then(|tail| tail.split("let card = div()").next())
         .expect("shared modal close control");
     for expected in [
         ".size(px(28.0))",
