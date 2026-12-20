@@ -39,7 +39,8 @@ fn mission_control_gui_rows_carry_terminal_metadata() {
     assert!(inbox.contains("item.source"));
     assert!(inbox.contains("mc_relative_time(Some(item.created_at))"));
     assert!(inbox.contains("McRow::Title(item.label.clone())"));
-    assert!(inbox.contains("mission_control::preview_text(&item.summary)"));
+    // Summaries belong to the detail the Enter key opens, not to the card.
+    assert!(!inbox.contains("preview_text("));
     assert!(inbox.contains("selected_row = Some(rows.len())"));
     assert!(!inbox.contains("McRow::Line(format!(\"  {}\", item.summary)"));
 

@@ -708,15 +708,6 @@ mod tests {
     }
 
     #[test]
-    fn mission_preview_flattens_multiline_content_without_losing_words() {
-        assert_eq!(
-            preview_text("Add the tool.\n\n  ```sh\n  rg   --files\n  ```"),
-            "Add the tool. ```sh rg --files ```"
-        );
-        assert_eq!(preview_text(" \n\t "), "");
-    }
-
-    #[test]
     fn mission_visible_window_keeps_the_selection_on_screen() {
         // A short list is drawn whole, selection or not.
         assert_eq!(visible_window(3, None, 6), (0, 3));
