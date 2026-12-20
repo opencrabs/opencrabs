@@ -515,6 +515,51 @@ fn a_local_session_row_is_the_way_home() {
 }
 
 #[test]
+fn a_local_topic_chip_is_a_way_home_too() {
+    // #3516: a chip on this crab's card, picked while a remote held the
+    // window, routed on the window instead of on its card's crab and asked the
+    // remote for a topic that only exists here. The click did nothing, while a
+    // row on the same card went home. The chip now takes its row's host and
+    // routes the way the row does.
+    let source = include_str!("../dashboard_rail.rs");
+    let body = fn_body(source, "pub(crate) fn rail_chip_pick(")
+        .expect("a topic chip's pick is routed by the crab its card belongs to");
+    assert!(
+        body.contains("host: Option<String>"),
+        "the chip pick is told its card's crab: {body}"
+    );
+    let home = body
+        .find("self.crab_switch(None, cx)")
+        .expect("a local chip picked while a remote is open goes home first");
+    let open = body
+        .find("self.pick_or_open(id, cx)")
+        .expect("and then the topic opens, answering a waiting split like a row");
+    assert!(
+        home < open,
+        "the switch home comes before the open, or the pick lands on the crab \
+         the window was holding: {body}"
+    );
+    // The local arm never fetches: before the fix every chip went to the
+    // held crab just because one was open.
+    let (_, local) = body
+        .split_once("None =>")
+        .expect("this crab's chip has an arm of its own");
+    assert!(
+        !local.contains("open_remote_session"),
+        "a chip on this crab's card never fetches from the held crab: {local}"
+    );
+    // The listener hands the row's host over, for the pick and the menu.
+    let rail = include_str!("../rail_view.rs");
+    let strip = fn_body(rail, "fn chip_strip(").expect("the chip strip is built in the rail view");
+    assert!(
+        strip.contains("dash.rail_chip_pick(kid_id, host, cx)")
+            && strip.contains("dash.rail_chip_menu(kid_id, host, at, cx)")
+            && strip.contains("row.host.clone()"),
+        "the chip's pick and menu carry its card's crab: {strip}"
+    );
+}
+
+#[test]
 fn clearing_the_remote_keeps_the_pairing() {
     // Two different acts share a neighbourhood here and must never share a
     // control: going home closes the remote and keeps it paired,
