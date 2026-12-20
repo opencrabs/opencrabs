@@ -1,5 +1,6 @@
-//! The numbered jump (#3166): `cmd/ctrl + 1..9` opens the nth entry of what
-//! the user is looking at, and `0` reaches the tenth entry.
+//! The numbered jump (#3166, #3515): plain `cmd/ctrl + 1..9` opens the nth
+//! topic bar entry, `cmd/ctrl + shift + 1..9` opens the nth visible session
+//! row, and `0` reaches the tenth entry of the list the modifier picked.
 //!
 //! The owner's ruling, spelled once so the terminal and the desktop window
 //! cannot drift:
@@ -7,15 +8,11 @@
 //! - `1`..`9` map to positions 1..9 and `0` maps to position 10. Digits are
 //!   positions, never ids: the lists are live, so a reorder reshuffles what
 //!   each chord opens ("if they flip order that is it").
-//! - When the session list is what is on screen (the terminal's sessions
-//!   screen, or the window's rail with keyboard focus) the chord always
-//!   targets the nth visible session row.
-//! - Otherwise, when the open session has live topics, the chord targets the
-//!   topic bar order: position 1 is `All` (the root conversation itself),
-//!   position 2 is the first topic, and the open session never changes
-//!   ("sessions with topics won't change the session but topics").
-//! - Otherwise the chord targets the nth visible session row, because a
-//!   session without topics has no bar to jump into.
+//! - A plain chord always targets the topic bar order: position 1 is `All`
+//!   (the root conversation itself), position 2 is the first topic, and the
+//!   open session never changes. With no topics the chord is inert.
+//! - A shifted chord always targets the visible session rows in live list
+//!   order. Topics never redirect it, and rail focus never changes the rule.
 //!
 //! Everything here is pure id arithmetic over lists the caller supplies in
 //! live on-screen order. No terminal crate, no window crate, so both
@@ -30,6 +27,15 @@ pub enum JumpScope {
     Sessions,
 }
 
+/// A numbered chord resolved to the position and list it acts on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JumpChord {
+    /// The one-based position inside the picked list.
+    pub position: usize,
+    /// The list the shift bit picked.
+    pub scope: JumpScope,
+}
+
 /// The position a jump digit stands for.
 ///
 /// `1`..`9` are positions 1..9. `0` is position 10, one past the single
@@ -42,30 +48,27 @@ pub fn position_for_digit(digit: char) -> Option<usize> {
     }
 }
 
-/// The position a chord targets, or `None` when it is not a jump chord.
+/// Resolve a jump chord to its position and list.
 ///
 /// The chord needs cmd or ctrl plus a jump digit. Plain digits type into the
 /// composer and must never jump; letters, punctuation and the modifier-free
-/// number row are equally not jumps.
-pub fn chord_position(control: bool, command: bool, digit: char) -> Option<usize> {
+/// number row are equally not jumps. Shift alone picks sessions, its absence
+/// picks topics, and no screen context may override that choice.
+pub fn resolve_chord(
+    control: bool,
+    command: bool,
+    shift: bool,
+    digit: char,
+) -> Option<JumpChord> {
     if !(control || command) {
         return None;
     }
-    position_for_digit(digit)
-}
-
-/// Which list the chord acts on.
-///
-/// The session list wins whenever it is open (`ctrl+s` in the terminal, the
-/// rail focused in the window): the user is looking at sessions, so the chord
-/// opens sessions. Otherwise topics win when the open session has any, and
-/// sessions are the fallback when it has none.
-pub fn scope_for(list_open: bool, has_topics: bool) -> JumpScope {
-    if list_open || !has_topics {
+    let scope = if shift {
         JumpScope::Sessions
     } else {
         JumpScope::Topics
-    }
+    };
+    position_for_digit(digit).map(|position| JumpChord { position, scope })
 }
 
 /// The id the chord opens, from lists supplied in live on-screen order.
@@ -127,25 +130,81 @@ mod tests {
 
     #[test]
     fn plain_digits_never_jump_without_a_modifier() {
-        assert_eq!(chord_position(false, false, '7'), None);
-        assert_eq!(chord_position(true, false, '7'), Some(7));
-        assert_eq!(chord_position(false, true, '0'), Some(10));
+        assert_eq!(resolve_chord(false, false, false, '7'), None);
+        assert_eq!(resolve_chord(false, false, true, '7'), None);
     }
 
     #[test]
-    fn topic_scope_wins_when_the_open_session_has_topics() {
-        assert_eq!(scope_for(false, true), JumpScope::Topics);
+    fn a_plain_chord_targets_topics() {
+        assert_eq!(
+            resolve_chord(true, false, false, '7'),
+            Some(JumpChord {
+                position: 7,
+                scope: JumpScope::Topics,
+            })
+        );
+        assert_eq!(
+            resolve_chord(false, true, false, '2'),
+            Some(JumpChord {
+                position: 2,
+                scope: JumpScope::Topics,
+            })
+        );
     }
 
     #[test]
-    fn session_scope_applies_without_topics() {
-        assert_eq!(scope_for(false, false), JumpScope::Sessions);
+    fn a_shifted_chord_targets_sessions() {
+        assert_eq!(
+            resolve_chord(true, false, true, '7'),
+            Some(JumpChord {
+                position: 7,
+                scope: JumpScope::Sessions,
+            })
+        );
+        assert_eq!(
+            resolve_chord(false, true, true, '2'),
+            Some(JumpChord {
+                position: 2,
+                scope: JumpScope::Sessions,
+            })
+        );
     }
 
     #[test]
-    fn session_list_open_always_targets_sessions() {
-        assert_eq!(scope_for(true, true), JumpScope::Sessions);
-        assert_eq!(scope_for(true, false), JumpScope::Sessions);
+    fn digit_zero_is_position_ten_on_both_chords() {
+        assert_eq!(
+            resolve_chord(true, false, false, '0'),
+            Some(JumpChord {
+                position: 10,
+                scope: JumpScope::Topics,
+            })
+        );
+        assert_eq!(
+            resolve_chord(true, false, true, '0'),
+            Some(JumpChord {
+                position: 10,
+                scope: JumpScope::Sessions,
+            })
+        );
+    }
+
+    #[test]
+    fn a_plain_chord_with_no_topics_opens_nothing() {
+        let chord = resolve_chord(true, false, false, '1').expect("plain chord");
+        assert_eq!(
+            resolve_target(chord.scope, chord.position, &[], &sessions()),
+            None
+        );
+    }
+
+    #[test]
+    fn a_shifted_chord_uses_session_rows_even_with_topics_present() {
+        let root = Uuid::from_u128(7);
+        let chord = resolve_chord(true, false, true, '2').expect("shifted chord");
+        assert_eq!(
+            resolve_target(chord.scope, chord.position, &topics(root), &sessions()),
+            Some(Uuid::from_u128(1))
+        );
     }
 
     #[test]

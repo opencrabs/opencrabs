@@ -29,6 +29,8 @@ mod main_test;
 // Header and footer pinned, only the body shrinks (#3432).
 mod modal_shell_test;
 mod models_card_box_test;
+// Numbered jumps: plain topics, shifted sessions (#3515).
+mod numbered_jump_chord_test;
 mod onboard_voice_flow_test;
 mod onboard_voice_test;
 mod plan_strip_test;

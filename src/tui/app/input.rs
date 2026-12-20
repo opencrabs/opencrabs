@@ -1938,29 +1938,30 @@ impl App {
             return Ok(());
         }
 
-        // cmd/ctrl+1..9 jumps (#3166): the nth entry of what the user is
-        // looking at, `0` being position ten. The open conversation's topics
-        // win when it has any, so the session under the reader never changes;
-        // a conversation with no topics hands the chord to the session list.
-        // It sits above the composer so a chord is never text, and it claims
-        // the key even when the position lands past the list's end. Kitty
-        // terminals report ctrl+digit as CSI u, which crossterm hands over as
-        // a plain digit with CONTROL; on terminals without the protocol only
-        // ctrl+4..7 reach here (the 0x1c..0x1f bytes parse as digits), and
-        // the rest of the number row is simply not a chord.
+        // cmd/ctrl+1..9 jumps (#3166, #3515): shift picks the list. A plain
+        // chord moves only through the open conversation's topic bar and is
+        // inert when it has none; a shifted chord moves only through the
+        // visible session rows. `0` is position ten on both. It sits above
+        // the composer so a chord is never text, and it claims the key even
+        // when the position lands past the list's end. Kitty terminals report
+        // ctrl+digit as CSI u, which crossterm hands over as a plain digit
+        // with CONTROL; on terminals without the protocol only ctrl+4..7
+        // reach here (the 0x1c..0x1f bytes parse as digits), and the rest of
+        // the number row is simply not a chord. Shifted digit support is
+        // terminal dependent for the same transport reason.
         use crate::ui_core::numbered_jump as jump;
         if let KeyCode::Char(digit) = event.code
-            && let Some(position) = jump::chord_position(
+            && let Some(chord) = jump::resolve_chord(
                 event.modifiers.contains(KeyModifiers::CONTROL),
                 event.modifiers.contains(KeyModifiers::SUPER),
+                event.modifiers.contains(KeyModifiers::SHIFT),
                 digit,
             )
         {
             // The bar's drawing order is the jump order: `All` first, then
             // the topics in list order, the same ids its own chips open
-            // (#2701). The list order comes from the same rows Up/Down
-            // walks on the sessions screen.
-            let scope = jump::scope_for(false, self.chat_topic_bar.is_some());
+            // (#2701). The session list order comes from the same rows
+            // Up/Down walks on the sessions screen.
             let topics: Vec<Uuid> = self
                 .chat_topic_bar
                 .as_ref()
@@ -1971,7 +1972,9 @@ impl App {
                 .iter()
                 .filter_map(|i| self.sessions.get(*i).map(|s| s.id))
                 .collect();
-            if let Some(target) = jump::resolve_target(scope, position, &topics, &sessions) {
+            if let Some(target) =
+                jump::resolve_target(chord.scope, chord.position, &topics, &sessions)
+            {
                 self.load_session(target).await?;
             }
             return Ok(());
@@ -2929,19 +2932,23 @@ impl App {
             return Ok(());
         }
 
-        // cmd/ctrl+1..9 jumps (#3166): the list is what is on screen, so the
-        // chord always targets its visible rows, `0` being position ten. It
-        // sits above the search field because a jump chord is never text,
-        // and it claims the key even when the position lands past the list's
-        // end. Kitty terminals report ctrl+digit as CSI u, which crossterm
-        // hands over as a plain digit with CONTROL; on terminals without the
-        // protocol only ctrl+4..7 reach here (the 0x1c..0x1f bytes parse as
-        // digits), and the rest of the number row is simply not a chord.
+        // cmd/ctrl+shift+1..9 jumps (#3166, #3515): this screen has no topic
+        // bar, so only the shifted session chord opens its visible rows; the
+        // plain topics chord stays claimed and inert here. `0` is position
+        // ten. It sits above the search field because a jump chord is never
+        // text, and it claims the key even when the position lands past the
+        // list's end. Kitty terminals report ctrl+digit as CSI u, which
+        // crossterm hands over as a plain digit with CONTROL; on terminals
+        // without the protocol only ctrl+4..7 reach here (the 0x1c..0x1f
+        // bytes parse as digits), and the rest of the number row is simply
+        // not a chord. Shifted digit support is terminal dependent for the
+        // same transport reason.
         use crate::ui_core::numbered_jump as jump;
         if let KeyCode::Char(digit) = event.code
-            && let Some(position) = jump::chord_position(
+            && let Some(chord) = jump::resolve_chord(
                 event.modifiers.contains(KeyModifiers::CONTROL),
                 event.modifiers.contains(KeyModifiers::SUPER),
+                event.modifiers.contains(KeyModifiers::SHIFT),
                 digit,
             )
         {
@@ -2953,7 +2960,7 @@ impl App {
                 .filter_map(|i| self.sessions.get(*i).map(|s| s.id))
                 .collect();
             if let Some(target) =
-                jump::resolve_target(jump::JumpScope::Sessions, position, &[], &rows)
+                jump::resolve_target(chord.scope, chord.position, &[], &rows)
                 && let Some(row) = rows.iter().position(|id| *id == target)
             {
                 // The cursor follows the jump, so the next Up/Down moves
@@ -3675,6 +3682,35 @@ mod palette_wiring_tests {
         assert!(
             pin < projects,
             "the pin branch is answered before the bare p"
+        );
+    }
+
+    /// The two number-row handlers have to agree with the window (#3515):
+    /// plain means topics and shift means sessions. A source scan, because
+    /// driving a real key through the app needs a terminal; the behaviour it
+    /// pins is that both handlers hand the shift bit to the shared resolver.
+    #[test]
+    fn both_numbered_jump_handlers_pass_shift_to_the_shared_resolver() {
+        let src = include_str!("input.rs");
+        let resolver = ["jump::resolve", "_chord("].concat();
+        let sites: Vec<_> = src.match_indices(resolver.as_str()).collect();
+        assert_eq!(
+            sites.len(),
+            2,
+            "the chat screen and the sessions screen both resolve numbered jumps"
+        );
+        for (at, _) in sites {
+            let rest = &src[at..];
+            let end = rest.find("digit,").expect("the resolver call's digit");
+            assert!(
+                rest[..end].contains("KeyModifiers::SHIFT"),
+                "every numbered jump hands the shift bit to the shared resolver"
+            );
+        }
+        let old_scope = ["scope", "_for"].concat();
+        assert!(
+            !src.contains(old_scope.as_str()),
+            "no terminal handler may pick the numbered-jump scope from screen context"
         );
     }
 }

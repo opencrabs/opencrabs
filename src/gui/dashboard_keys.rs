@@ -370,33 +370,32 @@ impl Dashboard {
             self.toggle_rail(cx);
             return;
         }
-        // cmd/ctrl+1..9 jumps (#3166): the nth entry of what the user is
-        // looking at, `0` being position ten. The rail holding the keyboard
-        // aims the chord at the rows the rail paints; otherwise the open
-        // conversation's topics win when it has any, the open session never
-        // changing, and the rail's rows are the fallback when it has none.
-        // It sits with the screen keys so it answers while the composer holds
-        // the caret, and claims the chord even when the position lands past
-        // the list's end: a jump chord is never text.
+        // cmd/ctrl+1..9 jumps (#3166, #3515): shift picks the list. A plain
+        // chord moves only through the open conversation's topic bar and is
+        // inert when it has none; a shifted chord moves only through the
+        // rail's painted session rows. `0` is position ten on both. It sits
+        // with the screen keys so it answers while the composer holds the
+        // caret, and claims the chord even when the position lands past the
+        // list's end: a jump chord is never text.
         use opencrabs::ui_core::numbered_jump as jump;
         if let Some(digit) = ev.keystroke.key.chars().next()
-            && let Some(position) = jump::chord_position(
+            && let Some(chord) = jump::resolve_chord(
                 ev.keystroke.modifiers.control,
                 ev.keystroke.modifiers.platform,
+                ev.keystroke.modifiers.shift,
                 digit,
             )
         {
-            let list_open = self.rail_focused && self.rail_open;
             let root = self
                 .chat_session
                 .map(|open| self.sessions.parents.get(&open).copied().unwrap_or(open));
             let has_topics = root.is_some_and(|root| self.sessions.has_live_topics(root));
-            let scope = jump::scope_for(list_open, has_topics);
             // The topic list the bar draws before it folds its tail: `All`
             // first, then the family in ledger order, so a position past the
-            // pill still resolves (#3166).
-            let topic_ids: Vec<Uuid> = root
-                .map(|root| {
+            // pill still resolves (#3166). Without live topics the plain
+            // chord stays claimed and does nothing.
+            let topic_ids: Vec<Uuid> = if has_topics {
+                root.map(|root| {
                     let mut list = vec![root];
                     list.extend(
                         self.sessions
@@ -407,10 +406,15 @@ impl Dashboard {
                     );
                     list
                 })
-                .unwrap_or_default();
+                .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let row_ids = self.sessions.painted_row_ids();
-            if let Some(target) = jump::resolve_target(scope, position, &topic_ids, &row_ids) {
-                match scope {
+            if let Some(target) =
+                jump::resolve_target(chord.scope, chord.position, &topic_ids, &row_ids)
+            {
+                match chord.scope {
                     jump::JumpScope::Topics => {
                         // `All` opens the root, a topic opens the topic: the
                         // same ids the bar's own tabs commit (#2480).
