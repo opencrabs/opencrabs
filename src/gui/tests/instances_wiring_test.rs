@@ -1250,3 +1250,38 @@ fn the_swap_back_reopens_through_the_open_door() {
         "the reopen must go through the open path that restores turn and draft"
     );
 }
+
+/// A remote split pane closes with the `×` a local pane wears (#3496), and
+/// the banner carries no `this crab` button: the way home is a click on one of
+/// this crab's sessions in the rail, which the home card keeps listing.
+#[test]
+fn a_split_panel_closes_with_the_pane_cross_and_no_home_button() {
+    let panel = include_str!("../remote_panel.rs");
+    let view = fn_body(panel, "pub(crate) fn view(").expect("the panel view");
+    assert!(
+        !view.contains("remote-home") && !view.contains("\"this crab\""),
+        "the banner carries no home button: {view}"
+    );
+    assert!(
+        !view.contains("\"close pane\""),
+        "a split pane is not closed by a word: {view}"
+    );
+    let close = view
+        .split("id(\"remote-disconnect\")")
+        .nth(1)
+        .expect("the close control");
+    assert!(
+        close.contains(".when(frame.closes_pane") && close.contains("SharedString::from(\"×\")"),
+        "in a split the control is the pane `×`: {close}"
+    );
+    assert!(
+        close.contains("\"disconnect\""),
+        "outside a split it still disconnects: {close}"
+    );
+    let dash = include_str!("../dashboard_instances.rs");
+    let leaf = fn_body(dash, "fn remote_leaf_element(").expect("the remote leaf");
+    assert!(
+        !leaf.contains("let home = cx.listener"),
+        "the leaf wires no home click: {leaf}"
+    );
+}

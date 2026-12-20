@@ -10,7 +10,9 @@
 //! They sat inline in the module until the layout guard caught them (#3062):
 //! the desktop's tests live in this directory, one file per concern.
 
-use crate::dashboard_instances::{group_fold, group_fold_store, still_rows};
+use crate::dashboard_instances::{
+    group_fold, group_fold_store, local_still_of, still_after_swap, still_rows,
+};
 use crate::rail_activity;
 use crate::rail_view;
 use crate::sessions;
@@ -122,5 +124,66 @@ fn the_still_keeps_the_facts_and_drops_every_live_signal() {
     assert!(
         !kids[0].mark.ring && kids[0].mark.badge.is_none(),
         "no topic claims work in a still"
+    );
+}
+
+/// A switch away from this crab when the local rail is empty must not store an
+/// empty still (#3496): the card then painted `this crab 0` with no rows and
+/// hid the "switch back to load its sessions" notice.
+#[test]
+fn an_empty_local_slice_never_becomes_a_still() {
+    let id = uuid::Uuid::new_v4();
+    let good = still_rows(&[live_row(id)]);
+    assert!(
+        still_after_swap(None, &[]).is_none(),
+        "an empty first sight leaves no still and lets the card say so"
+    );
+    let kept = still_after_swap(Some(good.clone()), &[]).expect("the good still is kept");
+    assert_eq!(kept.len(), 1, "a folded card does not wipe the list");
+    assert_eq!(kept[0].card.id, id, "and it is the previous list");
+    let fresh = still_after_swap(Some(good), &[live_row(uuid::Uuid::new_v4())])
+        .expect("a non-empty slice replaces the still");
+    assert_eq!(fresh.len(), 1);
+    assert!(
+        !fresh[0].flags.selected,
+        "the replacement is still sanitized"
+    );
+}
+
+/// While a paired crab holds the window, this crab's card lists the local
+/// ledger read off `list_rail` (#3496): the human wants to see every session
+/// here and go home by clicking one, never by closing the split first. The
+/// rows carry no host, which is what routes the pick home, and they are a
+/// still: pinned first, topics as chips, no live signal.
+#[test]
+fn the_home_still_read_off_the_ledger_lists_this_crabs_sessions() {
+    use opencrabs::db::models::Session;
+    use opencrabs::ui_core::crab_source::RailPage;
+    let chat = Session::new(Some("chat".into()), None, None);
+    let topic = Session::new(Some("topic".into()), None, None);
+    let pinned = Session::new(Some("pinned".into()), None, None);
+    let page = RailPage {
+        parents: std::collections::HashMap::from([(topic.id, chat.id)]),
+        pinned: std::collections::HashSet::from([pinned.id]),
+        sessions: vec![chat.clone(), topic.clone(), pinned.clone()],
+    };
+    let rows = local_still_of(&page);
+    assert_eq!(rows.len(), 2, "the topic hangs off its chat as a chip");
+    assert_eq!(
+        rows[0].card.id, pinned.id,
+        "a pinned session leads the card"
+    );
+    assert_eq!(rows[1].card.id, chat.id);
+    assert!(
+        rows.iter().all(|row| row.host.is_none()),
+        "every row is this crab's, so a click takes the window home"
+    );
+    assert!(
+        rows.iter().all(|row| !row.flags.selected),
+        "a still selects nothing"
+    );
+    assert!(
+        still_after_swap(None, &rows).is_some(),
+        "the read becomes the card's still, so it never paints `this crab 0`"
     );
 }

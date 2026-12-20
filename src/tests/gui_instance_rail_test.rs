@@ -368,12 +368,20 @@ fn a_folded_card_costs_no_calls_and_an_unfold_fetches_once() {
         .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
         .expect("the header's toggle");
     assert!(
-        toggle.contains("if !folded && let Some(host_id) = host"),
-        "only an unfold, and only a paired crab, asks: {toggle}"
+        toggle.contains("if !folded {"),
+        "only an unfold asks: {toggle}"
     );
     assert!(
-        toggle.contains("self.remote_group_ensure_fetch(&host_id, cx);"),
-        "the unfold goes through the lazy fetch"
+        toggle.contains("Some(host_id) => self.remote_group_ensure_fetch(&host_id, cx),"),
+        "a paired crab's unfold goes through the lazy fetch"
+    );
+    assert!(
+        toggle.contains("None if self.crab.host_id().is_some() => self.local_still_fetch(cx),"),
+        "this crab's card asks only while a paired crab holds the window (#3496)"
+    );
+    assert!(
+        toggle.contains("None => {}"),
+        "this crab's card at home costs no call: its rail is live"
     );
     assert!(
         toggle.contains("self.persist_layout();"),
@@ -443,12 +451,22 @@ fn the_local_card_survives_a_remote_switch_as_a_still() {
         .and_then(|tail| tail.split("\n    pub(crate) fn ").next())
         .expect("the switch");
     assert!(
-        switch.contains("still_rows(slice)"),
+        switch.contains("still_after_swap(self.local_rail_snapshot.take(), slice)"),
         "the local rail is stilled on the way out: {switch}"
     );
     assert!(
-        switch.contains("self.local_rail_snapshot = Some("),
-        "and the still is kept for this machine's card"
+        !switch.contains("|| self.local_rail_snapshot.is_none()"),
+        "an empty slice is never stored as a still (#3496): {switch}"
+    );
+    let instances = CRABS;
+    let helper = instances
+        .split("pub(crate) fn still_after_swap(")
+        .nth(1)
+        .and_then(|tail| tail.split("\npub(crate) fn ").next())
+        .expect("the still helper");
+    assert!(
+        helper.contains("Some(still_rows(slice))") && helper.contains("if slice.is_empty()"),
+        "only a non-empty slice replaces the still: {helper}"
     );
     assert!(
         switch.contains("insert(old.host_id, RemoteState::Ready(sessions, parents))"),

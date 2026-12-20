@@ -439,15 +439,21 @@ pub(crate) fn view(
                 .py_1()
                 .rounded_md()
                 .cursor_pointer()
-                .text_size(rems(0.6875))
-                .text_color(rgb(p.text_faint))
-                .hover(|d| d.text_color(rgb(p.red)))
-                .on_click(on_remove)
-                .child(SharedString::from(if frame.closes_pane {
-                    "close pane"
-                } else {
-                    "disconnect"
-                })),
+                // In a split the control closes one pane, and it is the same
+                // `×` a local pane wears (#3496), not a word: the way home is
+                // a click on this crab's sessions in the rail.
+                .when(frame.closes_pane, |d| {
+                    d.text_color(rgb(p.text_muted))
+                        .hover(|d| d.text_color(rgb(p.accent)))
+                        .child(SharedString::from("×"))
+                })
+                .when(!frame.closes_pane, |d| {
+                    d.text_size(rems(0.6875))
+                        .text_color(rgb(p.text_faint))
+                        .hover(|d| d.text_color(rgb(p.red)))
+                        .child(SharedString::from("disconnect"))
+                })
+                .on_click(on_remove),
         );
 
     // The body is the window's own transcript painter, with the chat's own

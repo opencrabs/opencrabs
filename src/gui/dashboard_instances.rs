@@ -39,7 +39,7 @@ use opencrabs::remote::share::{
     HostAddrs, is_loopback_bind, pair_link, share_target, this_host_label,
 };
 use opencrabs::remote::tunnel;
-use opencrabs::ui_core::crab_source::{CrabSource, NEW_SESSION_TITLE};
+use opencrabs::ui_core::crab_source::{CrabSource, NEW_SESSION_TITLE, RailPage};
 use opencrabs::ui_core::palette::CrabPick;
 use opencrabs::ui_core::scroll::{Follow, scrolled_from_top};
 use std::collections::HashSet;
@@ -236,10 +236,11 @@ impl Dashboard {
             if let Some(home) = frame.groups.as_ref().and_then(|g| g.first()) {
                 let slice = &frame.rows[home.row_start..home.row_start + home.row_len];
                 // A folded home card paints no rows: keep the last still then,
-                // rather than replace a good list with an empty one.
-                if !slice.is_empty() || self.local_rail_snapshot.is_none() {
-                    self.local_rail_snapshot = Some(still_rows(slice));
-                }
+                // rather than replace a good list with an empty one. An empty
+                // first sight is not a still either (#3496): storing it painted
+                // the home card as `this crab 0` with no rows and hid the
+                // switch-back notice.
+                self.local_rail_snapshot = still_after_swap(self.local_rail_snapshot.take(), slice);
             }
         }
         // Leaving a paired crab: its freshly fetched list seeds the group
@@ -328,6 +329,12 @@ impl Dashboard {
             Some(host_id) => {
                 self.instances.select(host_id);
                 self.instance_fetch_remote(host_id.to_string(), cx);
+                // No still of this crab (the rail was closed, or the window
+                // never held it): read its list off the local ledger, so its
+                // card lists the sessions a click takes the window home to.
+                if self.local_rail_snapshot.is_none() {
+                    self.local_still_fetch(cx);
+                }
                 // The panes the last visit to this crab left, if it is still
                 // paired and they still make a split (#3402).
                 self.restore_remote_split(host_id, cx);
@@ -810,11 +817,51 @@ impl Dashboard {
     pub(crate) fn crab_group_toggle(&mut self, host: Option<String>, cx: &mut Context<Self>) {
         let folded = !self.crab_group_folded(host.as_deref());
         self.crab_fold_set(host.clone(), folded);
-        if !folded && let Some(host_id) = host {
-            self.remote_group_ensure_fetch(&host_id, cx);
+        if !folded {
+            match host {
+                Some(host_id) => self.remote_group_ensure_fetch(&host_id, cx),
+                // Unfolding this crab's card while a paired one holds the
+                // window reads its list fresh (#3496): the still was taken at
+                // the switch, and sessions keep arriving here meanwhile.
+                None if self.crab.host_id().is_some() => self.local_still_fetch(cx),
+                None => {}
+            }
         }
         self.persist_layout();
         cx.notify();
+    }
+
+    /// Read this machine's rail page while a paired crab holds the window
+    /// (#3496), and keep it as the home card's still. Its rows are this
+    /// crab's sessions, so a click on one is the way home: the pick of a
+    /// local row under a remote switches back first. Off the UI thread, over
+    /// the same `list_rail` the paired cards read. A failed read keeps the
+    /// still there was; an answer that lands after the window came home is
+    /// dropped, because the live list paints the card then.
+    pub(crate) fn local_still_fetch(&mut self, cx: &mut Context<Self>) {
+        let crab = CrabSource::local(self.db_path.clone());
+        cx.spawn(async move |this, cx| {
+            let result = crab
+                .run("local-still", |crab| async move {
+                    crab.list_rail(REMOTE_RAIL_ROWS).await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.crab.host_id().is_none() {
+                    return;
+                }
+                match result {
+                    Ok(page) => {
+                        let rows = local_still_of(&page);
+                        let kept = this.local_rail_snapshot.take();
+                        this.local_rail_snapshot = still_after_swap(kept, &rows);
+                        cx.notify();
+                    }
+                    Err(e) => logging::info(&format!("instances: local still read failed: {e:#}")),
+                }
+            });
+        })
+        .detach();
     }
 
     /// What the grouped rail knows of one paired crab's sessions (#3411).
@@ -5901,6 +5948,39 @@ pub(crate) fn group_fold_store(
     } else {
         folds.insert(key, folded);
     }
+}
+
+/// The still to keep after swapping away from this crab (#3496).
+///
+/// A slice empty at the switch (the rail was closed, or a filter hid every
+/// row) is not a still: replacing a good list with it, or storing an empty one
+/// when there was none, painted the home card as `this crab 0` with no rows
+/// and suppressed the switch-back notice. Keeping `None` is the honest answer
+/// and the card says so.
+pub(crate) fn still_after_swap(
+    current: Option<Vec<rail_view::RailRow>>,
+    slice: &[rail_view::RailRow],
+) -> Option<Vec<rail_view::RailRow>> {
+    if slice.is_empty() {
+        current
+    } else {
+        Some(still_rows(slice))
+    }
+}
+
+/// This machine's rail page as home-card rows (#3496): the paired cards'
+/// builder over the local page, stripped like any still. The rows carry no
+/// host, so a pick routes home.
+pub(crate) fn local_still_of(page: &RailPage) -> Vec<rail_view::RailRow> {
+    still_rows(&remote_rail_rows_of(
+        &page.sessions,
+        &page.parents,
+        &page.pinned,
+        &HashSet::new(),
+        None,
+        &HashMap::new(),
+        &HashMap::new(),
+    ))
 }
 
 /// The still of this machine's rail kept while a paired crab holds the window
