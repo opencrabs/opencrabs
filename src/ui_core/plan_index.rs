@@ -310,6 +310,11 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let session = sid(17);
         let path = seed_plan(tmp.path(), session, PlanStatus::Editing, None, true);
+        // Age the plan file before the index first stats it: Linux stamps
+        // mtime from the coarse kernel clock, so a design written right after
+        // the plan can share its mtime, and "the stamp follows the design"
+        // below could never be strictly later (#3528).
+        age_file(&path, Duration::from_secs(5));
         let mut index = PlanIndex::with_roots(vec![tmp.path().to_path_buf()]);
         let evidence = index
             .evidence(session, false, Instant::now())
@@ -342,7 +347,6 @@ mod tests {
             .expect("stat plan")
             .modified()
             .expect("mtime");
-        age_file(&path, Duration::from_secs(5));
         std::fs::write(
             &md,
             "# Rail ring gate\n\n## Context\n\
