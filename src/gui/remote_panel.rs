@@ -327,10 +327,6 @@ pub(crate) fn view(
     editor: gpui::Entity<crate::editor::Editor>,
     on_send: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_remove: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    // The way home from a remote split (#3496): leaving the crab must not
-    // require closing every pane first. Only drawn in a split; outside one
-    // `on_remove` already leaves the crab.
-    on_home: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     // Stop the turn the far side is running (#3250): `tasks/cancel` on the
     // task this panel follows.
     on_stop: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -432,24 +428,6 @@ pub(crate) fn view(
         // Only stands in when no title takes the free width: two `flex_1`
         // children would split it, and the title would truncate early.
         .when(frame.session_title.is_none(), |d| d.child(div().flex_1()))
-        // A split keeps its way home (#3496): the only other button closes a
-        // pane, so a 3-pane split hid `disconnect` behind closing every pane.
-        .when(frame.closes_pane, |d| {
-            d.child(
-                div()
-                    .id("remote-home")
-                    .flex_none()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .text_size(rems(0.6875))
-                    .text_color(rgb(p.text_faint))
-                    .hover(|d| d.text_color(rgb(p.green)))
-                    .on_click(on_home)
-                    .child(SharedString::from("this crab")),
-            )
-        })
         // "desligar" closes the view; it does not touch the store. Forgetting a
         // crab is its badge's right-click menu, because that costs the pairing
         // and a fresh code is a round trip to the other machine.
@@ -461,15 +439,21 @@ pub(crate) fn view(
                 .py_1()
                 .rounded_md()
                 .cursor_pointer()
-                .text_size(rems(0.6875))
-                .text_color(rgb(p.text_faint))
-                .hover(|d| d.text_color(rgb(p.red)))
-                .on_click(on_remove)
-                .child(SharedString::from(if frame.closes_pane {
-                    "close pane"
-                } else {
-                    "disconnect"
-                })),
+                // In a split the control closes one pane, and it is the same
+                // `×` a local pane wears (#3496), not a word: the way home is
+                // a click on this crab's sessions in the rail.
+                .when(frame.closes_pane, |d| {
+                    d.text_color(rgb(p.text_muted))
+                        .hover(|d| d.text_color(rgb(p.accent)))
+                        .child(SharedString::from("×"))
+                })
+                .when(!frame.closes_pane, |d| {
+                    d.text_size(rems(0.6875))
+                        .text_color(rgb(p.text_faint))
+                        .hover(|d| d.text_color(rgb(p.red)))
+                        .child(SharedString::from("disconnect"))
+                })
+                .on_click(on_remove),
         );
 
     // The body is the window's own transcript painter, with the chat's own
