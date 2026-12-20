@@ -33,6 +33,8 @@ mod onboard_voice_flow_test;
 mod onboard_voice_test;
 mod plan_strip_test;
 mod pool_door_test;
+// A topic's active plan keeps its parent's card on the rail (#3513).
+mod rail_active_plan_filter_test;
 // The reader's edit hands the file to the built-in editor (#3506).
 mod preview_edit_test;
 mod prompt_files_test;

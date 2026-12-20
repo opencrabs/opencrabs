@@ -166,14 +166,33 @@ impl SessionsState {
     /// snapshot, never the index, so a row hidden by the plan chip still had
     /// its progress resolved before the filter ran (#2719). A content hit
     /// keeps a row visible even when its title misses the query (#2720).
+    /// Under the active plan chip a parent with no plan of its own stays
+    /// visible when one of its topics has approved work left (#3513); every
+    /// other row still passes only on its own plan.
     pub fn visible(&self) -> impl Iterator<Item = &Session> {
-        self.items.iter().filter(|s| {
-            (matches(s, &self.filter) || self.content_matches.contains_key(&s.id))
+        let active_plan_parents = (self.rail_filter.plan == PlanFilter::Active).then(|| {
+            active_plan_parents(&self.parents, &self.plan_progress)
+        });
+        self.items.iter().filter(move |s| {
+            let title = s.title.as_deref().unwrap_or("");
+            let own_plan_matches = rail_filter_allows(
+                &self.rail_filter,
+                title,
+                self.plan_progress.get(&s.id).copied(),
+            );
+            let active_topic_parent_matches = active_plan_parents
+                .as_ref()
+                .is_some_and(|ids| ids.contains(&s.id) && !self.parents.contains_key(&s.id))
                 && rail_filter_allows(
-                    &self.rail_filter,
-                    s.title.as_deref().unwrap_or(""),
-                    self.plan_progress.get(&s.id).copied(),
-                )
+                    &RailFilter {
+                        plan: PlanFilter::All,
+                        ..self.rail_filter
+                    },
+                    title,
+                    None,
+                );
+            (matches(s, &self.filter) || self.content_matches.contains_key(&s.id))
+                && (own_plan_matches || active_topic_parent_matches)
         })
     }
 
@@ -565,6 +584,20 @@ impl Default for RailFilter {
 /// is never invisible behind a closed panel.
 pub fn filter_is_active(filter: &RailFilter) -> bool {
     filter.plan != PlanFilter::All || filter.show_automation
+}
+
+/// Parents whose topics carry approved work left: done < total. Only these
+/// get kept by the active plan chip when a topic in the family has work left;
+/// every other row still passes only on its own plan (#3513).
+pub fn active_plan_parents(
+    parents: &HashMap<uuid::Uuid, uuid::Uuid>,
+    progress: &HashMap<uuid::Uuid, (usize, usize)>,
+) -> HashSet<uuid::Uuid> {
+    progress
+        .iter()
+        .filter_map(|(id, &(done, total))| (done < total).then_some(*id))
+        .filter_map(|id| parents.get(&id).copied())
+        .collect()
 }
 
 /// Whether one row passes the rail filter menu (#2719). Pure: the title's
