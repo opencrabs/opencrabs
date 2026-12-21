@@ -15,6 +15,7 @@
 
 use super::icon::disclosure_icon;
 use crate::palette;
+use crate::theme::BASE_REM;
 use crate::transcript::{
     ClickHandler, MESSAGE_RADIUS, SMALL_TEXT_SIZE, SelectionContext, message_card_surface,
     selectable_styled_text, small_bold_style, small_style,
@@ -27,7 +28,7 @@ use std::time::SystemTime;
 
 use gpui::{
     Div, Font, FontWeight, MouseButton, SharedString, Stateful, TextRun, Window, div, prelude::*,
-    px, relative, rgb, rgba,
+    px, relative, rems, rgb, rgba,
 };
 use opencrabs::tui::plan::{PlanDocument, PlanStatus, PlanTask, TaskStatus};
 use opencrabs::utils::plan_mode::{ApproveBlocker, DesignDoc, approve_blocker};
@@ -761,7 +762,7 @@ fn action_chip(id: String, label: &str, handler: ClickHandler) -> Stateful<Div> 
         // reader should not notice first. The offer rows keep the body size
         // for the opposite reason (#3124): they stand on their own, with no
         // card around them to set the measure.
-        .text_size(px(SMALL_TEXT_SIZE))
+        .text_size(rems(SMALL_TEXT_SIZE / BASE_REM))
         .text_color(rgb(p.text_normal))
         .child(SharedString::from(label.to_string()))
         // A tap on a chip is not a tap on the card it sits in: the pane's card
@@ -1322,9 +1323,10 @@ fn task_row_width(window: &Window, task: &PlanTask) -> f32 {
 /// The size has to be the one the chip draws with. Measuring at the answer's
 /// body size while the chip drew at the card's would budget a pixel per
 /// character of slack the label never needs, and the card is sized from this.
-/// The chip paints at a fixed `px(SMALL_TEXT_SIZE)` rather than `text_xs`, so
-/// it is the one row here that is measured at the constant and not at
+/// The chip paints at a rem-scaled `SMALL_TEXT_SIZE` rather than `text_xs`, so
+/// it is the one row here that is measured at its zoom-scaled size and not at
 /// [`card_text_size`] (#3197).
 fn action_chip_width(window: &Window, label: &str) -> f32 {
-    line_width(window, label, SMALL_TEXT_SIZE) + CHIP_PAD_X + CARD_EDGE
+    let zoom = f32::from(window.rem_size()) / BASE_REM;
+    line_width(window, label, SMALL_TEXT_SIZE * zoom) + CHIP_PAD_X + CARD_EDGE
 }
