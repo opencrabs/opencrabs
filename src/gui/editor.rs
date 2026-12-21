@@ -4048,14 +4048,15 @@ fn voice_block(
             .w_full()
             .h_full(),
         )
-        // The counter sits on the glass, top left, where the mark's own lane
-        // is: a red figure over the liquid reads as part of the material rather
-        // than as a label stuck to it.
+        // The counter sits on the glass, top left: a red figure over the
+        // liquid reads as part of the material rather than as a label stuck to
+        // it. The inset keeps it off the card's edge, and the stop mark owns
+        // the right end now, so the two never share a corner (#3535).
         .child(
             div()
                 .absolute()
                 .top(px(6.0))
-                .left(px(10.0))
+                .left(px(16.0))
                 .text_size(gpui::rems(0.6875))
                 .text_color(rgb(palette.red))
                 .child(format!("{}:{:02}", secs / 60, secs % 60)),
@@ -6044,10 +6045,11 @@ mod tests {
     /// The composer is the block while the microphone is open (#3092).
     ///
     /// The takeover is the whole point: a strip in the row was easy to miss,
-    /// and the owner asked for the animation to be what the box turns into. The
-    /// three parts worth pinning are that the live phase renders the block
-    /// instead of the input row, that the block is the stop, and that the width
-    /// it was given reaches the worker.
+    /// and the owner asked for the animation to be what the box turns into.
+    /// The parts worth pinning are that the live phase renders the block
+    /// instead of the input row, that the block is the stop, that the width it
+    /// was given reaches the worker, and that the counter keeps its inset off
+    /// the card's edge (#3535).
     #[test]
     fn the_composer_is_the_block_and_the_block_is_the_stop() {
         let src = include_str!("editor.rs");
@@ -6084,6 +6086,10 @@ mod tests {
         assert!(
             body.contains("this.toggle_dictation(TakeEnd::Park, cx)"),
             "the glass draws a stop it cannot honour"
+        );
+        assert!(
+            body.contains(".left(px(16.0))"),
+            "the counter keeps its inset off the card's edge (#3535)"
         );
         // Assembled rather than written out, so the assertion cannot match
         // itself: a source scan that finds its own text proves nothing.
