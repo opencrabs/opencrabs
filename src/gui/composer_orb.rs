@@ -49,7 +49,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, RenderImage, SharedString,
-    Styled, canvas, div, img, prelude::*, px, rgb,
+    Styled, canvas, div, img, prelude::*, rems, rgb,
 };
 use image::{Frame, RgbaImage};
 
@@ -163,6 +163,9 @@ const HOVER_RIM: f32 = 0.35;
 /// is cached, so the cost is paid once per playhead step rather than once per
 /// repaint. The width is the block's preferred width: it gives way to a
 /// narrower bubble rather than painting past it.
+///
+/// Base values at rem 16: the layout divides by BASE_REM and hands them to
+/// rems(), so the block grows with zoom (#3536). The raster keeps this size.
 const PLAYER_POINTS: (f32, f32) = (276.0, 60.0);
 const PLAYER_SCALE: f32 = 2.5;
 
@@ -182,6 +185,8 @@ fn player_width(max_width: f32) -> f32 {
 /// It stands in for the composer's input row while the microphone is open, so
 /// the box grows by this much for the length of a take. Tall enough that the
 /// seam has room to travel and the stop mark is a target rather than a speck.
+/// Base value at rem 16, converted to rem at the layout site so it scales with
+/// zoom (#3536).
 pub(crate) const BLOCK_HEIGHT: f32 = 88.0;
 
 /// The width the first frame is drawn at, before the row has measured itself.
@@ -1263,8 +1268,8 @@ fn player_into(
         .id(SharedString::from(format!("voice-orb-{id}")))
         .relative()
         .flex_none()
-        .w(px(width))
-        .h(px(PLAYER_POINTS.1))
+        .w(rems(width / crate::theme::BASE_REM))
+        .h(rems(PLAYER_POINTS.1 / crate::theme::BASE_REM))
         .cursor_pointer()
         .on_mouse_down(
             MouseButton::Left,
@@ -1352,8 +1357,8 @@ pub(crate) fn pending(id: &str, max_width: f32) -> impl IntoElement {
             div()
                 .relative()
                 .flex_none()
-                .w(px(width))
-                .h(px(PLAYER_POINTS.1))
+                .w(rems(width / crate::theme::BASE_REM))
+                .h(rems(PLAYER_POINTS.1 / crate::theme::BASE_REM))
                 .child(img(frame).absolute().inset_0().size_full()),
         )
         // The caption a clip of unknown length carries, built by the same
@@ -1362,7 +1367,7 @@ pub(crate) fn pending(id: &str, max_width: f32) -> impl IntoElement {
         // unknown.
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(rems(0.6875))
                 .text_color(rgb(palette::current().text_muted))
                 .child(SharedString::from(format!("{} / --:--", clip_length(0)))),
         )

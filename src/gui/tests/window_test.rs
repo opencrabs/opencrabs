@@ -380,6 +380,52 @@ fn voice_preview_card_scales_with_zoom() {
     }
 }
 
+/// The recording orb and the sent-clip player must scale with zoom (#3536).
+/// The block geometry (PLAYER_POINTS, BLOCK_HEIGHT) and the pending/sent
+/// captions took fixed px, so the liquid block and its timer stayed small while
+/// the chat grew. The layout now divides the base-px geometry by BASE_REM and
+/// hands it to rems(), so the box grows with zoom while the cached raster keeps
+/// its resolution; the captions take rems(0.6875). The recording block's height
+/// lives in editor.rs and the sent-clip caption in transcript.rs, so both move
+/// with the orb.
+#[test]
+fn orb_and_player_scale_with_zoom() {
+    let orb = include_str!("../composer_orb.rs");
+    for want in [
+        ".w(rems(width / crate::theme::BASE_REM))",
+        ".h(rems(PLAYER_POINTS.1 / crate::theme::BASE_REM))",
+        ".text_size(rems(0.6875))",
+    ] {
+        assert!(
+            orb.contains(want),
+            "the orb/player lost a zoom-scaling size (#3536): {}",
+            want
+        );
+    }
+    for gone in [
+        ".text_size(px(",
+        ".w(px(width))",
+        ".h(px(PLAYER_POINTS.1))",
+    ] {
+        assert!(
+            !orb.contains(gone),
+            "the orb/player pinned a fixed px size again (#3536): {}",
+            gone
+        );
+    }
+    let editor = include_str!("../editor.rs");
+    assert!(
+        editor.contains("crate::composer_orb::BLOCK_HEIGHT / crate::theme::BASE_REM"),
+        "the recording block height stopped scaling with zoom (#3536)"
+    );
+    let transcript = include_str!("../transcript.rs");
+    assert!(
+        transcript.contains(".text_size(rems(0.6875))")
+            && !transcript.contains(".text_size(px(11.0))"),
+        "the sent-clip caption stopped scaling with zoom (#3536)"
+    );
+}
+
 /// The bottom topic row belongs ABOVE the composer dock, in
 /// Telegram's forum arrangement. It used to be appended after the
 /// composer and before the footer, which trapped it between two

@@ -4012,7 +4012,9 @@ fn voice_block(
         .relative()
         .flex_none()
         .w_full()
-        .h(px(crate::composer_orb::BLOCK_HEIGHT))
+        .h(gpui::rems(
+            crate::composer_orb::BLOCK_HEIGHT / crate::theme::BASE_REM,
+        ))
         // Square, inside the composer's card (#3112, #3114). The block is the
         // composer's own box while the microphone is open, so it takes the
         // field's shape and lets the card around it supply the curve: a rounded
@@ -4055,8 +4057,8 @@ fn voice_block(
         .child(
             div()
                 .absolute()
-                .top(px(6.0))
-                .left(px(16.0))
+                .top(gpui::rems(0.375))
+                .left(gpui::rems(1.0))
                 .text_size(gpui::rems(0.6875))
                 .text_color(rgb(palette.red))
                 .child(format!("{}:{:02}", secs / 60, secs % 60)),
