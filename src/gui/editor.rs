@@ -3619,8 +3619,12 @@ impl Render for Editor {
                 transcript::conversation_inset()
             })
             .py_3()
-            .line_height(px(22.))
-            .text_size(px(14.))
+            // Rem, not px: zoom moves the window's rem size, so a fixed pixel
+            // text size sat still while the interface scaled (#3533). 0.875rem
+            // is 14px and 1.375rem is 22px at the base rem of 16, so the field
+            // looks identical at zoom 1.0 and grows with the rest above it.
+            .line_height(gpui::rems(1.375))
+            .text_size(gpui::rems(0.875))
             .text_color(rgb(palette::current().text))
             .min_h(px(44.))
             .child(body);

@@ -282,6 +282,31 @@ fn composer_dock_holds_the_input_and_the_key_hints() {
     );
 }
 
+/// The composer input must scale with the window's zoom (#3533). Zoom moves
+/// the rem size, so a fixed px text size sat still while the interface grew.
+/// Both composer states, the focused field and the dim split-pane draft, take
+/// the same rem text size and line box: they scale together and keep the
+/// #2987 same-box invariant when the keyboard leaves a pane.
+#[test]
+fn composer_input_text_scales_with_zoom() {
+    let editor = include_str!("../editor.rs");
+    let chrome = include_str!("../pane_chrome.rs");
+    for src in [editor, chrome] {
+        assert!(
+            src.contains(".text_size(gpui::rems(0.875))"),
+            "the composer input lost its rem text size and stopped scaling with zoom (#3533)"
+        );
+        assert!(
+            src.contains(".line_height(gpui::rems(1.375))"),
+            "the composer input lost its rem line box (#3533)"
+        );
+        assert!(
+            !src.contains(".text_size(px(14.))"),
+            "the composer input pinned a fixed px text size again (#3533)"
+        );
+    }
+}
+
 /// The bottom topic row belongs ABOVE the composer dock, in
 /// Telegram's forum arrangement. It used to be appended after the
 /// composer and before the footer, which trapped it between two

@@ -242,10 +242,10 @@ pub(crate) fn pane_composer_dim(
         // its max-content width, and the pane's clip cut the line mid-word
         // with no ellipsis at all. The same text then wrapped correctly the
         // moment the pane took the keyboard, so one box held one draft in two
-        // shapes. Same 22 px line box as the field, so the two states share a
+        // shapes. Same rem line box as the field (#3533), so the two states share a
         // line rhythm as well as a radius.
         .overflow_hidden()
-        .line_height(px(22.))
+        .line_height(gpui::rems(1.375))
         .min_h(px(44.))
         // The inset matches the focused field's own (#3114): both sides take
         // `CONVERSATION_INSET_REM`, so a draft does not shift sideways when
@@ -264,7 +264,7 @@ pub(crate) fn pane_composer_dim(
         .border_color(rgb(palette::current().panel_hi))
         .opacity(0.55)
         .cursor(CursorStyle::IBeam)
-        .text_size(px(14.))
+        .text_size(gpui::rems(0.875))
         .text_color(rgb(color))
         .on_mouse_down(MouseButton::Left, move |_, _, cx: &mut App| {
             let _ = entity.update(cx, |this, cx| {
