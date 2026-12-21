@@ -3686,15 +3686,15 @@ fn reply_strip(reply: &ReplyAttachment, cx: &mut Context<Editor>) -> gpui::State
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(px(12.0))
-                        .line_height(px(16.0))
+                        .text_size(gpui::rems(0.75))
+                        .line_height(gpui::rems(1.0))
                         .text_color(rgb(palette.teal))
                         .child(format!("Reply to {}", reply.author)),
                 )
                 .child(
                     div()
-                        .text_size(px(12.0))
-                        .line_height(px(16.0))
+                        .text_size(gpui::rems(0.75))
+                        .line_height(gpui::rems(1.0))
                         .text_color(rgb(palette.text_muted))
                         .whitespace_nowrap()
                         .overflow_hidden()
@@ -3719,8 +3719,8 @@ fn notice_row(text: &str) -> impl IntoElement {
         .right(px(12.))
         .max_w(px(260.))
         .min_w_0()
-        .text_size(px(12.))
-        .line_height(px(16.))
+        .text_size(gpui::rems(0.75))
+        .line_height(gpui::rems(1.0))
         .text_color(rgb(palette::current().text_faint))
         .child(text.to_string())
 }
@@ -4056,7 +4056,7 @@ fn voice_block(
                 .absolute()
                 .top(px(6.0))
                 .left(px(10.0))
-                .text_size(px(11.0))
+                .text_size(gpui::rems(0.6875))
                 .text_color(rgb(palette.red))
                 .child(format!("{}:{:02}", secs / 60, secs % 60)),
         )
@@ -4139,7 +4139,7 @@ fn voice_strip(draft: &VoiceDraft, cx: &mut Context<Editor>) -> Div {
             div()
                 .w_full()
                 .min_w_0()
-                .text_size(px(11.0))
+                .text_size(gpui::rems(0.6875))
                 .text_color(rgb(palette.text_muted))
                 .child(SharedString::from(label)),
         )

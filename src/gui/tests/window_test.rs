@@ -307,6 +307,43 @@ fn composer_input_text_scales_with_zoom() {
     }
 }
 
+/// The composer chrome must scale with the window's zoom too (#3534), the
+/// sibling of the input fix (#3533). The reply banner, the notice row and the
+/// voice timer/label all took fixed px sizes, so they sat still while the input
+/// and the interface grew. They now take rem: 0.75 text on a 1.0 line box for
+/// the banner and notice (12/16px at base rem 16), 0.6875 for the voice timer
+/// and label (11px at base). Identical at zoom 1.0, scaling above it. The voice
+/// caption and discard cross use text_xs(), which gpui resolves to rems(0.75),
+/// so they already scale and are left untouched.
+#[test]
+fn composer_chrome_scales_with_zoom() {
+    let editor = include_str!("../editor.rs");
+    for rem in [
+        ".text_size(gpui::rems(0.75))",
+        ".line_height(gpui::rems(1.0))",
+        ".text_size(gpui::rems(0.6875))",
+    ] {
+        assert!(
+            editor.contains(rem),
+            "the composer chrome lost its rem sizing (#3534): {}",
+            rem
+        );
+    }
+    for px in [
+        ".text_size(px(12.0))",
+        ".text_size(px(12.))",
+        ".line_height(px(16.0))",
+        ".line_height(px(16.))",
+        ".text_size(px(11.0))",
+    ] {
+        assert!(
+            !editor.contains(px),
+            "the composer chrome pinned a fixed px size again (#3534): {}",
+            px
+        );
+    }
+}
+
 /// The bottom topic row belongs ABOVE the composer dock, in
 /// Telegram's forum arrangement. It used to be appended after the
 /// composer and before the footer, which trapped it between two
