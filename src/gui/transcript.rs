@@ -3725,7 +3725,7 @@ fn transcript_toggle(key: &str, open: bool) -> impl IntoElement {
         .id(SharedString::from(format!("transcript-toggle-{key}")))
         .flex_none()
         .cursor_pointer()
-        .text_size(px(12.0))
+        .text_size(rems(0.75))
         .text_color(rgb(palette.text_muted))
         .hover(|style| style.text_color(rgb(palette.accent)))
         .on_mouse_down(MouseButton::Left, |_event, _window, cx| {

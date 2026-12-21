@@ -426,6 +426,38 @@ fn orb_and_player_scale_with_zoom() {
     );
 }
 
+/// The suggest-options buttons and the transcript toggle must scale with zoom
+/// (#3536). The option label took px(PLAIN_TEXT_SIZE) and its corner
+/// px(MESSAGE_RADIUS - 4), and the "Transcript" toggle took px(12), so the
+/// offers and the dropdown sat still while the chat grew. The option text and
+/// corner now divide the base-px constants by BASE_REM and hand them to rems();
+/// the toggle takes rems(0.75). The sent-clip caption (px(11)) moved with the
+/// player in the orb fix, so no px(11)/px(12) text may return to transcript.rs.
+#[test]
+fn suggest_and_transcript_toggle_scale_with_zoom() {
+    let view = include_str!("../composer_view.rs");
+    for want in [
+        ".text_size(rems(transcript::PLAIN_TEXT_SIZE / BASE_REM))",
+        ".rounded(rems((transcript::MESSAGE_RADIUS - 4.0) / BASE_REM))",
+    ] {
+        assert!(
+            view.contains(want),
+            "the suggest options lost a zoom-scaling size (#3536): {}",
+            want
+        );
+    }
+    assert!(
+        !view.contains(".text_size(px("),
+        "the suggest options pinned a fixed px text size again (#3536)"
+    );
+    let transcript = include_str!("../transcript.rs");
+    assert!(
+        !transcript.contains(".text_size(px(12.0))")
+            && !transcript.contains(".text_size(px(11.0))"),
+        "the transcript toggle/caption pinned a fixed px text size again (#3536)"
+    );
+}
+
 /// The bottom topic row belongs ABOVE the composer dock, in
 /// Telegram's forum arrangement. It used to be appended after the
 /// composer and before the footer, which trapped it between two

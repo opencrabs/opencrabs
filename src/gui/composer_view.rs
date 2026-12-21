@@ -11,7 +11,7 @@
 //! new. The slash list's doc comment sat above the emoji list's and now sits
 //! on the function it describes.
 
-use gpui::{AnyElement, Div, IntoElement, SharedString, div, prelude::*, px, rgb, rgba};
+use gpui::{AnyElement, Div, IntoElement, SharedString, div, prelude::*, px, rems, rgb, rgba};
 
 use opencrabs::brain::tools::suggest_options::{SuggestionItem, SuggestionStyle};
 use opencrabs::ui_core::card::{CARD_RADIUS, glass_fill, session_edge};
@@ -23,6 +23,7 @@ use std::ops::Range;
 use crate::agent_bridge;
 use crate::editor;
 use crate::palette;
+use crate::theme::BASE_REM;
 use crate::topic_icons;
 use crate::transcript;
 
@@ -154,7 +155,7 @@ pub(crate) fn options_strip(
                 // One step inside the message card's 12, so a button reads as
                 // the same family as the bubbles it stands under without
                 // being a card itself (#3124).
-                .rounded(px(transcript::MESSAGE_RADIUS - 4.0))
+                .rounded(rems((transcript::MESSAGE_RADIUS - 4.0) / BASE_REM))
                 .border_1()
                 .border_color(if on {
                     rgba((ink << 8) | 0x88)
@@ -169,7 +170,7 @@ pub(crate) fn options_strip(
                 // offer is the one control on screen that wants a click, and
                 // at the small print size it read smaller than the words above
                 // it.
-                .text_size(px(transcript::PLAIN_TEXT_SIZE))
+                .text_size(rems(transcript::PLAIN_TEXT_SIZE / BASE_REM))
                 .text_color(rgb(ink))
                 .cursor_pointer()
                 .child(
