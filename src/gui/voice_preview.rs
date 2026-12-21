@@ -13,13 +13,15 @@ use std::time::Duration;
 
 use gpui::{
     BorderStyle, Bounds, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    SharedString, Styled, canvas, div, point, prelude::*, px, quad, rgb, size,
+    SharedString, Styled, canvas, div, point, prelude::*, px, quad, rems, rgb, size,
 };
 
 use crate::{icon, logging, palette, voice_media, voice_play};
 
-const WAVE_HEIGHT: f32 = 28.0;
-const BUTTON_SIZE: f32 = 32.0;
+/// Waveform strip height in rem so it scales with zoom (28px at base rem 16).
+const WAVE_HEIGHT: f32 = 1.75;
+/// Play button diameter in rem so it scales with zoom (32px at base rem 16).
+const BUTTON_SIZE: f32 = 2.0;
 
 type Track = Rc<RefCell<Option<[f32; 4]>>>;
 
@@ -120,7 +122,7 @@ pub(crate) fn player(
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(BUTTON_SIZE))
+        .size(rems(BUTTON_SIZE))
         .rounded_full()
         .bg(rgb(shown.accent))
         .cursor_pointer()
@@ -152,7 +154,7 @@ pub(crate) fn player(
         .id(SharedString::from(format!("voice-wave-{id}")))
         .relative()
         .w_full()
-        .h(px(WAVE_HEIGHT))
+        .h(rems(WAVE_HEIGHT))
         .cursor_pointer()
         .on_mouse_down(
             MouseButton::Left,
@@ -204,7 +206,7 @@ pub(crate) fn player(
                 .child(wave)
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(rems(0.6875))
                         .text_color(rgb(shown.text_muted))
                         .child(SharedString::from(time)),
                 ),
@@ -217,19 +219,19 @@ fn pause_mark() -> Div {
         .flex_row()
         .items_center()
         .justify_center()
-        .gap(px(3.0))
+        .gap(rems(0.1875))
         .child(
             div()
-                .w(px(3.0))
-                .h(px(12.0))
-                .rounded(px(1.0))
+                .w(rems(0.1875))
+                .h(rems(0.75))
+                .rounded(rems(0.0625))
                 .bg(rgb(0xffffff)),
         )
         .child(
             div()
-                .w(px(3.0))
-                .h(px(12.0))
-                .rounded(px(1.0))
+                .w(rems(0.1875))
+                .h(rems(0.75))
+                .rounded(rems(0.0625))
                 .bg(rgb(0xffffff)),
         )
 }
@@ -267,10 +269,11 @@ fn waveform(
             if peaks.is_empty() || width <= 0.0 {
                 return;
             }
+            let zoom = f32::from(window.rem_size()) / 16.0;
             let step = width / peaks.len() as f32;
-            let bar_width = (step * 0.58).clamp(1.0, 3.0);
+            let bar_width = (step * 0.58).clamp(1.0 * zoom, 3.0 * zoom);
             for (index, peak) in peaks.iter().enumerate() {
-                let bar_height = (peak.clamp(0.0, 1.0) * (height - 2.0)).max(2.0);
+                let bar_height = (peak.clamp(0.0, 1.0) * (height - 2.0 * zoom)).max(2.0 * zoom);
                 let left = x + index as f32 * step + (step - bar_width) / 2.0;
                 let top = y + (height - bar_height) / 2.0;
                 let bounds = Bounds::new(

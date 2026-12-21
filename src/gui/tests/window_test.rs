@@ -344,6 +344,42 @@ fn composer_chrome_scales_with_zoom() {
     }
 }
 
+/// The voice preview card must scale with zoom too (#3536). The play button,
+/// waveform strip, timer and pause bars all took fixed px, so the whole card
+/// stayed small while the chat grew. The button and strip now take rem (2.0
+/// and 1.75, i.e. 32/28px at base rem 16), the timer 0.6875 (11px), and the
+/// waveform's fixed bar-width clamp and insets scale by the zoom factor so the
+/// bars stay proportional inside the grown strip.
+#[test]
+fn voice_preview_card_scales_with_zoom() {
+    let src = include_str!("../voice_preview.rs");
+    for want in [
+        "const WAVE_HEIGHT: f32 = 1.75;",
+        "const BUTTON_SIZE: f32 = 2.0;",
+        ".size(rems(BUTTON_SIZE))",
+        ".h(rems(WAVE_HEIGHT))",
+        ".text_size(rems(0.6875))",
+        ".clamp(1.0 * zoom, 3.0 * zoom)",
+    ] {
+        assert!(
+            src.contains(want),
+            "the voice preview card lost a zoom-scaling size (#3536): {}",
+            want
+        );
+    }
+    for gone in [
+        ".size(px(BUTTON_SIZE))",
+        ".h(px(WAVE_HEIGHT))",
+        ".text_size(px(11.0))",
+    ] {
+        assert!(
+            !src.contains(gone),
+            "the voice preview card pinned a fixed px size again (#3536): {}",
+            gone
+        );
+    }
+}
+
 /// The bottom topic row belongs ABOVE the composer dock, in
 /// Telegram's forum arrangement. It used to be appended after the
 /// composer and before the footer, which trapped it between two
