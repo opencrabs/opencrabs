@@ -498,6 +498,48 @@ fn editor_dialog_scales_with_zoom() {
     }
 }
 
+/// The hint tooltip, the middle-scroll marker, the plan strip chip and the
+/// remote approval title must scale with zoom (#3536). Each took a fixed px
+/// text size, so they sat still while the chat grew. They now divide the
+/// base-px value by BASE_REM and hand it to rems(); the plan chip also measures
+/// its width at the zoom-scaled size so the pill tracks the label.
+#[test]
+fn remaining_surfaces_scale_with_zoom() {
+    let hint = include_str!("../hint.rs");
+    assert!(
+        hint.contains(".text_size(rems(11.0 / BASE_REM))")
+            && !hint.contains(".text_size(px(11.0))"),
+        "the hint tooltip stopped scaling with zoom (#3536)"
+    );
+    let middle = include_str!("../middle_scroll.rs");
+    assert!(
+        middle.contains(".text_size(rems(11.0 / BASE_REM))")
+            && !middle.contains(".text_size(px(11.0))"),
+        "the middle-scroll marker stopped scaling with zoom (#3536)"
+    );
+    let approval = include_str!("../remote_approval.rs");
+    assert!(
+        approval.contains(".text_size(rems(transcript::PLAIN_TEXT_SIZE / BASE_REM))")
+            && !approval.contains(".text_size(px("),
+        "the remote approval title stopped scaling with zoom (#3536)"
+    );
+    let strip = include_str!("../plan_strip.rs");
+    for want in [
+        ".text_size(rems(SMALL_TEXT_SIZE / BASE_REM))",
+        "line_width(window, label, SMALL_TEXT_SIZE * zoom)",
+    ] {
+        assert!(
+            strip.contains(want),
+            "the plan strip chip lost a zoom-scaling size (#3536): {}",
+            want
+        );
+    }
+    assert!(
+        !strip.contains(".text_size(px("),
+        "the plan strip chip pinned a fixed px text size again (#3536)"
+    );
+}
+
 /// The bottom topic row belongs ABOVE the composer dock, in
 /// Telegram's forum arrangement. It used to be appended after the
 /// composer and before the footer, which trapped it between two

@@ -5,6 +5,8 @@
 //! whose scroll handle may move.
 
 use super::*;
+use crate::theme::BASE_REM;
+use gpui::rems;
 use opencrabs::ui_core::scroll::{AutoScrollLanding, auto_scroll_delta, auto_scroll_landing};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -285,7 +287,7 @@ pub(super) fn install_drag_bridge() {}
 fn marker_arrow(glyph: &'static str, active: bool) -> Div {
     let palette = palette::current();
     div()
-        .text_size(px(11.0))
+        .text_size(rems(11.0 / BASE_REM))
         .text_color(rgb(if active {
             palette.accent
         } else {

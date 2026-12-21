@@ -14,10 +14,12 @@
 //! dispatch the same action.
 
 use gpui::{
-    AnyView, App, Context, IntoElement, Render, SharedString, Window, div, prelude::*, px, rgb,
+    AnyView, App, Context, IntoElement, Render, SharedString, Window, div, prelude::*, px, rems,
+    rgb,
 };
 
 use crate::composer_view;
+use crate::theme::BASE_REM;
 use crate::palette;
 
 /// What a microphone says on hover.
@@ -57,7 +59,7 @@ impl Render for Hint {
             .border_1()
             .border_color(rgb(theme.track))
             .bg(rgb(theme.panel_hi))
-            .text_size(px(11.0))
+            .text_size(rems(11.0 / BASE_REM))
             .text_color(rgb(theme.text_normal))
             .child(self.text.clone())
     }

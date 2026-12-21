@@ -15,6 +15,7 @@ use opencrabs::ui_core::remote_approval::{PendingApproval, Settled, outcome_of};
 use uuid::Uuid;
 
 use crate::dashboard_state::Dashboard;
+use crate::theme::BASE_REM;
 use crate::{logging, palette, transcript};
 
 /// The tallest the tool input gets on the card, in rems. Past it the input
@@ -72,7 +73,7 @@ pub(crate) fn card(
             div()
                 .w_full()
                 .min_w_0()
-                .text_size(px(transcript::PLAIN_TEXT_SIZE))
+                .text_size(rems(transcript::PLAIN_TEXT_SIZE / BASE_REM))
                 .text_color(rgb(p.text_normal))
                 .child(SharedString::from(title)),
         );
