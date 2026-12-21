@@ -247,6 +247,37 @@ mod is_default_channel_title {
     fn new_chat_is_default() {
         assert!(AgentService::is_default_channel_title("New Chat"));
     }
+
+    /// #3517: a session a paired crab opened over A2A was stamped
+    /// "A2A: <opening words>" and kept it forever, because the stamp was not
+    /// a placeholder and auto-title only replaces placeholders.
+    #[test]
+    fn a2a_stamp_is_default() {
+        // `a2a::handler::send` / `stream`: the first 60 chars of the message.
+        assert!(AgentService::is_default_channel_title(
+            "A2A: olha isto e diz-me o que achas do layout do rodapé quando"
+        ));
+        // `a2a::handler::slash`.
+        assert!(AgentService::is_default_channel_title("A2A: new session"));
+    }
+
+    #[test]
+    fn a2a_mention_is_not_default() {
+        assert!(!AgentService::is_default_channel_title("A2A: "));
+        assert!(!AgentService::is_default_channel_title(
+            "A2A gateway review"
+        ));
+        assert!(!AgentService::is_default_channel_title(
+            "Fix the A2A: scopes"
+        ));
+    }
+
+    /// The generated title carries no "A2A: " prefix, so the placeholder test
+    /// above can never match the name that replaced it.
+    #[test]
+    fn a2a_prefix_is_not_carried_into_the_new_title() {
+        assert_eq!(AgentService::extract_channel_prefix("A2A: new session"), "");
+    }
 }
 
 mod extract_channel_prefix {

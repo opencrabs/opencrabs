@@ -90,7 +90,6 @@ const MANAGE_METHODS: &[&str] = &[
     // #3410: the closed flag refuses new turns on the host's topic.
     "session/close",
     "session/approval-answer",
-    "blob/upload",
     "blob/fetch",
     // #3322: both write this host (one its upload store, one its own answer
     // row), so neither may ride a peer's read-only token.
@@ -213,6 +212,8 @@ fn scope_assignment_matrix() {
     // #3367: a reaction is the reader's own mark on a row it was sent, the
     // same class of write as the message itself, and it destroys nothing.
     assert_eq!(scope_for_method("message/react"), Some(SCOPE_SEND));
+    // #3476: an upload is the attachment half of a send.
+    assert_eq!(scope_for_method("blob/upload"), Some(SCOPE_SEND));
     for m in MANAGE_METHODS {
         assert_eq!(scope_for_method(m), Some(SCOPE_MANAGE), "{m}");
     }
@@ -247,6 +248,35 @@ fn session_create_takes_send_or_manage() {
     assert!(!method_allowed(&of(&[SCOPE_MANAGE]), "message/send"));
     assert!(!method_allowed(&of(&[SCOPE_SEND]), "session/delete"));
     assert!(method_allowed(&of(&[SCOPE_READ]), "no/such-method"));
+}
+
+/// #3476: every default pairing (`opencrabs connect`, the GUI share card)
+/// mints `read,send`, and `blob/upload` sat behind `a2a:manage`, so a paired
+/// window or phone could send a message but never attach a file to it. The
+/// upload rides `send` now; reading the host's disk (`blob/fetch`) and the
+/// destructive writes stay `manage`, and a manage-only pairing that could
+/// upload before keeps it.
+#[test]
+fn a_default_pairing_may_upload_but_not_fetch_or_delete() {
+    let of = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    let base = of(&[SCOPE_READ, SCOPE_SEND]);
+    assert!(
+        method_allowed(&base, "blob/upload"),
+        "a send pairing attaches"
+    );
+    assert!(
+        !method_allowed(&base, "blob/fetch"),
+        "but never reads the disk"
+    );
+    assert!(!method_allowed(&base, "session/delete"));
+    assert!(
+        !is_elevated(SCOPE_SEND),
+        "uploading needs no elevated scope"
+    );
+    assert!(method_allowed(&of(&[SCOPE_MANAGE]), "blob/upload"));
+    assert!(!method_allowed(&of(&[SCOPE_READ]), "blob/upload"));
+    assert!(!method_allowed(&of(&[SCOPE_COWORK]), "blob/upload"));
+    assert!(!method_allowed(&of(&[SCOPE_MANAGE]), "message/send"));
 }
 
 #[test]

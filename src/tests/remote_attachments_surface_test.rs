@@ -194,8 +194,8 @@ fn the_wire_carries_the_file_on_the_authenticated_route_only() {
 fn the_method_is_scoped_and_known() {
     assert_eq!(
         crate::remote::scopes::scope_for_method("blob/upload"),
-        Some(crate::remote::scopes::SCOPE_MANAGE),
-        "an upload writes on the host, so it is a write scope"
+        Some(crate::remote::scopes::SCOPE_SEND),
+        "an upload is the attachment half of a send, so it rides `send` (#3476)"
     );
     let known = include_str!("remote_scopes_test.rs");
     assert!(known.contains("\"blob/upload\""), "KNOWN_METHODS lists it");
