@@ -181,11 +181,37 @@ fn the_recording_mark_is_a_stop_square() {
         ..PlayerState::default()
     };
     let (slab, bytes) = frame_at(size, 0.0, state);
-    let mark_x = -slab.aspect + MARK_INSET;
-    // The centre of a stop square is solid, and the same point is a hole in
-    // the play triangle, whose base sits behind it.
+    // The stop owns the right end (#3535): its centre is solid there, and the
+    // left lane it used to share with the counter carries plain glass now.
+    let mark_x = slab.aspect - MARK_INSET;
     let centre = sample(&bytes, &slab, mark_x, 0.0).3;
     assert!(centre > 200, "the stop mark is not solid, alpha {centre}");
+    let left = sample(&bytes, &slab, -slab.aspect + MARK_INSET, 0.0).3;
+    assert!(
+        centre > left + 50,
+        "the stop did not move to the right end: {centre} then {left}"
+    );
+}
+
+#[test]
+fn the_stop_square_covers_more_than_its_old_corner() {
+    let size = small();
+    let state = PlayerState {
+        recording: true,
+        playing: true,
+        progress: 1.0,
+        ..PlayerState::default()
+    };
+    let (slab, bytes) = frame_at(size, 0.0, state);
+    let mark_x = slab.aspect - MARK_INSET;
+    // A point 0.21 out on both axes: outside the old 0.185 edge, inside the
+    // larger square the owner asked for (#3535). The old size left this point
+    // as glass, well under the solid threshold.
+    let corner = sample(&bytes, &slab, mark_x + 0.21, 0.21).3;
+    assert!(
+        corner > 200,
+        "the stop square stopped being the larger target, alpha {corner}"
+    );
 }
 
 #[test]

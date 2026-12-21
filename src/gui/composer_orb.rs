@@ -30,8 +30,10 @@
 //!   inside it works;
 //! - the body is thinner than the recording orb's, because a player is
 //!   something you read a message through, not something you look at alone;
-//! - the mark sits in its own lane at the left end, where the round play button
-//!   used to be, so the liquid never has to share the middle with it.
+//! - the player's mark sits in its own lane at the left end, where the round
+//!   play button used to be; the recording stop keeps the right end, clear of
+//!   the counter (#3535), so the liquid never has to share the middle with
+//!   either.
 //!
 //! The composer wears the same block while the microphone is open, in place of
 //! its input row, with the live levels in place of a take's peaks: one material,
@@ -134,8 +136,9 @@ const RIM_TOP_SIGMA: f32 = 0.085;
 
 // The mark ----------------------------------------------------------------
 
-/// How far in from the left edge the mark's centre sits, in units of half the
-/// height.
+/// How far in from the mark's own end the centre sits, in units of half the
+/// height. The player keeps the left end; the recording stop keeps the right
+/// (#3535).
 pub(crate) const MARK_INSET: f32 = 0.92;
 
 /// The play and pause marks, in units of half the height from their centre.
@@ -144,7 +147,9 @@ const GLYPH_APEX: f32 = 0.24;
 const GLYPH_BASE: f32 = -0.15;
 const GLYPH_BAR_INNER: f32 = 0.035;
 const GLYPH_BAR_OUTER: f32 = 0.155;
-const GLYPH_STOP: f32 = 0.185;
+/// The stop square is the recording block's primary control, so it is drawn
+/// half again the old edge: a target, not a speck (#3535).
+const GLYPH_STOP: f32 = 0.28;
 const GLYPH_GAIN: f32 = 0.72;
 
 /// How much a hovered block leans on its rim, so the target answers the pointer
@@ -705,7 +710,7 @@ pub(crate) fn paint(
     let hover = if state.hovered { HOVER_RIM } else { 0.0 };
     let feather = FEATHER_PX / (height as f32 * 0.5);
     let mark = state.mark();
-    let mark_x = -aspect + MARK_INSET;
+    let mark_x = mark_lane(aspect, mark);
     let travel = (aspect - TRACK_PAD).max(0.01);
     let head_x = -aspect + TRACK_PAD + state.progress.clamp(0.0, 1.0) * 2.0 * travel;
     // Where the waiting block's highlight is this frame, in the same units the
@@ -789,9 +794,10 @@ pub(crate) fn paint(
         let dome = smooth(-0.04, 0.04, -y);
 
         // The mark: a play triangle while paused, two bars while playing, a
-        // stop square while the microphone is open. It sits at the left end and
-        // punches through the light, so the seam frames it instead of washing
-        // it out.
+        // stop square while the microphone is open. The player's marks sit at
+        // the left end; the stop sits at the right, clear of the counter
+        // (#3535). Each punches through the light, so the seam frames it
+        // instead of washing it out.
         //
         // A waiting block draws none (#3092): there is nothing to press, so a
         // play triangle would be a control that answers nothing.
@@ -1412,6 +1418,18 @@ fn pause_mark(nx: f32, ny: f32, feather: f32) -> f32 {
     let vertical = (GLYPH_HALF_HEIGHT - ny.abs())
         .min((nx.abs() - GLYPH_BAR_INNER).min(GLYPH_BAR_OUTER - nx.abs()));
     smooth(-feather, feather, vertical)
+}
+
+/// The mark's centre along the block, in units of half the height.
+///
+/// The player's play and pause marks keep the left lane. The recording stop
+/// owns the right end instead: the counter sits top left, and a stop under it
+/// crowded one corner while the rest of the glass sat empty (#3535).
+fn mark_lane(aspect: f32, mark: Mark) -> f32 {
+    match mark {
+        Mark::Stop => aspect - MARK_INSET,
+        Mark::Play | Mark::Pause => -aspect + MARK_INSET,
+    }
 }
 
 /// Coverage of a stop square, anti-aliased by `feather`. The recording strip
