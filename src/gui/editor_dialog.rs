@@ -19,9 +19,10 @@ use std::sync::{Arc, Mutex};
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, ClickEvent, ClipboardItem, Context, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
-    ScrollHandle, ScrollWheelEvent, Window, canvas, div, fill, font, point, prelude::*, px, rgb,
-    rgba, size,
+    ScrollHandle, ScrollWheelEvent, Window, canvas, div, fill, font, point, prelude::*, px, rems,
+    rgb, rgba, size,
 };
+use crate::theme::BASE_REM;
 use opencrabs::ui_core::bang::EditorCommand;
 use opencrabs::ui_core::card::concentric_radius;
 use opencrabs::ui_core::editor_buffer::EditorBuffer;
@@ -63,14 +64,19 @@ pub(crate) enum EditorMode {
 pub(crate) struct EditorHitGrid {
     pub(crate) bounds: Bounds<Pixels>,
     pub(crate) char_width: f32,
+    /// The row height, padding and gutter as painted at the current zoom, so
+    /// the mouse handlers divide by exactly what the render pass drew (#3536).
+    pub(crate) line_height: f32,
+    pub(crate) padding: f32,
+    pub(crate) gutter_width: f32,
 }
 
-/// The raw view's fixed text geometry. Rendering and hit testing share these
-/// constants, so a click's pixel offset always divides out to the character
-/// the user aimed at, whatever the theme or rem size does (#3163). The
-/// padding and border are explicit pixels rather than `py_1()`/`border_1()`
-/// shorthands precisely so the height sum below and the hit test cannot
-/// drift apart when zoom changes the rem size (#3163).
+/// The raw view's base text geometry, scaled by the window zoom at paint.
+/// Rendering and hit testing share the scaled values through the hit grid, so
+/// a click's pixel offset always divides out to the character the user aimed
+/// at (#3163, #3536). The padding and border are explicit values rather than
+/// `py_1()`/`border_1()` shorthands precisely so the height sum below and the
+/// hit test cannot drift apart when zoom changes the rem size (#3163).
 const RAW_TEXT_SIZE: f32 = 13.0;
 const RAW_LINE_HEIGHT: f32 = 20.0;
 const RAW_GUTTER_WIDTH: f32 = 48.0;
@@ -389,12 +395,12 @@ impl super::Dashboard {
         }
         let rel_x = f32::from(position.x - grid.bounds.left());
         // The canvas bounds are the raw view's padding box, so the text rows
-        // start exactly RAW_PADDING below the bounds' top. Without this the
-        // last four pixels of every line would read as the next line down
-        // (#3163).
-        let rel_y = (f32::from(position.y - grid.bounds.top()) - RAW_PADDING).max(0.0);
-        let row = (rel_y / RAW_LINE_HEIGHT).floor() as usize;
-        let column = ((rel_x - RAW_GUTTER_WIDTH) / grid.char_width.max(1.0))
+        // start exactly the painted padding below the bounds' top. Without
+        // this the last pixels of every line would read as the next line down
+        // (#3163). The grid carries the zoom-scaled geometry (#3536).
+        let rel_y = (f32::from(position.y - grid.bounds.top()) - grid.padding).max(0.0);
+        let row = (rel_y / grid.line_height).floor() as usize;
+        let column = ((rel_x - grid.gutter_width) / grid.char_width.max(1.0))
             .round()
             .max(0.0) as usize
             + 1;
@@ -468,7 +474,15 @@ impl super::Dashboard {
             ScrollDelta::Pixels(delta) => f32::from(delta.y),
             ScrollDelta::Lines(delta) => delta.y,
         };
-        let mut shift = (delta_y / RAW_LINE_HEIGHT).trunc() as i32;
+        // Scroll a row at the height the view actually painted at this zoom,
+        // falling back to the base row height before the first paint (#3536).
+        let line_height = dialog
+            .hit_grid
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|grid| grid.line_height))
+            .unwrap_or(RAW_LINE_HEIGHT);
+        let mut shift = (delta_y / line_height).trunc() as i32;
         if shift == 0 && delta_y != 0.0 {
             shift = delta_y.signum() as i32;
         }
@@ -780,8 +794,9 @@ pub(crate) fn overlay(
     let width = (f32::from(viewport.width) - 120.0).clamp(420.0, 1040.0);
     let height = (f32::from(viewport.height) - 120.0).clamp(320.0, 760.0);
     let body_height = (height - 170.0).max(160.0);
-    let rows_visible =
-        (((body_height - 24.0) / RAW_LINE_HEIGHT).floor() as usize).clamp(6, VISIBLE_LINES);
+    let zoom = f32::from(window.rem_size()) / BASE_REM;
+    let rows_visible = (((body_height - 24.0) / (RAW_LINE_HEIGHT * zoom)).floor() as usize)
+        .clamp(6, VISIBLE_LINES);
     dialog.rows_visible = rows_visible;
     let named = dialog
         .path
@@ -851,7 +866,9 @@ pub(crate) fn overlay(
     } else {
         match dialog.mode {
             EditorMode::RichPreview => preview_view(dialog, body_height),
-            EditorMode::RawEdit => buffer_view(dialog, mouse_down, mouse_move, mouse_up, wheel),
+            EditorMode::RawEdit => {
+                buffer_view(dialog, zoom, mouse_down, mouse_move, mouse_up, wheel)
+            }
         }
     };
     // The face toggle sits in the header next to the close door: the report
@@ -995,6 +1012,7 @@ fn preview_thumb(scroll: ScrollHandle) -> impl IntoElement {
 /// clips them instead of shoving the layout around (#3163).
 fn buffer_view(
     dialog: &mut EditorDialog,
+    zoom: f32,
     mouse_down: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     mouse_move: impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static,
     mouse_up: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
@@ -1033,13 +1051,13 @@ fn buffer_view(
             .flex_row()
             .flex_none()
             .font_family(crate::fonts::current_mono())
-            .text_size(px(RAW_TEXT_SIZE))
-            .line_height(px(RAW_LINE_HEIGHT))
+            .text_size(rems(RAW_TEXT_SIZE / BASE_REM))
+            .line_height(rems(RAW_LINE_HEIGHT / BASE_REM))
             .whitespace_nowrap();
         let gutter = format!("{:>width$}", number, width = widest);
         row = row.child(
             div()
-                .w(px(RAW_GUTTER_WIDTH))
+                .w(rems(RAW_GUTTER_WIDTH / BASE_REM))
                 .flex_none()
                 .text_color(rgb(shown.text_faint))
                 .child(gutter),
@@ -1084,17 +1102,18 @@ fn buffer_view(
         .flex_col()
         .overflow_hidden()
         // The height is the border box: the rows themselves, the padding
-        // this view adds, and the one-pixel border each side. Sizing the
-        // content box exactly to the rows keeps the last line whole; the
-        // shorter box before this clipped half of it (#3163).
-        .h(px(rows as f32 * RAW_LINE_HEIGHT
-            + 2.0 * RAW_PADDING
+        // this view adds, and the one-pixel border each side. Rows and padding
+        // scale with the window zoom; the border stays a fixed pixel to match
+        // border_1(), so the sum still equals what paints and the last line
+        // stays whole (#3163, #3536).
+        .h(px(rows as f32 * RAW_LINE_HEIGHT * zoom
+            + 2.0 * RAW_PADDING * zoom
             + 2.0 * RAW_BORDER))
         .rounded(px(concentric_radius(8.0)))
         .border_1()
         .border_color(rgb(shown.track))
         .bg(rgb(shown.bg))
-        .py(px(RAW_PADDING))
+        .py(rems(RAW_PADDING / BASE_REM))
         .child(rows_div)
         // The hit grid is filled in paint, the only pass that knows where the
         // text column really landed. The canvas draws nothing; it exists so
@@ -1104,15 +1123,22 @@ fn buffer_view(
             canvas(
                 |_, _, _| (),
                 move |bounds, _, window, _| {
+                    let zoom = f32::from(window.rem_size()) / BASE_REM;
                     let mono = font(crate::fonts::current_mono());
                     let font_id = window.text_system().resolve_font(&mono);
                     let char_width = window
                         .text_system()
-                        .advance(font_id, px(RAW_TEXT_SIZE), 'M')
+                        .advance(font_id, px(RAW_TEXT_SIZE * zoom), 'M')
                         .map(|size| f32::from(size.width))
                         .unwrap_or(7.2);
                     if let Ok(mut slot) = grid.lock() {
-                        *slot = Some(EditorHitGrid { bounds, char_width });
+                        *slot = Some(EditorHitGrid {
+                            bounds,
+                            char_width,
+                            line_height: RAW_LINE_HEIGHT * zoom,
+                            padding: RAW_PADDING * zoom,
+                            gutter_width: RAW_GUTTER_WIDTH * zoom,
+                        });
                     }
                 },
             )

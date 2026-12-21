@@ -458,6 +458,46 @@ fn suggest_and_transcript_toggle_scale_with_zoom() {
     );
 }
 
+/// The raw editor view (!vi / !nano) must scale with zoom without breaking the
+/// click hit-test (#3163, #3536). Rendering and hit testing used to share fixed
+/// px constants; now the rows paint at rems() and the hit grid carries the
+/// zoom-scaled row height, padding and gutter measured at paint, so a click
+/// still divides out to the character the user aimed at at any zoom.
+#[test]
+fn editor_dialog_scales_with_zoom() {
+    let src = include_str!("../editor_dialog.rs");
+    for want in [
+        ".text_size(rems(RAW_TEXT_SIZE / BASE_REM))",
+        ".line_height(rems(RAW_LINE_HEIGHT / BASE_REM))",
+        ".w(rems(RAW_GUTTER_WIDTH / BASE_REM))",
+        ".py(rems(RAW_PADDING / BASE_REM))",
+        ".advance(font_id, px(RAW_TEXT_SIZE * zoom), 'M')",
+        "line_height: RAW_LINE_HEIGHT * zoom",
+        "padding: RAW_PADDING * zoom",
+        "gutter_width: RAW_GUTTER_WIDTH * zoom",
+        "let row = (rel_y / grid.line_height).floor() as usize;",
+    ] {
+        assert!(
+            src.contains(want),
+            "the raw editor lost a zoom-scaling size (#3536): {}",
+            want
+        );
+    }
+    for gone in [
+        ".text_size(px(RAW_TEXT_SIZE))",
+        ".line_height(px(RAW_LINE_HEIGHT))",
+        ".w(px(RAW_GUTTER_WIDTH))",
+        ".py(px(RAW_PADDING))",
+        "let row = (rel_y / RAW_LINE_HEIGHT).floor() as usize;",
+    ] {
+        assert!(
+            !src.contains(gone),
+            "the raw editor pinned a fixed px size again (#3536): {}",
+            gone
+        );
+    }
+}
+
 /// The bottom topic row belongs ABOVE the composer dock, in
 /// Telegram's forum arrangement. It used to be appended after the
 /// composer and before the footer, which trapped it between two
