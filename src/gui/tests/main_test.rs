@@ -4,7 +4,7 @@ use crate::dashboard_source::{DASHBOARD, production_half};
 use crate::directory_modal::directory_card_box;
 use crate::launch::{Launch, launch_intent, pick_initial_session, remember_open_session};
 use crate::overlays::cd_entries_for;
-use crate::pane_chrome::CHAT_MEASURE_FRACTION;
+use crate::pane_chrome::{CHAT_MEASURE_FRACTION, CHAT_MEASURE_MAX_PX};
 use crate::status::help_rows;
 use crate::topic_bar_view::topic_label;
 use crate::window_input::{QUIT_WINDOW, WHEEL_LINE_PX};
@@ -238,14 +238,11 @@ fn the_windows_own_turn_carries_the_retry_notice() {
     );
 }
 
-/// The single-pane conversation takes a proportion of its pane, so the
-/// measure is responsive at any resolution and never a fixed cap (#2586, #3532).
+/// The single-pane measure is a proportion of its pane up to a readable
+/// ceiling, then holds: responsive at any resolution, never a wall (#3532).
 #[test]
-fn chat_measure_scales_a_single_pane_proportionally() {
-    assert_eq!(
-        crate::chat_measure(2192.0, false),
-        2192.0 * CHAT_MEASURE_FRACTION
-    );
+fn chat_measure_scales_then_caps_a_single_pane() {
+    // Below the ceiling the measure tracks the pane proportionally.
     assert_eq!(
         crate::chat_measure(1000.0, false),
         1000.0 * CHAT_MEASURE_FRACTION
@@ -255,6 +252,9 @@ fn chat_measure_scales_a_single_pane_proportionally() {
         612.0 * CHAT_MEASURE_FRACTION
     );
     assert_eq!(crate::chat_measure(0.0, false), 0.0);
+    // Above it the measure caps at the readable maximum, however wide the pane.
+    assert_eq!(crate::chat_measure(2192.0, false), CHAT_MEASURE_MAX_PX);
+    assert_eq!(crate::chat_measure(4000.0, false), CHAT_MEASURE_MAX_PX);
 }
 
 /// A split window is exempt: a pane there takes the full span it is
@@ -280,7 +280,9 @@ fn no_measure_cap_reaches_a_split_pane() {
         .split_once(concat!("impl Render for ", "PaneView {"))
         .expect("the pane draws itself");
     assert!(
-        !rest.contains("chat_measure") && !rest.contains("CHAT_MEASURE_FRACTION"),
+        !rest.contains("chat_measure")
+            && !rest.contains("CHAT_MEASURE_FRACTION")
+            && !rest.contains("CHAT_MEASURE_MAX_PX"),
         "a split pane draws at its own full width, never at the measure"
     );
 

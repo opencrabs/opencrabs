@@ -516,22 +516,27 @@ pub(crate) fn split_pane_width(content: f32, stacked: bool, share: f32) -> f32 {
 }
 
 /// The share of its pane the single-pane conversation draws at (#2586, #3532).
-/// A fixed pixel cap stayed thin on a wide, high-resolution window: the measure
-/// never grew, so the slack fell to the margins. A proportion is responsive at
-/// any resolution, the column scales with the pane, and the transcript stays
-/// centred inside it so a line of body text never runs edge to edge as a wall.
+/// A proportion is responsive at any resolution: the column scales with the
+/// pane instead of staying a fixed pixel strip that looks thin on a wide,
+/// high-resolution window. The transcript stays centred inside it.
 pub(crate) const CHAT_MEASURE_FRACTION: f32 = 0.8;
+
+/// The widest the proportional measure may grow, in px (#3532). Without a
+/// ceiling a very wide pane draws an almost full-width wall of text, which is
+/// hard to read: the eye travels too far back to the left margin. The measure
+/// scales with the pane up to this readable maximum and then holds.
+pub(crate) const CHAT_MEASURE_MAX_PX: f32 = 1200.0;
 
 /// What the conversation draws at, given the pane it sits in and whether the
 /// window is split (#2586). A split window is exempt: every pane there takes
 /// its full span, however narrow, because a half-width pane is already the
-/// measure. A single pane takes a proportion of its own width, so the measure
-/// is responsive at any resolution and never a fixed pixel cap (#3532).
+/// measure. A single pane takes a proportion of its own width, capped at a
+/// readable maximum so it is responsive without becoming a wall (#3532).
 pub(crate) fn chat_measure(pane_width: f32, split: bool) -> f32 {
     if split {
         pane_width
     } else {
-        pane_width * CHAT_MEASURE_FRACTION
+        (pane_width * CHAT_MEASURE_FRACTION).min(CHAT_MEASURE_MAX_PX)
     }
 }
 
