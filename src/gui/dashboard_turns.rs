@@ -805,6 +805,11 @@ impl Dashboard {
         if text.is_empty() {
             return;
         }
+        // The turn belongs to the pane with the caret, not the chat leaf
+        // (#3538): a skill fired from the seeker or a prompt command must
+        // land in the session the user is looking at, not whichever one the
+        // transcript happens to hold.
+        let session = self.focused_pane();
         // A voice message is its transcription plus the clip it came from
         // (#3044), the same split `send_from_pane` makes: the agent reads the
         // words and the row keeps the marker that draws the clip.
@@ -830,7 +835,7 @@ impl Dashboard {
         // A send ends the offer (#2708): the buttons belonged to the turn that
         // made them, and leaving them up over a new question would send a
         // stale follow-up into it.
-        if let Some(sid) = self.chat_state.session() {
+        if let Some(sid) = session {
             agent_bridge::options_take(sid);
             // The keyboard's ring goes with it, or the next offer would arrive
             // already holding keys nobody handed it (#3101).
@@ -848,7 +853,7 @@ impl Dashboard {
         // user reaches for when the agent is offline. A line that starts with
         // a slash never becomes a turn (#2374).
         if let Some(outcome) = commands::parse_command(&text) {
-            self.run_command(outcome, self.chat_state.session(), cx);
+            self.run_command(outcome, session, cx);
             return;
         }
         // `!cmd` runs a shell command here, not a turn, as the terminal does (#2437).
@@ -857,7 +862,6 @@ impl Dashboard {
             // the command answers later and the reader may well have switched
             // by then (#3160). The id travels with the output, so the line
             // lands in the conversation that asked for it.
-            let session = self.chat_state.session();
             match session {
                 Some(id) => self.push_session_notice(id, format!("! {cmd}"), cx),
                 // With no conversation on screen there is nothing to own the
@@ -873,7 +877,7 @@ impl Dashboard {
         // because a command is not a turn: `/new` and `/sessions` still work
         // from a closed topic. The gate is shared with a paired crab's
         // composer (#3410).
-        if let Some(refusal) = self.sessions.closed_send_refusal(self.chat_state.session()) {
+        if let Some(refusal) = self.sessions.closed_send_refusal(session) {
             self.turn.live.notices.push(refusal.to_string());
             cx.notify();
             return;
@@ -899,7 +903,7 @@ impl Dashboard {
             // so this text is simply queued behind the turn. The messages the
             // walk took before it go back to wait when the recall is released
             // below, after this one, which is the order they were queued in.
-            match self.chat_state.session() {
+            match session {
                 Some(sid) => {
                     agent_bridge::queue_push(sid, Self::pending_message(text, display.clone()))
                 }
@@ -925,10 +929,10 @@ impl Dashboard {
             cx.notify();
             return;
         };
-        // The turn goes to the conversation on screen. With none open there
-        // is nothing to write into, so one is created and the text waits in
-        // the queue rather than vanishing into a session nobody is looking at.
-        let Some(sid) = self.chat_state.session() else {
+        // The turn goes to the focused pane's conversation. With none open
+        // there is nothing to write into, so one is created and the text waits
+        // in the queue rather than vanishing into a session nobody is looking at.
+        let Some(sid) = session else {
             self.composer
                 .unsent
                 .push(Self::pending_message(text, display.clone()));
