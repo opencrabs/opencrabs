@@ -129,8 +129,10 @@ pub struct RailChip {
     pub busy: bool,
 }
 
-/// The grouping rule both rails paint by (#2303, #3393): a child whose parent
-/// is one of the `visible` rows hangs off that parent as a chip. A topic whose
+/// The grouping rule both rails paint by (#2303, #3393): a child that is itself
+/// one of the `visible` rows, and whose parent is too, hangs off that parent as
+/// a chip. A topic the filter drops is neither a row nor a chip, so a planless
+/// sibling never rides along under the active plan chip (#3513). A topic whose
 /// parent is not on screen keeps its own row, so it is never hidden inside a
 /// card nobody can see. The local rail reads it through
 /// [`SessionsState::chip_children`], which adds the search-flat rule; a paired
@@ -142,7 +144,7 @@ pub fn chip_children_of(
     let visible: HashSet<uuid::Uuid> = visible.into_iter().collect();
     parents
         .iter()
-        .filter(|(_, parent)| visible.contains(*parent))
+        .filter(|(id, parent)| visible.contains(*parent) && visible.contains(*id))
         .map(|(id, _)| *id)
         .collect()
 }
