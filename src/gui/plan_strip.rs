@@ -895,12 +895,14 @@ pub fn scope_body(sections: &[ProseSection]) -> Vec<(ScopeLine, String)> {
 /// its `#`s. Numbered steps and everything else come through as written.
 pub fn scope_text(line: &str) -> String {
     let trimmed = line.trim();
+    // A bullet with nothing after it is a placeholder, not a line.
+    if trimmed == "-" || trimmed == "*" {
+        return String::new();
+    }
     let text = match trimmed
         .strip_prefix("- ")
         .or_else(|| trimmed.strip_prefix("* "))
     {
-        // A bullet with nothing after it is a placeholder, not a line.
-        Some(item) if item.trim().is_empty() => String::new(),
         Some(item) => {
             let mark = if line.starts_with([' ', '\t']) {
                 "◦"
