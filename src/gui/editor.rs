@@ -6088,7 +6088,7 @@ mod tests {
             "the glass draws a stop it cannot honour"
         );
         assert!(
-            body.contains(".left(px(16.0))"),
+            body.contains(".left(gpui::rems(1.0))"),
             "the counter keeps its inset off the card's edge (#3535)"
         );
         // Assembled rather than written out, so the assertion cannot match
