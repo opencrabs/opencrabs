@@ -30,6 +30,7 @@ pub mod pdf_text_layer;
 pub mod pdf_vision;
 pub mod plan_files;
 pub mod plan_mode;
+pub mod plan_prose;
 pub mod proc_snapshot;
 pub mod process;
 pub mod prompt_analyzer;
