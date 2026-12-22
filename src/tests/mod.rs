@@ -1517,6 +1517,7 @@ pub mod write_partial_view_guard_test;
 pub mod zhipu_endpoint_test;
 
 pub mod cache_not_reported_test;
+pub mod channel_session_default_provider_precedence_test;
 pub mod channel_session_inherit_enabled_test;
 pub mod chat_canvas_background_test;
 pub mod dock_icon_test;
