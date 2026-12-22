@@ -1421,12 +1421,14 @@ impl Dashboard {
         body
     }
 
-    /// A file drag is over the window right now. The moves arrive at the poll
-    /// cadence, so a few missed frames means the pointer left: no drag, no
-    /// overlay, and the next real drag re-arms it.
-    pub(crate) fn file_drag_active(&self) -> bool {
-        self.drag_seen
-            .is_some_and(|seen| seen.elapsed() < std::time::Duration::from_millis(400))
+    /// A file drag is over the window right now. The drag-move listener
+    /// arms the flag, and gpui holds the drag until the pointer leaves the
+    /// window or the drop lands. macOS only sends a move while the pointer
+    /// moves, so a timer would drop the overlay under a hand that paused
+    /// over the window; the live drag is the truth. An internal pane drag
+    /// never arms the flag, so it never lights this.
+    pub(crate) fn file_drag_active(&self, cx: &App) -> bool {
+        self.drag_seen && cx.has_active_drag()
     }
 
     /// Send typed text as an agent turn (or queue it behind the running

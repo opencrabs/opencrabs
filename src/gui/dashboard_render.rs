@@ -3176,10 +3176,11 @@ impl Render for Dashboard {
                 }
             }))
             // Light the target while a Finder drag is over the window. The
-            // moves are what carry the flag; the drop consumes it.
+            // moves arm the flag; the drop consumes it and the poll tick
+            // retires it once the drag is gone.
             .on_drag_move::<ExternalPaths>(cx.listener(
                 |this, _ev: &DragMoveEvent<ExternalPaths>, _window, cx| {
-                    this.drag_seen = Some(std::time::Instant::now());
+                    this.drag_seen = true;
                     cx.notify();
                 },
             ))
@@ -3187,7 +3188,7 @@ impl Render for Dashboard {
             // local path as text, in the composer the keyboard owns (#3491).
             .on_drop::<ExternalPaths>(cx.listener(|this, ev: &ExternalPaths, window, cx| {
                 let paths = ev.paths().to_vec();
-                this.drag_seen = None;
+                this.drag_seen = false;
                 // A drop belongs to the composer the keyboard owns, which in a
                 // split is the focused pane's own field (#2610).
                 let composer = this.composer_entity(cx);
@@ -3985,7 +3986,7 @@ impl Render for Dashboard {
         // The drop target: a Finder drag tints the whole window so the target
         // is never guessed. It paints above both panes and vanishes the
         // moment the drag ends.
-        if self.file_drag_active() {
+        if self.file_drag_active(cx) {
             root = root.child(
                 div()
                     .absolute()

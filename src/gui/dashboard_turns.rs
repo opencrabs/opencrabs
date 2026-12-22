@@ -1307,10 +1307,11 @@ impl Dashboard {
             }
             self.open_session(session, cx);
         }
-        // Retire a drag whose moves stopped before the drop arrived: the
-        // window must not stay tinted after the pointer leaves it.
-        if self.drag_seen.is_some() && !self.file_drag_active() {
-            self.drag_seen = None;
+        // Retire the flag once gpui let the drag go (the pointer left the
+        // window or the drop landed): the window must not stay tinted after
+        // either.
+        if self.drag_seen && !cx.has_active_drag() {
+            self.drag_seen = false;
             cx.notify();
         }
         let models_changed = self.poll_model_fetches();

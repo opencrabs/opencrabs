@@ -466,12 +466,13 @@ pub(crate) struct Dashboard {
     pub(crate) dragging_rail: bool,
     /// The pointer x and rail width when the drag began, in pixels.
     pub(crate) drag_from: Option<(f32, f32)>,
-    /// When the last external file-drag move was seen. gpui turns a Finder
-    /// drag into a synthetic drag of `ExternalPaths` but keeps `active_drag`
-    /// private, so freshness is how a drag that leaves the window stops
-    /// counting: the poll tick retires the flag a few frames after the moves
-    /// stop, and the drop clears it outright.
-    pub(crate) drag_seen: Option<std::time::Instant>,
+    /// Whether an external file-drag move was seen, so the drop overlay is
+    /// armed. gpui turns a Finder drag into a synthetic drag of
+    /// `ExternalPaths`; the flag only says the drag was a file drag, and
+    /// `App::has_active_drag` says whether it is still alive: the poll tick
+    /// clears the flag once gpui lets the drag go, and the drop clears it
+    /// outright.
+    pub(crate) drag_seen: bool,
     /// Where the right press that opened the rail's context menu landed, in
     /// window coordinates. The card opens just past the rail at that
     /// height instead of over the row it belongs to (#2742).

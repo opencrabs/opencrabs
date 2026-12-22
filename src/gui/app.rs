@@ -693,7 +693,7 @@ pub(crate) fn run() {
                         help_scroll: ScrollHandle::new(),
                         dragging_rail: false,
                         drag_from: None,
-                        drag_seen: None,
+                        drag_seen: false,
                         rail_menu_at: None,
                         rail_live: HashMap::new(),
                         rail_swipe: None,

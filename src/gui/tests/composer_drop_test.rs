@@ -11,6 +11,8 @@ use std::path::PathBuf;
 
 const EDITOR: &str = include_str!("../editor.rs");
 const RENDER: &str = include_str!("../dashboard_render.rs");
+const SCREENS: &str = include_str!("../dashboard_screens.rs");
+const TURNS: &str = include_str!("../dashboard_turns.rs");
 
 #[test]
 fn a_drop_sorts_files_from_folders() {
@@ -76,6 +78,54 @@ fn the_drop_handler_inserts_folder_text_on_the_focused_composer() {
     assert!(
         drop.contains("attach_dropped_paths"),
         "the drop routes folders to text, not only files to chips"
+    );
+}
+
+#[test]
+fn the_drop_overlay_stays_up_while_the_drag_is_live() {
+    // The drag-move listener arms the overlay and the drop clears it. That
+    // listener sees every move of the drag, folder or file alike, so the
+    // tint cannot depend on what the drag carries.
+    let arm = RENDER
+        .split(".on_drag_move::<ExternalPaths>(")
+        .nth(1)
+        .and_then(|rest| rest.split(".on_drop::<ExternalPaths>(").next())
+        .expect("the ExternalPaths drag-move listener");
+    assert!(
+        arm.contains("this.drag_seen = true;"),
+        "a drag move arms the overlay"
+    );
+    // macOS sends no move while the pointer pauses, so a freshness timer
+    // dropped the tint under a hand that stopped over the window. The live
+    // drag decides instead.
+    let active = SCREENS
+        .split("pub(crate) fn file_drag_active(&self, cx: &App) -> bool {")
+        .nth(1)
+        .and_then(|rest| rest.split('\n    }').next())
+        .expect("file_drag_active");
+    assert!(
+        active.contains("self.drag_seen && cx.has_active_drag()"),
+        "the overlay follows the live drag, not a timer"
+    );
+    assert!(
+        !active.contains("from_millis("),
+        "no freshness window may time a paused drag out"
+    );
+    // The overlay is painted while that says yes, and the poll tick clears
+    // the flag once gpui lets the drag go.
+    assert!(
+        RENDER.contains("if self.file_drag_active(cx) {"),
+        "the overlay paints on the live-drag answer"
+    );
+    let retire = TURNS
+        .split("if self.drag_seen && !cx.has_active_drag() {")
+        .nth(1)
+        .and_then(|rest| rest.split('\n').nth(1))
+        .expect("the poll tick retires the flag");
+    assert_eq!(
+        retire.trim(),
+        "self.drag_seen = false;",
+        "a drag that left the window never tints it again"
     );
 }
 
