@@ -488,8 +488,8 @@ fn the_block_is_the_thing_that_stops_it() {
         "a surface that draws a stop and answers nothing is worse than none"
     );
     assert!(
-        block.contains("measure_width"),
-        "a block that never learns its width is drawn at the wrong aspect"
+        block.contains("measure_size"),
+        "a block that never learns its size is drawn at the wrong aspect"
     );
     // The row's microphone is only the idle mark now: a take is not stopped
     // from a glyph the size of a full stop.

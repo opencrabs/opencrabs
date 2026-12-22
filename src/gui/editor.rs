@@ -1229,10 +1229,7 @@ impl Editor {
                 &self.voice_levels,
                 palette::current().red,
                 crate::composer_orb::hovering(crate::composer_orb::BLOCK_ID),
-                (
-                    crate::composer_orb::measured_width(),
-                    crate::composer_orb::BLOCK_HEIGHT,
-                ),
+                crate::composer_orb::measured_size(),
             );
             changed = true;
         }
@@ -4034,14 +4031,15 @@ fn voice_block(
             }),
         )
         .child(gpui::img(block.frame(cx)).absolute().inset_0().size_full())
-        // Measured during paint, after layout: the worker needs a width in
-        // points, and the only place that knows it is the box that was just
-        // given one.
+        // Measure both dimensions after layout so the worker raster matches
+        // the zoomed box's aspect ratio and keeps the stop mark clear of text.
         .child(
             gpui::canvas(
-                |bounds, _window, _cx| bounds.size.width,
-                |_bounds, width, _window, _cx| {
-                    crate::composer_orb::measure_width(f32::from(width));
+                |bounds, _window, _cx| {
+                    (f32::from(bounds.size.width), f32::from(bounds.size.height))
+                },
+                |_bounds, size, _window, _cx| {
+                    crate::composer_orb::measure_size(size);
                 },
             )
             .absolute()
@@ -6082,8 +6080,8 @@ mod tests {
             "the block is sized but its texture is never taken"
         );
         assert!(
-            body.contains("measure_width"),
-            "the width the row gave the block never reaches the worker"
+            body.contains("measure_size"),
+            "the size the row gave the block never reaches the worker"
         );
         assert!(
             body.contains("this.toggle_dictation(TakeEnd::Park, cx)"),

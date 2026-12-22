@@ -402,11 +402,7 @@ fn orb_and_player_scale_with_zoom() {
             want
         );
     }
-    for gone in [
-        ".text_size(px(",
-        ".w(px(width))",
-        ".h(px(PLAYER_POINTS.1))",
-    ] {
+    for gone in [".text_size(px(", ".w(px(width))", ".h(px(PLAYER_POINTS.1))"] {
         assert!(
             !orb.contains(gone),
             "the orb/player pinned a fixed px size again (#3536): {}",
@@ -417,6 +413,17 @@ fn orb_and_player_scale_with_zoom() {
     assert!(
         editor.contains("crate::composer_orb::BLOCK_HEIGHT / crate::theme::BASE_REM"),
         "the recording block height stopped scaling with zoom (#3536)"
+    );
+    assert!(
+        editor.contains("crate::composer_orb::measure_size(size)")
+            && editor.contains("crate::composer_orb::measured_size()"),
+        "the recording raster stopped matching the zoomed block bounds"
+    );
+    assert!(
+        orb.contains("let points = measured_size();")
+            && orb.contains("static BLOCK_SIZE: Cell<(f32, f32)>")
+            && orb.contains("pub(crate) fn measured_size() -> (f32, f32)"),
+        "the live raster stopped using both measured dimensions"
     );
     let transcript = include_str!("../transcript.rs");
     assert!(

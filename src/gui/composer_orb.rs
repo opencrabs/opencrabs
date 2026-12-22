@@ -511,7 +511,7 @@ struct SlabInput {
 
 impl LiveSlab {
     pub(crate) fn start(colour: u32) -> Self {
-        let points = (measured_width(), BLOCK_HEIGHT);
+        let points = measured_size();
         let (width, height) = pixels(points, block_scale(points.0));
         let mut surface = Slab::new(width, height);
         let input = Arc::new(Mutex::new(SlabInput {
@@ -644,27 +644,30 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 thread_local! {
-    /// The width the composer row gave the block, written during the paint
-    /// phase of the frame that drew it.
-    static BLOCK_WIDTH: Cell<f32> = const { Cell::new(0.0) };
+    /// The size the composer row gave the block, written during paint.
+    static BLOCK_SIZE: Cell<(f32, f32)> = const { Cell::new((0.0, 0.0)) };
 }
 
-/// Record the width the composer handed the block this frame.
-pub(crate) fn measure_width(width: f32) {
-    BLOCK_WIDTH.with(|cell| cell.set(width));
+/// Record the block's on-screen size so its raster uses the same aspect ratio.
+pub(crate) fn measure_size(size: (f32, f32)) {
+    BLOCK_SIZE.with(|cell| cell.set(size));
 }
 
-/// The width to draw at: the last one the row measured, or the fallback before
-/// the first frame has been laid out.
-pub(crate) fn measured_width() -> f32 {
-    BLOCK_WIDTH.with(|cell| {
-        let width = cell.get();
-        if width > 0.0 {
-            width
+/// The last measured block size, or its base size before the first layout.
+pub(crate) fn measured_size() -> (f32, f32) {
+    BLOCK_SIZE.with(|cell| {
+        let size = cell.get();
+        if size.0 > 0.0 && size.1 > 0.0 {
+            size
         } else {
-            BLOCK_FALLBACK_WIDTH
+            (BLOCK_FALLBACK_WIDTH, BLOCK_HEIGHT)
         }
     })
+}
+
+/// The block width, used when fitting sent and pending players.
+pub(crate) fn measured_width() -> f32 {
+    measured_size().0
 }
 
 /// The warm hue this accent asks for, taken the short way round the wheel.
