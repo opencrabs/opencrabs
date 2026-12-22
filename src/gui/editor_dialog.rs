@@ -16,13 +16,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::theme::BASE_REM;
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, ClickEvent, ClipboardItem, Context, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
     ScrollHandle, ScrollWheelEvent, Window, canvas, div, fill, font, point, prelude::*, px, rems,
     rgb, rgba, size,
 };
-use crate::theme::BASE_REM;
 use opencrabs::ui_core::bang::EditorCommand;
 use opencrabs::ui_core::card::concentric_radius;
 use opencrabs::ui_core::editor_buffer::EditorBuffer;

@@ -19,8 +19,8 @@ use gpui::{
 };
 
 use crate::composer_view;
-use crate::theme::BASE_REM;
 use crate::palette;
+use crate::theme::BASE_REM;
 
 /// What a microphone says on hover.
 ///
