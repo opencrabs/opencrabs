@@ -1079,12 +1079,12 @@ fn the_editing_view_draws_its_chips_and_its_width_from_the_taps() {
     // The chip row: nothing without a session or with a turn in flight,
     // Approve only behind Both, Discard wherever there is a decision.
     let row = body
-        .split("if let Some(actions) = actions {")
+        .split("if let Some(actions) = actions")
         .nth(1)
         .and_then(|rest| rest.split("Some(col)").next())
         .expect("the chip row");
     assert!(
-        row.contains("if matches!(taps, ApprovalTaps::Both | ApprovalTaps::Blocked) {"),
+        row.contains("&& matches!(taps, ApprovalTaps::Both | ApprovalTaps::Blocked)"),
         "a card with no session or a turn in flight offers no chip: {row}"
     );
     assert!(
