@@ -181,7 +181,11 @@ fn the_offer_line_names_the_way_back_to_the_field() {
 /// three rows of one surface started on three different columns.
 #[test]
 fn the_field_pads_the_same_sides_as_the_card_around_it() {
-    let field = region(EDITOR, ".when(!self.docked, |d| {", ".line_height(gpui::rems(1.375))");
+    let field = region(
+        EDITOR,
+        ".when(!self.docked, |d| {",
+        ".line_height(gpui::rems(1.375))",
+    );
     assert!(
         field.contains(".px(if self.docked {") && field.contains("transcript::card_inset()"),
         "the docked field pads the card's own column"
