@@ -1217,7 +1217,9 @@ impl Dashboard {
         .detach();
     }
 
-    /// The two taps a plan waiting on approval offers (#2755).
+    /// The two taps a plan waiting on approval offers (#2755), and the
+    /// disclosure of its scope row (#3542), which flips window state instead
+    /// of sending anything.
     ///
     /// They send the literal commands the terminal and Telegram send, through
     /// the composer path that parses them, so a tap and a typed `/execute` are
@@ -1235,9 +1237,19 @@ impl Dashboard {
             cx.stop_propagation();
             this.send_turn_to(session, "/discard".to_string(), None, cx);
         });
+        // The `Plan scope` row (#3542). The plan is read at click time: this
+        // handler outlives the frame that minted it, and the card it was
+        // minted for can be showing another plan by then.
+        let scope = cx.listener(move |this, _ev: &gpui::ClickEvent, _window, cx| {
+            cx.stop_propagation();
+            if let Some(plan) = this.plan.document().map(|plan| plan.id) {
+                this.toggle_plan_scope(plan, cx);
+            }
+        });
         plan_strip::PlanActions {
             on_approve: std::rc::Rc::new(approve),
             on_discard: std::rc::Rc::new(discard),
+            on_toggle_scope: std::rc::Rc::new(scope),
         }
     }
 

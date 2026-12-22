@@ -256,7 +256,7 @@ fn the_approval_card_is_drawn_where_the_taps_can_be_pressed() {
         .and_then(|rest| rest.split("\n    fn ").next())
         .expect("panes body");
     assert!(
-        panes.contains("editing_view(busy, Some(&actions), window)"),
+        panes.contains("editing_view(busy, Some(&actions), scope_open, window)"),
         "a split pane draws the waiting plan, not just the running one"
     );
     // The unsplit card moved out of the strip block and into the
@@ -274,7 +274,7 @@ fn the_approval_card_is_drawn_where_the_taps_can_be_pressed() {
         })
         .expect("the trailing rows block");
     assert!(
-        unsplit.contains("editing_view(busy, actions.as_ref(), window)"),
+        unsplit.contains("editing_view(busy, actions.as_ref(), scope_open, window)"),
         "the unsplit window draws the waiting plan"
     );
 
@@ -1205,7 +1205,7 @@ fn every_caller_tells_the_card_whether_a_turn_is_running() {
         .expect("panes body");
     assert!(
         chat_leaf.contains("let busy = self.running_here(*session, cx);")
-            && chat_leaf.contains("editing_view(busy, Some(&actions), window)"),
+            && chat_leaf.contains("editing_view(busy, Some(&actions), scope_open, window)"),
         "the chat leaf of a split hands the card the command's own test: {chat_leaf}"
     );
     let unsplit = render
@@ -1218,11 +1218,11 @@ fn every_caller_tells_the_card_whether_a_turn_is_running() {
         .expect("the trailing rows block");
     assert!(
         unsplit.contains("let busy = open.is_some_and(|session| self.running_here(session, cx));")
-            && unsplit.contains("editing_view(busy, actions.as_ref(), window)"),
+            && unsplit.contains("editing_view(busy, actions.as_ref(), scope_open, window)"),
         "the unsplit window hands the card the same test: {unsplit}"
     );
     assert!(
-        pane.contains(".editing_view(self.busy, Some(&actions), window)"),
+        pane.contains(".editing_view(self.busy, Some(&actions), scope_open, window)"),
         "a pane's card reads the turn the pane itself runs: {pane}"
     );
     for (name, src) in [

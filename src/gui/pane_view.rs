@@ -274,15 +274,21 @@ impl PaneView {
         // width is the one the walk measured for this leaf.
         let pane_h = plan_strip::pane_height_budget(panes, window);
         let density = plan_strip::pane_density(panes, self.width, pane_h);
-        // A plan waiting on approval is the one card a pane must not lose in a
-        // split (#2755): it is the only place the tap lives.
-        let actions = plan_strip::PlanActions {
-            on_approve: self.plan_tap("/execute"),
-            on_discard: self.plan_tap("/discard"),
-        };
         // The plan file is re-read on this path, with its mtime as the cache
         // key: a rewritten plan redraws on the next frame.
         self.plan.refresh();
+        // A plan waiting on approval is the one card a pane must not lose in a
+        // split (#2755): it is the only place the tap lives. Its scope row
+        // (#3542) is keyed on the plan the card is showing, so the plan is
+        // read after the refresh above, and the open set is the window's.
+        let scope_plan = self.plan.document().map(|plan| plan.id);
+        let scope_open =
+            scope_plan.is_some_and(|plan| owner.read(cx).plan_scope_expanded.contains(&plan));
+        let actions = plan_strip::PlanActions {
+            on_approve: self.plan_tap("/execute"),
+            on_discard: self.plan_tap("/discard"),
+            on_toggle_scope: self.plan_scope_tap(scope_plan),
+        };
         // The offers and the live plan card are rows of the conversation now
         // (#3139): they scroll with the pane's history instead of holding the
         // bottom of it, the way the window's chat already does. The order is
@@ -342,7 +348,7 @@ impl PaneView {
         // (#3514).
         if let Some(view) = self
             .plan
-            .editing_view(self.busy, Some(&actions), window)
+            .editing_view(self.busy, Some(&actions), scope_open, window)
             .or_else(|| self.plan.pane_view(density, expanded, window))
         {
             let weak = self.window.clone();
@@ -413,6 +419,23 @@ impl PaneView {
                 let _ = weak.update(cx, |this, cx| {
                     this.send_turn_to(session, command.to_string(), None, cx);
                 });
+            },
+        )
+    }
+
+    /// The scope row of the approval card (#3542): the pane asks the window
+    /// that owns the open set, so a plan opened here is open wherever its card
+    /// is drawn. `plan` is the plan the card was built for; with none there is
+    /// no row to press, and the tap does nothing.
+    fn plan_scope_tap(&self, plan: Option<Uuid>) -> ClickHandler {
+        let weak = self.window.clone();
+        Rc::new(
+            move |_ev: &ClickEvent, _window: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                let Some(plan) = plan else {
+                    return;
+                };
+                let _ = weak.update(cx, |this, cx| this.toggle_plan_scope(plan, cx));
             },
         )
     }

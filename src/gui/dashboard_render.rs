@@ -4391,9 +4391,15 @@ impl Dashboard {
             // nothing to press (#3514). The same test the command runs.
             let busy = open.is_some_and(|session| self.running_here(session, cx));
             self.plan.refresh();
+            // Whether this plan's scope row is open (#3542), read off the plan
+            // the refresh just loaded.
+            let scope_open = self
+                .plan
+                .document()
+                .is_some_and(|plan| self.plan_scope_expanded.contains(&plan.id));
             let card = self
                 .plan
-                .editing_view(busy, actions.as_ref(), window)
+                .editing_view(busy, actions.as_ref(), scope_open, window)
                 .or_else(|| self.plan.view(window));
             if let Some(plan_view) = card {
                 rows.push(plan_view.into_any_element());

@@ -13,7 +13,7 @@
 //! the design document beside it are the cache key, and a rewritten plan
 //! redraws on the next frame.
 
-use super::icon::disclosure_icon;
+use super::icon::{collapse_icon, disclosure_icon};
 use crate::palette;
 use crate::theme::BASE_REM;
 use crate::transcript::{
@@ -22,6 +22,7 @@ use crate::transcript::{
 };
 use opencrabs::ui_core::card::{glass_fill, session_edge};
 use opencrabs::ui_core::plan_history::{COMPLETED_PLAN_FOOTER, CompletedPlanView};
+use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -32,6 +33,7 @@ use gpui::{
 };
 use opencrabs::tui::plan::{PlanDocument, PlanStatus, PlanTask, TaskStatus};
 use opencrabs::utils::plan_mode::{ApproveBlocker, DesignDoc, approve_blocker};
+use opencrabs::utils::plan_prose::{ProseSection, prose_sections_from_md_body};
 
 /// The strip's state: the plan file it is showing, the stamp it last read,
 /// and the parsed document.
@@ -61,9 +63,16 @@ pub struct PlanStripState {
     /// would go through (#3514). The command's own test, run on the same two
     /// files, so the card and the command cannot disagree.
     blocker: Option<ApproveBlocker>,
+    /// The design prose of the plan, cut into sections (#3542): what the
+    /// approval card shows behind its `Plan scope` row. Read with the blocker,
+    /// under the same design stamp. `None` when the plan has no prose: a
+    /// checklist plan, a design that is still the empty scaffold, or a plan
+    /// that came from a paired crab. Then the card draws no row.
+    scope: Option<Vec<ProseSection>>,
 }
 
-/// The two taps a plan waiting on approval offers (#2755).
+/// The taps a plan waiting on approval offers (#2755), and the disclosure of
+/// its scope row (#3542).
 ///
 /// The window mints them: only its own view can build a listener, and only it
 /// knows which session the card belongs to. The card stays a pure draw.
@@ -73,6 +82,9 @@ pub struct PlanActions {
     pub on_approve: ClickHandler,
     /// `🗑️ Discard`: sends `/discard`.
     pub on_discard: ClickHandler,
+    /// The `Plan scope` row (#3542): opens and closes the design prose of the
+    /// plan the card is asking to have approved.
+    pub on_toggle_scope: ClickHandler,
 }
 
 /// What the strip last read from disk (#2805, #3514): the plan file's last
@@ -106,6 +118,7 @@ impl PlanStripState {
         self.design_stamp = None;
         self.doc = None;
         self.blocker = None;
+        self.scope = None;
         self.refresh();
     }
 
@@ -131,8 +144,10 @@ impl PlanStripState {
         self.design_stamp = None;
         // The host owns a paired crab's design, so nothing here can say
         // whether its Approve would answer. No blocker: the card offers what
-        // it offered before the gate existed.
+        // it offered before the gate existed. No scope either (#3542): the
+        // host's design does not travel with the document.
         self.blocker = None;
+        self.scope = None;
         self.doc = match self.remote.as_ref().and_then(|(_, plan)| plan.as_ref()) {
             Some(plan) => match serde_json::from_value::<PlanDocument>(plan.clone()) {
                 Ok(doc) => Some(doc),
@@ -181,9 +196,14 @@ impl PlanStripState {
         // now (#3514). Only an Editing plan carries the question; a design
         // that is not there says so through `present`, and one that cannot
         // be read reads as the empty body the command reads too.
+        self.scope = None;
         self.blocker = match (self.doc.as_ref(), design_path.as_deref()) {
             (Some(plan), Some(path)) if matches!(plan.status, PlanStatus::Editing) => {
                 let body = std::fs::read_to_string(path).unwrap_or_default();
+                // The same file, cut into the sections the card shows behind
+                // its scope row (#3542). A design that is still the empty
+                // scaffold gives `None`, so that card shows no row.
+                self.scope = prose_sections_from_md_body(&body);
                 approve_blocker(
                     plan,
                     DesignDoc {
@@ -217,6 +237,12 @@ impl PlanStripState {
     /// Approve, so a tap and the typed command give the same answer.
     pub fn blocker(&self) -> Option<&ApproveBlocker> {
         self.blocker.as_ref()
+    }
+
+    /// The design prose the card shows behind its `Plan scope` row (#3542), or
+    /// `None` when the plan has none and the card draws no row.
+    pub fn scope(&self) -> Option<&[ProseSection]> {
+        self.scope.as_deref()
     }
 
     /// The plan this strip last read (#2691). The window's chime pass walks
@@ -312,10 +338,17 @@ impl PlanStripState {
     /// [`approval_taps`], which reads the turn, the session and the blocker
     /// `/execute` would answer with, so a plan the command refuses says why
     /// instead of offering a tap that would be refused.
+    ///
+    /// The plan's scope rides under the head line (#3542): a `Plan scope` row
+    /// with the design's section headings, closed until `scope_expanded` is
+    /// set and then open to the prose itself. The window owns that state, per
+    /// plan, the way it owns the checklist's own disclosure; a plan with no
+    /// prose draws no row.
     pub fn editing_view(
         &self,
         busy: bool,
         actions: Option<&PlanActions>,
+        scope_expanded: bool,
         window: &Window,
     ) -> Option<Div> {
         let plan = self.doc.as_ref()?;
@@ -329,6 +362,9 @@ impl PlanStripState {
             .map(|(_, line)| line)
             .unwrap_or_default();
         let tail = approval_tail(taps, self.blocker());
+        // The design's sections on one line, while the scope row is closed
+        // (#3542). `None` when the plan has no prose, and then no row.
+        let scope = scope_peek(self.scope());
         // The card is as wide as the widest thing it draws (#3124): the head
         // row, every visible task, the line under them, and the chips it
         // offers. Anything narrower would cut the row it was measured from;
@@ -343,6 +379,12 @@ impl PlanStripState {
         }
         for (_, line) in &tail {
             widths.push(line_width(window, line, card_text_size(window)));
+        }
+        // The scope row is budgeted as its one closed line (#3542). The prose
+        // under it wraps at whatever the card came out as, so it never sets
+        // the width.
+        if let Some(peek) = &scope {
+            widths.push(scope_row_width(window, peek));
         }
         match taps {
             ApprovalTaps::Both => widths.push(
@@ -374,6 +416,26 @@ impl PlanStripState {
             col = col.child(card_line(head, palette::current().text_muted));
         } else {
             col = col.child(progress_header_row(plan, head));
+        }
+        // The scope sits under the head and over the checklist, where
+        // Telegram's card puts its expandables (#3542). Open, the prose is a
+        // scroll block under the row, so the row that was clicked stays put.
+        if let Some(peek) = scope {
+            col = col.child(scope_row(
+                plan,
+                peek,
+                scope_expanded,
+                actions.map(|actions| actions.on_toggle_scope.clone()),
+            ));
+            if scope_expanded {
+                col = col.child(scope_body_view(
+                    plan,
+                    self.scope().unwrap_or_default(),
+                    window,
+                ));
+            }
+        }
+        if !plan.tasks.is_empty() {
             col = task_rows(col, plan);
         }
         for (kind, line) in tail {
@@ -772,6 +834,205 @@ fn action_chip(id: String, label: &str, handler: ClickHandler) -> Stateful<Div> 
             cx.stop_propagation();
         })
         .on_click(move |event, window, cx| handler(event, window, cx))
+}
+
+/// What the approval card calls the design prose it shows (#3542).
+pub const SCOPE_LABEL: &str = "Plan scope";
+
+/// One line of an open scope (#3542): a section's heading, or a line of the
+/// prose under it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeLine {
+    /// A `##` heading of the design.
+    Heading,
+    /// One line of the section's markdown, as plain text.
+    Body,
+}
+
+/// The scope row's text while it is closed (#3542): the label, then every
+/// section heading of the design in order, so a reader sees what the plan
+/// covers before opening it. `None` when the plan has no prose, and then the
+/// card draws no row at all.
+pub fn scope_peek(sections: Option<&[ProseSection]>) -> Option<String> {
+    let mut peek = String::from(SCOPE_LABEL);
+    for heading in sections?
+        .iter()
+        .filter_map(|section| section.heading.as_deref())
+    {
+        peek.push_str(" · ");
+        peek.push_str(heading);
+    }
+    Some(peek)
+}
+
+/// The lines an open scope draws under its row (#3542): each section's
+/// heading, then its prose as plain lines. The preamble before the first
+/// `##`, which Telegram's card leaves outside its expandables, is kept and
+/// drawn without a heading: the desktop row folds everything, and that text
+/// is part of what is being approved.
+pub fn scope_body(sections: &[ProseSection]) -> Vec<(ScopeLine, String)> {
+    sections
+        .iter()
+        .flat_map(|section| {
+            let heading = section
+                .heading
+                .as_deref()
+                .map(|heading| (ScopeLine::Heading, heading.to_string()));
+            let body = section
+                .body
+                .lines()
+                .map(scope_text)
+                .filter(|line| !line.is_empty())
+                .map(|line| (ScopeLine::Body, line));
+            heading.into_iter().chain(body)
+        })
+        .collect()
+}
+
+/// One line of the design's markdown as the scope prints it (#3542). The card
+/// draws no markdown, so this stays light: bold marks dropped, a list item as
+/// a bullet (a hollow one when it sits under another item), a heading without
+/// its `#`s. Numbered steps and everything else come through as written.
+pub fn scope_text(line: &str) -> String {
+    let trimmed = line.trim();
+    let text = match trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+    {
+        // A bullet with nothing after it is a placeholder, not a line.
+        Some(item) if item.trim().is_empty() => String::new(),
+        Some(item) => {
+            let mark = if line.starts_with([' ', '\t']) {
+                "◦"
+            } else {
+                "•"
+            };
+            format!("{mark} {item}")
+        }
+        None => trimmed
+            .strip_prefix("### ")
+            .or_else(|| trimmed.strip_prefix("## "))
+            .or_else(|| trimmed.strip_prefix("# "))
+            .unwrap_or(trimmed)
+            .to_string(),
+    };
+    text.replace("**", "").trim().to_string()
+}
+
+/// Open or close the scope of one plan (#3542). Pure, so the rule is testable
+/// without a window: a plan outside the set is closed and one inside it is
+/// open, and a plan the window has never seen starts closed.
+pub fn toggle_scope(open: &mut HashSet<uuid::Uuid>, plan: uuid::Uuid) {
+    if !open.remove(&plan) {
+        open.insert(plan);
+    }
+}
+
+/// The scope row of the approval card (#3542): the disclosure, then the label
+/// and the headings on one line, cut at the card's edge. Closed and open draw
+/// the same row; only the chevron turns and the prose appears under it, so
+/// the row the reader clicked does not move away from under the pointer.
+///
+/// Without a tap the row is still drawn, for the caller that has no session
+/// to send through: the plan still says what it covers.
+fn scope_row(
+    plan: &PlanDocument,
+    peek: String,
+    expanded: bool,
+    toggle: Option<ClickHandler>,
+) -> Stateful<Div> {
+    let p = palette::current();
+    let mut row = div()
+        .id(SharedString::from(format!("plan-scope-{}", plan.id)))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .min_w_0()
+        .w_full()
+        // Set on the row and inherited by its text, so the hover below is the
+        // colour the words actually change to.
+        .text_color(rgb(p.text_muted))
+        .child(div().flex_shrink_0().w(rems(1.0)).child(if expanded {
+            div().child(collapse_icon(p.text_muted, 1.0))
+        } else {
+            div().child(disclosure_icon(p.text_muted, 1.0))
+        }))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .truncate()
+                .text_xs()
+                .child(SharedString::from(peek)),
+        );
+    let Some(toggle) = toggle else {
+        return row;
+    };
+    row.cursor_pointer()
+        // The one thing a reader gets before pressing it, like the pane card.
+        .hover(|style| style.text_color(rgb(p.text_normal)))
+        // A press on the row is the row's, not the pane's: the card under it
+        // toggles its checklist on a press (#2755).
+        .on_mouse_down(MouseButton::Left, |_ev, _window, cx| {
+            cx.stop_propagation();
+        })
+        .on_click(move |event, window, cx| toggle(event, window, cx))
+}
+
+/// What an open scope draws under its row (#3542): the headings and the prose,
+/// wrapped at the card's edge, in a block that scrolls once it is as tall as
+/// a pane's expanded checklist gets. Indented past the row's chevron, so the
+/// prose reads as what the row opened and not as a second card.
+fn scope_body_view(
+    plan: &PlanDocument,
+    sections: &[ProseSection],
+    window: &Window,
+) -> Stateful<Div> {
+    let p = palette::current();
+    let indent = f32::from(window.rem_size()) + ROW_GAP;
+    let mut body = div()
+        .id(SharedString::from(format!("plan-scope-body-{}", plan.id)))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .min_w_0()
+        .w_full()
+        .max_h(px(scope_height_cap(window)))
+        .overflow_y_scroll()
+        .pl(px(indent));
+    for (kind, text) in scope_body(sections) {
+        // A flex row with a growing, shrinkable text child (#2624): the line
+        // is measured at the width the card gives it, and wraps there.
+        body = body.child(
+            div().flex().flex_row().w_full().min_w_0().child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .text_xs()
+                    .text_color(rgb(match kind {
+                        ScopeLine::Heading => p.text_normal,
+                        ScopeLine::Body => p.text_muted,
+                    }))
+                    .when(matches!(kind, ScopeLine::Heading), |line| {
+                        line.font_weight(FontWeight::BOLD)
+                    })
+                    .child(SharedString::from(text)),
+            ),
+        );
+    }
+    body
+}
+
+/// How tall an open scope gets before it scrolls (#3542): the budget a full
+/// pane's expanded checklist is given (#3458), the chrome it never owns taken
+/// off the viewport first. A short window scrolls sooner, so a long design
+/// cannot push its own Approve off the card.
+fn scope_height_cap(window: &Window) -> f32 {
+    (f32::from(window.viewport_size().height) - PANE_HEIGHT_RESERVE - PANE_CARD_RESERVE)
+        .clamp(PANE_MIN_SCROLL, PANE_SCROLL_HEIGHT)
 }
 
 /// How much of a plan one pane shows (#2624). A split pane is a fraction of
@@ -1329,4 +1590,11 @@ fn task_row_width(window: &Window, task: &PlanTask) -> f32 {
 fn action_chip_width(window: &Window, label: &str) -> f32 {
     let zoom = f32::from(window.rem_size()) / BASE_REM;
     line_width(window, label, SMALL_TEXT_SIZE * zoom) + CHIP_PAD_X + CARD_EDGE
+}
+
+/// The width of the scope row (#3542): its chevron, then the one line it
+/// prints while closed, shaped at the card's size like every other row. The
+/// prose under an open row wraps and is never measured.
+fn scope_row_width(window: &Window, peek: &str) -> f32 {
+    f32::from(window.rem_size()) + ROW_GAP + line_width(window, peek, card_text_size(window))
 }

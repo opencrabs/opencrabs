@@ -778,6 +778,12 @@ pub(crate) struct Dashboard {
     /// the conversation's room for the checklist, per pane, so expanding one
     /// leaf never grows the card in the others.
     pub(crate) plan_expanded: std::collections::HashSet<Uuid>,
+    /// Plans whose `Plan scope` row is open on the approval card (#3542). Keyed
+    /// by plan id, not by leaf as the checklist's disclosure above is: the
+    /// window's card and every pane showing that plan read the same set, so a
+    /// design is never open in one place and closed in another. A plan is here
+    /// only after a click, so every new plan starts closed.
+    pub(crate) plan_scope_expanded: std::collections::HashSet<Uuid>,
     /// Sessions whose task list is open. At rest it is always the one line:
     /// a session is here only after a click or a Down from the composer, and
     /// leaves when it has nothing running, so the next task starts collapsed.

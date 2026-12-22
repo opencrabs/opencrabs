@@ -496,6 +496,11 @@ impl Dashboard {
             .map(|(_, half)| (half.layout.is_stacked(), half.after))
             .hash(&mut hasher);
         self.plan_expanded.contains(&session).hash(&mut hasher);
+        // The scope row of an approval card (#3542) is keyed by plan id, not
+        // by session, so the whole set is folded in, in a stable order.
+        let mut scope_open: Vec<&Uuid> = self.plan_scope_expanded.iter().collect();
+        scope_open.sort();
+        scope_open.hash(&mut hasher);
         self.composer.queue_expanded.hash(&mut hasher);
         self.topic_draft.is_none().hash(&mut hasher);
         self.frame_tasks.get(&session).hash(&mut hasher);
@@ -569,6 +574,17 @@ impl Dashboard {
         } else if let Some(pane) = self.pane_states.get(&session) {
             pane.update(cx, |pane, _| pane.follow.rearm());
         }
+        cx.notify();
+    }
+
+    /// Open or close the scope row on one plan's approval card (#3542). The
+    /// choice is per plan, so the window's own card and every pane showing
+    /// that plan move together. The panes are notified on purpose: a pane is a
+    /// cached view, and the one whose card was clicked would replay its last
+    /// frame with the row still closed.
+    pub(crate) fn toggle_plan_scope(&mut self, plan: Uuid, cx: &mut Context<Self>) {
+        plan_strip::toggle_scope(&mut self.plan_scope_expanded, plan);
+        self.notify_panes(cx);
         cx.notify();
     }
 
@@ -1451,9 +1467,15 @@ impl Dashboard {
                 let busy = self.running_here(*session, cx);
                 let (plan_view, queued, editor) = {
                     self.plan.refresh();
+                    // Whether this plan's scope row is open (#3542), read off
+                    // the plan the refresh just loaded.
+                    let scope_open = self
+                        .plan
+                        .document()
+                        .is_some_and(|plan| self.plan_scope_expanded.contains(&plan.id));
                     (
                         self.plan
-                            .editing_view(busy, Some(&actions), window)
+                            .editing_view(busy, Some(&actions), scope_open, window)
                             .or_else(|| self.plan.pane_view(density, expanded, window)),
                         self.queued_for_strip(),
                         self.composer.editor.clone(),

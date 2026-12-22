@@ -802,6 +802,7 @@ pub(crate) fn run() {
                         plan: plan_strip::PlanStripState::default(),
                         plan_for: None,
                         plan_expanded: std::collections::HashSet::new(),
+                        plan_scope_expanded: std::collections::HashSet::new(),
                         tasks_open: std::collections::HashSet::new(),
                         task_focus: None,
                         options_focus: None,
