@@ -51,3 +51,23 @@ fn required_busy_copy_is_exact() {
         "OpenCrabs is on it, hold tight. Send any follow up if need or press esc to stop."
     );
 }
+
+/// The slash-popup name column scales with zoom (#3537): it must be rem-based
+/// so the text inside (text_xs, also rem-based) never outgrows its container.
+#[test]
+fn popup_name_column_is_rem_based() {
+    let src = include_str!("../composer_view.rs");
+    let popup = src
+        .find("pub(crate) fn command_popup_view(")
+        .expect("command_popup_view exists");
+    let tail = src.get(popup..).expect("char boundary");
+    let body = tail.get(..2000.min(tail.len())).expect("char boundary");
+    assert!(
+        body.contains(".w(rems(7.0))"),
+        "the name column uses rems so it scales with zoom (#3537)"
+    );
+    assert!(
+        !body.contains(".w(px(112.))"),
+        "the old fixed-px column must be gone; it clipped names at zoom"
+    );
+}

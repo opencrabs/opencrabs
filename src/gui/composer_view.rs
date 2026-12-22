@@ -387,7 +387,7 @@ pub(crate) fn command_popup_view(rows: &[(String, String)], selected: usize) -> 
             entry
                 .child(
                     div()
-                        .w(px(112.))
+                        .w(rems(7.0))
                         .text_xs()
                         .text_color(rgb(name_color))
                         .child(SharedString::from(row.0.clone())),
