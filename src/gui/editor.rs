@@ -4057,7 +4057,7 @@ fn voice_block(
                 .absolute()
                 .top(gpui::rems(0.375))
                 .left(gpui::rems(1.0))
-                .text_size(gpui::rems(0.6875))
+                .text_size(gpui::rems(0.875))
                 .text_color(rgb(palette.red))
                 .child(format!("{}:{:02}", secs / 60, secs % 60)),
         )

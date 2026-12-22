@@ -311,17 +311,18 @@ fn composer_input_text_scales_with_zoom() {
 /// sibling of the input fix (#3533). The reply banner, the notice row and the
 /// voice timer/label all took fixed px sizes, so they sat still while the input
 /// and the interface grew. They now take rem: 0.75 text on a 1.0 line box for
-/// the banner and notice (12/16px at base rem 16), 0.6875 for the voice timer
-/// and label (11px at base). Identical at zoom 1.0, scaling above it. The voice
-/// caption and discard cross use text_xs(), which gpui resolves to rems(0.75),
-/// so they already scale and are left untouched.
+/// the banner and notice (12/16px at base rem 16), 0.6875 for the sent-take
+/// label (11px at base), and 0.875 for the recording timer (14px at base, up
+/// from 0.6875 so it holds its own against the stop mark at every zoom). All
+/// of them scale with the zoom above 1.0. The voice caption and discard cross
+/// use text_xs(), which gpui resolves to rems(0.75), so they already scale
+/// and are left untouched.
 #[test]
 fn composer_chrome_scales_with_zoom() {
     let editor = include_str!("../editor.rs");
     for rem in [
         ".text_size(gpui::rems(0.75))",
         ".line_height(gpui::rems(1.0))",
-        ".text_size(gpui::rems(0.6875))",
     ] {
         assert!(
             editor.contains(rem),
@@ -342,6 +343,15 @@ fn composer_chrome_scales_with_zoom() {
             px
         );
     }
+    // The recording timer's own body, so the composer input's 0.875 cannot
+    // satisfy this by accident.
+    let start = editor.find("fn voice_block(").expect("the recording block exists");
+    let body = &editor[start..];
+    let body = &body[..body.find("\nfn ").unwrap_or(body.len())];
+    assert!(
+        body.contains(".text_size(gpui::rems(0.875))"),
+        "the recording timer lost its zoom-relative size (#3534)"
+    );
 }
 
 /// The voice preview card must scale with zoom too (#3536). The play button,
