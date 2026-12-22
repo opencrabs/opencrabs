@@ -87,7 +87,7 @@ fn the_offers_are_buttons_rather_than_a_card() {
         "and no shadow lifting a card that is not there"
     );
     assert!(
-        strip.contains(".text_size(px(transcript::PLAIN_TEXT_SIZE))"),
+        strip.contains(".text_size(rems(transcript::PLAIN_TEXT_SIZE / BASE_REM))"),
         "an offer reads at the answer's body size: {strip}"
     );
     assert!(
@@ -181,7 +181,7 @@ fn the_offer_line_names_the_way_back_to_the_field() {
 /// three rows of one surface started on three different columns.
 #[test]
 fn the_field_pads_the_same_sides_as_the_card_around_it() {
-    let field = region(EDITOR, ".when(!self.docked, |d| {", ".line_height(px(22.))");
+    let field = region(EDITOR, ".when(!self.docked, |d| {", ".line_height(gpui::rems(1.375))");
     assert!(
         field.contains(".px(if self.docked {") && field.contains("transcript::card_inset()"),
         "the docked field pads the card's own column"
@@ -414,7 +414,7 @@ fn the_cards_share_the_message_curve_and_fill() {
     // The offer rows keep the body size for the opposite reason (#3124): they
     // stand alone, with no card around them to set the measure.
     assert!(
-        chip.contains(".text_size(px(SMALL_TEXT_SIZE))"),
+        chip.contains(".text_size(rems(SMALL_TEXT_SIZE / BASE_REM))"),
         "the chips take the card's own size, not the answer's body size"
     );
     assert!(

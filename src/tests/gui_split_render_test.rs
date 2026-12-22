@@ -628,7 +628,7 @@ fn an_unfocused_composer_wraps_its_draft_instead_of_clipping_it() {
         "the draft is clipped at the pane's edge, not left to paint past it"
     );
     assert!(
-        dim.contains(".line_height(px(22.))"),
+        dim.contains(".line_height(gpui::rems(1.375))"),
         "the dim row takes the focused field's line box"
     );
     assert!(
