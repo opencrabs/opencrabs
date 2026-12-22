@@ -1237,3 +1237,24 @@ fn every_caller_tells_the_card_whether_a_turn_is_running() {
         );
     }
 }
+
+/// The compact pane's disclosure and status-mark containers scale with zoom
+/// (#3539): they must be rem-based so the icons/glyphs inside never outgrow
+/// their boxes and overlap neighbours.
+#[test]
+fn pane_view_icon_containers_are_rem_based() {
+    let src = include_str!("../plan_strip.rs");
+    let pane = src
+        .find("fn pane_view(")
+        .expect("pane_view exists");
+    let tail = src.get(pane..).expect("char boundary");
+    let body = tail.get(..3000.min(tail.len())).expect("char boundary");
+    assert!(
+        body.contains(".w(rems(1.0))"),
+        "the disclosure/status containers use rems so they scale with zoom (#3539)"
+    );
+    assert!(
+        !body.contains(".w(px(16.0))"),
+        "the old fixed-px containers must be gone; they caused overlap at zoom"
+    );
+}

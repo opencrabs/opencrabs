@@ -521,7 +521,7 @@ impl PlanStripState {
                     d.child(
                         div()
                             .flex_shrink_0()
-                            .w(px(16.0))
+                            .w(rems(1.0))
                             .child(disclosure_icon(color, 1.0)),
                     )
                 })
@@ -543,7 +543,7 @@ impl PlanStripState {
                         d.child(
                             div()
                                 .flex_none()
-                                .w(px(16.0))
+                                .w(rems(1.0))
                                 .text_xs()
                                 .text_color(rgb(mark_color))
                                 .child(mark),
