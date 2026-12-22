@@ -1258,3 +1258,323 @@ fn pane_view_icon_containers_are_rem_based() {
         "the old fixed-px containers must be gone; they caused overlap at zoom"
     );
 }
+
+/// #3542: the card that asks for an Approve never said what the plan was
+/// about to do. The design beside the plan holds that, section by section,
+/// and the strip now keeps it for the card's `Plan scope` row. An unfilled
+/// scaffold is not prose, a missing design is none, a plan that is not
+/// waiting on approval shows none, and a paired crab's design is the host's.
+#[test]
+fn the_strip_keeps_the_design_sections_for_the_scope_row() {
+    use crate::plan_strip::PlanStripState;
+    use opencrabs::utils::plan_prose::prose_sections_from_md_body;
+
+    let dir = tempfile::tempdir().expect("temporary plan directory");
+    let json = dir.path().join(".opencrabs_plan_scope.json");
+    let md = dir.path().join(".opencrabs_plan_scope.md");
+    let mut plan = PlanDocument::new(uuid::Uuid::new_v4(), "Ship the card".to_string());
+    plan.status = PlanStatus::Editing;
+    std::fs::write(&json, serde_json::to_string(&plan).unwrap()).unwrap();
+    std::fs::write(
+        &md,
+        opencrabs::utils::plan_files::design_scaffold("Ship the card"),
+    )
+    .unwrap();
+
+    let mut strip = PlanStripState::default();
+    strip.set_path(Some(json.clone()));
+    assert_eq!(
+        strip.scope(),
+        None,
+        "an unfilled scaffold has no prose to show: no row"
+    );
+    assert_eq!(
+        prose_sections_from_md_body(""),
+        None,
+        "the body a missing design reads as gives no row either"
+    );
+
+    // The design is finished, the plan file is not written again: the design
+    // is in the strip's cache key (#3514).
+    std::fs::write(&md, filled_design()).unwrap();
+    strip.refresh();
+    let headings: Vec<&str> = strip
+        .scope()
+        .expect("a finished design is the plan's scope")
+        .iter()
+        .filter_map(|section| section.heading.as_deref())
+        .collect();
+    assert_eq!(
+        headings,
+        ["Context", "Implementation steps"],
+        "one section per `##` of the design, in its order"
+    );
+
+    // The plan left Editing: its card is the live one, with no scope to ask
+    // about.
+    plan.status = PlanStatus::Active;
+    std::fs::write(&json, serde_json::to_string(&plan).unwrap()).unwrap();
+    strip.refresh();
+    assert_eq!(strip.scope(), None, "a running plan shows no scope row");
+
+    // A paired crab's design does not travel with its document (#3542).
+    plan.status = PlanStatus::Editing;
+    let mut remote = PlanStripState::default();
+    remote.set_remote_document(Some((
+        "paired".to_string(),
+        Some(serde_json::to_value(&plan).unwrap()),
+    )));
+    assert_eq!(
+        remote.scope(),
+        None,
+        "the host's design is not this window's to show"
+    );
+}
+
+/// #3542: closed, the row is the label and every section heading on one
+/// line. Open, the body is each heading followed by its prose as plain lines,
+/// in the design's order, with the text before the first `##` kept and drawn
+/// without a heading.
+#[test]
+fn the_closed_scope_names_each_section_and_the_open_one_shows_their_prose() {
+    use crate::plan_strip::{SCOPE_LABEL, ScopeLine, scope_body, scope_peek};
+    use opencrabs::utils::plan_prose::prose_sections_from_md_body;
+
+    let sections = prose_sections_from_md_body(&filled_design()).expect("the sections");
+    assert_eq!(
+        scope_peek(Some(&sections)),
+        Some(format!("{SCOPE_LABEL} · Context · Implementation steps")),
+        "the closed row is the label and the headings"
+    );
+    assert_eq!(scope_peek(None), None, "no prose is no row");
+    assert_eq!(
+        scope_peek(Some(&[])),
+        Some(SCOPE_LABEL.to_string()),
+        "a design with no `##` still names its row"
+    );
+
+    let lines = scope_body(&sections);
+    let headings: Vec<&str> = lines
+        .iter()
+        .filter(|(kind, _)| *kind == ScopeLine::Heading)
+        .map(|(_, text)| text.as_str())
+        .collect();
+    assert_eq!(
+        headings,
+        ["Context", "Implementation steps"],
+        "one heading line per section, in order"
+    );
+    assert_eq!(
+        lines[1],
+        (
+            ScopeLine::Body,
+            "• Problem: the card offered Approve before the plan could be approved.".to_string()
+        ),
+        "the prose under a heading is plain text with its bullets"
+    );
+    assert_eq!(
+        lines[5],
+        (
+            ScopeLine::Body,
+            "1. Read the design beside the plan.".to_string()
+        ),
+        "numbered steps come through as written"
+    );
+
+    let preamble = prose_sections_from_md_body(
+        "# Ship the card\n\nRead this first.\n\n## Context\n- **Problem:** x\n",
+    )
+    .expect("the sections");
+    assert_eq!(
+        preamble[0].heading, None,
+        "text before the first `##` is kept"
+    );
+    assert_eq!(
+        scope_body(&preamble)[0],
+        (ScopeLine::Body, "Read this first.".to_string()),
+        "and drawn as a line of its own"
+    );
+    assert_eq!(
+        scope_peek(Some(&preamble)),
+        Some(format!("{SCOPE_LABEL} · Context")),
+        "the preamble adds nothing to the closed row"
+    );
+}
+
+/// #3542: the card draws no markdown. A list item is a bullet, a hollow one
+/// under another item; bold marks go; a heading loses its `#`s; a bullet with
+/// nothing after it is no line at all.
+#[test]
+fn scope_text_is_plain_words_with_bullets() {
+    use crate::plan_strip::scope_text;
+
+    assert_eq!(scope_text("- **Problem:** x"), "• Problem: x");
+    assert_eq!(scope_text("  - a nested **thing**"), "◦ a nested thing");
+    assert_eq!(scope_text("* starred item"), "• starred item");
+    assert_eq!(scope_text("### Step one"), "Step one");
+    assert_eq!(scope_text("1. Do it"), "1. Do it");
+    assert_eq!(scope_text("**Bold** opening line"), "Bold opening line");
+    assert_eq!(scope_text("- "), "", "a bare bullet is a placeholder");
+    assert_eq!(scope_text("*"), "", "a bare star is a placeholder");
+}
+
+/// #3542: the open state is one set of plan ids on the window. A plan the
+/// window has never seen is closed, a press opens it, the next press on the
+/// same row closes it, and no press moves another plan's row.
+#[test]
+fn the_scope_opens_and_closes_one_plan_at_a_time() {
+    use crate::plan_strip::toggle_scope;
+    use std::collections::HashSet;
+
+    let one = uuid::Uuid::new_v4();
+    let two = uuid::Uuid::new_v4();
+    let mut open = HashSet::new();
+    assert!(!open.contains(&one), "a new plan starts closed");
+    toggle_scope(&mut open, one);
+    assert_eq!(open, HashSet::from([one]), "a press opens its row");
+    toggle_scope(&mut open, two);
+    assert_eq!(
+        open,
+        HashSet::from([one, two]),
+        "each plan keeps its own row"
+    );
+    toggle_scope(&mut open, one);
+    assert_eq!(open, HashSet::from([two]), "the next press closes it");
+}
+
+/// #3542: the row is one closed line in the card's width budget and the prose
+/// under it never is; a press on the row is the row's own; an open scope is a
+/// scroll block, so a long design cannot push Approve off the card.
+#[test]
+fn the_scope_row_is_one_budgeted_line_and_its_prose_scrolls() {
+    let src = include_str!("../plan_strip.rs");
+    let body_of = |anchor: &str, end: &str| -> String {
+        src.split(anchor)
+            .nth(1)
+            .and_then(|rest| rest.split(end).next())
+            .unwrap_or_else(|| panic!("missing {anchor:?}"))
+            .to_string()
+    };
+
+    let card = body_of(
+        "pub fn editing_view(",
+        "/// The plan as a split pane draws it",
+    );
+    assert!(
+        card.contains("let scope = scope_peek(self.scope());"),
+        "no prose is no row: {card}"
+    );
+    assert!(
+        card.contains("widths.push(scope_row_width(window, peek));"),
+        "the closed row is what the card is measured against: {card}"
+    );
+    assert!(
+        card.contains("actions.map(|actions| actions.on_toggle_scope.clone())")
+            && card.contains("if scope_expanded {"),
+        "the row carries the window's tap and the prose follows only when open: {card}"
+    );
+
+    let row = body_of("fn scope_row(", "\nfn scope_body_view(");
+    assert!(
+        row.contains("plan-scope-{}") && row.contains("cx.stop_propagation();"),
+        "the row is its own element and keeps its press to itself: {row}"
+    );
+    assert!(
+        row.contains(".on_click("),
+        "the row hands the press to the window's tap: {row}"
+    );
+
+    let prose = body_of("fn scope_body_view(", "\nfn scope_height_cap(");
+    assert!(
+        prose.contains(".whitespace_normal()"),
+        "the prose wraps at the card's edge: {prose}"
+    );
+    assert!(
+        prose.contains(".max_h(px(scope_height_cap(window)))")
+            && prose.contains(".overflow_y_scroll()"),
+        "a long design scrolls inside its block: {prose}"
+    );
+
+    // The card's width is one cap on the column (#3124). The prose wraps at
+    // it and never brings a second.
+    assert_eq!(
+        src.matches(".max_w(px(").count(),
+        3,
+        "the scope adds no width cap of its own"
+    );
+}
+
+/// #3542: the open set lives on the window, keyed by plan id. Every place
+/// that draws the card reads it after the strip's refresh, the window's taps
+/// and a pane's taps both flip it there, and the pane stamp folds it in, so
+/// a cached pane redraws when its scope is opened from elsewhere.
+#[test]
+fn the_window_owns_the_open_scope_and_every_card_reads_it() {
+    let panes = include_str!("../dashboard_panes.rs");
+    let render = include_str!("../dashboard_render.rs");
+    let turns = include_str!("../dashboard_turns.rs");
+    let pane = include_str!("../pane_view.rs");
+    let state = include_str!("../dashboard_state.rs");
+    let app = include_str!("../app.rs");
+    let body_of = |src: &str, anchor: &str, end: &str| -> String {
+        src.split(anchor)
+            .nth(1)
+            .and_then(|rest| rest.split(end).next())
+            .unwrap_or_else(|| panic!("missing {anchor:?}"))
+            .to_string()
+    };
+
+    assert!(
+        state.contains("plan_scope_expanded: std::collections::HashSet<Uuid>")
+            && app.contains("plan_scope_expanded: std::collections::HashSet::new()"),
+        "the set is window state and starts empty"
+    );
+
+    let stamp = body_of(panes, "fn pane_stamp(", "\n    pub(crate) fn ");
+    assert!(
+        stamp.contains("self.plan_scope_expanded.iter()"),
+        "a pane's frame is keyed on the open scope too: {stamp}"
+    );
+
+    let toggle = body_of(
+        panes,
+        "pub(crate) fn toggle_plan_scope(",
+        "\n    pub(crate) fn ",
+    );
+    assert!(
+        toggle.contains("plan_strip::toggle_scope(&mut self.plan_scope_expanded, plan)")
+            && toggle.contains("self.notify_panes(cx)"),
+        "the flip is the window's and the panes hear it: {toggle}"
+    );
+
+    // The three draw paths read the plan after the strip's refresh, and hand
+    // the card whether that plan's scope is open.
+    let walk = body_of(panes, "fn panes_body(", "\n    fn ");
+    assert!(
+        walk.contains("let scope_open = self")
+            && walk.contains("self.plan_scope_expanded.contains(&plan.id)"),
+        "the panes' walk: {walk}"
+    );
+    let chat = body_of(
+        render,
+        "fn chat_trailing(",
+        "/// One card, on the bubbles' own column",
+    );
+    assert!(
+        chat.contains("let scope_open = self")
+            && chat.contains("self.plan_scope_expanded.contains(&plan.id)"),
+        "the unsplit window: {chat}"
+    );
+    assert!(
+        pane.contains("on_toggle_scope: self.plan_scope_tap(scope_plan)")
+            && pane.contains("owner.read(cx).plan_scope_expanded.contains(&plan)"),
+        "a pane reads the window's set for the plan its card shows: {pane}"
+    );
+
+    let taps = body_of(turns, "fn plan_actions(", "\n    pub(crate) fn ");
+    assert!(
+        taps.contains("on_toggle_scope: std::rc::Rc::new(scope)")
+            && taps.contains("this.toggle_plan_scope(plan, cx)"),
+        "the window mints the scope tap beside Approve and Discard: {taps}"
+    );
+}
