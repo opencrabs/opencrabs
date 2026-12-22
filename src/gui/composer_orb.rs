@@ -61,7 +61,8 @@ use super::seeker_orb::{
     RIM_SILVER, RIM_TILT_X, RIM_TILT_Y, RIM_TOP_EDGE, RIM_TOP_FULL, RIM_TOP_GAIN, SCRIM_LUMA,
     SHIMMER, SIDE_BIAS, SLOSH, SLOSH_SPEED, SWELL, SWELL_REACH, SWELL_SPEED, VOICE_SAMPLES,
     WALL_ALPHA, WALL_EDGE, WALL_FULL, WARM_FOLLOW, bgra, gaussian, hash_noise, microphone_history,
-    relative_luma, rgb_hsv, saturation_at, sine, smooth, smooth_voice, tinted, voice_at,
+    relative_luma, rgb as unpack_rgb, rgb_hsv, saturation_at, sine, smooth, smooth_voice, tinted,
+    voice_at,
 };
 use super::voice_play::{self, ClipState};
 use super::voice_preview::{clip_length, fallback_peaks};
@@ -147,9 +148,12 @@ const GLYPH_APEX: f32 = 0.24;
 const GLYPH_BASE: f32 = -0.15;
 const GLYPH_BAR_INNER: f32 = 0.035;
 const GLYPH_BAR_OUTER: f32 = 0.155;
-/// The stop square is the recording block's primary control, so it is drawn
-/// half again the old edge: a target, not a speck (#3535).
-const GLYPH_STOP: f32 = 0.28;
+/// The stop mark is a compact rounded square, not the block-sized target.
+/// The whole live slab remains clickable (#3535).
+const GLYPH_STOP: f32 = 0.20;
+/// The corner radius, in the same units: a sixth of the mark's width, so the
+/// corners read as rounded at base zoom without turning the mark into a disc.
+const GLYPH_STOP_RADIUS: f32 = 0.06;
 const GLYPH_GAIN: f32 = 0.72;
 
 /// How much a hovered block leans on its rim, so the target answers the pointer
@@ -709,6 +713,7 @@ pub(crate) fn paint(
     let aspect = slab.aspect;
     let mut pixels = RgbaImage::new(width, height);
     let accent_hue = rgb_hsv(colour).0;
+    let (accent_red, accent_green, accent_blue) = unpack_rgb(colour);
     let level = level.clamp(0.0, 1.0);
     let moving = state.moving();
     // Frame-wide, not per-pixel: the horizon rolls and breathes as one body.
@@ -718,6 +723,7 @@ pub(crate) fn paint(
     let hover = if state.hovered { HOVER_RIM } else { 0.0 };
     let feather = FEATHER_PX / (height as f32 * 0.5);
     let mark = state.mark();
+    let stop = matches!(mark, Mark::Stop);
     let mark_x = mark_lane(aspect, mark);
     let travel = (aspect - TRACK_PAD).max(0.01);
     let head_x = -aspect + TRACK_PAD + state.progress.clamp(0.0, 1.0) * 2.0 * travel;
@@ -887,9 +893,16 @@ pub(crate) fn paint(
             green += (grey - green) * PENDING_DRAIN;
             blue += (grey - blue) * PENDING_DRAIN;
         }
-        // The mark and the overhead catch lose their hue: a play button is
-        // white, not a lit cyan shape.
-        let silver = (RIM_SILVER * rim_top + glyph).clamp(0.0, 1.0);
+        // Play/pause keep their silver treatment. The stop mark takes the
+        // accent instead, laid on after the lift below so it cannot drift
+        // back towards white.
+        let silver = (RIM_SILVER * rim_top
+            + if stop {
+                0.0
+            } else {
+                glyph
+            })
+        .clamp(0.0, 1.0);
         red += (1.0 - red) * silver;
         green += (1.0 - green) * silver;
         blue += (1.0 - blue) * silver;
@@ -916,6 +929,13 @@ pub(crate) fn paint(
                 green = (green * gain).min(1.0);
                 blue = (blue * gain).min(1.0);
             }
+        }
+        // The stop mark is the accent itself, laid over the finished glass:
+        // lifting the accent like the material would wash it back to white.
+        if stop {
+            red += (accent_red - red) * glyph;
+            green += (accent_green - green) * glyph;
+            blue += (accent_blue - blue) * glyph;
         }
 
         let alpha = (density * edge).clamp(0.0, 1.0);
@@ -1440,9 +1460,12 @@ fn mark_lane(aspect: f32, mark: Mark) -> f32 {
     }
 }
 
-/// Coverage of a stop square, anti-aliased by `feather`. The recording strip
-/// ends the take, so its mark says stop rather than play.
-fn stop_mark(nx: f32, ny: f32, feather: f32) -> f32 {
-    let square = GLYPH_STOP - nx.abs().max(ny.abs());
-    smooth(-feather, feather, square)
+/// Coverage of a rounded stop square, anti-aliased by `feather`. The recording
+/// strip ends the take, so its mark says stop rather than play.
+pub(crate) fn stop_mark(nx: f32, ny: f32, feather: f32) -> f32 {
+    let qx = nx.abs() - (GLYPH_STOP - GLYPH_STOP_RADIUS);
+    let qy = ny.abs() - (GLYPH_STOP - GLYPH_STOP_RADIUS);
+    let outside = qx.max(0.0).hypot(qy.max(0.0));
+    let rounded_square = outside + qx.max(qy).min(0.0) - GLYPH_STOP_RADIUS;
+    smooth(-feather, feather, -rounded_square)
 }

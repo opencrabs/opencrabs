@@ -7,7 +7,7 @@
 //! at the bottom of it.
 
 use crate::composer_orb::{
-    MARK_INSET, PlayerBlock, PlayerState, Slab, paint, resample, warm_hue_for,
+    MARK_INSET, PlayerBlock, PlayerState, Slab, paint, resample, stop_mark, warm_hue_for,
 };
 use crate::seeker_orb::{BOWL_HUE, VOICE_SAMPLES, rgb_hsv, smooth_voice};
 
@@ -194,24 +194,69 @@ fn the_recording_mark_is_a_stop_square() {
 }
 
 #[test]
-fn the_stop_square_covers_more_than_its_old_corner() {
-    let size = small();
+fn the_stop_mark_is_compact_and_wears_the_accent() {
     let state = PlayerState {
         recording: true,
         playing: true,
         progress: 1.0,
         ..PlayerState::default()
     };
-    let (slab, bytes) = frame_at(size, 0.0, state);
+    // The live block wears the palette's red, so paint it with a red accent.
+    let red = 0xe5484d;
+    let slab = Slab::new(120, 32);
+    let levels = smooth_voice(resample(&[0.0; 112]));
+    let image = paint(&slab, &levels, red, state, 0.0, 0.0);
+    let bytes = image.as_bytes(0).expect("one frame").to_vec();
     let mark_x = slab.aspect - MARK_INSET;
-    // A point 0.21 out on both axes: outside the old 0.185 edge, inside the
-    // larger square the owner asked for (#3535). The old size left this point
-    // as glass, well under the solid threshold.
-    let corner = sample(&bytes, &slab, mark_x + 0.21, 0.21).3;
+    // The centre is solid and is the accent, not white: red leads and the
+    // other two channels sit where the accent put them.
+    let centre = sample(&bytes, &slab, mark_x, 0.0);
     assert!(
-        corner > 200,
-        "the stop square stopped being the larger target, alpha {corner}"
+        centre.3 > 200,
+        "the stop mark is not solid, alpha {}",
+        centre.3
     );
+    assert!(
+        centre.0 > 200.0 && centre.1 < 120.0 && centre.2 < 120.0,
+        "the stop mark stopped following its accent: {centre:?}"
+    );
+    // A point the old 0.28 square covered is plain glass again: the same
+    // pixel in a waiting block, which draws no mark at all.
+    let waiting = paint(
+        &slab,
+        &levels,
+        red,
+        PlayerState {
+            pending: true,
+            ..PlayerState::default()
+        },
+        0.0,
+        0.0,
+    );
+    let waiting = waiting.as_bytes(0).expect("one frame").to_vec();
+    let beyond = sample(&bytes, &slab, mark_x + 0.26, 0.0).3;
+    let plain = sample(&waiting, &slab, mark_x + 0.26, 0.0).3;
+    assert!(
+        beyond <= plain + 2,
+        "the stop mark still reaches past its compact edge: {beyond} against glass {plain}"
+    );
+}
+
+#[test]
+fn the_stop_mark_rounds_its_corners() {
+    // A tight feather, so the assertions see the shape and not the raster's
+    // softness. The centre and the edge midpoints inside the compact edge are
+    // solid.
+    let feather = 0.005;
+    assert_eq!(stop_mark(0.0, 0.0, feather), 1.0);
+    assert_eq!(stop_mark(0.18, 0.0, feather), 1.0);
+    // Still a square, not a disc: a diagonal point a disc of this radius would
+    // have cut is filled.
+    assert_eq!(stop_mark(0.15, 0.15, feather), 1.0);
+    // The corner a sharp square would have filled is rounded away, and
+    // nothing lies beyond the edge.
+    assert_eq!(stop_mark(0.19, 0.19, feather), 0.0);
+    assert_eq!(stop_mark(0.21, 0.0, feather), 0.0);
 }
 
 #[test]
