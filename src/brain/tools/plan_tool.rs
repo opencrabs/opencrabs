@@ -1460,7 +1460,10 @@ pub(crate) fn is_final_task(plan: &PlanDocument, task_order: usize) -> bool {
 /// type. `Ok(outcome)` reports how the claim was settled, `Err(message)` when a
 /// configured command fails. This is the anti-hallucination gate — the model
 /// cannot claim success when the shell says otherwise.
-fn verify_task_completion(
+/// Visible to the test module (#3550): the waiver paths return before any
+/// config read or shell spawn, so a test can prove nothing was attempted by
+/// pointing it at a directory that does not exist.
+pub(crate) fn verify_task_completion(
     task_type: &str,
     task_order: usize,
     working_dir: &std::path::Path,
