@@ -101,7 +101,7 @@ fn the_drop_overlay_stays_up_while_the_drag_is_live() {
     let active = SCREENS
         .split("pub(crate) fn file_drag_active(&self, cx: &App) -> bool {")
         .nth(1)
-        .and_then(|rest| rest.split('\n    }').next())
+        .and_then(|rest| rest.split("\n    }").next())
         .expect("file_drag_active");
     assert!(
         active.contains("self.drag_seen && cx.has_active_drag()"),
