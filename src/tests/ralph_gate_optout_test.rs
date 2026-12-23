@@ -257,7 +257,10 @@ fn the_diagnostic_names_the_type_and_the_waiver() {
 #[test]
 fn the_diagnostic_separates_an_absent_gate_from_a_waived_one() {
     let absent = describe_gate_absence("edit", false, &[], None, &[]);
-    assert!(absent.contains("no gate is defined for type 'edit'"), "{absent}");
+    assert!(
+        absent.contains("no gate is defined for type 'edit'"),
+        "{absent}"
+    );
     assert!(!absent.contains("run_gates = false"), "{absent}");
 }
 
