@@ -397,3 +397,83 @@ fn a_real_sha_still_passes_when_gates_are_waived() {
     let output = format!("Committed {sha}: fixture work");
     assert!(verify_sha_receipts(&output, dir.path()).is_ok());
 }
+
+// ── The opt-out is not Rust-specific ────────────────────────────────────────
+
+/// A config that explicitly silences `test` with an empty command list.
+const EMPTY_TEST_CONFIG: &str = "[verification]\nenabled = true\n\n\
+                                 [[verification.task_type_commands]]\ntask_type = \"test\"\n\
+                                 commands = []\n";
+
+/// A tree carrying `manifest` plus a config that silences `test`.
+fn manifest_tree(name: &str, manifest: &str, body: &str) -> tempfile::TempDir {
+    let dir = scratch(name);
+    std::fs::write(dir.path().join(manifest), body).expect("write manifest");
+    std::fs::write(dir.path().join("ralph_loop.toml"), EMPTY_TEST_CONFIG)
+        .expect("write config");
+    dir
+}
+
+/// Both opt-outs stop whatever runner the manifest implies. The pure guard runs
+/// first, so a broken waiver predicate fails here before anything could spawn
+/// the project's own toolchain.
+fn assert_waived_for_manifest(dir: &Path) {
+    assert!(
+        fallback_commands(dir, "test").is_some(),
+        "the manifest must imply a runner, or this proves nothing"
+    );
+    let v = verification(true, &[("test", &[])]);
+    assert!(type_waives_gate(&v, "test"));
+    assert_eq!(
+        verify_task_completion("test", 1, dir, false),
+        Ok(VerificationOutcome::Waived)
+    );
+    assert_eq!(
+        verify_task_completion("test", 1, dir, true),
+        Ok(VerificationOutcome::Waived)
+    );
+}
+
+#[test]
+fn a_node_manifest_is_waived_too() {
+    let dir = manifest_tree("node", "package.json", "{\"name\":\"x\"}\n");
+    assert_waived_for_manifest(dir.path());
+}
+
+#[test]
+fn a_go_manifest_is_waived_too() {
+    let dir = manifest_tree("go", "go.mod", "module x\n\ngo 1.22\n");
+    assert_waived_for_manifest(dir.path());
+}
+
+#[test]
+fn a_python_manifest_is_waived_too() {
+    let dir = manifest_tree("python", "pyproject.toml", "[project]\nname = \"x\"\n");
+    assert_waived_for_manifest(dir.path());
+}
+
+#[test]
+fn a_zig_manifest_is_waived_too() {
+    let dir = manifest_tree("zig", "build.zig", "pub fn build(b: anytype) void {}\n");
+    assert_waived_for_manifest(dir.path());
+}
+
+#[test]
+fn a_flutter_manifest_is_waived_too() {
+    let dir = manifest_tree("flutter", "pubspec.yaml", "name: x\n");
+    assert_waived_for_manifest(dir.path());
+}
+
+#[test]
+fn an_unrecognised_tree_is_waived_too() {
+    // C and C++ carry no manifest the runner recognises, so there is no
+    // fallback to suppress. The plan-level opt-out still reports Waived rather
+    // than Disabled, so the belief stays Uncertain instead of reading Accept.
+    let dir = scratch("cmake");
+    std::fs::write(dir.path().join("CMakeLists.txt"), "project(x)\n").expect("write manifest");
+    assert_eq!(fallback_commands(dir.path(), "test"), None);
+    assert_eq!(
+        verify_task_completion("test", 1, dir.path(), true),
+        Ok(VerificationOutcome::Waived)
+    );
+}
