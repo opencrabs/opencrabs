@@ -1264,7 +1264,15 @@ impl Editor {
     fn land_voice(&mut self, spoken: voice_input::Spoken, send: bool, cx: &mut Context<Self>) {
         let Some(clip) = spoken.audio else {
             self.voice_levels.clear();
+            // A Send take beside waiting chips still owes one request (#3547):
+            // the words go in as text and the chips ride the same send. Park,
+            // or a Send with nothing attached, keeps the words at the caret: a
+            // clip that failed to save is not a reason to send a transcript
+            // nobody has seen.
             self.insert_dictation(&spoken.text, cx);
+            if send && !self.attachments.is_empty() {
+                self.submit(cx);
+            }
             return;
         };
         // The peaks are taken here rather than copied during the capture: the
