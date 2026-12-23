@@ -154,8 +154,20 @@ fn the_window_names_the_conversation_it_ran_the_command_in() {
         body.contains("bang::spawn(cmd.to_string(), session,"),
         "the window's command must carry the session it ran in (#3160)"
     );
+    // The session is taken once, at the top of the send, before any branch
+    // runs: the command answers later and the reader may have switched by
+    // then (#3160). #3538 moved the source of truth from the chat leaf's
+    // transcript to the pane with the caret, so this pins focused_pane and
+    // checks the capture precedes the spawn instead of pinning the old
+    // chat_state line, which the send path no longer reads at all.
+    let captured = body
+        .find("let session = self.focused_pane();")
+        .expect("the send resolves its session from the focused pane (#3538)");
+    let spawned = body
+        .find("bang::spawn(cmd.to_string(), session,")
+        .expect("the bang branch spawns");
     assert!(
-        body.contains("let session = self.chat_state.session();"),
+        captured < spawned,
         "the window must take the session now, because the reader may switch \
          before the command answers (#3160)"
     );
