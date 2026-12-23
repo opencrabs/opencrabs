@@ -81,6 +81,7 @@ mod transcript_stop_flush_test;
 mod usage_ring_test;
 mod usage_view_test;
 mod voice_confirmation_test;
+mod voice_chain_test;
 mod voice_note_row_test;
 mod voice_submit_receipt_test;
 mod window_geometry_test;
