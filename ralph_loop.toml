@@ -34,11 +34,12 @@
 # zero commands while Ralph keeps doing its job. Adolfo's separate verifier
 # agent runs forge once all agents finish.
 #
-# Known hole (#3550): there is no explicit "gates not needed" opt-out.
-# commands_for_type filters out an entry with an empty command list, so
-# `test = []` cannot express "verify nothing" and the manifest fallback supplies
-# cargo instead. A stray test/build task from any agent still fires the entries
-# below until that lands.
+# The opt-out landed (#3550): a plan can carry `run_gates = false`, chosen at
+# init, and an entry with an empty command list (`commands = []`) now means
+# "verify nothing here" instead of falling through to the manifest runner.
+# Both report Waived, which still records an Uncertain belief: waiving proof is
+# not the same as having it. Receipt binding keeps running either way, because
+# it spawns no build.
 # `test` is listed explicitly because omitting it fell back to raw
 # `cargo test` (project_runner.rs hardcodes cargo, ignoring forge), which
 # ran on 2026-12-23 and hung 9 minutes on the build lock.
