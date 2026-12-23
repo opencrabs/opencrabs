@@ -520,6 +520,7 @@ impl Store {
 
                 CREATE INDEX IF NOT EXISTS idx_call_edges_caller ON call_edges(caller_symbol);
                 CREATE INDEX IF NOT EXISTS idx_call_edges_callee ON call_edges(callee_symbol);
+                CREATE INDEX IF NOT EXISTS idx_call_edges_file ON call_edges(file_path);
 
                 CREATE TABLE IF NOT EXISTS imports (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -531,6 +532,17 @@ impl Store {
 
                 CREATE INDEX IF NOT EXISTS idx_imports_module ON imports(module_path);
                 CREATE INDEX IF NOT EXISTS idx_imports_file ON imports(file_path);
+
+                -- Reindexing retires the old document before extraction. Pruning
+                -- retires it without a replacement. Both must drop its graph rows.
+                CREATE TRIGGER IF NOT EXISTS documents_graph_deactivate
+                AFTER UPDATE OF active ON documents
+                WHEN new.active = 0 AND old.collection = 'external' AND old.path GLOB '*.rs'
+                BEGIN
+                    DELETE FROM call_edges WHERE file_path = old.path;
+                    DELETE FROM symbols WHERE file_path = old.path;
+                    DELETE FROM imports WHERE file_path = old.path;
+                END;
                 ",
             )
             .map_err(|e| format!("ensure_symbol_tables: {e}"))?;

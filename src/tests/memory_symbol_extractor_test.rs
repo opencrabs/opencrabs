@@ -10,6 +10,66 @@ use crate::memory::search::detect_structural_query;
 use crate::memory::symbol_extractor::{SymbolExtractor, SymbolKind};
 use tempfile::TempDir;
 
+fn graph_store() -> Store {
+    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    store.ensure_symbol_tables().unwrap();
+    store
+}
+
+#[test]
+fn graph_tracks_edits_and_deactivation() {
+    use crate::memory::{COLLECTION_EXTERNAL, index::index_file_sync_keyed};
+
+    let store = graph_store();
+    let key = "/fixture/dispatch.rs";
+    let index = |body: &str| index_file_sync_keyed(&store, COLLECTION_EXTERNAL, key, body).unwrap();
+    let before = "use crate::send;\nfn receive() { send(); }\nfn publish() { send(); }";
+    let after = "fn publish() { send(); }";
+
+    assert!(index(before));
+    assert!(!index(before));
+    assert_eq!(store.symbol_graph_counts().unwrap(), (2, 2, 1));
+
+    assert!(index(after));
+    let callers = store.query_callers_of("send").unwrap();
+    assert_eq!(callers.len(), 1);
+    assert_eq!(callers[0].0, "publish");
+    assert!(store.query_symbols_by_name("receive").unwrap().is_empty());
+    assert_eq!(store.symbol_graph_counts().unwrap(), (1, 1, 0));
+
+    store.deactivate_document(COLLECTION_EXTERNAL, key).unwrap();
+    assert_eq!(store.symbol_graph_counts().unwrap(), (0, 0, 0));
+    assert!(index(after));
+    assert_eq!(store.symbol_graph_counts().unwrap(), (1, 1, 0));
+}
+
+#[test]
+fn graph_pruning_preserves_identical_calls_in_another_file() {
+    use crate::memory::{external::ResolvedRoot, external_sweep::sweep_external_with};
+
+    let store = graph_store();
+    let dir = TempDir::new().unwrap();
+    let roots = [ResolvedRoot {
+        root: dir.path().to_path_buf(),
+        pattern: glob::Pattern::new("**/*.rs").unwrap(),
+    }];
+    let keep = dir.path().join("keep.rs");
+    let remove = dir.path().join("remove.rs");
+    for path in [&keep, &remove] {
+        std::fs::write(path, "use crate::send;\nfn publish() { send(); }").unwrap();
+    }
+    let (first, dirs) = sweep_external_with(&store, &roots, &[], None);
+    assert_eq!(first.indexed, 2);
+    assert_eq!(store.symbol_graph_counts().unwrap(), (2, 2, 2));
+
+    std::fs::remove_file(remove).unwrap();
+    let (next, _) = sweep_external_with(&store, &roots, &[], Some(&dirs));
+    assert_eq!(next.pruned, 1);
+    assert_eq!(store.symbol_graph_counts().unwrap(), (1, 1, 1));
+    let callers = store.query_callers_of("send").unwrap();
+    assert_eq!(callers[0].1, keep.to_string_lossy());
+}
+
 /// Sample Rust code with known symbols and call relationships.
 const SAMPLE_CODE: &str = r#"
 use std::collections::HashMap;
