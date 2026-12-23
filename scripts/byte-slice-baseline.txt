@@ -832,6 +832,8 @@
 1	src/utils/image.rs	text[start..]
 1	src/utils/long_command.rs	line[positions[i]..]
 1	src/utils/long_command.rs	line[start..j]
+1	src/utils/plan_prose.rs	body[digits.len()..]
+1	src/utils/plan_prose.rs	body[idx + 3..]
 1	src/utils/prompt_analyzer.rs	prompt[..end]
 1	src/utils/sanitize.rs	input[..match_start]
 1	src/utils/sanitize.rs	needle[1..]
