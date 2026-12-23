@@ -944,7 +944,7 @@ fn scope_row(
     toggle: Option<ClickHandler>,
 ) -> Stateful<Div> {
     let p = palette::current();
-    let mut row = div()
+    let row = div()
         .id(SharedString::from(format!("plan-scope-{}", plan.id)))
         .flex()
         .flex_row()
