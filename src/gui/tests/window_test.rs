@@ -348,8 +348,11 @@ fn composer_chrome_scales_with_zoom() {
     let start = editor
         .find("fn voice_block(")
         .expect("the recording block exists");
-    let body = &editor[start..];
-    let body = &body[..body.find("\nfn ").unwrap_or(body.len())];
+    let body = editor
+        .get(start..)
+        .expect("the recording block start is a char boundary");
+    let end = body.find("\nfn ").unwrap_or(body.len());
+    let body = body.get(..end).unwrap_or(body);
     assert!(
         body.contains(".text_size(gpui::rems(0.875))"),
         "the recording timer lost its zoom-relative size (#3534)"
