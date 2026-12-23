@@ -17,15 +17,29 @@
 # fighting the accepted baseline. Do NOT "fix" this by refactoring the
 # baseline sites; the ratchet is the policy.
 #
-# The `test` type is deliberately not listed: it keeps the manifest
-# fallback (cargo test), unchanged.
+# Owner gate (2026-12-23): enabled=false plus spec_checks=off plus
+# spec_check_generation=false means plan complete spawns NO commands here.
+# enabled=false ALONE still ran locked spec checks on every task because
+# plan_tool.rs sets run_gate_now = !gate_enabled || ... . Adolfo's separate
+# verifier agent runs forge directly after all agents finish.
+#
+# The entries below only apply if the owner flips enabled back to true.
+# `test` is listed explicitly because omitting it fell back to raw
+# `cargo test` (project_runner.rs hardcodes cargo, ignoring forge), which
+# ran on 2026-12-23 and hung 9 minutes on the build lock.
 
 [verification]
-enabled = true
+enabled = false
 require_all_pass = true
 criteria_policy = "downgrade"
+spec_checks = "off"
+spec_check_generation = false
 scope = "final"
 
 [[verification.task_type_commands]]
 task_type = "build"
 commands = ["bash scripts/clippy-gate.sh"]
+
+[[verification.task_type_commands]]
+task_type = "test"
+commands = ["forge test --all-features"]
