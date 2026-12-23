@@ -558,14 +558,41 @@ const MAX_INPUT_IMAGES: usize = 8;
 /// The `image` argument as a list: a single string (the original form) or an
 /// array of strings. Empty entries are ignored, as an empty string always was.
 pub(crate) fn parse_image_inputs(value: &Value) -> Result<Vec<String>, String> {
-    let raw: Vec<&str> = match value {
+    let raw: Vec<String> = match value {
         Value::Null => return Ok(Vec::new()),
-        Value::String(s) => vec![s.as_str()],
+        Value::String(s) => {
+            // The model delivers an array argument as a serialized JSON
+            // string, not a real array (#3549). Expand that shape into the
+            // list of paths; anything else keeps the single-path behavior.
+            let trimmed = s.trim();
+            if trimmed.starts_with('[') {
+                match serde_json::from_str::<Value>(trimmed) {
+                    Ok(Value::Array(items)) => {
+                        let mut out = Vec::with_capacity(items.len());
+                        for item in &items {
+                            match item.as_str() {
+                                Some(p) => out.push(p.to_string()),
+                                None => {
+                                    return Err(
+                                        "Each `image` entry must be a string (a file path or URL)."
+                                            .to_string(),
+                                    );
+                                }
+                            }
+                        }
+                        out
+                    }
+                    _ => vec![s.clone()],
+                }
+            } else {
+                vec![s.clone()]
+            }
+        }
         Value::Array(items) => {
             let mut out = Vec::with_capacity(items.len());
             for item in items {
                 match item.as_str() {
-                    Some(s) => out.push(s),
+                    Some(s) => out.push(s.to_string()),
                     None => {
                         return Err(
                             "Each `image` entry must be a string (a file path or URL).".to_string()
@@ -577,11 +604,7 @@ pub(crate) fn parse_image_inputs(value: &Value) -> Result<Vec<String>, String> {
         }
         _ => return Err("`image` must be a string or a list of strings.".to_string()),
     };
-    let images: Vec<String> = raw
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect();
+    let images: Vec<String> = raw.into_iter().filter(|s| !s.is_empty()).collect();
     if images.len() > MAX_INPUT_IMAGES {
         return Err(format!(
             "At most {MAX_INPUT_IMAGES} input images per call, got {}.",
