@@ -1331,6 +1331,25 @@ pub(crate) fn commands_for_type(
         .map(|tc| tc.commands.clone())
 }
 
+/// Whether the config EXPLICITLY waives the gate for this type (#3550): an
+/// entry names the type and its command list is empty.
+///
+/// `commands_for_type` returns `None` for both "no entry" and "empty entry",
+/// so its caller cannot tell an absence from a decision. The manifest fallback
+/// then handed a build to a type the operator had deliberately silenced, which
+/// is how `test = []` still ran the project's test suite. An empty list is a
+/// statement, not an absence: it means verify nothing here.
+pub(crate) fn type_waives_gate(verification: &RalphVerification, task_type: &str) -> bool {
+    if !verification.enabled {
+        return false;
+    }
+    let type_lower = task_type.to_lowercase();
+    verification
+        .task_type_commands
+        .iter()
+        .any(|tc| tc.task_type.to_lowercase() == type_lower && tc.commands.is_empty())
+}
+
 /// The gate itself, over an injected runner.
 ///
 /// `run` is a seam: production passes `run_verification_command`, tests pass a
@@ -1416,6 +1435,12 @@ pub(crate) enum VerificationOutcome {
     Verified,
     /// No commands configured for this task type — passed through unchecked.
     NotConfigured,
+    /// The gate was explicitly waived for this type or plan (#3550): an empty
+    /// command list in the config, or `run_gates = false` on the plan. Nothing
+    /// was attempted. Distinct from `Disabled` because a waiver is a scoped
+    /// decision that must still record an Uncertain belief, not a global off
+    /// switch that reads as Accept.
+    Waived,
     /// Verification globally disabled (no config / `enabled = false`).
     Disabled,
 }
@@ -1454,6 +1479,17 @@ fn verify_task_completion(
     // actually uses. An explicit entry still wins, because a project that has
     // said how it wants to be verified has said something no marker file can
     // contradict.
+    //
+    // An explicit empty entry is checked BEFORE the fallback (#3550): the
+    // operator silenced this type on purpose, and a manifest must not overrule
+    // that. Nothing is attempted, and the waiver is reported as such.
+    if type_waives_gate(&config.verification, task_type) {
+        tracing::info!(
+            "Ralph loop: type={task_type} carries an explicit empty command list; gate waived, \
+             nothing attempted (#3550)"
+        );
+        return Ok(VerificationOutcome::Waived);
+    }
     let commands = match commands_for_type(&config.verification, task_type) {
         Some(cmds) => cmds,
         None => match super::project_runner::fallback_commands(working_dir, task_type) {
@@ -1935,6 +1971,15 @@ pub(crate) fn criteria_verdict(
             CriteriaPolicy::Strict => CriteriaVerdict::Reject,
             CriteriaPolicy::Downgrade => CriteriaVerdict::Downgrade,
             CriteriaPolicy::Off => CriteriaVerdict::Accept,
+        },
+        // A waiver (#3550) is the owner's explicit decision, so it never
+        // blocks the plan, not even under `strict`: refusing a completion the
+        // owner already exempted would stall the work for no reason. It is
+        // still not proof, so the belief stays Uncertain. Only `off`, which
+        // abandons the downgrade entirely, accepts it.
+        VerificationOutcome::Waived => match policy {
+            CriteriaPolicy::Off => CriteriaVerdict::Accept,
+            _ => CriteriaVerdict::Downgrade,
         },
     }
 }
