@@ -207,3 +207,29 @@ fn voice_sections_are_structured_cards_with_accent_selection() {
         "the selected border, marker and title share the accent and its wash: {sections}"
     );
 }
+
+/// The section rail holds text, so its width is rem-derived like the labels
+/// inside it (#3546). A fixed 190px rail stayed put while the zoom grew the
+/// card titles and the provider summary, wrapping them into a sliver beside
+/// option rows that had room to spare.
+#[test]
+fn the_voice_section_rail_scales_with_zoom() {
+    const RENDER: &str = include_str!("../dashboard_render.rs");
+    let sections = RENDER
+        .split("let mut sections = div()")
+        .nth(1)
+        .and_then(|rest| rest.split("for (index, title) in").next())
+        .expect("the voice step lays out its section rail");
+    assert!(
+        sections.contains("picker_layout.onboarding_section_rail_width"),
+        "the rail takes its width from the zoom-aware layout: {sections}"
+    );
+    assert!(
+        !sections.contains("w(px(190.0))"),
+        "a fixed pixel rail wraps its own labels at high zoom: {sections}"
+    );
+    assert!(
+        sections.contains(".w_full()"),
+        "a narrow window still stacks the sections at full width: {sections}"
+    );
+}

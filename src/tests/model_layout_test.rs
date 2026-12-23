@@ -117,3 +117,47 @@ fn model_layout_stacks_the_step_columns_only_when_they_no_longer_fit() {
         "at 200% zoom a 900px pane leaves 816px of body, about 29rem, below the 34rem threshold"
     );
 }
+
+/// The voice step's section rail carries text, so it grows with the same zoom
+/// as the labels inside it (#3546). The card around the step grows too, which
+/// is what pays for the wider rail instead of squeezing the option rows.
+#[test]
+fn model_layout_scales_the_voice_section_rail_with_zoom() {
+    let normal = model_layout(1_400.0, BASE_REM, BASE_REM, false);
+    let zoomed = model_layout(1_400.0, BASE_REM * 2.0, BASE_REM, false);
+    assert_eq!(
+        normal.onboarding_section_rail_width,
+        12.0 * BASE_REM,
+        "the rail is a rem measure, not a fixed pixel width"
+    );
+    assert_eq!(
+        zoomed.onboarding_section_rail_width,
+        normal.onboarding_section_rail_width * 2.0,
+        "the rail holds text, so it doubles when the text doubles"
+    );
+    assert!(
+        zoomed.onboarding_body_width > normal.onboarding_body_width,
+        "the card grows with zoom, so the wider rail has somewhere to live"
+    );
+    assert!(
+        normal.onboarding_section_rail_width * 2.0 < normal.onboarding_body_width,
+        "the option rows keep the larger share of the step"
+    );
+    assert!(
+        !zoomed.onboarding_columns_stacked,
+        "a wide pane keeps the rail beside the rows even at 200% zoom"
+    );
+}
+
+/// A rem that is not a usable size collapses the rail instead of handing the
+/// renderer a NaN width.
+#[test]
+fn model_layout_never_plans_a_nan_section_rail() {
+    for rem in [f32::NAN, 0.0, -1.0, f32::INFINITY] {
+        let layout = model_layout(1_400.0, rem, BASE_REM, false);
+        assert_eq!(
+            layout.onboarding_section_rail_width, 0.0,
+            "rem {rem} must not become a width"
+        );
+    }
+}

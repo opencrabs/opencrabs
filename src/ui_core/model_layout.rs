@@ -27,6 +27,11 @@ const ONBOARDING_BODY_MAX_REM: f32 = 64.0;
 /// columns need room for the nav and for a row's label, and below this the
 /// rows are squeezed into a sliver (#3262).
 const ONBOARDING_COLUMNS_MIN_REM: f32 = 34.0;
+/// The voice step's section rail, in rem because it carries text: the card
+/// titles and the summary of what each section currently holds. A fixed
+/// 190px rail kept its width while the zoom grew the labels, so at high zoom
+/// they wrapped inside a sliver beside rows with room to spare (#3546).
+const ONBOARDING_SECTION_RAIL_REM: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FooterLayout {
@@ -54,6 +59,10 @@ pub struct ModelLayout {
     /// picker has room for. The body is centred inside the pane with it, so
     /// a wide window keeps the rows together instead of stretching them.
     pub onboarding_body_width: f32,
+    /// Width of the voice step's section rail, in the same rem as the card
+    /// titles and summaries it carries, so zoom grows the box with the text
+    /// (#3546). Zero when the rem is not a usable size.
+    pub onboarding_section_rail_width: f32,
     /// True when a step's nav column stacks above its rows instead of sitting
     /// beside them. Narrow windows have no room for both.
     pub onboarding_columns_stacked: bool,
@@ -103,6 +112,14 @@ pub fn model_layout(
     };
     let onboarding_body_width = (ONBOARDING_BODY_MAX_REM * rem).min(picker_width);
     let onboarding_columns_stacked = onboarding_body_width < ONBOARDING_COLUMNS_MIN_REM * rem;
+    // Guarded on its own rather than through `scale`: a rem that is not a
+    // usable size must collapse the rail to nothing instead of handing gpui
+    // a NaN width.
+    let onboarding_section_rail_width = if rem.is_finite() && rem > 0.0 {
+        ONBOARDING_SECTION_RAIL_REM * rem
+    } else {
+        0.0
+    };
     ModelLayout {
         pane_width,
         onboarding_rail_width,
@@ -110,6 +127,7 @@ pub fn model_layout(
         model_row,
         provider_label_width,
         onboarding_body_width,
+        onboarding_section_rail_width,
         onboarding_columns_stacked,
     }
 }

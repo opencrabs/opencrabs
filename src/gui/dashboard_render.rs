@@ -2112,7 +2112,13 @@ impl Render for Dashboard {
                                 // open instead of squeezing it (#3262).
                                 sections = sections.w_full();
                             } else {
-                                sections = sections.w(px(190.0)).flex_none();
+                                // The rail holds text, so its width comes
+                                // from the same rem as the labels: a fixed
+                                // pixel rail wrapped them at high zoom while
+                                // the card around it grew (#3546).
+                                sections = sections
+                                    .w(px(picker_layout.onboarding_section_rail_width))
+                                    .flex_none();
                             }
                             for (index, title) in [(0usize, "transcription"), (1usize, "speech")] {
                                 let here = index == focused_card;
