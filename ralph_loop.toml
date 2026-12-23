@@ -17,19 +17,35 @@
 # fighting the accepted baseline. Do NOT "fix" this by refactoring the
 # baseline sites; the ratchet is the policy.
 #
-# Owner gate (2026-12-23): enabled=false plus spec_checks=off plus
-# spec_check_generation=false means plan complete spawns NO commands here.
-# enabled=false ALONE still ran locked spec checks on every task because
-# plan_tool.rs sets run_gate_now = !gate_enabled || ... . Adolfo's separate
-# verifier agent runs forge directly after all agents finish.
+# Owner gate (2026-12-23, revised 22:30): the gate is OPTIONAL, not disabled.
+# Ralph stays enabled because most of what it does is not a build: receipt
+# binding (#1011/#1452) checks a claimed commit sha against the repo, the
+# epistemic ledger records Verified vs Uncertain (#870), and scope (#2694)
+# defers the mechanical gate to the final task. `enabled = false` switched ALL
+# of that off (VerificationOutcome::Disabled, gate_active = false), which threw
+# away the anti-hallucination work to stop one shell command.
 #
-# The entries below only apply if the owner flips enabled back to true.
+# What keeps commands from running is the task shape, not the master switch:
+#   - spec_checks = "off" and spec_check_generation = false below stop both
+#     criteria-derived and model-written command locks;
+#   - project_runner::fallback_commands only answers `test` and `build`. Every
+#     other type returns NotConfigured and executes nothing.
+# So a plan whose tasks are edit/create/refactor with gate-free criteria runs
+# zero commands while Ralph keeps doing its job. Adolfo's separate verifier
+# agent runs forge once all agents finish.
+#
+# Known hole (#3550): there is no explicit "gates not needed" opt-out.
+# commands_for_type filters out an entry with an empty command list, so
+# `test = []` cannot express "verify nothing" and the manifest fallback supplies
+# cargo instead. A stray test/build task from any agent still fires the entries
+# below until that lands.
 # `test` is listed explicitly because omitting it fell back to raw
 # `cargo test` (project_runner.rs hardcodes cargo, ignoring forge), which
 # ran on 2026-12-23 and hung 9 minutes on the build lock.
 
 [verification]
-enabled = false
+# On: receipt binding, the belief ledger and scope deferral all need this.
+enabled = true
 require_all_pass = true
 criteria_policy = "downgrade"
 spec_checks = "off"
