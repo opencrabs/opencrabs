@@ -1244,9 +1244,7 @@ fn every_caller_tells_the_card_whether_a_turn_is_running() {
 #[test]
 fn pane_view_icon_containers_are_rem_based() {
     let src = include_str!("../plan_strip.rs");
-    let pane = src
-        .find("fn pane_view(")
-        .expect("pane_view exists");
+    let pane = src.find("fn pane_view(").expect("pane_view exists");
     let tail = src.get(pane..).expect("char boundary");
     let body = tail.get(..3000.min(tail.len())).expect("char boundary");
     assert!(

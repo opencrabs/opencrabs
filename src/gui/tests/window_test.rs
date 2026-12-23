@@ -345,7 +345,9 @@ fn composer_chrome_scales_with_zoom() {
     }
     // The recording timer's own body, so the composer input's 0.875 cannot
     // satisfy this by accident.
-    let start = editor.find("fn voice_block(").expect("the recording block exists");
+    let start = editor
+        .find("fn voice_block(")
+        .expect("the recording block exists");
     let body = &editor[start..];
     let body = &body[..body.find("\nfn ").unwrap_or(body.len())];
     assert!(

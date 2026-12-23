@@ -896,13 +896,7 @@ pub(crate) fn paint(
         // Play/pause keep their silver treatment. The stop mark takes the
         // accent instead, laid on after the lift below so it cannot drift
         // back towards white.
-        let silver = (RIM_SILVER * rim_top
-            + if stop {
-                0.0
-            } else {
-                glyph
-            })
-        .clamp(0.0, 1.0);
+        let silver = (RIM_SILVER * rim_top + if stop { 0.0 } else { glyph }).clamp(0.0, 1.0);
         red += (1.0 - red) * silver;
         green += (1.0 - green) * silver;
         blue += (1.0 - blue) * silver;
