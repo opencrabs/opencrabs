@@ -2173,10 +2173,15 @@ impl Editor {
             // and the marker has to be a path the crab can open.
             let named = draft.wire.as_ref().unwrap_or(&draft.clip);
             payload.push_str(&format!("<<AUD:{}>>", named.display()));
+            // The receipt names how many chips left with this take (#3547):
+            // one repro then tells whether a send door spent the attachments
+            // or left them parked in the composer.
             crate::logging::info(&format!(
-                "voice capture: sent {:.1}s take, {}",
+                "voice capture: sent {:.1}s take, {}, attachments={}, markers={}",
                 draft.seconds,
                 draft.clip.display(),
+                attachments.len(),
+                payload.matches("<<").count(),
             ));
         }
         self.remember(&text);
