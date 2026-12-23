@@ -48,6 +48,20 @@ impl ProjectKind {
             ProjectKind::Go => "go build ./...",
         }
     }
+
+    /// Human name for a diagnostic (#3550): a message that says "the manifest
+    /// fallback covers test/build only" is useless without saying WHICH
+    /// manifest was found and what it implies.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            ProjectKind::Rust => "Rust/Cargo",
+            ProjectKind::Zig => "Zig",
+            ProjectKind::Flutter => "Flutter/Dart",
+            ProjectKind::Node => "Node/npm",
+            ProjectKind::Python => "Python",
+            ProjectKind::Go => "Go",
+        }
+    }
 }
 
 /// Identify the project the session is working in, from its manifest.

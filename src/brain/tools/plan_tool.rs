@@ -1548,6 +1548,72 @@ pub(crate) struct SpecCheckResult {
     pub(crate) commands: Vec<String>,
 }
 
+/// How many unproven criteria a diagnostic lists before it summarises (#3550).
+const MAX_LISTED_CRITERIA: usize = 6;
+
+/// The gate entries the config actually holds, for a diagnostic (#3550).
+pub(crate) fn configured_gate_entries(v: &RalphVerification) -> Vec<(String, Vec<String>)> {
+    v.task_type_commands
+        .iter()
+        .map(|tc| (tc.task_type.clone(), tc.commands.clone()))
+        .collect()
+}
+
+/// Why nothing verified this completion, in facts rather than jargon (#3550).
+///
+/// The message this replaces said "no verification commands ran for its type"
+/// and told the reader to configure commands. It named neither the type nor
+/// what IS configured, never said whether anything was attempted, and
+/// prescribed a fix for a problem a waived plan does not have. Every fact below
+/// was already in scope at the call site and was simply left out.
+///
+/// Pure over its inputs so the wording is testable without a repo or a config.
+pub(crate) fn describe_gate_absence(
+    task_type: &str,
+    waived: bool,
+    configured: &[(String, Vec<String>)],
+    detected: Option<&str>,
+    criteria: &[String],
+) -> String {
+    let head = if waived {
+        format!(
+            "the plan opted out of gates (run_gates = false), so nothing was attempted \
+             for type '{task_type}'"
+        )
+    } else {
+        format!("no gate is defined for type '{task_type}'; nothing was attempted")
+    };
+    let entries = if configured.is_empty() {
+        "(none)".to_string()
+    } else {
+        configured
+            .iter()
+            .map(|(t, cmds)| format!("{t} = {}", describe_commands(cmds)))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let manifest = match detected {
+        Some(kind) => format!("{kind} (the fallback covers test/build only)"),
+        None => "no recognised manifest".to_string(),
+    };
+    let mut msg = format!("{head}.\n  configured gates: {entries}\n  manifest: {manifest}");
+    if criteria.is_empty() {
+        msg.push_str("\n  no criteria declared; the claim is unverified regardless");
+    } else {
+        msg.push_str(&format!("\n  unproven criteria ({}):", criteria.len()));
+        for c in criteria.iter().take(MAX_LISTED_CRITERIA) {
+            msg.push_str(&format!("\n    - {c}"));
+        }
+        if criteria.len() > MAX_LISTED_CRITERIA {
+            msg.push_str(&format!(
+                "\n    ... and {} more",
+                criteria.len() - MAX_LISTED_CRITERIA
+            ));
+        }
+    }
+    msg
+}
+
 /// Render a command list for a message: `cargo test` then `cargo clippy`.
 fn describe_commands(commands: &[String]) -> String {
     if commands.is_empty() {
@@ -3497,31 +3563,53 @@ impl Tool for PlanTool {
                                     .unwrap_or_default();
                                 let policy =
                                     audit_criteria_policy_flip(&context.working_dir(), policy);
+                                // #3550: the concrete reason, built once from
+                                // facts already in scope, for whichever arm
+                                // needs it. The old wording named nothing.
+                                let absence = {
+                                    let cfg = ralph_loop_config(&context.working_dir());
+                                    let configured = cfg
+                                        .as_ref()
+                                        .map(|c| configured_gate_entries(&c.verification))
+                                        .unwrap_or_default();
+                                    let detected =
+                                        super::project_runner::detect(&context.working_dir())
+                                            .map(|k| k.label());
+                                    let criteria = current_plan
+                                        .get_task_by_order(task_order)
+                                        .map(|t| t.acceptance_criteria.clone())
+                                        .unwrap_or_default();
+                                    describe_gate_absence(
+                                        &task_type_str,
+                                        outcome == VerificationOutcome::Waived,
+                                        &configured,
+                                        detected,
+                                        &criteria,
+                                    )
+                                };
                                 match criteria_verdict(policy, outcome) {
                                     CriteriaVerdict::Reject => {
-                                        let reason = if has_criteria {
-                                            "it declares acceptance criteria but no verification \
-                                         commands are configured for this task type"
-                                                .to_string()
-                                        } else {
-                                            "it declares no acceptance criteria and no verification \
-                                         commands are configured for this task type"
-                                            .to_string()
-                                        };
                                         return Ok(ToolResult::error(format!(
-                                            "🔒 Ralph Loop REJECTED task #{task_order} (type={task_type_str}): \
-                                         {reason}. Under `criteria_policy = \"strict\"` a success claim \
-                                         without proof is refused. Configure commands under [verification] \
-                                         in ralph_loop.toml for the task type (or set \
-                                         criteria_policy = \"downgrade\"), then complete again."
+                                            "🔒 Ralph Loop REJECTED task #{task_order} \
+                                             (type={task_type_str}): {absence}\n\n\
+                                             Under `criteria_policy = \"strict\"` a claim \
+                                             without proof is refused. Add a [verification] \
+                                             entry for this type, set criteria_policy = \
+                                             \"downgrade\", or set run_gates = false on the \
+                                             plan if gates are owned elsewhere."
                                         )));
                                     }
                                     CriteriaVerdict::Downgrade => {
                                         criteria_downgraded = true;
+                                        // A more specific reason already set (a
+                                        // failed spec check) wins over this one.
+                                        if downgrade_reason.is_none() {
+                                            downgrade_reason = Some(absence.clone());
+                                        }
                                         tracing::info!(
-                                            "Ralph loop: task #{task_order} completion downgraded to Uncertain \
-                                         (type '{task_type_str}' ran no verification commands; criteria \
-                                         declared: {has_criteria})"
+                                            "Ralph loop: task #{task_order} downgraded to \
+                                             Uncertain (criteria declared: {has_criteria}): \
+                                             {absence}"
                                         );
                                     }
                                     CriteriaVerdict::Accept => {}
@@ -3620,11 +3708,12 @@ impl Tool for PlanTool {
                 );
                 let mut msg = format!("{emoji} Task #{task_order} ({title}) {verb}.");
                 if criteria_downgraded {
-                    let reason = downgrade_reason.as_deref().unwrap_or(
-                        "this task declares acceptance criteria but no verification commands ran \
-                         for its type. Configure [verification] commands in ralph_loop.toml to \
-                         earn a Verified belief.",
-                    );
+                    // #3550: every downgrade path now sets a concrete reason.
+                    // The fallback no longer tells the reader to configure
+                    // commands, which was wrong advice for a waived plan.
+                    let reason = downgrade_reason
+                        .as_deref()
+                        .unwrap_or("nothing mechanically verified this completion");
                     msg.push_str(&format!(
                         "\n⚠️ Criteria-aware gate: completion logged as UNCERTAIN, not Verified: \
                          {reason}"
