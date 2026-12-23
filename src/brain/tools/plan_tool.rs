@@ -1464,7 +1464,19 @@ fn verify_task_completion(
     task_type: &str,
     task_order: usize,
     working_dir: &std::path::Path,
+    plan_waives_gates: bool,
 ) -> std::result::Result<VerificationOutcome, String> {
+    // #3550: the plan's own choice is read first, before any config. A plan
+    // that opted out reports Waived even when no ralph_loop.toml exists, so
+    // the completion is recorded Uncertain instead of falling into Disabled,
+    // which reads as Accept and would hand out proof nobody earned.
+    if plan_waives_gates {
+        tracing::info!(
+            "Ralph loop: plan opted out of gates (run_gates = false); task #{task_order} \
+             (type={task_type}) completes with nothing attempted (#3550)"
+        );
+        return Ok(VerificationOutcome::Waived);
+    }
     let Some(config) = ralph_loop_config(working_dir) else {
         return Ok(VerificationOutcome::Disabled);
     };
@@ -1769,7 +1781,8 @@ pub(crate) fn lock_spec_check_if_absent(
 /// even under `spec_checks = "block"`.
 ///
 /// Returns the note for the start result, or `None` when generation is off,
-/// a lock already exists, or the model proposed nothing runnable.
+/// the plan waived gates (#3550), a lock already exists, or the model proposed
+/// nothing runnable.
 pub(crate) async fn lock_generated_spec_check_if_absent(
     plan: &mut PlanDocument,
     order: usize,
@@ -1779,6 +1792,7 @@ pub(crate) async fn lock_generated_spec_check_if_absent(
     let config = ralph_loop_config(&working_dir)?;
     if config.verification.spec_checks == SpecCheckPolicy::Off
         || !config.verification.spec_check_generation
+        || !plan.run_gates
     {
         return None;
     }
@@ -3419,7 +3433,11 @@ impl Tool for PlanTool {
                     let scope = gate_config
                         .map(|c| c.verification.scope)
                         .unwrap_or_default();
-                    let run_gate_now = !gate_enabled
+                    // #3550: a waived plan takes the gate path on every task, so
+                    // the recorded reason is the waiver rather than a deferral to
+                    // a final task that would not run anything either.
+                    let run_gate_now = !current_plan.run_gates
+                        || !gate_enabled
                         || scope == VerificationScope::Each
                         || is_final_task(current_plan, task_order);
                     if run_gate_now {
@@ -3427,6 +3445,7 @@ impl Tool for PlanTool {
                             &task_type_str,
                             task_order,
                             &context.working_dir(),
+                            !current_plan.run_gates,
                         ) {
                             Err(verify_msg) => {
                                 return Ok(ToolResult::error(format!(
@@ -3438,11 +3457,19 @@ impl Tool for PlanTool {
                                 // at `start`, re-derived from the criteria as they
                                 // read now, run before the verdict below so that a
                                 // pass counts as proof.
-                                let spec = run_locked_spec_check(
-                                    current_plan,
-                                    task_order,
-                                    &context.working_dir(),
-                                );
+                                // #3550: a locked spec check is a verification
+                                // command too, so a plan that waived gates does
+                                // not run one. Waiving commands means commands,
+                                // not just the type-keyed ones.
+                                let spec = if current_plan.run_gates {
+                                    run_locked_spec_check(
+                                        current_plan,
+                                        task_order,
+                                        &context.working_dir(),
+                                    )
+                                } else {
+                                    SpecCheckResult::default()
+                                };
                                 if spec.rejected {
                                     return Ok(ToolResult::error(format!(
                                         "🔒 Ralph Loop spec check REJECTED task #{task_order}.\n\n{}",
@@ -3521,20 +3548,23 @@ impl Tool for PlanTool {
                     // Receipt binding (#1011): a commit claimed in the output
                     // must exist in the repo, whatever the task type. The
                     // type-keyed commands above cannot see claims inside the
-                    // output. Part of the verification gate, so it only runs
-                    // when the gate is active. The verification repo resolves
-                    // from the plan's bound working_directory when set
-                    // (#1452): shas are checked where the work actually
-                    // lives, not where the session happens to run.
-                    let gate_active = ralph_loop_config(&context.working_dir())
-                        .is_some_and(|c| c.verification.enabled);
+                    // output. The verification repo resolves from the plan's
+                    // bound working_directory when set (#1452): shas are
+                    // checked where the work actually lives, not where the
+                    // session happens to run.
+                    //
+                    // #3550: this runs whatever the gate setting. It spawns no
+                    // build (git rev-parse and git cat-file only), so it costs
+                    // nothing to keep, and it is the one check that catches a
+                    // fabricated sha. Gating it on `enabled` meant that turning
+                    // the command gate off also turned off the anti-hallucination
+                    // check, which is the opposite of what an operator asking
+                    // for fewer builds wants.
                     let receipt_dir = receipt_binding_dir(
                         current_plan.working_directory.as_deref(),
                         &context.working_dir(),
                     );
-                    if gate_active
-                        && let Err(receipt_msg) = verify_sha_receipts(&output, &receipt_dir)
-                    {
+                    if let Err(receipt_msg) = verify_sha_receipts(&output, &receipt_dir) {
                         return Ok(ToolResult::error(format!(
                             "🔒 Ralph Loop receipt binding REJECTED task #{task_order}.\n\n{receipt_msg}"
                         )));
