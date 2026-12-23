@@ -17,7 +17,9 @@ fn text_only_send_beside_chips_submits() {
         "send intent plus chips must submit: {block}"
     );
     let guard = block.find("if send").expect("guard");
-    let submit = block.find("self.submit(cx)").expect("submit call in the door");
+    let submit = block
+        .find("self.submit(cx)")
+        .expect("submit call in the door");
     assert!(submit > guard, "submit sits under the send-and-chips guard");
 }
 

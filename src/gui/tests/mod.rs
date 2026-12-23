@@ -80,9 +80,9 @@ mod transcript_stop_flush_test;
 // Tab walks the painted Usage grid, not the shared index ring (#3503).
 mod usage_ring_test;
 mod usage_view_test;
-mod voice_confirmation_test;
 mod voice_chain_test;
 mod voice_chord_doors_test;
+mod voice_confirmation_test;
 mod voice_note_row_test;
 mod voice_submit_receipt_test;
 mod window_geometry_test;

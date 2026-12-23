@@ -25,7 +25,10 @@ fn receipt_counts_the_taken_attachments_after_the_spend() {
     let body = &EDITOR[submit..submit + 2600];
     let take = body.find("take_attachments").expect("submit spends chips");
     let log = body.find("voice capture: sent").expect("sent log");
-    assert!(take < log, "the spend happens before the receipt is written");
+    assert!(
+        take < log,
+        "the spend happens before the receipt is written"
+    );
     let call = &body[log..log + 260];
     assert!(
         call.contains("attachments.len()"),
