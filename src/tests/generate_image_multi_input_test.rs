@@ -93,3 +93,70 @@ fn the_schema_accepts_one_string_or_a_list() {
     assert_eq!(list["items"]["type"], "string");
     assert_eq!(list["maxItems"], 8);
 }
+
+// #3549: at runtime the model delivers the array argument as a serialized
+// JSON string, not a real array. The string arm must expand that shape.
+
+#[test]
+fn a_serialized_array_string_expands_to_the_list() {
+    let value = json!(r#"["/tmp/a.png","https://example.test/b.jpg"]"#);
+    assert_eq!(
+        parse_image_inputs(&value).unwrap(),
+        vec![
+            "/tmp/a.png".to_string(),
+            "https://example.test/b.jpg".to_string()
+        ]
+    );
+}
+
+#[test]
+fn whitespace_and_newlines_inside_a_serialized_array_still_expand() {
+    let value = json!("\n  [ \"/a.png\",\n  \"/b.jpg\" ]  ");
+    assert_eq!(
+        parse_image_inputs(&value).unwrap(),
+        vec!["/a.png".to_string(), "/b.jpg".to_string()]
+    );
+}
+
+#[test]
+fn a_plain_path_string_still_yields_one_entry() {
+    assert_eq!(
+        parse_image_inputs(&json!("/tmp/a.png")).unwrap(),
+        vec!["/tmp/a.png".to_string()]
+    );
+}
+
+#[test]
+fn a_bracket_string_that_is_not_json_stays_one_path() {
+    let value = json!("[folder]/img.png");
+    assert_eq!(
+        parse_image_inputs(&value).unwrap(),
+        vec!["[folder]/img.png".to_string()]
+    );
+}
+
+#[test]
+fn a_serialized_array_with_non_string_entries_is_refused() {
+    let value = json!(r#"["/tmp/a.png", 7]"#);
+    let err = parse_image_inputs(&value).unwrap_err();
+    assert!(err.contains("must be a string"), "got: {err}");
+}
+
+#[test]
+fn empty_and_oversized_serialized_arrays() {
+    assert!(parse_image_inputs(&json!("[]")).unwrap().is_empty());
+    let nine: Vec<String> = (0..9).map(|i| format!("/tmp/{i}.png")).collect();
+    let err = parse_image_inputs(&json!(serde_json::to_string(&nine).unwrap())).unwrap_err();
+    assert!(err.contains("At most 8"), "got: {err}");
+    let eight: Vec<String> = (0..8).map(|i| format!("/tmp/{i}.png")).collect();
+    let value = json!(serde_json::to_string(&eight).unwrap());
+    assert_eq!(parse_image_inputs(&value).unwrap().len(), 8);
+}
+
+#[test]
+fn the_runtime_string_delivery_flows_through_parse_or_repair() {
+    let raw = r#"{"prompt":"fuse them","image":"[\"/a.png\",\"/b.jpg\"]"}"#;
+    let args = crate::brain::provider::json_repair::parse_or_repair(raw);
+    let images = parse_image_inputs(&args["image"]).unwrap();
+    assert_eq!(images, vec!["/a.png".to_string(), "/b.jpg".to_string()]);
+}
