@@ -49,6 +49,15 @@ enum PlanOperation {
         /// Validated at init: must be absolute and an existing directory.
         #[serde(default)]
         working_directory: Option<String>,
+        /// Whether this plan runs the mechanical verification gate (#3550).
+        /// Omitted or true keeps the gate ON, which is the right default for
+        /// a small repo and a few changes a day. Set false ONLY when the user
+        /// says gates are owned elsewhere (a dedicated verifier agent, or the
+        /// user runs them once after every agent finishes). The gate step
+        /// then completes without spawning a build, and the completion is
+        /// logged Uncertain, never Verified. Receipt binding still runs.
+        #[serde(default)]
+        run_gates: Option<bool>,
     },
     /// Append one or more tasks in a single call (primary append op).
     /// Active only: checklist operations are blocked while Editing.
@@ -2166,6 +2175,18 @@ impl Tool for PlanTool {
                     "type": "string",
                     "description": "Optional absolute path to the repo the plan's work executes in (init). Receipt binding verifies claimed commit shas against this repo instead of the session cwd (#1452). Must exist."
                 },
+                "run_gates": {
+                    "type": "boolean",
+                    "description": "init only: does this plan run the mechanical verification \
+                        gate (build/test/lint commands)? Omit or true keeps gates ON, the \
+                        default and the right choice for most plans. Set false ONLY when the \
+                        user explicitly says gates are owned elsewhere (a dedicated verifier \
+                        agent, or the user runs them once after all agents finish). When \
+                        false the gate step completes without spawning any command and the \
+                        completion is logged UNCERTAIN, never Verified; receipt binding and \
+                        the belief ledger still run. Never set false on your own initiative, \
+                        and never use it to dodge a failing gate."
+                },
                 "tasks": {
                     "type": "array",
                     "items": { "type": "object" },
@@ -2316,6 +2337,7 @@ impl Tool for PlanTool {
                 mode,
                 tasks,
                 working_directory,
+                run_gates,
             } => {
                 use crate::utils::plan_files::PlanModeState;
                 // A live plan blocks re-init. Pre-init is NOT live for this
@@ -2470,6 +2492,13 @@ impl Tool for PlanTool {
                             None => None,
                         },
                     };
+
+                    // #3550: an explicit init param overrides a JSON-carried
+                    // gate choice; with no param the imported plan keeps its
+                    // own (and a plan JSON that says nothing defaults to ON).
+                    if let Some(flag) = run_gates {
+                        imported.run_gates = flag;
+                    }
 
                     imported.resolve_index_deps();
 
@@ -2643,6 +2672,9 @@ impl Tool for PlanTool {
                     new_plan.status = PlanStatus::Editing;
                     // #1452: repo binding for receipt validation, when given.
                     new_plan.working_directory = validated_working_directory;
+                    // #3550: the gate choice is made here, at design time, and
+                    // persisted. Omitted means ON.
+                    new_plan.run_gates = run_gates.unwrap_or(true);
 
                     // Get criteria_policy for validation (#1133)
                     let policy = ralph_loop_config(&context.working_dir())

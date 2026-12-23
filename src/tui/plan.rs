@@ -181,6 +181,11 @@ fn default_uuid() -> Uuid {
 fn default_now() -> DateTime<Utc> {
     Utc::now()
 }
+/// Gates default ON (#3550): a plan that says nothing still verifies. Only an
+/// explicit `run_gates = false` at init waives the mechanical gate.
+fn default_true() -> bool {
+    true
+}
 
 /// Who approved a plan (#20). Persisted on the plan JSON alongside
 /// `approved_at` so a resume after restart can tell a genuine approval
@@ -277,6 +282,20 @@ pub struct PlanDocument {
     /// mechanical commit receipts. Absent keeps the session-cwd behavior.
     #[serde(default)]
     pub working_directory: Option<String>,
+
+    /// Whether this plan runs the mechanical verification gate (#3550).
+    /// Defaults ON: most users make a few changes a day in a small repo, the
+    /// gate is cheap there, and it is the only thing that turns a completion
+    /// claim into proof. An owner who runs gates elsewhere (a dedicated
+    /// verifier, or many concurrent agents contending one build directory)
+    /// sets `run_gates = false` at init. The gate step then completes without
+    /// spawning anything, and the completion is recorded Uncertain rather
+    /// than Verified: waiving proof is not the same as having it.
+    ///
+    /// This waives COMMANDS only. Receipt binding (#1011) and the belief
+    /// ledger keep running, because neither builds anything.
+    #[serde(default = "default_true")]
+    pub run_gates: bool,
 }
 
 impl PlanDocument {
@@ -296,6 +315,7 @@ impl PlanDocument {
             pre_init_editing: false,
             pending_approval: false,
             working_directory: None,
+            run_gates: true,
         }
     }
 
