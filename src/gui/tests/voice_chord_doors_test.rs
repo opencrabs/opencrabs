@@ -11,7 +11,9 @@ fn text_only_send_beside_chips_submits() {
     let at = EDITOR
         .find("let Some(clip) = spoken.audio else {")
         .expect("text-only door");
-    let block = &EDITOR[at..at + 700];
+    let block = EDITOR
+        .get(at..at + 700)
+        .expect("window lands mid-character");
     assert!(
         block.contains("if send && !self.attachments.is_empty()"),
         "send intent plus chips must submit: {block}"
@@ -28,7 +30,9 @@ fn park_text_only_take_stays_at_the_caret() {
     let at = EDITOR
         .find("let Some(clip) = spoken.audio else {")
         .expect("text-only door");
-    let block = &EDITOR[at..at + 700];
+    let block = EDITOR
+        .get(at..at + 700)
+        .expect("window lands mid-character");
     assert!(
         block.contains("self.insert_dictation(&spoken.text, cx)"),
         "words still land at the caret"
@@ -38,7 +42,9 @@ fn park_text_only_take_stays_at_the_caret() {
 #[test]
 fn card_chord_hands_over_when_the_composer_holds_chips() {
     let at = FINDER.find("ks.key == \"r\"").expect("card chord");
-    let block = &FINDER[at..at + 900];
+    let block = FINDER
+        .get(at..at + 900)
+        .expect("window lands mid-character");
     assert!(
         block.contains("has_attachments()"),
         "card reads the focused composer chips: {block}"

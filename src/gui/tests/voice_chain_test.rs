@@ -9,7 +9,9 @@ const EDITOR: &str = include_str!("../editor.rs");
 
 fn body<'a>(start: &str, len: usize) -> &'a str {
     let at = EDITOR.find(start).expect(start);
-    &EDITOR[at..at + len]
+    EDITOR
+        .get(at..at + len)
+        .expect("window lands mid-character")
 }
 
 #[test]
