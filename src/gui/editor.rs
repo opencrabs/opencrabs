@@ -1330,6 +1330,12 @@ impl Editor {
     /// The same door a typed character takes, without the window the input
     /// handler carries: the tick that delivers a transcript has no frame to
     /// hand one. Whether a space goes in is `dictation_insertion`'s call.
+    /// Whether chips wait in this composer (#3547): the seeker card reads it
+    /// to decide who owns the recording chord.
+    pub(crate) fn has_attachments(&self) -> bool {
+        !self.attachments.is_empty()
+    }
+
     fn insert_dictation(&mut self, text: &str, cx: &mut Context<Self>) {
         let (next, caret) = dictation_insertion(&self.content, self.selected_range.clone(), text);
         self.content = next;

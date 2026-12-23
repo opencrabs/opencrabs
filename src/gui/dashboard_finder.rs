@@ -312,7 +312,18 @@ impl Dashboard {
         // somewhere else.
         if ks.modifiers.control && ks.modifiers.alt && ks.key == "r" {
             cx.stop_propagation();
-            self.seeker_dictate(cx);
+            // Chips waiting in the focused composer belong to the take
+            // (#3547): the chord records into that composer so its send spends
+            // them in the same request. An empty composer keeps the card's
+            // chord (#3044).
+            let composer = self.composer_entity(cx);
+            if composer.read(cx).has_attachments() {
+                composer.update(cx, |editor, cx| {
+                    editor.toggle_dictation(crate::editor::TakeEnd::Send, cx);
+                });
+            } else {
+                self.seeker_dictate(cx);
+            }
             return;
         }
         // While the take floats as a bubble the card paints nothing, so every
