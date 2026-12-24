@@ -314,7 +314,7 @@ fn both_composers_refuse_a_closed_topic_through_one_gate() {
         "pub(crate) fn send_message_showing(",
     ));
     assert!(
-        turns.contains("self.sessions.closed_send_refusal(self.chat_state.session())"),
+        turns.contains("self.sessions.closed_send_refusal(session)"),
         "the chat's composer reads the shared gate: {turns}"
     );
     let remote = dense(fn_body(
