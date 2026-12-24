@@ -409,8 +409,7 @@ const EMPTY_TEST_CONFIG: &str = "[verification]\nenabled = true\n\n\
 fn manifest_tree(name: &str, manifest: &str, body: &str) -> tempfile::TempDir {
     let dir = scratch(name);
     std::fs::write(dir.path().join(manifest), body).expect("write manifest");
-    std::fs::write(dir.path().join("ralph_loop.toml"), EMPTY_TEST_CONFIG)
-        .expect("write config");
+    std::fs::write(dir.path().join("ralph_loop.toml"), EMPTY_TEST_CONFIG).expect("write config");
     dir
 }
 
