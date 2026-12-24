@@ -1246,7 +1246,11 @@ fn pane_view_icon_containers_are_rem_based() {
     let src = include_str!("../plan_strip.rs");
     let pane = src.find("fn pane_view(").expect("pane_view exists");
     let tail = src.get(pane..).expect("char boundary");
-    let body = tail.get(..3000.min(tail.len())).expect("char boundary");
+    // The method ends at the first column-0 close brace. A fixed 3000-byte
+    // window stopped reaching the containers once the scope row (#3542) grew
+    // pane_view, and a wider fixed count would read the next method too.
+    let end = tail.find("\n}").map(|n| n + 1).unwrap_or(tail.len());
+    let body = tail.get(..end).expect("char boundary");
     assert!(
         body.contains(".w(rems(1.0))"),
         "the disclosure/status containers use rems so they scale with zoom (#3539)"
