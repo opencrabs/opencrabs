@@ -4,7 +4,7 @@ use crate::dashboard_source::{DASHBOARD, production_half};
 use crate::directory_modal::directory_card_box;
 use crate::launch::{Launch, launch_intent, pick_initial_session, remember_open_session};
 use crate::overlays::cd_entries_for;
-use crate::pane_chrome::{CHAT_MEASURE_FRACTION, CHAT_MEASURE_MAX_PX};
+use crate::pane_chrome::{CHAT_MEASURE_FRACTION, CHAT_MEASURE_MAX_PX, CHAT_MEASURE_WIDE_FRACTION};
 use crate::status::help_rows;
 use crate::topic_bar_view::topic_label;
 use crate::window_input::{QUIT_WINDOW, WHEEL_LINE_PX};
@@ -239,9 +239,11 @@ fn the_windows_own_turn_carries_the_retry_notice() {
 }
 
 /// The single-pane measure is a proportion of its pane up to a readable
-/// ceiling, then holds: responsive at any resolution, never a wall (#3532).
+/// ceiling, then holds, and grows at half the pane once half the pane
+/// overtakes the ceiling: responsive at any resolution, never a wall and
+/// never a thin strip on a wide window (#3532, #3552).
 #[test]
-fn chat_measure_scales_then_caps_a_single_pane() {
+fn chat_measure_scales_caps_then_grows_a_single_pane() {
     // Below the ceiling the measure tracks the pane proportionally.
     assert_eq!(
         crate::chat_measure(1000.0, false),
@@ -252,9 +254,15 @@ fn chat_measure_scales_then_caps_a_single_pane() {
         612.0 * CHAT_MEASURE_FRACTION
     );
     assert_eq!(crate::chat_measure(0.0, false), 0.0);
-    // Above it the measure caps at the readable maximum, however wide the pane.
+    // In the middle band the measure holds at the readable maximum.
     assert_eq!(crate::chat_measure(2192.0, false), CHAT_MEASURE_MAX_PX);
-    assert_eq!(crate::chat_measure(4000.0, false), CHAT_MEASURE_MAX_PX);
+    // The boundary: half the pane meets the cap exactly.
+    assert_eq!(crate::chat_measure(2400.0, false), CHAT_MEASURE_MAX_PX);
+    // Past it the measure grows at half the pane, however wide the pane.
+    assert_eq!(
+        crate::chat_measure(4000.0, false),
+        4000.0 * CHAT_MEASURE_WIDE_FRACTION
+    );
 }
 
 /// A split window is exempt: a pane there takes the full span it is

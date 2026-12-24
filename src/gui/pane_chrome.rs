@@ -521,22 +521,34 @@ pub(crate) fn split_pane_width(content: f32, stacked: bool, share: f32) -> f32 {
 /// high-resolution window. The transcript stays centred inside it.
 pub(crate) const CHAT_MEASURE_FRACTION: f32 = 0.8;
 
-/// The widest the proportional measure may grow, in px (#3532). Without a
-/// ceiling a very wide pane draws an almost full-width wall of text, which is
-/// hard to read: the eye travels too far back to the left margin. The measure
-/// scales with the pane up to this readable maximum and then holds.
+/// The widest the proportional measure may grow before the wide-pane floor
+/// takes over, in px (#3532). Without a ceiling a very wide pane draws an
+/// almost full-width wall of text, which is hard to read: the eye travels too
+/// far back to the left margin. The measure scales with the pane up to this
+/// readable maximum and then holds, until half the pane overtakes it (#3552).
 pub(crate) const CHAT_MEASURE_MAX_PX: f32 = 1200.0;
+
+/// The share of its pane a wide single pane draws at (#3552). The capped
+/// measure stops growing while the window keeps growing, so on a very wide
+/// window the column reads as a thin strip, about a third of the UI. Past the
+/// point where half the pane overtakes the capped measure, the column grows
+/// at half the pane: about half the window once the rail is accounted for.
+pub(crate) const CHAT_MEASURE_WIDE_FRACTION: f32 = 0.5;
 
 /// What the conversation draws at, given the pane it sits in and whether the
 /// window is split (#2586). A split window is exempt: every pane there takes
 /// its full span, however narrow, because a half-width pane is already the
 /// measure. A single pane takes a proportion of its own width, capped at a
-/// readable maximum so it is responsive without becoming a wall (#3532).
+/// readable maximum so it is responsive without becoming a wall (#3532), and
+/// never less than half the pane, so a wide window reads half chat rather
+/// than a thin strip (#3552).
 pub(crate) fn chat_measure(pane_width: f32, split: bool) -> f32 {
     if split {
         pane_width
     } else {
-        (pane_width * CHAT_MEASURE_FRACTION).min(CHAT_MEASURE_MAX_PX)
+        (pane_width * CHAT_MEASURE_FRACTION)
+            .min(CHAT_MEASURE_MAX_PX)
+            .max(pane_width * CHAT_MEASURE_WIDE_FRACTION)
     }
 }
 
