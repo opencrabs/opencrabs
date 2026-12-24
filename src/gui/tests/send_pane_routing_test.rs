@@ -16,12 +16,31 @@ fn window<'a>(src: &'a str, anchor: &str, len: usize) -> &'a str {
         .expect("find lands on a char boundary")
 }
 
+/// One whole method, from its signature to the next one. A fixed byte window
+/// stopped reaching the busy queue and the turn spawn once the send path grew
+/// past 4000 bytes, so the pins read the method instead of a byte count.
+fn method<'a>(src: &'a str, anchor: &str) -> &'a str {
+    let at = src
+        .find(anchor)
+        .unwrap_or_else(|| panic!("{anchor} exists"));
+    let tail = src.get(at..).expect("find lands on a char boundary");
+    let rest = tail.get(1..).expect("the signature is not empty");
+    let end = ["\n    fn ", "\n    pub fn ", "\n    pub(crate) fn "]
+        .iter()
+        .filter_map(|boundary| rest.find(*boundary))
+        .min()
+        .map(|n| n + 1)
+        .unwrap_or(tail.len());
+    tail.get(..end)
+        .expect("the method boundary lands on a char boundary")
+}
+
 /// `send_message_showing` resolves the session from `focused_pane()` and never
 /// reads `chat_state.session()` for the turn target.
 #[test]
 fn send_resolves_session_from_focused_pane() {
     let src = include_str!("../dashboard_turns.rs");
-    let send = window(src, "pub(crate) fn send_message_showing(", 4000);
+    let send = method(src, "pub(crate) fn send_message_showing(");
 
     assert!(
         send.contains("let session = self.focused_pane();"),
@@ -38,7 +57,7 @@ fn send_resolves_session_from_focused_pane() {
 #[test]
 fn turn_spawn_uses_resolved_session() {
     let src = include_str!("../dashboard_turns.rs");
-    let send = window(src, "pub(crate) fn send_message_showing(", 4000);
+    let send = method(src, "pub(crate) fn send_message_showing(");
 
     assert!(
         send.contains("let Some(sid) = session else {"),
@@ -50,10 +69,10 @@ fn turn_spawn_uses_resolved_session() {
 #[test]
 fn busy_queue_uses_resolved_session() {
     let src = include_str!("../dashboard_turns.rs");
-    let send = window(src, "pub(crate) fn send_message_showing(", 4000);
+    let send = method(src, "pub(crate) fn send_message_showing(");
 
     // The match on session for the busy queue must not re-read chat_state.
-    let busy = window(send, "if self.turn.busy {", 800);
+    let busy = window(send, "if self.turn.busy {", 1600);
     assert!(
         busy.contains("match session {"),
         "the busy queue routes to the resolved session (#3538)"
