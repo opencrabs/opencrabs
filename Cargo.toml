@@ -1,6 +1,6 @@
 [package]
 name = "opencrabs"
-version = "0.6.2"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["Adolfo Usier <adolfo@meetneura.ai>"]
@@ -42,6 +42,7 @@ exclude = [
     "src/assets/split-panes.png",
     "src/assets/splash.png",
     "src/assets/opencrabs-xiaomi-mimo-collab.png",
+    "src/assets/opencrabs-x-mozhenzhen.png",
     "src/assets/opencrabs-logo.jpg",
     # Brand art for posts and memes. The transparent-background logo is the
     # source image those are made from, never a byte the crate compiles: no

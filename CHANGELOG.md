@@ -7,15 +7,115 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
+709 commits since v0.6.2, 10 contributors. 522 files changed, +69,922 / -7,401 lines.
+
+This release makes a paired crab a first-class citizen of the desktop. A remote conversation opens in its own split pane, the rail menu and composer act on the host exactly as they do locally, and settings, projects, skills, usage and Mission Control all read the crab on screen behind `a2a:manage` (#3394, #3399, #3400). The usage window is rebuilt around a bounded dashboard with a hover-read chart and a themed cache breakdown, the Seeker searches the live docs site, Office files and hybrid-vision PDFs open in the reader, and Firecrawl and SerpApi join web search. Slack gains Block Kit plan cards with approval buttons, co-work pairing narrows to chosen sessions, macOS banners open their session, and a per-plan gate waiver keeps the receipts without auto-running commands. The byte-slice ratchet and Forge-backed CI legs harden the build, and slack-morphism moves to 2.28.0 for RUSTSEC-2026-0673.
+
+### ✨ Features
+
+- `d770f0225` `452cfadf2` **A split pane holds a paired crab's conversation (#3402)**: a remote split tree keyed by the crab with its own layout file, Split | and Split _ open a remote pane through the remote panel's own code
+- `acb9d7fca` `87a013906` **One rail menu acts on either crab (#3376)**: the remote rail offers the local action set run on the host, rename/new topic/group/fold read and open the host's rows, topics move and icons set behind `a2a:manage`, refusals drawn with their reason
+- `0a3a9d90d` `8f52b0ad5` **A remote crab's composer is the chat's composer (#3365, #3366)**: the panel draws the same chrome, and a slash typed to a remote crab runs on the host where its answer lives, not through the LLM
+- `11914b98f` `fa8ffdc20` **The rail becomes collapsible crab cards over a Recents list (#3338)**: each crab a collapsible session card, a nested row keeps its facts and sheds its bulk, five doors open over Recents, the nav fold saved in the layout
+- `2ae57a20e` `90164a77d` **Usage rebuilt around a bounded dashboard (#3435)**: curated desktop data, period navigation pinned above the ledger, chart colors derived from the active accent
+- `f4a69346b` `53adf843f` `7703b30da` **The usage chart reads on hover and against a token meter (#3498, #3499, #3502)**: a day's tokens and calls on hover, a graduated token meter, a themed cache price breakdown panel
+- `da278b217` `dcf12298a` `d52fb5fdc` **The Seeker searches the live docs (#3471)**: parse and query the live mdBook search index, fetch and cache it in the background, merge live hits into the docs tier; `elasticlunr-rs` 3.1.0 pinned for query parity
+- `2731dfd49` `2e378bc4f` `69e72ed63` **Office files open in the document reader (#3487)**: read pptx back and share the Office text cores, and the document preview opens the file in the editor
+- `2c6f98ecb` `5da4dd843` `c429527db` **PDF pages route by mode, hybrid by default**: measure what a page draws beside its text, validate the text layer before it stands in for vision, read vision-routed pages through `analyze_image`; `lopdf` 0.42 added
+- `217269f58` `d86bb3f20` `383652793` **Firecrawl and SerpApi join web_search (#3191, #3192)**, and `keenable_search` takes an optional objective (#3425)
+- `38fd1695e` `a5993a8af` `4ff0de05b` **Slack plan cards with approval buttons (#3459)**: a Block Kit renderer, `/execute` `/discard` `/show-plan` wired, cards tracked and refreshed on plan events, a per-session completion queue and atomic resume-turn guard
+- `8e2c11c33` `ebe3a4383` `045ea53c4` `85acac684` **Co-work pairing narrows to chosen sessions (#3447)**: pairing state carries a session selection, an `a2a:cowork` scope with a host-side session gate, the mint picker picks what the other crab sees, `connect --sessions` mints narrowed codes, and a session picker on TUI and desktop with select-all and topic folding
+- `422d91214` `e3fb13be6` `add8c4c98` **Connect any crab from the settings table**: typed and masked rows, the home crab's own name persisted and painted, paired rows read-only on the wire, a local connect editor on TUI, both crab menus deep-link the settings modal
+- `a0d951268` `5baeefc6f` **macOS notification banners open their session (#3427)**: a failed-turn banner names its session and a click opens it; `opencrabs://` URLs registered on the Application builder
+- `6ca884307` `1827e4d7f` **The plan records its gate choice at init (#3550)** and the approval card grows a scope row (#3542)
+- `67ae59aec` `b795fccae` `ba8ac06ef` **Auto commands probe and detach (#3360)**: read a process's parent and test descent, the manager runs a command under a probe and detaches past the window, the vocabulary gate retires
+- `4ed173d5d` **A save review names what the final Enter writes (#3432)** before it writes
+- `f30915914` `d6c93bd6a` `e7d6e3ac9` `669e1d493` **A Help Center search box, a dropped folder becomes composer text (#3491), rotating busy composer copy (#3481)**, and the db stores the channel a user row came in on
+- `e860c97e3` `32cf148da` `6fb5813a7` **The rail's topic state and preview line serve over A2A (#3317, #3335)**, and a question a paired app sent is labeled "via Crab Remote"
+- `b0497dc59` **RATCHET_CLIPPY swaps the clippy front-end (#3438)**: cargo by default, forge on the self-hosted macOS lint leg
+
+### 🔧 Fixes
+
+- `0e21d47f0` `dfd3450f5` `08661b8b7` `8e10d1571` **A paired crab's rows reach full local parity (#3367)**: rewrite, reactions and quotes through the chat's menu, follow-up options draw and send, the Files card lists the host's tracked files behind `a2a:read`
+- `f180a7266` `c755d8e47` `7f2a8df92` `12b0a8f22` **Remote /mission-control, /usage, /settings, /tasks and /projects open on the crab on screen (#3394, #3400)**: the usage ledger, Mission Control snapshot and projects organizer read the host behind `a2a:manage`
+- `5aa109830` `36e360208` **A remote /skills lists the host's skills and a crab swap drops the old crab's (#3399)**
+- `90e360568` `a9f121182` **Apply/reject on a paired crab's inbox decide on the host (#3401)**, and a session picked in its project opens on the crab (#3400)
+- `ee925e29d` `22dc9d929` `2179a694c` **A paired crab's composer refuses a closed topic through the chat's own gate (#3410)**, the rail dims a topic the host closed, and grouped cards dim closed topics
+- `b9e2979b4` `435f4c8fb` `660f12676` **A rewrite on a paired crab's row keeps its keyboard (#3414)**, rows forward and select between that crab's sessions (#3412), and the forward picker lists every crab's sessions and forwards across crabs (#3413)
+- `eaf5dc3a9` `9317a62a3` **A remote split is laid out and resized by the local pane walk (#3407)**, paired split panes picked up and dropped through the local grip and drop target (#3416)
+- `c803bc31c` `607d42d28` `3bb594d7b` **A paired crab's conversation draws its host's topic strip (#3408)**, the models picker names the host pair (#3366), and a typed /models follows the paired crab
+- `74993542f` `b9525e443` `396e4cfc4` **A paired crab's composer queues while the far side works (#3365)**, the plan strip keys its cache on file length too so a same-tick rewrite rings, and the remote panel keeps folds open and gauges the host's prompt size (#3381)
+- `2fc7440b2` `9d04aa4e8` `1fb8eec7c` **One topic submit held and its refusal shown in the prompt (#3380)**, a topic asked inside a topic hangs under its root, and a refused topic create leaves no row (one transaction)
+- `cd4e783ff` `ba1c959a8` `d29f8d0f3` `f3a829f35` `56b2033c6` `b5facba94` **The composer and voice surfaces scale with window zoom**: chrome, input text, recording orb and clip player, voice preview card, plan strip chip text, hint/scroll marker/approval text, raw editor, suggest options and transcript toggle
+- `af9f96ba0` `a4b137ff4` `481846093` `26f282290` **The voice rail, plan-strip pane icons and composer slash-popup move px to rems (#3546, #3539, #3537)**, and the recording raster matches the zoomed block bounds (#3536)
+- `82b20553c` `8eb9e3d42` `a36ffcb4c` `54384db1b` **The plan card holds its taps while a turn runs (#3514)**: Approve offered only where it goes through, `/execute` refuses while busy and `/discard` stops the turn first, the rail rings only for a plan the owner can approve
+- `029f61847` `20d7130a7` **The plan index cache keys on mtime and length (#3528)** so a plan rewritten inside one mtime tick is parsed again
+- `1cc4ee594` `1c291b72d` `6bf74ffcb` `f7ed46b69` **Voice TTS setup and runtime errors surfaced (#3482)**, the real whisper model cache checked, downloads keyboard reachable, and preview/readiness failures shown
+- `11928db00` `521ba058b` `bd94f99d2` **The voice step seeds every engine's saved settings from disk (#3431)**, the active voice confirmed after setup, and voice focus tied to the theme accent
+- `f6b83bd99` `c9c6f2ff9` `f47ab0ae8` **The voice sent receipt names chips and markers spent (#3547)**, a text-only Send beside chips submits them together, and the seeker card hands the chord to a composer holding chips
+- `21826cb1d` `c75221866` `79c0bec41` `85fc091fb` **Slack plan-card and resume repairs (#3459)**: reap a finished turn's cancel token so Approve is not stuck busy, clone content/channel to fix use-after-move, box the resume flush future so the recursive turn stays Send, and combine background completions into one guarded resume turn
+- `1d2b51836` `fcc8322c6` `17f26c8da` **A leading Slack mention is stripped before command detection**, the mention tail split not byte-sliced, and the plan card checklist capped at 40 rows
+- `7644956fe` `cbe6df2c9` `4b1cbedcc` `4302e1f53` `9fb702ae6` **Mission Control joins the shared modern theme (#3466-3470)**: every card focusable, Escape unwinds one level, inbox titles and previews separated, labels wrap at word boundaries
+- `3b45d2224` `da72bced0` `32fd1c6df` `2d94f4f2f` `0481cdedc` **Usage tables and charts become shrink-safe (#3435, #3446, #3448)**: footer hints contained, the daily chart fills and labels every day, trend strips dropped from the summary cards
+- `07835f437` `834bda100` **A session hydrates its saved cwd and provider/model pair on open and boot restore (#3441)**
+- `18e5cf097` `cf1d55824` `cc2128a50` **The sudo wall is signaled on surfaces with no dialog (#3418)**, the probe cache invalidated when a run contradicts it (#3419), and the dialog and sudoers hint short-circuit when already root (#3420)
+- `ffe29b2f4` `089dd243a` `8c6a009dc` `cbf746d70` **Linux installs get the runtime libs the binary NEEDs (#3421)**, the window brand icon wired (#3484), resize edges on Wayland (#3483), and a clear band reserved for window controls (#3465)
+- `a0348c2a6` `8b344ab90` **Unknown-format attachments save to temp instead of discarding bytes (#3379)**, and the vision read and page render bounded in parse_document (#3387)
+- `af8b3ba05` `56da516f3` **The code graph retires obsolete calls on reindex and deactivation (#3545)**, and the external sweep reads a file the index does not know yet (#3530)
+- `b36005b59` **generate_image expands a serialized array string into its input list (#3549)**
+- `af772fe81` `a5868cadc` `e46b21d2c` `4e8c7a56f` **A2A: auto-title replaces the A2A: session stamp (#3517)**, a default read,send pairing uploads an attachment (#3476), a send binds an unbound context to the session it names (#3375), and session/create takes send or manage (#3396)
+- `8aa7b72d6` `17829b4e6` `a1c478e2c` `f03b2db53` **The claude_cli sweep skips the live CLI tree (#3360)**, the probe releases the calling turn at promotion, a slow vision call comes back as a receipt, and tool calls get a probe window so slow ones detach
+- `038d634bf` `2a0eb548a` **The provider swap labels the from-model with what the start entry served**, and fetched models save into the provider's config list
+- `d64759640` `a70141cca` `6789de053` **Retry/provider-switch notices fold into the gated stream (WhatsApp), the tool-group bubble (Discord) and the step group (Slack)** instead of posting per event
+- `2b977ff93` `62b0c38ba` `0775b84f8` **The plan gate honours an empty command list as a waiver (#3550)**, waives commands per plan while keeping the receipts, and says why it ran nothing
+- `384d8a384` `3e086ef42` `801a91206` **The drop overlay stays up while the drag is live (#3543)**, the footer session name truncates before the Seeker pill (#3518), and a topic chip routes on its card's crab so a local chip goes home (#3516)
+- `dc4a23d47` **slack-morphism 2.28.0 (RUSTSEC-2026-0673)**; `e02eef51e` `0c3e63a48` every test that creates a project runs in a throwaway home, the projects dir a guarded live-home write (#3400)
+- `07ad01371` **A fresh channel session honors the explicit [agent] default (#3508)**
+- `cb8cbc03a` `75247d106` **The byte-slice ratchet holds**: new slice sites read through `str::get`, and the KEYS window is floor_char_boundary'd
+- `22879cb55` **Wide panes draw the chat at half their width (#3552)**: the capped measure stopped growing at 1200px so a wide single-session window read as a thin strip; the column now grows to half the pane width above a 2400px pane, split windows exempt
+
+### 📖 Documentation
+
+- `a9442cb79` `7296c5514` `0d3ea40c0` `b939f5c3b` README: the desktop app joins the table of contents, dead anchors repaired, two binaries not one, and v0.6.2 binary sizes in the top table
+- `e7710da51` `3d6cbe5aa` README: qualify the offline claim for local TTS, and list the requests OpenCrabs makes on its own
+- `eba06eca4` `ad214f419` build/ci: document Forge for local builds and the macOS CI legs (#3438), and the Linux self-hosted runner with its Forge leg
+- `341968d66` `f9432e206` `74c0715ba` `35ee7206e` cowork: document the session-scoped pairing scope, match the help and README to the scoped picker, the pick names sessions and topics, and broaden the cowork one-liner past Telegram
+- `fd7a63b95` `b20e41aa8` `caafb722e` `cc1990083` gui: the window support doc matches the shared command table, instance rail quotes translated to English, say what a model switch writes, and drop a stale KPI_TITLES strip reference
+- `2b5c861cd` describe the rail's five doors and the Recents heading (#3338)
+- `2b265d61f` ralph: the gate opt-out landed, update the note (#3550)
+- `ae043a0a1` changelog: the updater streaming fix and fresh re-cut stats in 0.6.2 (#3301)
+
 ### 🧹 Miscellaneous
 
-- **The byte-slice ratchet runs in the local clippy gate, not only CI**: `scripts/clippy-gate.sh` is the lint pass to run before pushing (the same single compile as CI's lint leg, `-D warnings` plus the ratchet; Forge when installed, cargo otherwise), and `scripts/install-hooks.sh` wires a pre-push backstop that blocks a push introducing a new slice site.
-- `fc3868d62` `ed85ed74a` `a59f61129` **Forge compiles the self-hosted macOS CI legs (#3438)**: build, test and lint (clippy plus the byte-slice ratchet) run through the pinned Forge v0.2.0 backend, provisioned by a sha256-verified install step. Hosted Linux, Windows and `release.yml` stay on cargo.
-- `d7ef2aea8` **Bare `self-hosted` CI jobs pin to macOS**: the runner pool gained a second self-hosted machine (Linux), so lint, build, the macOS test leg, audit, windows-footguns, coverage and ci-gate name `[self-hosted, macOS]` explicitly instead of letting the scheduler pick either runner.
-- `ed499ceff` **The Linux test leg runs on the self-hosted runner**: `test-linux` moves from hosted ubuntu-24.04 onto the Neura dev box's runner container (labels `[self-hosted, Linux, neuradev]`; the image pins Ubuntu 24.04, so the glibc 2.39 floor release artifacts are built against still holds), and its timeout goes 90 → 120 minutes for the cold first run on the 8 GB box.
-- `e26039d00` **The self-hosted Linux test leg compiles through Forge**: the Ensure Forge gate in the test anchor goes os-aware (linux-gnu tarball, `sha256sum`) and honours a forge already on PATH at the pinned version, so the baked `/opt/forge/bin/forge` is used instead of a second download; the leg keeps `CARGO_BUILD_JOBS=1` and the resource sampler for the 8 GB box. Hosted Linux (fork PRs) stays on cargo.
-- `722e68a63` **The byte-slice ratchet takes a `RATCHET_CLIPPY` front-end knob**: cargo by default, forge on the self-hosted macOS lint leg, lint selection and vacuity guard unchanged.
-- `6abd90f82` **Two `find()`-derived slice sites are baselined**: `hints_dismissal_test.rs` and `tui_connect_editor_test.rs` slice at `str::find()` offsets, which are always char boundaries. The ratchet was cancelling CI runs over them.
+- The byte-slice ratchet hardens: new slice sites read through `str::get`, provably-safe `find()`-derived slices are baselined, the KEYS window is floor_char_boundary'd, and the ratchet runs in the local clippy gate (`scripts/clippy-gate.sh`) with a pre-push backstop (`scripts/install-hooks.sh`)
+- Forge backs the self-hosted macOS CI legs (build, test, lint) through the pinned v0.2.0 backend with a sha256-verified install; the Linux test leg moves onto the self-hosted runner container and compiles through Forge; bare self-hosted jobs pin macOS explicitly; hosted Linux/Windows and release.yml stay on cargo (#3438)
+- The plan gate becomes optional per plan: an empty command list waives commands while keeping the receipts, and completion says why it ran nothing (#3550)
+- Regression suites keep moving beside the modules they exercise (src/tests), the purity scan follows, and the style and fmt tail keeps rustfmt honest across the tree
+- perf: the remote copy text reads at the click not per paint, the follow tail read skips while the event stream is open, and remote stream repaints pace on the busy tick (#3308)
+- refactor: the plan prose splitter moves out of Telegram (#3542), the composer popup and identity share one builder (#3365), facts share into the library, and the docs index imports crate:: paths
+
+### 👥 Contributors
+
+10 contributors this release:
+
+- @adolfousier (Adolfo Usier)
+- @loonix (Daniel Carneiro)
+- @adi805 (Syafriadi)
+- @YaoAnthony (Zhifeng Yao)
+- @moneyacademyKE (Moe)
+- @NadLad (Nader)
+- @JuampiHernandez (Juampi)
+- @pdonohoe02 (pdonohoe02)
+- @srujana-madd (Srujana)
+- @wshuai190 (Shuai Wang)
+
+### 📊 Stats
+
+- 709 commits since v0.6.2
+- 522 files changed, +69,922 / -7,401 lines
+- 15,527 tests (15,527 passed, 0 failed, 40 ignored)
 
 ## [0.6.2] - 2026-12-06
 
@@ -10155,3 +10255,4 @@ fixes.
 [0.6.0]: https://github.com/opencrabs/opencrabs/compare/v0.5.15...v0.6.0
 [0.6.1]: https://github.com/opencrabs/opencrabs/compare/v0.6.0...v0.6.1
 [0.6.2]: https://github.com/opencrabs/opencrabs/compare/v0.6.1...v0.6.2
+[0.7.0]: https://github.com/opencrabs/opencrabs/compare/v0.6.2...v0.7.0
