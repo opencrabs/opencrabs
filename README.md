@@ -31,6 +31,18 @@
 
 **Community funded.** No venture capital, no investors, no company behind it. The people who use OpenCrabs pay for the subscriptions, the inference and the credits that keep it running: see [🫶 Sponsors](#-sponsors).
 
+[![OpenCrabs × Mozhenzhen](src/assets/opencrabs-x-mozhenzhen.png)](https://mozhenzhen.com/go/opencrabs)
+
+🐼 **Partner Pick · 合作推荐：买 AI 别花冤枉钱！花钱前先查【模真真 Mozhenzhen】/ Stop overpaying for AI: check [Mozhenzhen](https://mozhenzhen.com/go/opencrabs) before you buy:**
+
+- 🏷️ **【比价 Price Check】** 2000+ 模型 · 35 万+ 渠道同台比价 / Compare official plans, API relays & pay-as-you-go rates side-by-side
+- 🛡️ **【验真 Verification】** 5000+ 中转站 · 10 万份报告查假模型与降智 / Audit model authenticity & real developer reviews
+- 🧭 **【买号/充值导航 Accounts】** 1200+ 号商 · 2 万+ 商品看清价格与质保 / Upfront pricing, delivery speed & warranty
+- 🎁 **【羊毛 Free Perks】** 每天更新免费额度与公益站合集 / Daily updated free API credits & promos
+- ⭐ **全部免费 · 不卖任何 AI 服务，排名只看数据 / Always Free & Data-Driven**
+
+👉 [mozhenzhen.com](https://mozhenzhen.com/go/opencrabs)
+
 ---
 
 ## Table of Contents
