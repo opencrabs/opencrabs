@@ -64,6 +64,37 @@ pub fn cwd_is_launch_accident() -> bool {
     is_launch_accident(&std::env::current_dir().unwrap_or_default())
 }
 
+/// Canonicalize `dir` into a form Windows tools accept.
+///
+/// `std::fs::canonicalize` on Windows returns a verbatim path (`\\?\D:\proj`
+/// or `\\?\UNC\server\share\proj`). cmd.exe refuses a verbatim path as its
+/// current directory ("UNC paths are not supported. Defaulting to Windows
+/// directory."), so a session rooted there ran every shell tool call in
+/// `C:\Windows` while the footer showed the project. Stripping the prefix
+/// keeps the canonical spelling without handing the shell a device path it
+/// will not take. A path that does not canonicalize is returned as given.
+pub fn canonical_dir(dir: &Path) -> PathBuf {
+    strip_verbatim(dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()))
+}
+
+/// Drop the Windows verbatim prefix from a path, if present.
+///
+/// `\\?\UNC\server\share` becomes `\\server\share`; `\\?\C:\dir` becomes
+/// `C:\dir`. Identity off Windows and for paths without the prefix.
+pub fn strip_verbatim(p: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let s = p.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest.to_string());
+        }
+    }
+    p
+}
+
 /// Is `p` one of the Windows system directories a service/task launch
 /// lands in (`%SystemRoot%`, `System32`, `SysWOW64`, `Sysnative`)?
 /// Case- and separator-insensitive; always false off Windows.
@@ -140,5 +171,34 @@ mod tests {
             sanitize_launch_cwd(ghost)
         });
         assert_eq!(healed, tmp.path());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verbatim_prefix_is_stripped_before_it_reaches_the_shell() {
+        assert_eq!(
+            strip_verbatim(PathBuf::from(r"\\?\D:\proj")),
+            PathBuf::from(r"D:\proj")
+        );
+        assert_eq!(
+            strip_verbatim(PathBuf::from(r"\\?\UNC\srv\share\proj")),
+            PathBuf::from(r"\\srv\share\proj")
+        );
+        assert_eq!(
+            strip_verbatim(PathBuf::from(r"D:\proj")),
+            PathBuf::from(r"D:\proj")
+        );
+    }
+
+    #[test]
+    fn canonical_dir_accepts_a_real_directory() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let canon = canonical_dir(tmp.path());
+        assert!(canon.is_dir(), "canonical_dir must keep a usable directory");
+        assert_eq!(
+            canon,
+            strip_verbatim(canon),
+            "the result must not carry a prefix its own strip would remove"
+        );
     }
 }
