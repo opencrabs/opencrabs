@@ -629,40 +629,33 @@ jobs:
         shell: bash
         run: |
           cd target/${{ matrix.target }}/release
-          # Cargo does not always uplift the PDB from deps/ to the release
-          # root, and the miss is not deterministic (mspdbsrv writes the
-          # file asynchronously; the linker names it opencrabs_gui.pdb for
-          # a bin called opencrabs-gui, the same hyphen/underscore split
-          # cargo had to special-case for the exe itself, rust-lang/cargo
-          # #4960). The deps/ artifact also carries a metadata-hash suffix
-          # (opencrabs_gui-<hash>.pdb), so an exact-name lookup misses it
-          # (#3561). Recover from deps/ under either spelling AND any hash
-          # suffix, newest first, retrying briefly for the async flush.
-          # List what actually exists so a future miss is diagnosable.
+          # Cargo uplifts the exe with the hyphen (opencrabs-gui.exe) but
+          # leaves the PDB under the linker's underscore name
+          # (opencrabs_gui.pdb) in the release root, the hyphen/underscore
+          # split of rust-lang/cargo#4960. The archive wants the hyphen
+          # name, so normalize the underscore spelling to it. If cargo did
+          # not uplift the PDB at all, fall back to deps/ under either
+          # spelling or a metadata-hash suffix. List what exists so a
+          # future miss is diagnosable (#3561).
           echo "PDBs in release root:"; find . -maxdepth 1 -type f -name '*.pdb' 2>/dev/null
           echo "PDBs in deps/:"; find deps -maxdepth 1 -type f -name '*.pdb' 2>/dev/null
           for p in opencrabs.pdb opencrabs-gui.pdb; do
             stem="${p%.pdb}"
-            u="${stem//-/_}"
-            attempt=0
-            while [ ! -f "$p" ] && [ "$attempt" -lt 5 ]; do
+            ustem="${stem//-/_}"
+            if [ ! -f "$p" ]; then
               cand=""
-              for c in "deps/$stem.pdb" "deps/$u.pdb"; do
-                if [ -f "$c" ]; then cand="$c"; break; fi
-              done
-              if [ -z "$cand" ]; then
-                for c in deps/"$stem"-*.pdb deps/"$u"-*.pdb; do
-                  if [ -f "$c" ] && { [ -z "$cand" ] || [ "$c" -nt "$cand" ]; }; then cand="$c"; fi
+              if [ -f "$ustem.pdb" ]; then
+                cand="$ustem.pdb"
+              else
+                for c in "deps/$stem.pdb" "deps/$ustem.pdb" deps/"$stem"-*.pdb deps/"$ustem"-*.pdb; do
+                  if [ -f "$c" ]; then cand="$c"; break; fi
                 done
               fi
-              if [ -n "$cand" ] && [ -f "$cand" ]; then
-                echo "::warning::$p was not uplifted by cargo; recovered from $cand"
+              if [ -n "$cand" ]; then
+                echo "::warning::$p not found under the hyphen name; recovered from $cand"
                 cp "$cand" "$p"
-                break
               fi
-              attempt=$((attempt + 1))
-              sleep 2
-            done
+            fi
           done
           for p in opencrabs.pdb opencrabs-gui.pdb; do
             if [ ! -f "$p" ]; then
