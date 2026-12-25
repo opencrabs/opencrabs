@@ -1306,7 +1306,10 @@ impl AgentService {
         session_id: Uuid,
         dir: &std::path::Path,
     ) -> std::path::PathBuf {
-        let canonical = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        // Strip the Windows verbatim prefix `canonicalize()` adds: cmd.exe
+        // refuses `\\?\D:\...` as a current directory and ran every shell
+        // tool call in `C:\Windows`, while the footer showed the project.
+        let canonical = crate::utils::cwd::canonical_dir(dir);
         self.set_session_only_working_directory(session_id, canonical.clone());
         let sessions = crate::services::SessionService::new(self.context.clone());
         if let Err(e) = sessions
