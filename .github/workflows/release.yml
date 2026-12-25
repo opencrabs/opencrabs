@@ -636,9 +636,12 @@ jobs:
           # name, so normalize the underscore spelling to it. If cargo did
           # not uplift the PDB at all, fall back to deps/ under either
           # spelling or a metadata-hash suffix. List what exists so a
-          # future miss is diagnosable (#3561).
-          echo "PDBs in release root:"; find . -maxdepth 1 -type f -name '*.pdb' 2>/dev/null
-          echo "PDBs in deps/:"; find deps -maxdepth 1 -type f -name '*.pdb' 2>/dev/null
+          # future miss is diagnosable (#3561). The listings are diagnostic
+          # only: deps/ may not exist, and find exits non-zero on a missing
+          # start point, which under the runner's bash -e would abort the
+          # step before recovery ever runs. || true keeps them non-fatal.
+          echo "PDBs in release root:"; find . -maxdepth 1 -type f -name '*.pdb' 2>/dev/null || true
+          echo "PDBs in deps/:"; find deps -maxdepth 1 -type f -name '*.pdb' 2>/dev/null || true
           for p in opencrabs.pdb opencrabs-gui.pdb; do
             stem="${p%.pdb}"
             ustem="${stem//-/_}"
