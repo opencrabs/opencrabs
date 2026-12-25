@@ -63,6 +63,20 @@ pub(crate) const TARGET_RATE: u32 = 16_000;
 /// far past any spoken turn and keeps the worst case at ~8 MB of f32.
 const MAX_SECONDS: u32 = 120;
 
+/// Peak level below which a whole take is treated as near-silence, in dBFS.
+///
+/// A capture device's noise floor sits around -70 to -55 dBFS while speech
+/// peaks well above -30 dBFS, so a take whose loudest sample never reaches
+/// -45 dBFS carries no words to transcribe: only hiss. Sending it anyway
+/// costs a POST and returns an empty transcript, leaving the person with a
+/// generic "check the microphone level" notice and no measured number to act
+/// on (#3551). Refusing it here names the device and the levels instead.
+const NEAR_SILENCE_PEAK_DB: f32 = -45.0;
+
+/// Quietest level reported, in dBFS: digital zero has no logarithm, and a
+/// readable floor beats `-inf` in a log line.
+const LEVEL_FLOOR_DB: f32 = -120.0;
+
 /// The fallback folder for a take: `<profile home>/voice/`, beside `memory/`
 /// and `logs/` (#3114).
 ///
@@ -296,7 +310,15 @@ impl Transcription {
             .name("gui-voice-stt".into())
             .stack_size(STACK_BYTES)
             .spawn(move || {
-                let _ = tx.send(job());
+                let answer = job();
+                // Every failed take is now in the log, not only in the notice
+                // under the composer: without this line the empty-transcript
+                // case left no trace anywhere, which is what made #3551 take a
+                // screen recording to understand.
+                if let Err(reason) = &answer {
+                    logging::error(&format!("voice capture: take produced no words: {reason}"));
+                }
+                let _ = tx.send(answer);
             });
         if let Err(e) = spawned {
             let (tx, result) = channel();
@@ -566,7 +588,7 @@ fn transcribe_wav(wav: Vec<u8>) -> Result<(String, Option<String>), String> {
     let text = text.trim().to_string();
     if text.is_empty() {
         return Err(
-            "the transcription came back empty: check the microphone level and try again"
+            "the transcription came back empty: the take was above the silence floor, so the microphone did pick up sound, but the speech-to-text provider recognized no words. Try again closer to the microphone or check the STT provider in Settings"
                 .to_string(),
         );
     }
@@ -660,26 +682,22 @@ fn record(
     };
     let mono = to_mono(&raw, channels);
     if mono.is_empty() {
-        return Err(
-            "the microphone delivered no audio; check the system input device and its permission"
-                .to_string(),
-        );
+        return Err(format!(
+            "the microphone ({name}) delivered no audio; check the system input device and its permission"
+        ));
     }
-    // macOS serves an all-zero stream, not an error, when it refuses mic
-    // access (#3297): the take has correct duration and a flat waveform, and
-    // transcribing it only hallucinates a polite sentence (#3298). Refuse it
-    // here, before any transcription, and point at the setting that fixes it.
-    if mono.iter().all(|&s| s == 0.0) {
-        return Err(
-            "the microphone delivered pure silence, which is what macOS serves when it refuses mic access: allow the app under System Settings, Privacy & Security, Microphone"
-                .to_string(),
-        );
+    // Refused before it costs a transcription round-trip: digital zero is
+    // what macOS serves when it refuses mic access (#3297), and hiss-level
+    // input only produces an empty transcript (#3551).
+    if let Some(reason) = refused_take(&name, &mono) {
+        return Err(reason);
     }
+    let (peak_db, rms_db) = levels_db(&mono);
     let at_target = resample(&mono, rate, TARGET_RATE);
     let pcm = pcm16(&at_target);
     let wav = wav_bytes_from_pcm(&pcm, TARGET_RATE);
     logging::info(&format!(
-        "voice capture: {} at {rate} Hz -> {:.1}s of 16 kHz mono, {} bytes",
+        "voice capture: {} at {rate} Hz -> {:.1}s of 16 kHz mono, {} bytes, peak {peak_db:.1} dBFS, rms {rms_db:.1} dBFS",
         name,
         mono.len() as f32 / rate as f32,
         wav.len()
@@ -768,6 +786,51 @@ fn push_level(meter: &Arc<Mutex<Vec<f32>>>, peak: f32) {
     // Full scale is 1.0 and the strip draws to the top of its box at 1.0; a
     // clipped input would otherwise paint past the row.
     guard.push(peak.clamp(0.0, 1.0));
+}
+
+/// Peak and RMS of mono samples in dBFS, where 0 is full scale.
+///
+/// Peak is what tells "somebody spoke" from "the device hummed"; RMS is the
+/// average power and is what a log reader compares between two takes on the
+/// same microphone. Both are floored at [`LEVEL_FLOOR_DB`] so a digital-zero
+/// take prints a number rather than `-inf`.
+pub(crate) fn levels_db(mono: &[f32]) -> (f32, f32) {
+    if mono.is_empty() {
+        return (LEVEL_FLOOR_DB, LEVEL_FLOOR_DB);
+    }
+    let peak = mono.iter().fold(0.0f32, |loud, s| loud.max(s.abs()));
+    let rms = (mono.iter().map(|s| s * s).sum::<f32>() / mono.len() as f32).sqrt();
+    (to_db(peak), to_db(rms))
+}
+
+fn to_db(amplitude: f32) -> f32 {
+    if amplitude <= 0.0 {
+        LEVEL_FLOOR_DB
+    } else {
+        (20.0 * amplitude.log10()).max(LEVEL_FLOOR_DB)
+    }
+}
+
+/// Why a finished take is refused before transcription, if it is.
+///
+/// Pure on purpose: the guard is the one part of the capture path with a
+/// threshold, so a unit test can check it without opening a device. An
+/// all-zero stream gets the macOS permission hint (#3297); a stream below the
+/// near-silence floor gets the measured levels and the device name, which is
+/// what the generic "check the microphone level" notice never gave (#3551).
+fn refused_take(name: &str, mono: &[f32]) -> Option<String> {
+    if mono.iter().all(|&s| s == 0.0) {
+        return Some(format!(
+            "the microphone ({name}) delivered pure silence (digital zero), which is what macOS serves when it refuses mic access: allow the app under System Settings, Privacy & Security, Microphone"
+        ));
+    }
+    let (peak_db, rms_db) = levels_db(mono);
+    if peak_db < NEAR_SILENCE_PEAK_DB {
+        return Some(format!(
+            "the microphone ({name}) picked up no speech: peak {peak_db:.1} dBFS, RMS {rms_db:.1} dBFS, below the {NEAR_SILENCE_PEAK_DB:.0} dBFS floor. Turn up the input volume or gain in the system sound settings and check that the device above is the one you meant to use"
+        ));
+    }
+    None
 }
 
 /// Fold an interleaved buffer down to mono by averaging each frame.
@@ -1000,5 +1063,60 @@ mod tests {
         let levels = meter.lock().map(|g| g.clone()).unwrap_or_default();
         assert_eq!(levels[METER_BARS - 2], 1.0, "above full scale clamps");
         assert_eq!(levels[METER_BARS - 1], 0.0, "below zero clamps to silence");
+    }
+
+    /// Peak and RMS in dBFS: digital zero sits on the floor instead of
+    /// printing `-inf`, half scale is -6.02 dBFS, and a square wave's RMS
+    /// equals its peak because every sample is at full amplitude.
+    #[test]
+    fn levels_db_reports_peak_and_rms_in_dbfs() {
+        let zero = [0.0f32; 32];
+        assert_eq!(
+            levels_db(&zero),
+            (LEVEL_FLOOR_DB, LEVEL_FLOOR_DB),
+            "digital zero is the floor, not -inf"
+        );
+        assert_eq!(
+            levels_db(&[]),
+            (LEVEL_FLOOR_DB, LEVEL_FLOOR_DB),
+            "an empty slice reads as the floor"
+        );
+
+        let half = [0.5f32, -0.5, 0.5, -0.5];
+        let (peak_db, rms_db) = levels_db(&half);
+        assert!(
+            (peak_db - (-6.02)).abs() < 0.01,
+            "0.5 amplitude is -6.02 dBFS, got {peak_db}"
+        );
+        assert!(
+            (rms_db - (-6.02)).abs() < 0.01,
+            "a square wave's RMS equals its peak, got {rms_db}"
+        );
+    }
+
+    /// The near-silence guard (#3551): hiss below the floor is refused with
+    /// the device name and both levels, digital zero still gets the macOS
+    /// permission hint, and a take with speech-level input passes through.
+    #[test]
+    fn refused_take_separates_zero_hiss_and_speech() {
+        let zero = vec![0.0f32; 64];
+        let zero_reason = refused_take("Mic Array", &zero).expect("digital zero is refused");
+        assert!(
+            zero_reason.contains("pure silence") && zero_reason.contains("macOS"),
+            "all-zero keeps the permission hint: {zero_reason}"
+        );
+
+        let hiss = vec![0.001f32; 64]; // -60 dBFS
+        let hiss_reason = refused_take("Mic Array", &hiss).expect("hiss is refused");
+        assert!(
+            hiss_reason.contains("Mic Array") && hiss_reason.contains("dBFS"),
+            "the near-silence notice names the device and the levels: {hiss_reason}"
+        );
+
+        let speech = vec![0.1f32; 64]; // -20 dBFS
+        assert!(
+            refused_take("Mic Array", &speech).is_none(),
+            "speech-level input passes the guard"
+        );
     }
 }
