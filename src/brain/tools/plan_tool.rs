@@ -347,8 +347,9 @@ fn validate_task_criteria_at_creation(
             return Err(ToolError::InvalidInput(format!(
                 "Task #{task_order} '{task_title}' (type={task_type}) has prose-only criteria: \
                  {:?}. Under `criteria_policy = \"strict\"`, required task types must have at \
-                 least one checkable criterion naming a runnable command (e.g., 'cargo test --lib \
-                 <filter> reports 0 failed'). Rewrite the criteria or change task_type to an \
+                 least one checkable criterion naming a runnable command (e.g., '<project test \
+                 command> reports 0 failed', using the runner this repo actually verifies with, \
+                 not a hardcoded toolchain). Rewrite the criteria or change task_type to an \
                  exempt type (documentation, research, other).",
                 prose_examples
             )));
@@ -2258,8 +2259,9 @@ impl Tool for PlanTool {
          `complete` was skipped, not that progress is tracked some other way. \
          \n\nACCEPTANCE CRITERIA: criteria are the contract a completion is judged \
          against. Each criterion must name a runnable command and the outcome it \
-         must produce, e.g. 'cargo test --all-features --lib backfill_sweep reports \
-         4 passed, 0 failed'. Prose outcomes ('works correctly', 'edge cases \
+         must produce, e.g. '<project test command> reports 4 passed, 0 failed', \
+         using the runner this repo verifies with (see ralph_loop.toml), not a \
+         hardcoded toolchain the operator may have banned. Prose outcomes ('works correctly', 'edge cases \
          handled') cannot be re-checked by a third party. 1-3 checkable criteria \
          per task. A task with no criteria can still complete, but the Ralph \
          verification gate logs it as Uncertain: silence is not proof. \
@@ -2346,7 +2348,7 @@ impl Tool for PlanTool {
                 "acceptance_criteria": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "Checkable acceptance criteria: each names a runnable command and its expected outcome, e.g. 'cargo test --lib <filter> reports 0 failed' (init tasks + add_tasks)"
+                    "description": "Checkable acceptance criteria: each names a runnable command and its expected outcome, e.g. '<project test command> reports 0 failed', using the runner this repo verifies with rather than a hardcoded toolchain (init tasks + add_tasks)"
                 },
                 "task_order": {
                     "type": "integer",
