@@ -226,7 +226,7 @@ jobs:
   build-release:
     name: Build Release
     needs: wait-for-ci
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: write
     strategy:
@@ -257,18 +257,21 @@ jobs:
           # debug. Darwin and Windows build elsewhere and keep the profile
           # value.
           - os: ubuntu-24.04
+            runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             artifact_name: opencrabs
             asset_suffix: linux-amd64
             release_lto: thin
 
           - os: ubuntu-24.04-arm
+            runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             artifact_name: opencrabs
             asset_suffix: linux-arm64
             release_lto: thin
 
           - os: windows-latest
+            runner: windows-latest
             target: x86_64-pc-windows-msvc
             artifact_name: opencrabs.exe
             asset_suffix: windows-amd64
@@ -280,12 +283,22 @@ jobs:
           # cheap and native. This does mean a tag cannot finish its release
           # while the Mac runner is offline: the darwin jobs queue until it
           # comes back rather than failing over to a hosted runner.
+          #
+          # runner pins the scheduling labels; os stays the OS discriminator
+          # every condition below reads. Bare self-hosted matches every
+          # self-hosted runner in the pool, and the pool also holds a Linux
+          # box (neuradevnew): a darwin job landed there and died in the
+          # Linux swap step (v0.7.0 run 51689386938, #3556). The label set
+          # [self-hosted, macOS] matches the Mac only, so neither darwin
+          # leg can be scheduled onto a non-Mac runner again.
           - os: self-hosted
+            runner: [self-hosted, macOS]
             target: x86_64-apple-darwin
             artifact_name: opencrabs
             asset_suffix: macos-amd64
 
           - os: self-hosted
+            runner: [self-hosted, macOS]
             target: aarch64-apple-darwin
             artifact_name: opencrabs
             asset_suffix: macos-arm64
