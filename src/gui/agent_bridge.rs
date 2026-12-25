@@ -1087,6 +1087,7 @@ pub fn spawn_create_session(
     sink: EventSink,
     provider: Option<String>,
     model: Option<String>,
+    inherit_dir_from: Option<Uuid>,
 ) {
     let thread_sink = sink.clone();
     let spawned = spawn_worker("gui-session-create", move |runtime| {
@@ -1097,16 +1098,35 @@ pub fn spawn_create_session(
                 .map_err(|e| db_failure_notice(&e, &db_path))?;
             let service =
                 opencrabs::services::SessionService::new(ServiceContext::new(db.pool().clone()));
-            // Same recovery-backed seed the global bootstrap uses (#3460,
-            // #3304): a bundle launch lands the new chat on the last real
-            // project, a terminal launch keeps its directory. One decision
-            // point so the two call sites cannot drift.
-            let working_directory = Some(
-                seeded_launch_cwd(&service)
+            // The conversation on screen hands its directory to the new one,
+            // the same way it hands over its provider/model pair (#2643). The
+            // seed below is the launch directory - the install dir `bin` for a
+            // Windows shortcut - so without inheritance a new chat dropped the
+            // operator's `/cd` the moment they opened another. The row is read
+            // from the ledger, not the live handle, so a conversation opened
+            // this run hands over its saved directory even before its own
+            // hydrate has run.
+            let inherited = match inherit_dir_from {
+                Some(sid) => service
+                    .get_session(sid)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|s| s.working_directory)
+                    .map(|d| opencrabs::utils::cwd::strip_verbatim(std::path::PathBuf::from(d))),
+                None => None,
+            };
+            // The fallback is the same recovery-backed seed the global
+            // bootstrap uses (#3460, #3304): a bundle launch lands the new chat
+            // on the last real project, a terminal launch keeps its directory.
+            // One decision point so the two call sites cannot drift.
+            let working_directory = Some(match inherited {
+                Some(dir) if std::path::Path::new(&dir).is_dir() => dir.to_string_lossy().to_string(),
+                _ => seeded_launch_cwd(&service)
                     .await
                     .to_string_lossy()
                     .to_string(),
-            );
+            });
             service
                 .create_session_with_provider(
                     Some("New Chat".to_string()),
