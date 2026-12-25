@@ -197,7 +197,7 @@ mod tests {
         assert!(canon.is_dir(), "canonical_dir must keep a usable directory");
         assert_eq!(
             canon,
-            strip_verbatim(canon),
+            strip_verbatim(canon.clone()),
             "the result must not carry a prefix its own strip would remove"
         );
     }
