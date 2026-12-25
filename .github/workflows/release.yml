@@ -634,19 +634,35 @@ jobs:
           # file asynchronously; the linker names it opencrabs_gui.pdb for
           # a bin called opencrabs-gui, the same hyphen/underscore split
           # cargo had to special-case for the exe itself, rust-lang/cargo
-          # #4960). Before failing, recover the symbol the way the binaries
-          # themselves are found: from deps/, under either spelling.
+          # #4960). The deps/ artifact also carries a metadata-hash suffix
+          # (opencrabs_gui-<hash>.pdb), so an exact-name lookup misses it
+          # (#3561). Recover from deps/ under either spelling AND any hash
+          # suffix, newest first, retrying briefly for the async flush.
+          # List what actually exists so a future miss is diagnosable.
+          echo "PDBs in release root:"; find . -maxdepth 1 -type f -name '*.pdb' 2>/dev/null
+          echo "PDBs in deps/:"; find deps -maxdepth 1 -type f -name '*.pdb' 2>/dev/null
           for p in opencrabs.pdb opencrabs-gui.pdb; do
-            if [ ! -f "$p" ]; then
-              u="${p//-/_}"
-              for cand in "deps/$p" "deps/$u"; do
-                if [ -f "$cand" ]; then
-                  echo "::warning::$p was not uplifted by cargo; recovered from $cand"
-                  cp "$cand" "$p"
-                  break
-                fi
+            stem="${p%.pdb}"
+            u="${stem//-/_}"
+            attempt=0
+            while [ ! -f "$p" ] && [ "$attempt" -lt 5 ]; do
+              cand=""
+              for c in "deps/$stem.pdb" "deps/$u.pdb"; do
+                if [ -f "$c" ]; then cand="$c"; break; fi
               done
-            fi
+              if [ -z "$cand" ]; then
+                for c in deps/"$stem"-*.pdb deps/"$u"-*.pdb; do
+                  if [ -f "$c" ] && { [ -z "$cand" ] || [ "$c" -nt "$cand" ]; }; then cand="$c"; fi
+                done
+              fi
+              if [ -n "$cand" ] && [ -f "$cand" ]; then
+                echo "::warning::$p was not uplifted by cargo; recovered from $cand"
+                cp "$cand" "$p"
+                break
+              fi
+              attempt=$((attempt + 1))
+              sleep 2
+            done
           done
           for p in opencrabs.pdb opencrabs-gui.pdb; do
             if [ ! -f "$p" ]; then
