@@ -466,7 +466,12 @@ jobs:
           # Extract RTK binary
           mkdir -p /tmp/rtk-extract
           if [[ "$RTK_ASSET" == *.zip ]]; then
-            unzip -q "/tmp/$RTK_ASSET" -d /tmp/rtk-extract
+            # windows-latest's Git Bash ships no zip-extraction CLI (#3555,
+            # exit 127). 7z is preinstalled and the Create archive step below
+            # already uses it on windows. cygpath -m hands the native 7z.exe
+            # forward-slash Windows paths for the Git Bash /tmp locations curl
+            # wrote to.
+            7z x -y -o"$(cygpath -m /tmp/rtk-extract)" "$(cygpath -m "/tmp/$RTK_ASSET")"
           else
             tar xzf "/tmp/$RTK_ASSET" -C /tmp/rtk-extract
           fi
