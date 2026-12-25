@@ -1929,9 +1929,15 @@ pub(crate) fn run_locked_spec_check(
     task_order: usize,
     working_dir: &Path,
 ) -> SpecCheckResult {
-    let policy = ralph_loop_config(working_dir)
-        .map(|c| c.verification.spec_checks)
-        .unwrap_or_default();
+    let config = ralph_loop_config(working_dir);
+    // #3548: a disabled (or absent) verification config executes no commands
+    // at all, the locked spec check included. This used to check only
+    // `spec_checks`, so `enabled = false` still ran criterion commands on
+    // every completion while the operator believed the gate was off.
+    if !config.as_ref().is_some_and(|c| c.verification.enabled) {
+        return SpecCheckResult::default();
+    }
+    let policy = config.map(|c| c.verification.spec_checks).unwrap_or_default();
     if policy == SpecCheckPolicy::Off {
         return SpecCheckResult::default();
     }
@@ -3493,12 +3499,15 @@ impl Tool for PlanTool {
                         .unwrap_or_default();
                     // Scope (#2694): by default the gate runs once, on the task
                     // that finishes the plan, not on every task. Running a full
-                    // `cargo test` / `cargo clippy` per task burned hours while
-                    // the advisory policy could not even reject a completion.
-                    // The deferral only applies when the gate is enabled; a
-                    // disabled or absent config keeps the pre-#2694 behaviour.
+                    // test/clippy suite per task burned hours while the advisory
+                    // policy could not even reject a completion.
+                    // #3548: a disabled or absent config no longer forces the
+                    // gate path on every task. It follows the same scope deferral
+                    // as an enabled one, and the locked spec check respects
+                    // `enabled` itself, so turning verification off runs no
+                    // commands. The receipt binding below sits outside this
+                    // branch and still runs whatever the gate setting.
                     let gate_config = ralph_loop_config(&context.working_dir());
-                    let gate_enabled = gate_config.as_ref().is_some_and(|c| c.verification.enabled);
                     let scope = gate_config
                         .map(|c| c.verification.scope)
                         .unwrap_or_default();
@@ -3506,7 +3515,6 @@ impl Tool for PlanTool {
                     // the recorded reason is the waiver rather than a deferral to
                     // a final task that would not run anything either.
                     let run_gate_now = !current_plan.run_gates
-                        || !gate_enabled
                         || scope == VerificationScope::Each
                         || is_final_task(current_plan, task_order);
                     if run_gate_now {
