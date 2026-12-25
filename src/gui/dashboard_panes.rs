@@ -225,6 +225,7 @@ impl Dashboard {
             self.rail_open,
             self.sessions.rail_nav_collapsed,
             &self.crab_folds,
+            (self.rem != crate::theme::BASE_REM).then_some(self.rem),
         );
     }
 

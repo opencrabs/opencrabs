@@ -226,6 +226,10 @@ pub(crate) fn run() {
     // `restore_layout` consumes the tree, and the boot needs the frame before
     // the window exists.
     let saved_window = saved_layout.as_ref().and_then(|saved| saved.window);
+    // The zoom the last run left (#3553). Read beside the frame because the
+    // first paint has to know it: a reader who zoomed in must not open at the
+    // base size and then jump. `None` opens at the base rem, as a first run does.
+    let saved_rem = saved_layout.as_ref().and_then(|saved| saved.rem);
     // Whether the rail was drawn (#3105). Read here for the same reason as the
     // frame: the first paint already has to know, and a rail the user closed
     // must not flash open and then shut on every launch.
@@ -619,7 +623,7 @@ pub(crate) fn run() {
                         mc_nav: mission_control::Nav::default(),
                         mc_logs: None,
                         mc_notice: None,
-                        rem: BASE_REM,
+                        rem: saved_rem.unwrap_or(BASE_REM),
                         // The frame the last run left (#3082). Seeded from the
                         // file so the first paint already knows where the
                         // window is, and so an untouched window writes nothing.
