@@ -623,7 +623,7 @@ pub(crate) fn run() {
                         mc_nav: mission_control::Nav::default(),
                         mc_logs: None,
                         mc_notice: None,
-                        rem: saved_rem.unwrap_or(BASE_REM),
+                        rem: layout_store::boot_rem(saved_rem),
                         // The frame the last run left (#3082). Seeded from the
                         // file so the first paint already knows where the
                         // window is, and so an untouched window writes nothing.

@@ -248,6 +248,18 @@ pub fn boot_session(saved: &SavedLayout, known: &HashSet<Uuid>) -> Option<Uuid> 
     leaves.into_iter().find(|id| known.contains(id))
 }
 
+/// The rem the first frame paints at (#3553): the saved zoom clamped to the
+/// theme's band, or the base when nothing was saved. The zoom chord already
+/// clamps what it writes, but a hand-edited or stale snapshot can carry a rem
+/// outside the band; clamping here keeps the first frame readable instead of
+/// microscopic or oversized.
+pub fn boot_rem(saved: Option<f32>) -> f32 {
+    let base = crate::theme::BASE_REM;
+    saved
+        .map(|rem| rem.clamp(base * crate::theme::ZOOM_MIN, base * crate::theme::ZOOM_MAX))
+        .unwrap_or(base)
+}
+
 /// The tree with the leaves the ledger no longer holds taken out. `None` when
 /// fewer than two panes survive: one pane is not a split, and showing the
 /// survivor is the plain chat's job, not the tree's.
@@ -535,6 +547,31 @@ mod tests {
         );
         let loaded = load(&file).expect("the frame is worth restoring");
         assert_eq!(loaded.rem, None, "the base zoom is the default, not a choice");
+    }
+
+    #[test]
+    fn boot_rem_passes_an_in_band_zoom_through() {
+        assert_eq!(boot_rem(Some(20.0)), 20.0, "a zoom the chord wrote is kept");
+    }
+
+    #[test]
+    fn boot_rem_clamps_a_snapshot_outside_the_band() {
+        let base = crate::theme::BASE_REM;
+        assert_eq!(
+            boot_rem(Some(0.1)),
+            base * crate::theme::ZOOM_MIN,
+            "a microscopic rem clamps up to the floor"
+        );
+        assert_eq!(
+            boot_rem(Some(999.0)),
+            base * crate::theme::ZOOM_MAX,
+            "an oversized rem clamps down to the ceiling"
+        );
+    }
+
+    #[test]
+    fn boot_rem_opens_at_the_base_when_nothing_was_saved() {
+        assert_eq!(boot_rem(None), crate::theme::BASE_REM);
     }
 
     #[test]
