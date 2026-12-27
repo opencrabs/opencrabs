@@ -517,7 +517,11 @@ mod tests {
             Some(20.0),
         );
         let loaded = load(&file).expect("the zoom alone is worth restoring");
-        assert_eq!(loaded.rem, Some(20.0), "the zoom the reader left comes back");
+        assert_eq!(
+            loaded.rem,
+            Some(20.0),
+            "the zoom the reader left comes back"
+        );
     }
 
     /// The base zoom is the default, not a stored choice (#3553): a reader who
@@ -546,7 +550,10 @@ mod tests {
             None,
         );
         let loaded = load(&file).expect("the frame is worth restoring");
-        assert_eq!(loaded.rem, None, "the base zoom is the default, not a choice");
+        assert_eq!(
+            loaded.rem, None,
+            "the base zoom is the default, not a choice"
+        );
     }
 
     #[test]
@@ -976,7 +983,17 @@ mod tests {
     fn default_crab_folds_leave_no_file() {
         let dir = tempfile::tempdir().expect("temp home");
         let file = dir.path().join("gui_layout.json");
-        save(&file, None, None, None, None, true, false, &HashMap::new(), None);
+        save(
+            &file,
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            &HashMap::new(),
+            None,
+        );
         assert!(!file.exists(), "nothing to remember removes it");
     }
 

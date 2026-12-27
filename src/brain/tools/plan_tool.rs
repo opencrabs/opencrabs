@@ -1938,7 +1938,9 @@ pub(crate) fn run_locked_spec_check(
     if !config.as_ref().is_some_and(|c| c.verification.enabled) {
         return SpecCheckResult::default();
     }
-    let policy = config.map(|c| c.verification.spec_checks).unwrap_or_default();
+    let policy = config
+        .map(|c| c.verification.spec_checks)
+        .unwrap_or_default();
     if policy == SpecCheckPolicy::Off {
         return SpecCheckResult::default();
     }

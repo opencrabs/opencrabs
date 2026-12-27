@@ -185,7 +185,10 @@ mod tests {
 
     #[test]
     fn rust_test_prefers_forge_when_present() {
-        assert_eq!(rust_test_command(Some("forge")), "forge test --all-features");
+        assert_eq!(
+            rust_test_command(Some("forge")),
+            "forge test --all-features"
+        );
     }
 
     #[test]
