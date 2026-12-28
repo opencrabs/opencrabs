@@ -1296,6 +1296,15 @@ impl OnboardingWizard {
                     models_to_write.push(m.clone());
                 }
             }
+            // The typed custom model is a row the user must be able to pick
+            // even when the endpoint's /v1/models discovery is blocked, so it
+            // joins the persisted array, not just default_model (#3569).
+            if self.ps.selected_provider >= CUSTOM_PROVIDER_IDX
+                && !self.ps.custom_model.trim().is_empty()
+                && !models_to_write.contains(&self.ps.custom_model)
+            {
+                models_to_write.push(self.ps.custom_model.clone());
+            }
             if !models_to_write.is_empty()
                 && (matches!(
                     self.ps.provider_id(),

@@ -79,3 +79,61 @@ fn the_add_dialog_checks_the_existing_name_and_says_so() {
         "the notice must route through the save notice surface"
     );
 }
+
+#[test]
+fn a_custom_save_persists_the_typed_model_as_a_selectable_row() {
+    use crate::tui::onboarding::{OnboardingStep, OnboardingWizard};
+    use crate::ui_core::model_selector::CUSTOM_PROVIDER_IDX;
+    let (_temp, home) = test_home("");
+    with_home_override(home.clone(), || {
+        let mut wizard = OnboardingWizard::new();
+        wizard.ps.selected_provider = CUSTOM_PROVIDER_IDX;
+        wizard.ps.custom_name = "AntLing".to_string();
+        wizard.ps.base_url = "https://api.ant-ling.com/v1".to_string();
+        wizard.ps.custom_model = "Ling-3.3-flash-1225".to_string();
+        wizard
+            .apply_step_config(OnboardingStep::ProviderAuth)
+            .expect("custom save lands");
+        let content = std::fs::read_to_string(home.join("config.toml")).expect("readable");
+        assert!(
+            !content.contains("[providers.custom.AntLing]"),
+            "one normalized section only: {content}"
+        );
+        let loaded = Config::load().expect("loads");
+        let p = loaded
+            .providers
+            .custom_by_name("antling")
+            .expect("provider present");
+        assert_eq!(p.default_model.as_deref(), Some("Ling-3.3-flash-1225"));
+        assert!(
+            p.models.iter().any(|m| m == "Ling-3.3-flash-1225"),
+            "the typed model is a selectable row: {:?}",
+            p.models
+        );
+    });
+}
+
+#[test]
+fn the_picker_offers_default_model_when_a_custom_section_has_no_models() {
+    use crate::ui_core::model_selector::{CUSTOM_INSTANCES_START, ProviderSelectorState};
+    let original = concat!(
+        "[providers.custom.antling]\n",
+        "enabled = true\n",
+        "base_url = \"https://api.ant-ling.com/v1\"\n",
+        "default_model = \"Ling-3.3-flash-1225\"\n",
+    );
+    let (_temp, home) = test_home(original);
+    with_home_override(home.clone(), || {
+        let mut selector = ProviderSelectorState {
+            selected_provider: CUSTOM_INSTANCES_START,
+            custom_names: vec!["antling".to_string()],
+            ..Default::default()
+        };
+        selector.reload_config_models();
+        assert_eq!(
+            selector.config_models,
+            vec!["Ling-3.3-flash-1225".to_string()]
+        );
+        assert!(selector.all_model_names().contains(&"Ling-3.3-flash-1225"));
+    });
+}
