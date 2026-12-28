@@ -4,15 +4,17 @@
 //! The fold is two stores agreeing: the child is a row in `items`, and its
 //! pair is in `parents`. The rail's probe re-read the rows on a channel
 //! write and never the map, so a topic created from Telegram stood as a
-//! loose row until a restart. The stores land through one door now, and the
-//! door is pinned here. The window has no headless harness, so the door is
-//! asserted on the state it owns and the wiring is read as source, the way
-//! `gui_crab_switch_test` pins a swap.
+//! loose row until a restart. The stores land through one door now, the
+//! rail's refresh goes through it, and both are pinned here. The window has
+//! no headless harness, so the door is asserted on the state it owns and the
+//! wiring is read as source, the way `gui_crab_switch_test` pins a swap.
 
 use crate::sessions::{SessionsState, TopicStateRead};
 use opencrabs::db::models::Session;
 use uuid::Uuid;
 
+const RAIL: &str = include_str!("../dashboard_rail.rs");
+const INSTANCES: &str = include_str!("../dashboard_instances.rs");
 const TOPICS: &str = include_str!("../dashboard_topics.rs");
 
 /// The body of one method, from its signature to the next item at the same
@@ -27,6 +29,47 @@ fn fn_body<'a>(source: &'a str, signature: &str) -> &'a str {
         .min()
         .unwrap_or(rest.len());
     rest.get(..end).unwrap_or(rest)
+}
+
+fn at(body: &str, needle: &str) -> usize {
+    body.find(needle)
+        .unwrap_or_else(|| panic!("`{needle}` is not where it should be"))
+}
+
+/// The rail's refresh reads the grouping with the rows it groups (#3567).
+/// The rows land first, then the fold: a refresh that replaced `items` and
+/// left the map alone stood every topic the ledger gained as a loose row.
+#[test]
+fn the_rails_refresh_reads_the_fold_after_its_rows() {
+    let refresh = fn_body(RAIL, "pub(crate) fn refresh_rail(");
+    let rows = at(refresh, "this.sessions.items = items;");
+    let fold = at(refresh, "this.refresh_topic_state(cx);");
+    assert!(
+        rows < fold,
+        "the fold is read once the rows it groups have landed"
+    );
+}
+
+/// The reload is the local rail's only (#3567). A paired crab's rows arrive
+/// from `refresh_remote_rail` with their own parents, and its topic state is
+/// a call to the host. The probe fires every three seconds while the ledger
+/// moves, so that call stays off it: the refresh returns into the remote
+/// path before the line that reads the fold.
+#[test]
+fn a_paired_crabs_rail_refresh_makes_no_topic_state_call() {
+    let refresh = fn_body(RAIL, "pub(crate) fn refresh_rail(");
+    let remote = at(refresh, "if self.crab.as_remote().is_some() {");
+    let early_return = remote + at(&refresh[remote..], "return;");
+    let fold = at(refresh, "this.refresh_topic_state(cx);");
+    assert!(
+        early_return < fold,
+        "the paired-crab return comes before the fold is read"
+    );
+    let remote_rail = fn_body(INSTANCES, "pub(crate) fn refresh_remote_rail(");
+    assert!(
+        !remote_rail.contains("refresh_topic_state"),
+        "the remote rail refresh brings its own parents and asks for nothing else"
+    );
 }
 
 fn session(title: &str) -> Session {
