@@ -368,6 +368,28 @@ pub fn normalize_toml_key(key: &str) -> String {
         .to_string()
 }
 
+/// Split a dotted config section into its table path, folding a custom
+/// provider name exactly like the load path does ([`normalize_toml_key`]).
+///
+/// Every writer that can create a `[providers.custom.<name>]` table must
+/// use this. `write_array` used to split the raw string, so a case-variant
+/// re-add wrote a second physical section that the loader collapses
+/// last-wins over the first, letting a models-only ghost mask the real
+/// provider's `base_url` and `enabled` flag (#3569).
+pub(crate) fn normalize_section_parts(section: &str) -> Vec<String> {
+    section
+        .split('.')
+        .enumerate()
+        .map(|(i, p)| {
+            if i >= 2 && section.starts_with("providers.custom") {
+                normalize_toml_key(p)
+            } else {
+                p.to_string()
+            }
+        })
+        .collect()
+}
+
 /// # Example
 /// ```no_run
 /// # fn main() -> anyhow::Result<()> {
@@ -417,18 +439,9 @@ pub fn write_secret_keys(section: &str, pairs: &[(&str, &str)]) -> Result<()> {
         DocumentMut::new()
     };
 
-    // Normalize custom provider names (e.g. "Qwen_2.5_4B" → "qwen-2-5-4b")
-    let parts: Vec<String> = section
-        .split('.')
-        .enumerate()
-        .map(|(i, p)| {
-            if i >= 2 && section.starts_with("providers.custom") {
-                normalize_toml_key(p)
-            } else {
-                p.to_string()
-            }
-        })
-        .collect();
+    // One folding for every writer that can create a custom provider table,
+    // so a case-variant re-add lands in the same section (#3569).
+    let parts = normalize_section_parts(section);
 
     // Navigate/create nested tables
     let mut current = doc.as_table_mut();

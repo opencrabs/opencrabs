@@ -1515,20 +1515,10 @@ impl Config {
             DocumentMut::new()
         };
 
-        // Navigate/create the section table (supports dotted paths like "channels.slack")
-        // Normalize custom provider names (e.g. "Qwen_2.5_4B" → "qwen-2-5-4b")
-        let parts: Vec<String> = section
-            .split('.')
-            .enumerate()
-            .map(|(i, p)| {
-                // providers.custom.<name> — normalize the <name> part
-                if i >= 2 && section.starts_with("providers.custom") {
-                    normalize_toml_key(p)
-                } else {
-                    p.to_string()
-                }
-            })
-            .collect();
+        // Navigate/create the section table (supports dotted paths like
+        // "channels.slack"). Custom provider names fold through the shared
+        // helper so every writer agrees with the load path (#3569).
+        let parts = super::io::normalize_section_parts(section);
 
         let mut current = doc.as_table_mut();
         for part in &parts {
@@ -2011,16 +2001,22 @@ impl Config {
             DocumentMut::new()
         };
 
-        // Navigate/create nested section
-        let parts: Vec<&str> = section.split('.').collect();
+        // Navigate/create nested section. Custom provider names fold through
+        // the same helper as write_item and write_keys_key (#3569): writing
+        // the raw typed name here used to create a second physical section
+        // that the loader collapses last-wins over the first.
+        let parts = super::io::normalize_section_parts(section);
         let mut current = doc.as_table_mut();
 
         for part in &parts {
-            if current.get(part).is_none() {
-                current.insert(part, toml_edit::Item::Table(toml_edit::Table::new()));
+            if current.get(part.as_str()).is_none() {
+                current.insert(
+                    part.as_str(),
+                    toml_edit::Item::Table(toml_edit::Table::new()),
+                );
             }
             current = current
-                .get_mut(part)
+                .get_mut(part.as_str())
                 .context("section not found after insert")?
                 .as_table_mut()
                 .with_context(|| format!("'{}' is not a table", part))?;
