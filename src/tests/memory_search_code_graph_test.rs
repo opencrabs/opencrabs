@@ -31,13 +31,28 @@ fn test_detect_structural_query_implements() {
     let result = detect_structural_query("show implementations of Drawable");
     assert_eq!(
         result,
-        Some(("implements".to_string(), "drawable".to_string()))
+        Some(("implements".to_string(), "Drawable".to_string()))
     );
 
     let result = detect_structural_query("who implements Serializable");
     assert_eq!(
         result,
-        Some(("implements".to_string(), "serializable".to_string()))
+        Some(("implements".to_string(), "Serializable".to_string()))
+    );
+
+    // Question words are case-insensitive; the identifier is not folded
+    // (decision brief 2026-12-23).
+    let result = detect_structural_query("WHO IMPLEMENTS Serializable");
+    assert_eq!(
+        result,
+        Some(("implements".to_string(), "Serializable".to_string()))
+    );
+
+    // Qualified identifiers keep their path segments.
+    let result = detect_structural_query("who implements std::fmt::Display");
+    assert_eq!(
+        result,
+        Some(("implements".to_string(), "std::fmt::Display".to_string()))
     );
 }
 

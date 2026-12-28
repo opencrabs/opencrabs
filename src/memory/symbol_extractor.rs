@@ -22,6 +22,10 @@ pub struct Symbol {
     pub file_path: String,
     pub start_line: usize,
     pub end_line: usize,
+    /// For `impl Trait for Type`: the trait as written (generic arguments
+    /// stripped), e.g. `Display` or `std::fmt::Display`. `None` for every
+    /// other kind, and for inherent `impl Type` blocks.
+    pub implements: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +124,7 @@ impl SymbolExtractor {
                         file_path: file_path.to_string(),
                         start_line,
                         end_line,
+                        implements: None,
                     });
 
                     // Recurse into function body with this function as context
@@ -143,6 +148,7 @@ impl SymbolExtractor {
                         file_path: file_path.to_string(),
                         start_line: node.start_position().row,
                         end_line: node.end_position().row,
+                        implements: None,
                     });
                 }
             }
@@ -154,6 +160,7 @@ impl SymbolExtractor {
                         file_path: file_path.to_string(),
                         start_line: node.start_position().row,
                         end_line: node.end_position().row,
+                        implements: None,
                     });
                 }
             }
@@ -165,6 +172,7 @@ impl SymbolExtractor {
                         file_path: file_path.to_string(),
                         start_line: node.start_position().row,
                         end_line: node.end_position().row,
+                        implements: None,
                     });
                 }
             }
@@ -181,6 +189,7 @@ impl SymbolExtractor {
                     file_path: file_path.to_string(),
                     start_line: node.start_position().row,
                     end_line: node.end_position().row,
+                    implements: self.extract_impl_trait(node, source),
                 });
                 for child in node.children(&mut node.walk()) {
                     self.extract_from_node(
@@ -202,6 +211,7 @@ impl SymbolExtractor {
                     file_path: file_path.to_string(),
                     start_line: node.start_position().row,
                     end_line: node.end_position().row,
+                    implements: None,
                 });
             }
             "call_expression" => {
@@ -268,6 +278,24 @@ impl SymbolExtractor {
         result
     }
 
+    /// Trait implemented by an `impl` block, if it is a trait impl (`impl Trait
+    /// for Type`). An inherent `impl Type` has no `trait` field.
+    ///
+    /// Generic arguments are dropped (`Display<T>` → `Display`): they
+    /// instantiate the trait, they are not part of its name, and a `who
+    /// implements` query names the trait without them.
+    fn extract_impl_trait(&self, node: Node, source: &str) -> Option<String> {
+        let trait_node = node.child_by_field_name("trait")?;
+        let raw = trait_node.utf8_text(source.as_bytes()).ok()?;
+        let path: String = raw
+            .split('<')
+            .next()
+            .unwrap_or(raw)
+            .split_whitespace()
+            .collect();
+        if path.is_empty() { None } else { Some(path) }
+    }
+
     fn extract_use_path(&self, node: Node, source: &str) -> String {
         // Extract the full use path (e.g., "std::collections::HashMap")
         node.child_by_field_name("argument")
@@ -329,6 +357,7 @@ pub(crate) fn extract_and_store(store: &super::db::Store, key: &str, body: &str)
                     key,
                     sym.start_line,
                     sym.end_line,
+                    sym.implements.as_deref(),
                 ) {
                     tracing::debug!("code-graph: insert_symbol {key} {}: {e}", sym.name);
                 }

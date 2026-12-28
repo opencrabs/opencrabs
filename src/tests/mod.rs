@@ -1331,6 +1331,8 @@ pub mod flow_progress_key_test;
 pub mod halt_answer_test;
 pub mod kokoro_readiness_test;
 #[cfg(feature = "code-graph")]
+pub mod memory_code_graph_regression_test;
+#[cfg(feature = "code-graph")]
 pub mod memory_search_code_graph_test;
 #[cfg(feature = "code-graph")]
 pub mod memory_symbol_extractor_tree_test;

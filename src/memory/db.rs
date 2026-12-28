@@ -502,6 +502,7 @@ impl Store {
                     file_path TEXT NOT NULL,
                     start_line INTEGER NOT NULL,
                     end_line INTEGER NOT NULL,
+                    trait_name TEXT,
                     indexed_at TEXT NOT NULL
                 );
 
@@ -546,6 +547,31 @@ impl Store {
                 ",
             )
             .map_err(|e| format!("ensure_symbol_tables: {e}"))?;
+        self.ensure_symbol_trait_column()
+    }
+
+    /// Add `trait_name` to `symbols` when the table predates implementor
+    /// lookup. Same probe-then-ALTER shape as `ensure_chunk_hash_column`:
+    /// SQLite has no `ADD COLUMN IF NOT EXISTS`, and on a current store this
+    /// stays a single read.
+    #[cfg(feature = "code-graph")]
+    fn ensure_symbol_trait_column(&self) -> Result<(), String> {
+        let has_column: bool = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('symbols')
+                 WHERE name = 'trait_name'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|n| n > 0)
+            .map_err(|e| format!("trait_name column probe: {e}"))?;
+
+        if !has_column {
+            self.conn
+                .execute_batch("ALTER TABLE symbols ADD COLUMN trait_name TEXT;")
+                .map_err(|e| format!("trait_name column heal: {e}"))?;
+        }
         Ok(())
     }
 
@@ -568,7 +594,8 @@ impl Store {
         Ok((symbols, edges, imports))
     }
 
-    /// Insert a symbol into the symbol graph.
+    /// Insert a symbol into the symbol graph. `trait_name` is set only for
+    /// `impl Trait for Type` rows (see [`Store::query_implementors`]).
     #[cfg(feature = "code-graph")]
     pub fn insert_symbol(
         &self,
@@ -577,13 +604,14 @@ impl Store {
         file_path: &str,
         start_line: usize,
         end_line: usize,
+        trait_name: Option<&str>,
     ) -> Result<(), String> {
         let indexed_at = chrono::Utc::now().to_rfc3339();
         self.conn
             .execute(
                 r"
-                INSERT INTO symbols (symbol_name, kind, file_path, start_line, end_line, indexed_at)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                INSERT INTO symbols (symbol_name, kind, file_path, start_line, end_line, trait_name, indexed_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                 ",
                 params![
                     symbol_name,
@@ -591,6 +619,7 @@ impl Store {
                     file_path,
                     start_line as i64,
                     end_line as i64,
+                    trait_name,
                     indexed_at
                 ],
             )
@@ -678,6 +707,50 @@ impl Store {
 
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| format!("query_symbols_by_name collect: {e}"))
+    }
+
+    /// Implementors of a trait: `impl Trait for Type` rows for `trait_name`
+    /// ("who implements X").
+    ///
+    /// Matching is by recorded impl rows, not by a same-named function lookup:
+    /// `query_symbols_by_name` returned every test helper that happened to be
+    /// called `tool` for `who implements Tool`. A bare trait name matches a
+    /// qualified impl's trailing segment (`Display` finds `std::fmt::Display`);
+    /// a qualified query requires the qualified impl. Returns
+    /// (impl symbol name, file, start_line, end_line).
+    #[cfg(feature = "code-graph")]
+    pub fn query_implementors(
+        &self,
+        trait_name: &str,
+    ) -> Result<Vec<(String, String, usize, usize)>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                r"
+                SELECT symbol_name, file_path, start_line, end_line
+                FROM symbols
+                WHERE kind = 'impl'
+                  AND trait_name IS NOT NULL
+                  AND trait_name != ''
+                  AND (trait_name = ?1 OR substr(trait_name, -length(?1) - 2) = '::' || ?1)
+                ORDER BY (file_path LIKE '%/tests/%'), file_path, start_line
+                ",
+            )
+            .map_err(|e| format!("query_implementors prepare: {e}"))?;
+
+        let rows = stmt
+            .query_map(params![trait_name], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)? as usize,
+                    row.get::<_, i64>(3)? as usize,
+                ))
+            })
+            .map_err(|e| format!("query_implementors: {e}"))?;
+
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("query_implementors collect: {e}"))
     }
 
     /// Query call edges where the given symbol is the callee (who calls this function?).

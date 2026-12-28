@@ -172,6 +172,7 @@ fn test_full_pipeline_extract_and_query() {
                     sample_file.to_str().unwrap(),
                     symbol.start_line,
                     symbol.end_line,
+                    symbol.implements.as_deref(),
                 )
                 .unwrap();
         }
@@ -240,14 +241,14 @@ fn test_structural_query_patterns() {
     assert!(result.is_some());
     let (query_type, symbol) = result.unwrap();
     assert_eq!(query_type, "implements");
-    assert_eq!(symbol, "processor");
+    assert_eq!(symbol, "Processor");
 
     // Test "where is X defined"
     let result = detect_structural_query("where is Config defined");
     assert!(result.is_some());
     let (query_type, symbol) = result.unwrap();
     assert_eq!(query_type, "defined_in");
-    assert_eq!(symbol, "config");
+    assert_eq!(symbol, "Config");
 
     // Test conceptual query (should NOT match)
     let result = detect_structural_query("context compaction");
@@ -266,13 +267,13 @@ fn test_call_graph_integrity() {
 
     // Insert symbols
     store
-        .insert_symbol("main", "function", "main.rs", 1, 5)
+        .insert_symbol("main", "function", "main.rs", 1, 5, None)
         .unwrap();
     store
-        .insert_symbol("process_message", "function", "main.rs", 10, 20)
+        .insert_symbol("process_message", "function", "main.rs", 10, 20, None)
         .unwrap();
     store
-        .insert_symbol("validate_input", "function", "main.rs", 25, 30)
+        .insert_symbol("validate_input", "function", "main.rs", 25, 30, None)
         .unwrap();
 
     // Insert call edges
@@ -308,19 +309,19 @@ fn test_symbol_kinds() {
 
     // Insert different symbol kinds
     store
-        .insert_symbol("MyStruct", "struct", "lib.rs", 1, 5)
+        .insert_symbol("MyStruct", "struct", "lib.rs", 1, 5, None)
         .unwrap();
     store
-        .insert_symbol("MyEnum", "enum", "lib.rs", 10, 15)
+        .insert_symbol("MyEnum", "enum", "lib.rs", 10, 15, None)
         .unwrap();
     store
-        .insert_symbol("MyTrait", "trait", "lib.rs", 20, 25)
+        .insert_symbol("MyTrait", "trait", "lib.rs", 20, 25, None)
         .unwrap();
     store
-        .insert_symbol("process", "function", "lib.rs", 30, 40)
+        .insert_symbol("process", "function", "lib.rs", 30, 40, None)
         .unwrap();
     store
-        .insert_symbol("std::collections::HashMap", "import", "lib.rs", 1, 1)
+        .insert_symbol("std::collections::HashMap", "import", "lib.rs", 1, 1, None)
         .unwrap();
 
     // Query by name
@@ -335,6 +336,107 @@ fn test_symbol_kinds() {
     let results = store.query_symbols_by_name("process").unwrap();
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].0, "function");
+}
+
+#[test]
+fn test_implementor_lookup() {
+    use crate::memory::COLLECTION_EXTERNAL;
+    use crate::memory::index::index_file_sync_keyed;
+    use crate::memory::search::search_symbol_graph;
+
+    let store = graph_store();
+    let key = "/fixture/shapes.rs";
+    let body = "\
+trait Drawable {
+    fn draw(&self);
+}
+struct Circle;
+impl Drawable for Circle {
+    fn draw(&self) {}
+}
+impl std::fmt::Debug for Circle {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        Ok(())
+    }
+}
+impl<T> Wrapper<T> {
+    fn new() {}
+}
+fn drawable() {}
+";
+    assert!(index_file_sync_keyed(&store, COLLECTION_EXTERNAL, key, body).unwrap());
+
+    // `who implements Drawable` comes from the impl row, not from the
+    // lowercase `fn drawable()` helper that shares the name.
+    let impls = store.query_implementors("Drawable").unwrap();
+    assert_eq!(impls.len(), 1);
+    assert_eq!(impls[0].0, "impl Circle");
+    assert_eq!(impls[0].1, key);
+    assert!(store.query_implementors("drawable").unwrap().is_empty());
+
+    // Qualified trait: exact query and bare trailing segment both resolve.
+    assert_eq!(
+        store.query_implementors("std::fmt::Debug").unwrap().len(),
+        1
+    );
+    assert_eq!(store.query_implementors("Debug").unwrap().len(), 1);
+    assert_eq!(store.query_implementors("fmt::Debug").unwrap().len(), 1);
+
+    // An inherent `impl Wrapper<T>` implements no trait.
+    assert!(store.query_implementors("Wrapper").unwrap().is_empty());
+
+    // The structural `implements` listing renders the implementing type.
+    let results = search_symbol_graph(&store, "implements", "Drawable", 5, 0).unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].path, key);
+    assert!(
+        results[0].snippet.contains("Circle implements Drawable"),
+        "unexpected snippet: {}",
+        results[0].snippet
+    );
+}
+
+/// `impl Trait for Type` symbols carry the implemented trait (generic
+/// arguments stripped, qualified path kept); inherent and generic impls do
+/// not: the extraction layer behind `who implements`.
+#[test]
+fn impl_blocks_record_implemented_trait() {
+    let source = "\
+trait Drawable { fn draw(&self); }
+struct Circle;
+impl Drawable for Circle { fn draw(&self) {} }
+impl std::fmt::Debug for Circle { fn fmt(&self) {} }
+impl<T> From<T> for Circle { fn from(_: T) -> Self { Circle } }
+impl<T> Wrapper<T> { fn new() {} }
+";
+    let (symbols, _edges) = SymbolExtractor::new()
+        .unwrap()
+        .extract(std::path::Path::new("shapes.rs"), source)
+        .unwrap();
+
+    let impls: Vec<(&str, Option<&str>)> = symbols
+        .iter()
+        .filter(|s| s.kind == SymbolKind::Impl)
+        .map(|s| (s.name.as_str(), s.implements.as_deref()))
+        .collect();
+
+    assert_eq!(
+        impls,
+        vec![
+            ("impl Circle", Some("Drawable")),
+            ("impl Circle", Some("std::fmt::Debug")),
+            ("impl Circle", Some("From")),
+            ("impl Wrapper<T>", None),
+        ]
+    );
+
+    // Every non-impl symbol leaves the trait slot empty.
+    assert!(
+        symbols
+            .iter()
+            .filter(|s| s.kind != SymbolKind::Impl)
+            .all(|s| s.implements.is_none())
+    );
 }
 
 /// Benchmark scaffolding: populate the LIVE profile store's symbol graph
