@@ -59,7 +59,11 @@ fn the_rails_refresh_reads_the_fold_after_its_rows() {
 fn a_paired_crabs_rail_refresh_makes_no_topic_state_call() {
     let refresh = fn_body(RAIL, "pub(crate) fn refresh_rail(");
     let remote = at(refresh, "if self.crab.as_remote().is_some() {");
-    let early_return = remote + at(&refresh[remote..], "return;");
+    let early_return = remote
+        + at(
+            refresh.get(remote..).expect("the guard starts on a glyph"),
+            "return;",
+        );
     let fold = at(refresh, "this.refresh_topic_state(cx);");
     assert!(
         early_return < fold,
