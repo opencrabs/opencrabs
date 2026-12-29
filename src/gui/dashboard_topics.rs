@@ -933,10 +933,12 @@ impl Dashboard {
                         // empty, which paints flat rather than wrong.
                         return;
                     };
-                    this.sessions.topics = state.topics.into_iter().collect();
-                    this.sessions.parents = state.parents.into_iter().collect();
-                    this.sessions.closed = state.closed.into_iter().collect();
-                    this.sessions.topic_icons = state.icons.into_iter().collect();
+                    this.sessions.apply_topic_state(sessions::TopicStateRead {
+                        closed: Ok(state.closed),
+                        parents: Ok(state.parents),
+                        topics: Ok(state.topics),
+                        icons: Ok(state.icons),
+                    });
                     // Custom images came with the answer, so no file read is
                     // possible here: decode straight into the cache. This is
                     // NOT `refresh_icon_images`, which would replace the map
@@ -985,22 +987,12 @@ impl Dashboard {
                 if this.crab_epoch != epoch {
                     return;
                 }
-                match closed {
-                    Ok(ids) => this.sessions.closed = ids.into_iter().collect(),
-                    Err(e) => logging::error(&format!("closed refresh: {e}")),
-                }
-                match parents {
-                    Ok(pairs) => this.sessions.parents = pairs.into_iter().collect(),
-                    Err(e) => logging::error(&format!("topic parents refresh: {e}")),
-                }
-                match topics {
-                    Ok(ids) => this.sessions.topics = ids.into_iter().collect(),
-                    Err(e) => logging::error(&format!("topics refresh: {e}")),
-                }
-                match icons {
-                    Ok(pairs) => this.sessions.topic_icons = pairs.into_iter().collect(),
-                    Err(e) => logging::error(&format!("topic icons refresh: {e}")),
-                }
+                this.sessions.apply_topic_state(sessions::TopicStateRead {
+                    closed,
+                    parents,
+                    topics,
+                    icons,
+                });
                 // The custom images follow the stored values, so a rename
                 // that writes one reaches the rail without a restart (#2790).
                 this.refresh_icon_images();

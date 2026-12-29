@@ -79,6 +79,12 @@ pub struct SavedLayout {
     /// the map stays small no matter how many crabs are paired.
     #[serde(default)]
     pub crab_folds: HashMap<String, bool>,
+    /// The window's rem size in px (#3553): the zoom the reader left. Files
+    /// written before that have no such key and read as `None`, which opens
+    /// at the base zoom. Only a non-default zoom is stored, so a reader who
+    /// never zoomed writes no extra key.
+    #[serde(default)]
+    pub rem: Option<f32>,
 }
 
 /// The frame the window was showing (#3082): where it sat, how big it was, and
@@ -118,6 +124,9 @@ fn holds_something(saved: &SavedLayout) -> bool {
         // So is a folded crab card (#3411): a restart that unfolded it would
         // undo a choice, the same way reopening a closed rail would.
         || !saved.crab_folds.is_empty()
+        // And a non-default zoom (#3553): a restart that snapped back to the
+        // base rem would undo the size the reader chose.
+        || saved.rem.is_some()
 }
 
 /// Read a snapshot. `None` when the file is absent, corrupt, from another
@@ -160,7 +169,8 @@ pub fn load(path: &Path) -> Option<SavedLayout> {
 /// tree, no frame, an open rail and an unfolded column holds nothing worth
 /// keeping, so it is removed instead.
 // One parameter per thing the layout remembers, the window's own fields in
-// the window's own order; the crab cards' folds (#3411) are the eighth.
+// the window's own order; the crab cards' folds (#3411) are the eighth and
+// the zoom's rem (#3553) the ninth.
 #[allow(clippy::too_many_arguments)]
 pub fn save(
     path: &Path,
@@ -171,17 +181,19 @@ pub fn save(
     rail_open: bool,
     nav_collapsed: bool,
     crab_folds: &HashMap<String, bool>,
+    rem: Option<f32>,
 ) {
     let split = panes.is_some_and(|tree| tree.leaves().len() > 1);
     // A file that names the chat is worth keeping even with no tree, no frame
     // and an open rail: the chat is what the next launch opens (#3197). A
-    // non-default crab fold is too (#3411).
+    // non-default crab fold is too (#3411), and a non-default zoom (#3553).
     if !split
         && window.is_none()
         && rail_open
         && !nav_collapsed
         && chat.is_none()
         && crab_folds.is_empty()
+        && rem.is_none()
     {
         discard(path);
         return;
@@ -195,6 +207,7 @@ pub fn save(
         rail_open: Some(rail_open),
         nav_collapsed: Some(nav_collapsed),
         crab_folds: crab_folds.clone(),
+        rem,
     };
     let Ok(json) = serde_json::to_string_pretty(&saved) else {
         logging::error("gui layout: could not serialise the pane tree");
@@ -233,6 +246,18 @@ pub fn boot_session(saved: &SavedLayout, known: &HashSet<Uuid>) -> Option<Uuid> 
         }
     }
     leaves.into_iter().find(|id| known.contains(id))
+}
+
+/// The rem the first frame paints at (#3553): the saved zoom clamped to the
+/// theme's band, or the base when nothing was saved. The zoom chord already
+/// clamps what it writes, but a hand-edited or stale snapshot can carry a rem
+/// outside the band; clamping here keeps the first frame readable instead of
+/// microscopic or oversized.
+pub fn boot_rem(saved: Option<f32>) -> f32 {
+    let base = crate::theme::BASE_REM;
+    saved
+        .map(|rem| rem.clamp(base * crate::theme::ZOOM_MIN, base * crate::theme::ZOOM_MAX))
+        .unwrap_or(base)
 }
 
 /// The tree with the leaves the ledger no longer holds taken out. `None` when
@@ -288,6 +313,7 @@ mod tests {
             true,
             false,
             &Default::default(),
+            None,
         );
 
         let saved = load(&file).expect("a saved layout reads back");
@@ -335,6 +361,7 @@ mod tests {
             true,
             false,
             &Default::default(),
+            None,
         );
 
         let saved = load(&file).expect("a saved layout reads back");
@@ -373,6 +400,7 @@ mod tests {
             true,
             false,
             &Default::default(),
+            None,
         );
 
         let saved = load(&file).expect("a saved layout reads back");
@@ -399,6 +427,7 @@ mod tests {
             true,
             false,
             &Default::default(),
+            None,
         );
         assert!(file.exists(), "a split writes the file");
         save(
@@ -410,6 +439,7 @@ mod tests {
             true,
             false,
             &Default::default(),
+            None,
         );
         assert!(
             file.exists(),
@@ -427,6 +457,7 @@ mod tests {
             true,
             false,
             &Default::default(),
+            None,
         );
         assert!(
             !file.exists(),
@@ -460,10 +491,94 @@ mod tests {
             rail_open: None,
             nav_collapsed: None,
             crab_folds: Default::default(),
+            rem: None,
         };
         std::fs::write(&file, serde_json::to_string(&saved).expect("json")).expect("write");
         assert!(load(&file).is_none());
         assert!(!file.exists());
+    }
+
+    /// A non-default zoom comes back after a restart (#3553). The rem is a
+    /// choice like a closed rail: worth a file on its own, with no tree and no
+    /// frame beside it, so a reader who zoomed does not open at the base size.
+    #[test]
+    fn a_non_default_zoom_survives_a_restart() {
+        let dir = tempfile::tempdir().expect("temp home");
+        let file = dir.path().join("gui_layout.json");
+        save(
+            &file,
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            &HashMap::new(),
+            Some(20.0),
+        );
+        let loaded = load(&file).expect("the zoom alone is worth restoring");
+        assert_eq!(
+            loaded.rem,
+            Some(20.0),
+            "the zoom the reader left comes back"
+        );
+    }
+
+    /// The base zoom is the default, not a stored choice (#3553): a reader who
+    /// never zoomed writes no rem key, and a file from before the key still
+    /// loads at the base size.
+    #[test]
+    fn the_base_zoom_writes_no_rem_key() {
+        let dir = tempfile::tempdir().expect("temp home");
+        let file = dir.path().join("gui_layout.json");
+        let frame = WindowState {
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 600.0,
+            maximized: false,
+        };
+        save(
+            &file,
+            None,
+            None,
+            None,
+            Some(frame),
+            true,
+            false,
+            &HashMap::new(),
+            None,
+        );
+        let loaded = load(&file).expect("the frame is worth restoring");
+        assert_eq!(
+            loaded.rem, None,
+            "the base zoom is the default, not a choice"
+        );
+    }
+
+    #[test]
+    fn boot_rem_passes_an_in_band_zoom_through() {
+        assert_eq!(boot_rem(Some(20.0)), 20.0, "a zoom the chord wrote is kept");
+    }
+
+    #[test]
+    fn boot_rem_clamps_a_snapshot_outside_the_band() {
+        let base = crate::theme::BASE_REM;
+        assert_eq!(
+            boot_rem(Some(0.1)),
+            base * crate::theme::ZOOM_MIN,
+            "a microscopic rem clamps up to the floor"
+        );
+        assert_eq!(
+            boot_rem(Some(999.0)),
+            base * crate::theme::ZOOM_MAX,
+            "an oversized rem clamps down to the ceiling"
+        );
+    }
+
+    #[test]
+    fn boot_rem_opens_at_the_base_when_nothing_was_saved() {
+        assert_eq!(boot_rem(None), crate::theme::BASE_REM);
     }
 
     #[test]
@@ -500,6 +615,7 @@ mod tests {
             rail_open: None,
             nav_collapsed: None,
             crab_folds: Default::default(),
+            rem: None,
         };
         let known: HashSet<Uuid> = [left, right].into_iter().collect();
         assert_eq!(boot_session(&saved, &known), Some(left));
@@ -517,6 +633,7 @@ mod tests {
             rail_open: None,
             nav_collapsed: None,
             crab_folds: Default::default(),
+            rem: None,
         };
         let known: HashSet<Uuid> = [right].into_iter().collect();
         assert_eq!(boot_session(&saved, &known), Some(right));
@@ -534,6 +651,7 @@ mod tests {
             rail_open: None,
             nav_collapsed: None,
             crab_folds: Default::default(),
+            rem: None,
         };
         let known: HashSet<Uuid> = [right].into_iter().collect();
         assert_eq!(boot_session(&saved, &known), Some(right));
@@ -551,6 +669,7 @@ mod tests {
             rail_open: None,
             nav_collapsed: None,
             crab_folds: Default::default(),
+            rem: None,
         };
         assert_eq!(boot_session(&saved, &HashSet::new()), None);
     }
@@ -588,6 +707,7 @@ mod tests {
             true,
             false,
             &Default::default(),
+            None,
         );
         let saved = load(&file).expect("the layout reads back");
         assert_eq!(saved.chat, Some(left), "the chat leaf comes back");
@@ -615,6 +735,7 @@ mod tests {
             true,
             false,
             &Default::default(),
+            None,
         );
         let saved = load(&file).expect("a frame on its own is worth reading");
         assert_eq!(saved.window, Some(frame));
@@ -682,6 +803,7 @@ mod tests {
             true,
             false,
             &Default::default(),
+            None,
         );
         assert!(file.exists(), "a split writes the file");
         save(
@@ -693,6 +815,7 @@ mod tests {
             true,
             false,
             &Default::default(),
+            None,
         );
         assert!(!file.exists(), "nothing to remember removes it");
     }
@@ -713,6 +836,7 @@ mod tests {
             false,
             false,
             &Default::default(),
+            None,
         );
         let saved = load(&file).expect("a closed rail on its own is worth reading");
         assert_eq!(saved.rail_open, Some(false), "the rail comes back closed");
@@ -734,6 +858,7 @@ mod tests {
             true,
             false,
             &Default::default(),
+            None,
         );
         assert!(!file.exists(), "the default rail is not worth a file");
     }
@@ -773,6 +898,7 @@ mod tests {
             true,
             true,
             &Default::default(),
+            None,
         );
         let saved = load(&file).expect("a folded column on its own is worth reading");
         assert_eq!(
@@ -806,6 +932,7 @@ mod tests {
             true,
             false,
             &Default::default(),
+            None,
         );
         let saved = load(&file).expect("the frame keeps the file alive");
         assert_eq!(
@@ -844,7 +971,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp home");
         let file = dir.path().join("gui_layout.json");
         let folds = HashMap::from([(String::new(), true), ("travel-mac".to_string(), false)]);
-        save(&file, None, None, None, None, true, false, &folds);
+        save(&file, None, None, None, None, true, false, &folds, None);
         let saved = load(&file).expect("the folds alone are worth reading");
         assert_eq!(saved.crab_folds, folds, "each card's fold comes back");
         assert_eq!(saved.rail_open, Some(true), "and the rail is still drawn");
@@ -856,7 +983,17 @@ mod tests {
     fn default_crab_folds_leave_no_file() {
         let dir = tempfile::tempdir().expect("temp home");
         let file = dir.path().join("gui_layout.json");
-        save(&file, None, None, None, None, true, false, &HashMap::new());
+        save(
+            &file,
+            None,
+            None,
+            None,
+            None,
+            true,
+            false,
+            &HashMap::new(),
+            None,
+        );
         assert!(!file.exists(), "nothing to remember removes it");
     }
 

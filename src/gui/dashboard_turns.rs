@@ -1595,6 +1595,37 @@ impl Dashboard {
                     self.turn.live.notices.push(text);
                     cx.notify();
                 }
+                agent_bridge::TurnEvent::EvolveRestart { binary_path } => {
+                    // The desktop hot-reloads in place like the TUI (#3564):
+                    // exec into the new GUI binary with no args, so the window
+                    // reopens and the saved layout restores the conversation.
+                    // restart_into's `chat --session` is TUI-only; the GUI
+                    // binary refuses an unknown dash flag and would exit(2).
+                    let path = match binary_path {
+                        Some(p) => Some(p),
+                        None => opencrabs::brain::self_update::running_binary_path().ok(),
+                    };
+                    match path {
+                        Some(p) => {
+                            // Only returns on error: exec() replaces the process.
+                            if let Err(e) =
+                                opencrabs::brain::self_update::SelfUpdater::restart_gui_into(&p)
+                            {
+                                self.turn.live.notices.push(format!(
+                                    "Evolve: the new binary is on disk but the in-place reload failed ({e}). Quit and reopen the app to load it."
+                                ));
+                                cx.notify();
+                            }
+                        }
+                        None => {
+                            self.turn.live.notices.push(
+                                "Evolve: the new binary is on disk but its path could not be resolved. Quit and reopen the app to load it."
+                                    .to_string(),
+                            );
+                            cx.notify();
+                        }
+                    }
+                }
                 // A text command answered on the bridge: one line, the same
                 // wording the terminal prints (#2469). The line belongs to the
                 // session that ran the command, so a pane answers on its own

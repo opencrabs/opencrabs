@@ -18,6 +18,8 @@ mod composer_view_test;
 mod cross_crab_forward_test;
 // The bang operator's built-in editor (#3163), read as source text.
 mod editor_dialog_test;
+// The desktop /evolve hot-reload wiring: RestartReady becomes an exec (#3564).
+mod evolve_reload_test;
 mod footer_parts_test;
 // The forward picker's filter takes typed characters, local or paired (#3412).
 mod forward_keys_test;
@@ -43,6 +45,8 @@ mod prompt_files_test;
 mod working_state_test;
 // Each crab is a collapsible session card in the rail (#3411).
 mod rail_groups_test;
+// A topic the ledger gained folds on the rail's next refresh (#3567).
+mod rail_topic_fold_test;
 // Forward and Select on a paired crab's rows, between its sessions (#3412).
 mod remote_forward_test;
 mod remote_local_gate_test;

@@ -226,7 +226,7 @@ jobs:
   build-release:
     name: Build Release
     needs: wait-for-ci
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: write
     strategy:
@@ -257,18 +257,21 @@ jobs:
           # debug. Darwin and Windows build elsewhere and keep the profile
           # value.
           - os: ubuntu-24.04
+            runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             artifact_name: opencrabs
             asset_suffix: linux-amd64
             release_lto: thin
 
           - os: ubuntu-24.04-arm
+            runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             artifact_name: opencrabs
             asset_suffix: linux-arm64
             release_lto: thin
 
           - os: windows-latest
+            runner: windows-latest
             target: x86_64-pc-windows-msvc
             artifact_name: opencrabs.exe
             asset_suffix: windows-amd64
@@ -280,12 +283,22 @@ jobs:
           # cheap and native. This does mean a tag cannot finish its release
           # while the Mac runner is offline: the darwin jobs queue until it
           # comes back rather than failing over to a hosted runner.
+          #
+          # runner pins the scheduling labels; os stays the OS discriminator
+          # every condition below reads. Bare self-hosted matches every
+          # self-hosted runner in the pool, and the pool also holds a Linux
+          # box (neuradevnew): a darwin job landed there and died in the
+          # Linux swap step (v0.7.0 run 51689386938, #3556). The label set
+          # [self-hosted, macOS] matches the Mac only, so neither darwin
+          # leg can be scheduled onto a non-Mac runner again.
           - os: self-hosted
+            runner: [self-hosted, macOS]
             target: x86_64-apple-darwin
             artifact_name: opencrabs
             asset_suffix: macos-amd64
 
           - os: self-hosted
+            runner: [self-hosted, macOS]
             target: aarch64-apple-darwin
             artifact_name: opencrabs
             asset_suffix: macos-arm64
@@ -453,7 +466,12 @@ jobs:
           # Extract RTK binary
           mkdir -p /tmp/rtk-extract
           if [[ "$RTK_ASSET" == *.zip ]]; then
-            unzip -q "/tmp/$RTK_ASSET" -d /tmp/rtk-extract
+            # windows-latest's Git Bash ships no zip-extraction CLI (#3555,
+            # exit 127). 7z is preinstalled and the Create archive step below
+            # already uses it on windows. cygpath -m hands the native 7z.exe
+            # forward-slash Windows paths for the Git Bash /tmp locations curl
+            # wrote to.
+            7z x -y -o"$(cygpath -m /tmp/rtk-extract)" "$(cygpath -m "/tmp/$RTK_ASSET")"
           else
             tar xzf "/tmp/$RTK_ASSET" -C /tmp/rtk-extract
           fi
@@ -611,23 +629,35 @@ jobs:
         shell: bash
         run: |
           cd target/${{ matrix.target }}/release
-          # Cargo does not always uplift the PDB from deps/ to the release
-          # root, and the miss is not deterministic (mspdbsrv writes the
-          # file asynchronously; the linker names it opencrabs_gui.pdb for
-          # a bin called opencrabs-gui, the same hyphen/underscore split
-          # cargo had to special-case for the exe itself, rust-lang/cargo
-          # #4960). Before failing, recover the symbol the way the binaries
-          # themselves are found: from deps/, under either spelling.
+          # Cargo uplifts the exe with the hyphen (opencrabs-gui.exe) but
+          # leaves the PDB under the linker's underscore name
+          # (opencrabs_gui.pdb) in the release root, the hyphen/underscore
+          # split of rust-lang/cargo#4960. The archive wants the hyphen
+          # name, so normalize the underscore spelling to it. If cargo did
+          # not uplift the PDB at all, fall back to deps/ under either
+          # spelling or a metadata-hash suffix. List what exists so a
+          # future miss is diagnosable (#3561). The listings are diagnostic
+          # only: deps/ may not exist, and find exits non-zero on a missing
+          # start point, which under the runner's bash -e would abort the
+          # step before recovery ever runs. || true keeps them non-fatal.
+          echo "PDBs in release root:"; find . -maxdepth 1 -type f -name '*.pdb' 2>/dev/null || true
+          echo "PDBs in deps/:"; find deps -maxdepth 1 -type f -name '*.pdb' 2>/dev/null || true
           for p in opencrabs.pdb opencrabs-gui.pdb; do
+            stem="${p%.pdb}"
+            ustem="${stem//-/_}"
             if [ ! -f "$p" ]; then
-              u="${p//-/_}"
-              for cand in "deps/$p" "deps/$u"; do
-                if [ -f "$cand" ]; then
-                  echo "::warning::$p was not uplifted by cargo; recovered from $cand"
-                  cp "$cand" "$p"
-                  break
-                fi
-              done
+              cand=""
+              if [ -f "$ustem.pdb" ]; then
+                cand="$ustem.pdb"
+              else
+                for c in "deps/$stem.pdb" "deps/$ustem.pdb" deps/"$stem"-*.pdb deps/"$ustem"-*.pdb; do
+                  if [ -f "$c" ]; then cand="$c"; break; fi
+                done
+              fi
+              if [ -n "$cand" ]; then
+                echo "::warning::$p not found under the hyphen name; recovered from $cand"
+                cp "$cand" "$p"
+              fi
             fi
           done
           for p in opencrabs.pdb opencrabs-gui.pdb; do

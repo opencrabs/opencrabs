@@ -1304,6 +1304,12 @@ impl Dashboard {
                 return;
             }
         };
+        // The read side folds case and separators (custom_by_name), so a
+        // name that already exists must update the one section and say so,
+        // never write a silent duplicate (#3569).
+        let already_exists = Config::load()
+            .map(|cfg| cfg.providers.custom_by_name(&name).is_some())
+            .unwrap_or(false);
         let mut wizard = onboard::Onboard::open_at(onboard::OnboardingStep::ProviderAuth);
         wizard.wizard.ps.selected_provider =
             opencrabs::ui_core::model_selector::CUSTOM_PROVIDER_IDX;
@@ -1322,7 +1328,12 @@ impl Dashboard {
             return;
         }
         self.models_add_custom = None;
-        self.reload_agent(cx, Some(&format!("{name} saved")));
+        let notice = if already_exists {
+            format!("{name} already exists, updated it")
+        } else {
+            format!("{name} saved")
+        };
+        self.reload_agent(cx, Some(&notice));
         let current =
             agent_bridge::bridge().map(|bridge| match self.models_session.or(self.chat_session) {
                 Some(sid) => (

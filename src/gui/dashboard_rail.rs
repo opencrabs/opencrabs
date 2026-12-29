@@ -400,6 +400,18 @@ impl Dashboard {
                 // Previews follow the rows, so a new or renamed session gets
                 // its line without a second trigger.
                 this.refresh_previews(cx);
+                // The fold is part of the rows (#3567). A topic is a child
+                // row plus its pair in the parent map, and the probe that
+                // reaches this refresh is the one road a channel write takes
+                // into the window: a topic created from Telegram landed in
+                // `items` with no pair in the map, so it painted as a loose
+                // row until a restart. The rows are fresh from the ledger
+                // now, so the grouping they paint by is read with them.
+                // Local only: a paired crab's rows come from
+                // `refresh_remote_rail` with their own parents, and its
+                // topic state is a call to the host, which the tick never
+                // makes.
+                this.refresh_topic_state(cx);
                 // The refetched rows carry the names a pane's topic strip
                 // draws, so the panes are told alongside the rail (#2805).
                 this.notify_panes(cx);
