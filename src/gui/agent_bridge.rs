@@ -1148,7 +1148,9 @@ pub fn spawn_create_session(
             // on the last real project, a terminal launch keeps its directory.
             // One decision point so the two call sites cannot drift.
             let working_directory = Some(match inherited {
-                Some(dir) if std::path::Path::new(&dir).is_dir() => dir.to_string_lossy().to_string(),
+                Some(dir) if std::path::Path::new(&dir).is_dir() => {
+                    dir.to_string_lossy().to_string()
+                }
                 _ => seeded_launch_cwd(&service)
                     .await
                     .to_string_lossy()

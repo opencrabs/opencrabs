@@ -416,8 +416,8 @@ pub(crate) fn normalize_keys_section_parts(
         return parts;
     }
     fold_custom_name(&mut parts);
-    parts[2] = config_custom_table_key(&parts[2])
-        .unwrap_or_else(|| custom_table_key(doc, &parts[2]));
+    parts[2] =
+        config_custom_table_key(&parts[2]).unwrap_or_else(|| custom_table_key(doc, &parts[2]));
     parts
 }
 
