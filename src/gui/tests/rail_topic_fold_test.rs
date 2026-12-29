@@ -113,8 +113,14 @@ fn a_topic_the_ledger_gained_folds_once_its_pair_is_read() {
     flat.sort();
     let mut loose = vec![group, topic];
     loose.sort();
-    assert_eq!(flat, loose, "no pair in the map, so the topic is a loose row");
-    assert!(state.chip_children().is_empty(), "nothing folds on a stale map");
+    assert_eq!(
+        flat, loose,
+        "no pair in the map, so the topic is a loose row"
+    );
+    assert!(
+        state.chip_children().is_empty(),
+        "nothing folds on a stale map"
+    );
     assert!(
         !state.has_live_topics(group),
         "the group reads as having no family"
@@ -122,7 +128,11 @@ fn a_topic_the_ledger_gained_folds_once_its_pair_is_read() {
 
     state.apply_topic_state(read_with(group, vec![(topic, group)]));
 
-    assert_eq!(state.painted_row_ids(), vec![group], "the topic leaves the rows");
+    assert_eq!(
+        state.painted_row_ids(),
+        vec![group],
+        "the topic leaves the rows"
+    );
     assert!(
         state.chip_children().contains(&topic),
         "and hangs off its parent as a chip"
