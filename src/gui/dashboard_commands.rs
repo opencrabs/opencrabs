@@ -135,7 +135,7 @@ impl Dashboard {
             }
             commands::GuiAction::OpenOnboard(name) => {
                 if !self.remote_blocks_local(name, cx) {
-                    self.open_onboard(name, arg, cx);
+                    self.open_onboard(name, arg, session, cx);
                 }
             }
             commands::GuiAction::Text(command) => self.run_text_command(command, arg, session, cx),

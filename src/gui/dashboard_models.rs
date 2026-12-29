@@ -1186,6 +1186,7 @@ impl Dashboard {
         &mut self,
         command: &'static str,
         arg: Option<String>,
+        session: Option<Uuid>,
         cx: &mut Context<Self>,
     ) {
         let Some(step) = onboard::step_for_command(command) else {
@@ -1212,6 +1213,9 @@ impl Dashboard {
         if let Some(channel) = arg.as_deref() {
             wizard.open_channel(channel);
         }
+        // The pane that asked for this dialog owns its save receipt (#3572).
+        // A first run has no asking pane, so it keeps the chat leaf.
+        wizard.origin_session = session;
         self.install_onboard_wizard(wizard, step, cx);
     }
 

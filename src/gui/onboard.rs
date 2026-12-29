@@ -12,6 +12,7 @@ use opencrabs::tui::onboarding::{
 };
 pub use opencrabs::tui::onboarding::{OnboardingStep, WizardMode};
 use opencrabs::ui_core::text_field::{self, TextField};
+use uuid::Uuid;
 
 /// The step names `/onboard` opens into, so a slash command can jump straight
 /// at the screen the user asked for instead of the first one.
@@ -216,6 +217,11 @@ pub struct Onboard {
     voicebox_stt_ready: bool,
     voicebox_tts_ready: bool,
     voice_feedback: Option<VoiceFeedback>,
+    /// The pane that opened this dialog, so a quick-jump save reports back to
+    /// the conversation that asked for it instead of the window's chat leaf
+    /// (#3572). `None` on a first run, which has no asking pane and keeps the
+    /// chat leaf.
+    pub origin_session: Option<Uuid>,
 }
 
 impl Onboard {
@@ -277,6 +283,7 @@ impl Onboard {
             voicebox_stt_ready: false,
             voicebox_tts_ready: false,
             voice_feedback: None,
+            origin_session: None,
         };
         onboard.sync_mirror();
         onboard
