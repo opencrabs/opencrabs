@@ -361,9 +361,12 @@ fn restart_status_messages_are_distinct_per_outcome() {
         "the Scheduled branch must confirm the evolve completed"
     );
     assert!(
-        src.contains("Binary updated on disk; restart"),
-        "the NotSystemd branch must tell the user the binary is updated but they \
-         need to restart"
+        src.contains("Binary updated on disk; the new")
+            && src.contains("version loads in place. If it does not, quit and reopen the")
+            && src.contains("app to load it."),
+        "the NotSystemd branch must say the binary is updated, the new version \
+         loads in place, and name the quit-and-reopen fallback (#3564 reworded \
+         this notice: there is no relaunch command to imply)"
     );
     assert!(
         src.contains("no \\\n                 systemd units matched")

@@ -6213,15 +6213,17 @@ cargo test
 <!-- sponsors:start -->
 ### Community funded
 
-OpenCrabs has no investors. The people below cover the subscriptions, the inference and the credits, and some of them write the code too. Totals as of November 25, 2026.
+OpenCrabs has no investors. The people below cover the subscriptions, the inference and the credits, and some of them write the code too. Totals as of December 22, 2026.
 
 | Sponsor | Role | Sponsoring since |
 |---|---|---|
 | Adolfo Usier | Creator, maintainer | February 14, 2026 |
 | Daniel Carneiro | Core maintainer | August 12, 2026 |
 | Miguel Carneiro | Financial sponsor | August 12, 2026 |
+| Siscore | Financial sponsor | December 20, 2026 |
+| Adi | Financial sponsor | December 22, 2026 |
 
-To date: **€30** + **$188.25** contributed, **$500** in subscriptions, **8B to 9B tokens** of granted credits.
+To date: **€30** + **$248.25** contributed, **$550** in subscriptions, **8B to 9B tokens** of granted credits.
 
 Full ledger: [SPONSORS.md](SPONSORS.md)
 <!-- sponsors:end -->

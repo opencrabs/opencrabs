@@ -89,6 +89,15 @@ pub enum TurnEvent {
     UpdateAvailable(String),
     /// `/evolve` finished: the text to show in the chat notices (#2406).
     EvolveDone(String),
+    /// `/evolve` produced a new binary and the desktop hot-reloads in place
+    /// (#3564). Carries the exact path the producer wrote, or `None` when the
+    /// running exe was replaced in place. The window execs into it with no
+    /// args: the GUI binary refuses the TUI's `chat --session`, and the saved
+    /// layout restores the conversation.
+    EvolveRestart {
+        /// The binary to exec, or `None` to resolve the running exe.
+        binary_path: Option<PathBuf>,
+    },
     /// Progress straight from the agent service, with the session it came
     /// from. The id matters: sub-agents run their own sessions and their
     /// tool rows and token counts must never be painted into the
@@ -562,13 +571,31 @@ pub fn spawn_voice_confirmation(
     }
 }
 
+/// Build the `/evolve` progress callback for the desktop (#3564).
+///
+/// The TUI forwards `RestartReady` into its event loop and execs in place; the
+/// window does the same through `TurnEvent::EvolveRestart`, so the desktop
+/// hot-reloads with no manual relaunch. Only `RestartReady` is forwarded: the
+/// final outcome already arrives as `EvolveDone`, and the window has no build
+/// line strip to stream intermediate text into.
+pub(crate) fn evolve_progress(sink: EventSink) -> ProgressCallback {
+    std::sync::Arc::new(move |_sid, event| {
+        if let ProgressEvent::RestartReady { binary_path, .. } = event {
+            let _ = sink.send(TurnEvent::EvolveRestart { binary_path });
+        }
+    })
+}
+
 /// Run `/evolve` on its own thread, as the TUI does: download the latest
-/// release and report the outcome. The text comes back as `EvolveDone` (#2406).
+/// release and report the outcome. The text comes back as `EvolveDone` (#2406),
+/// and a `RestartReady` along the way hot-reloads the window in place (#3564).
 pub fn spawn_evolve(sink: EventSink, session_id: Uuid) {
     let thread_sink = sink.clone();
     let spawned = spawn_worker("gui-evolve", move |runtime| {
+        // Observe RestartReady so the desktop reloads itself, like the TUI.
+        let progress = evolve_progress(thread_sink.clone());
         let text = runtime.block_on(async move {
-            let tool = opencrabs::brain::tools::evolve::EvolveTool::new(None);
+            let tool = opencrabs::brain::tools::evolve::EvolveTool::new(Some(progress));
             let ctx = opencrabs::brain::tools::ToolExecutionContext::new(session_id);
             match opencrabs::brain::tools::Tool::execute(&tool, serde_json::json!({}), &ctx).await {
                 Ok(result) if result.success => {

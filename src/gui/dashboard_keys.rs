@@ -1039,6 +1039,9 @@ impl Dashboard {
             self.rem = next;
             window.set_rem_size(px(self.rem));
             logging::debug(&format!("zoom -> {:.2}x", self.rem / BASE_REM));
+            // The zoom is a layout choice like a closed rail (#3553): write it
+            // now so a restart keeps it, not only when some other change saves.
+            self.persist_layout();
             cx.notify();
             return;
         }

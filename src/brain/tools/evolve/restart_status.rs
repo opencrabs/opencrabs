@@ -51,8 +51,9 @@ impl RestartStatus {
     pub(super) fn restart_clause(&self) -> String {
         match self {
             RestartStatus::Scheduled => String::new(),
-            RestartStatus::NotSystemd => "Binary updated on disk; restart \
-                 the process / relaunch to load the new version."
+            RestartStatus::NotSystemd => "Binary updated on disk; the new \
+                 version loads in place. If it does not, quit and reopen the \
+                 app to load it."
                 .to_string(),
             RestartStatus::NoUnitsMatched => format!(
                 "Binary updated on disk, but no \
@@ -87,5 +88,29 @@ impl RestartStatus {
         } else {
             format!("Evolved from v{current} to v{latest}. {clause}")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_non_systemd_notice_names_no_relaunch_command() {
+        let msg = RestartStatus::NotSystemd.user_message("0.6.9", "0.7.0");
+        // There is no /relaunch command, so the notice must not imply one
+        // (#3564). The concrete manual step, if ever needed, is quit and reopen.
+        assert!(
+            !msg.contains("relaunch"),
+            "notice implied a relaunch command: {msg}"
+        );
+        assert!(
+            !msg.contains("restart the process"),
+            "notice implied a manual process restart: {msg}"
+        );
+        assert!(
+            msg.contains("quit and reopen the app"),
+            "notice must name the real manual step: {msg}"
+        );
     }
 }

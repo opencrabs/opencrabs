@@ -1001,10 +1001,18 @@ impl ProviderSelectorState {
                     .or(Some(&self.custom_name))
                     .filter(|name| !name.is_empty())
                     .and_then(|name| config.providers.custom_by_name(name));
-                if let Some(p) = by_name
-                    && !p.models.is_empty()
-                {
-                    self.config_models = p.models.clone();
+                if let Some(p) = by_name {
+                    if !p.models.is_empty() {
+                        self.config_models = p.models.clone();
+                    } else if let Some(default) = p.default_model.as_deref()
+                        && !default.trim().is_empty()
+                    {
+                        // A section saved with only default_model (the add
+                        // dialog before #3569, or a hand edit) still offers
+                        // that one model, so the provider stays selectable
+                        // without a live /v1/models fetch.
+                        self.config_models = vec![default.to_string()];
+                    }
                 }
                 return;
             }

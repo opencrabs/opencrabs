@@ -347,8 +347,9 @@ fn validate_task_criteria_at_creation(
             return Err(ToolError::InvalidInput(format!(
                 "Task #{task_order} '{task_title}' (type={task_type}) has prose-only criteria: \
                  {:?}. Under `criteria_policy = \"strict\"`, required task types must have at \
-                 least one checkable criterion naming a runnable command (e.g., 'cargo test --lib \
-                 <filter> reports 0 failed'). Rewrite the criteria or change task_type to an \
+                 least one checkable criterion naming a runnable command (e.g., '<project test \
+                 command> reports 0 failed', using the runner this repo actually verifies with, \
+                 not a hardcoded toolchain). Rewrite the criteria or change task_type to an \
                  exempt type (documentation, research, other).",
                 prose_examples
             )));
@@ -1929,7 +1930,15 @@ pub(crate) fn run_locked_spec_check(
     task_order: usize,
     working_dir: &Path,
 ) -> SpecCheckResult {
-    let policy = ralph_loop_config(working_dir)
+    let config = ralph_loop_config(working_dir);
+    // #3548: a disabled (or absent) verification config executes no commands
+    // at all, the locked spec check included. This used to check only
+    // `spec_checks`, so `enabled = false` still ran criterion commands on
+    // every completion while the operator believed the gate was off.
+    if !config.as_ref().is_some_and(|c| c.verification.enabled) {
+        return SpecCheckResult::default();
+    }
+    let policy = config
         .map(|c| c.verification.spec_checks)
         .unwrap_or_default();
     if policy == SpecCheckPolicy::Off {
@@ -2252,8 +2261,9 @@ impl Tool for PlanTool {
          `complete` was skipped, not that progress is tracked some other way. \
          \n\nACCEPTANCE CRITERIA: criteria are the contract a completion is judged \
          against. Each criterion must name a runnable command and the outcome it \
-         must produce, e.g. 'cargo test --all-features --lib backfill_sweep reports \
-         4 passed, 0 failed'. Prose outcomes ('works correctly', 'edge cases \
+         must produce, e.g. '<project test command> reports 4 passed, 0 failed', \
+         using the runner this repo verifies with (see ralph_loop.toml), not a \
+         hardcoded toolchain the operator may have banned. Prose outcomes ('works correctly', 'edge cases \
          handled') cannot be re-checked by a third party. 1-3 checkable criteria \
          per task. A task with no criteria can still complete, but the Ralph \
          verification gate logs it as Uncertain: silence is not proof. \
@@ -2340,7 +2350,7 @@ impl Tool for PlanTool {
                 "acceptance_criteria": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "Checkable acceptance criteria: each names a runnable command and its expected outcome, e.g. 'cargo test --lib <filter> reports 0 failed' (init tasks + add_tasks)"
+                    "description": "Checkable acceptance criteria: each names a runnable command and its expected outcome, e.g. '<project test command> reports 0 failed', using the runner this repo verifies with rather than a hardcoded toolchain (init tasks + add_tasks)"
                 },
                 "task_order": {
                     "type": "integer",
@@ -3493,12 +3503,15 @@ impl Tool for PlanTool {
                         .unwrap_or_default();
                     // Scope (#2694): by default the gate runs once, on the task
                     // that finishes the plan, not on every task. Running a full
-                    // `cargo test` / `cargo clippy` per task burned hours while
-                    // the advisory policy could not even reject a completion.
-                    // The deferral only applies when the gate is enabled; a
-                    // disabled or absent config keeps the pre-#2694 behaviour.
+                    // test/clippy suite per task burned hours while the advisory
+                    // policy could not even reject a completion.
+                    // #3548: a disabled or absent config no longer forces the
+                    // gate path on every task. It follows the same scope deferral
+                    // as an enabled one, and the locked spec check respects
+                    // `enabled` itself, so turning verification off runs no
+                    // commands. The receipt binding below sits outside this
+                    // branch and still runs whatever the gate setting.
                     let gate_config = ralph_loop_config(&context.working_dir());
-                    let gate_enabled = gate_config.as_ref().is_some_and(|c| c.verification.enabled);
                     let scope = gate_config
                         .map(|c| c.verification.scope)
                         .unwrap_or_default();
@@ -3506,7 +3519,6 @@ impl Tool for PlanTool {
                     // the recorded reason is the waiver rather than a deferral to
                     // a final task that would not run anything either.
                     let run_gate_now = !current_plan.run_gates
-                        || !gate_enabled
                         || scope == VerificationScope::Each
                         || is_final_task(current_plan, task_order);
                     if run_gate_now {

@@ -1270,3 +1270,54 @@ async fn plan_spec_check_tool_survives_a_provider_error_at_start() {
     })
     .await;
 }
+
+#[test]
+fn plan_spec_check_a_disabled_config_runs_nothing() {
+    // #3548: enabled = false skips the locked check entirely. The lock here
+    // (`ls .`) matches its criteria and would pass on its own, so a passed
+    // result would mean the disabled gate still executed it. The project
+    // config wins over any machine-wide safety copy, so no home override is
+    // needed.
+    let dir = tempfile::Builder::new()
+        .prefix("spec3548_disabled_")
+        .tempdir()
+        .expect("tempdir");
+    fs::write(
+        dir.path().join("ralph_loop.toml"),
+        "[verification]\nenabled = false\nspec_checks = \"block\"\n",
+    )
+    .expect("write config");
+    let mut plan = plan_with_one_task(passing_criteria());
+    plan.get_task_by_order_mut(1).unwrap().spec_check =
+        Some(SpecCheck::lock(vec!["ls .".to_string()]));
+
+    let result = run_locked_spec_check(&plan, 1, dir.path());
+    assert!(
+        !result.passed,
+        "a disabled config must not run the check, even one that would pass"
+    );
+    assert!(!result.rejected);
+    assert!(result.note.is_none());
+    assert!(result.commands.is_empty());
+}
+
+#[tokio::test]
+async fn plan_spec_check_an_absent_config_runs_nothing() {
+    // #3548: no project config and no machine-wide safety copy means
+    // verification is off, so the locked check runs nothing. The throwaway
+    // profile home keeps the real safety copy out of the lookup.
+    in_temp_home(async {
+        let dir = tempfile::Builder::new()
+            .prefix("spec3548_noconfig_")
+            .tempdir()
+            .expect("tempdir");
+        let mut plan = plan_with_one_task(passing_criteria());
+        plan.get_task_by_order_mut(1).unwrap().spec_check =
+            Some(SpecCheck::lock(vec!["ls .".to_string()]));
+
+        let result = run_locked_spec_check(&plan, 1, dir.path());
+        assert!(!result.passed, "an absent config must not run the check");
+        assert!(result.commands.is_empty());
+    })
+    .await;
+}

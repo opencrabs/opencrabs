@@ -344,6 +344,65 @@ impl SelfUpdater {
         ))
     }
 
+    /// Build the command that re-launches the desktop window in place (#3564).
+    ///
+    /// The GUI binary answers no subcommand: `launch_intent` ignores a bare
+    /// word but REFUSES a dash flag it does not know, so the TUI's
+    /// `chat --session <id>` args would exit(2) instead of opening a window.
+    /// No args opens the window, and the saved layout restores the conversation
+    /// the user was in, so no session id travels here.
+    fn gui_restart_command(binary_path: &std::path::Path) -> std::process::Command {
+        let mut cmd = std::process::Command::new(binary_path);
+        cmd.env("OPENCRABS_EVOLVED_FROM", crate::VERSION);
+        cmd
+    }
+
+    /// Exec-restart the desktop window into the binary just produced (#3564).
+    ///
+    /// The GUI-appropriate equivalent of [`SelfUpdater::restart_into`]: the same
+    /// in-place exec(), but with no args, because the GUI binary refuses the
+    /// TUI's `chat --session`. Safe for the native window: exec() keeps the pid,
+    /// and `claim_profile`'s self-claim branch (#2974) recognises a lock this
+    /// same process still holds, while preemption skips its own pid, so the
+    /// relaunched window neither refuses itself nor SIGTERMs itself. Only
+    /// returns on error; on success the process is replaced.
+    #[cfg(unix)]
+    pub fn restart_gui_into(binary_path: &std::path::Path) -> Result<()> {
+        use std::os::unix::process::CommandExt;
+
+        tracing::info!(
+            "Restarting OpenCrabs desktop in place: {}",
+            binary_path.display()
+        );
+
+        let err = Self::gui_restart_command(binary_path).exec();
+        Err(anyhow::anyhow!("exec() failed: {}", err))
+    }
+
+    /// Windows: no exec() — spawn the successor window and exit(0). The GUI
+    /// binary is a windowed application, so it needs no console of its own
+    /// (unlike the TUI's CREATE_NEW_CONSOLE). Destructors do not run, matching
+    /// the exec() path's semantics on Unix; SQLite WAL recovers on next open.
+    #[cfg(windows)]
+    pub fn restart_gui_into(binary_path: &std::path::Path) -> Result<()> {
+        tracing::info!(
+            "Restarting OpenCrabs desktop in place: {}",
+            binary_path.display()
+        );
+
+        Self::gui_restart_command(binary_path)
+            .spawn()
+            .map_err(|e| anyhow::anyhow!("restart spawn failed: {e}"))?;
+        std::process::exit(0);
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn restart_gui_into(_binary_path: &std::path::Path) -> Result<()> {
+        Err(anyhow::anyhow!(
+            "Hot restart via exec() is only supported on Unix platforms"
+        ))
+    }
+
     /// Get the project root path.
     pub fn project_root(&self) -> &std::path::Path {
         &self.project_root
@@ -352,5 +411,37 @@ impl SelfUpdater {
     /// Get the binary path.
     pub fn binary_path(&self) -> &std::path::Path {
         &self.binary_path
+    }
+}
+
+#[cfg(test)]
+mod gui_restart_tests {
+    use super::*;
+
+    #[test]
+    fn the_desktop_restart_passes_no_subcommand() {
+        // The GUI binary refuses `chat --session`: launch_intent exits 2 on an
+        // unknown dash flag (#3564). The reload must open the window with no
+        // args, letting the saved layout restore the conversation.
+        let cmd = SelfUpdater::gui_restart_command(std::path::Path::new("/opt/opencrabs-gui"));
+        assert_eq!(
+            cmd.get_program(),
+            std::ffi::OsStr::new("/opt/opencrabs-gui")
+        );
+        assert_eq!(
+            cmd.get_args().count(),
+            0,
+            "the GUI reload must pass no args, not the TUI's chat --session"
+        );
+    }
+
+    #[test]
+    fn the_desktop_restart_marks_the_evolved_version() {
+        let cmd = SelfUpdater::gui_restart_command(std::path::Path::new("/opt/opencrabs-gui"));
+        let evolved = cmd
+            .get_envs()
+            .find(|(k, _)| *k == std::ffi::OsStr::new("OPENCRABS_EVOLVED_FROM"))
+            .and_then(|(_, v)| v);
+        assert_eq!(evolved, Some(std::ffi::OsStr::new(crate::VERSION)));
     }
 }

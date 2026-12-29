@@ -124,6 +124,13 @@ impl Render for Dashboard {
         // The frame the window is showing, read where the window is in hand
         // (#3082). Cheap: one comparison unless a drag moved it.
         self.observe_window(window);
+        // The zoom the last run left (#3553). The window opens at the base rem,
+        // so the first paint puts the saved rem back before anything measures;
+        // after that the zoom keys keep self.rem and the window in step and this
+        // comparison is a no-op.
+        if f32::from(window.rem_size()) != self.rem {
+            window.set_rem_size(px(self.rem));
+        }
         // Native alpha and the root's opacity are two halves of the same
         // setting (#2922). Change the platform mode only when it flips; the
         // opacity itself is cheap to paint on every frame.

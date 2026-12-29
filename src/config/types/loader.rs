@@ -1515,20 +1515,10 @@ impl Config {
             DocumentMut::new()
         };
 
-        // Navigate/create the section table (supports dotted paths like "channels.slack")
-        // Normalize custom provider names (e.g. "Qwen_2.5_4B" → "qwen-2-5-4b")
-        let parts: Vec<String> = section
-            .split('.')
-            .enumerate()
-            .map(|(i, p)| {
-                // providers.custom.<name> — normalize the <name> part
-                if i >= 2 && section.starts_with("providers.custom") {
-                    normalize_toml_key(p)
-                } else {
-                    p.to_string()
-                }
-            })
-            .collect();
+        // Navigate/create the section table (supports dotted paths like
+        // "channels.slack"). Custom provider names resolve through the shared
+        // helper, so the write lands where the loader reads (#3569).
+        let parts = super::io::normalize_section_parts(&doc, section);
 
         let mut current = doc.as_table_mut();
         for part in &parts {
@@ -1687,7 +1677,10 @@ impl Config {
             DocumentMut::new()
         };
 
-        let parts: Vec<String> = section.split('.').map(|p| p.to_string()).collect();
+        // Custom provider names resolve against config.toml's spelling, the
+        // one the ghost-key cleanup keeps, so the key lands where the loader
+        // reads it and survives the next save (#3569).
+        let parts = super::io::normalize_keys_section_parts(&doc, section);
 
         let mut current = doc.as_table_mut();
         for part in &parts {
@@ -2011,16 +2004,22 @@ impl Config {
             DocumentMut::new()
         };
 
-        // Navigate/create nested section
-        let parts: Vec<&str> = section.split('.').collect();
+        // Navigate/create nested section. Custom provider names resolve
+        // through the same helper as every other writer (#3569): the write
+        // lands in the table the loader reads, never a second physical
+        // section it collapses last-wins over the first.
+        let parts = super::io::normalize_section_parts(&doc, section);
         let mut current = doc.as_table_mut();
 
         for part in &parts {
-            if current.get(part).is_none() {
-                current.insert(part, toml_edit::Item::Table(toml_edit::Table::new()));
+            if current.get(part.as_str()).is_none() {
+                current.insert(
+                    part.as_str(),
+                    toml_edit::Item::Table(toml_edit::Table::new()),
+                );
             }
             current = current
-                .get_mut(part)
+                .get_mut(part.as_str())
                 .context("section not found after insert")?
                 .as_table_mut()
                 .with_context(|| format!("'{}' is not a table", part))?;
