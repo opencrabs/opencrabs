@@ -88,6 +88,8 @@ mod voice_chain_test;
 mod voice_chord_doors_test;
 mod voice_confirmation_test;
 mod voice_note_row_test;
+// The /voice save reports to the pane that opened it (#3572).
+mod voice_receipt_session_test;
 mod voice_submit_receipt_test;
 mod window_geometry_test;
 mod window_platform_test;
