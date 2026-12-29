@@ -293,12 +293,9 @@ pub fn keys_path() -> PathBuf {
 /// provider as a ghost and wiped all 21 of them at startup. The empty set
 /// is now reserved for a readable config with genuinely no custom table.)
 pub(crate) fn raw_config_custom_provider_names() -> Option<std::collections::HashSet<String>> {
-    use toml_edit::DocumentMut;
-    let path = Config::system_config_path().unwrap_or_else(|| opencrabs_home().join("config.toml"));
-    let content = std::fs::read_to_string(&path).ok()?;
-    let doc = content.parse::<DocumentMut>().ok()?;
     Some(
-        doc.as_table()
+        raw_config_doc()?
+            .as_table()
             .get("providers")
             .and_then(|t| t.as_table())
             .and_then(|t| t.get("custom"))
@@ -306,6 +303,16 @@ pub(crate) fn raw_config_custom_provider_names() -> Option<std::collections::Has
             .map(|t| t.iter().map(|(k, _)| k.to_string()).collect())
             .unwrap_or_default(),
     )
+}
+
+/// config.toml as written: no merge, no keys.toml fallback. The spelling
+/// authority for a custom provider's table, which the loader folds away.
+/// `None` when the file cannot be read or parsed, and that means unknown,
+/// never empty (#1458).
+fn raw_config_doc() -> Option<toml_edit::DocumentMut> {
+    let path = Config::system_config_path().unwrap_or_else(|| opencrabs_home().join("config.toml"));
+    let content = std::fs::read_to_string(path).ok()?;
+    content.parse().ok()
 }
 
 /// Save API keys to keys.toml using merge (preserves existing keys).
@@ -372,47 +379,98 @@ pub fn normalize_toml_key(key: &str) -> String {
 /// provider name exactly like the load path does ([`normalize_toml_key`]).
 ///
 /// Every writer that can touch a `[providers.custom.<name>]` table must use
-/// this. The file may spell an instance's key another way than the loader
-/// names it: `[providers.custom.LM_Studio]` loads as `lm-studio`. A writer
-/// that always created its own spelling, raw or folded, stood a second
-/// physical section beside the first, and the loader keeps the last key in
-/// order, so a models-only ghost could mask the real provider's `base_url`
-/// and `enabled` flag (#3569), or its `default_model` (#3353). The name is
-/// therefore resolved against the tables the document already has
+/// this, or [`normalize_keys_section_parts`] for keys.toml. The file may
+/// spell an instance's key another way than the loader names it:
+/// `[providers.custom.LM_Studio]` loads as `lm-studio`. A writer that always
+/// created its own spelling, raw or folded, stood a second physical section
+/// beside the first, and the loader keeps the last key in order, so a
+/// models-only ghost could mask the real provider's `base_url` and `enabled`
+/// flag (#3569), or its `default_model` (#3353). The name is therefore
+/// resolved against the tables the document already has
 /// ([`custom_table_key`]); only a name with no table yet is created folded.
 pub(crate) fn normalize_section_parts(doc: &toml_edit::DocumentMut, section: &str) -> Vec<String> {
-    let mut parts: Vec<String> = section.split('.').map(str::to_string).collect();
-    if parts.len() < 3 || parts[0] != "providers" || parts[1] != "custom" {
+    let mut parts = split_section(section);
+    if !is_custom_provider_section(&parts) {
         return parts;
     }
-    for part in &mut parts[3..] {
-        *part = normalize_toml_key(part);
-    }
+    fold_custom_name(&mut parts);
     parts[2] = custom_table_key(doc, &parts[2]);
     parts
 }
 
+/// [`normalize_section_parts`] for a write into keys.toml.
+///
+/// The table's spelling belongs to config.toml: the ghost-key cleanup
+/// (`cleanup_keys_custom_providers`) removes every keys.toml custom section
+/// whose key is not a config.toml key, compared exactly. A key written under
+/// the folded name into a file that spells the table `LM_Studio` was wiped
+/// on the next save, api key and all. config.toml settles the spelling when
+/// it has the table, a keys.toml table that folds alike is kept next, and
+/// only a provider in neither file is created folded.
+pub(crate) fn normalize_keys_section_parts(
+    doc: &toml_edit::DocumentMut,
+    section: &str,
+) -> Vec<String> {
+    let mut parts = split_section(section);
+    if !is_custom_provider_section(&parts) {
+        return parts;
+    }
+    fold_custom_name(&mut parts);
+    parts[2] = config_custom_table_key(&parts[2])
+        .unwrap_or_else(|| custom_table_key(doc, &parts[2]));
+    parts
+}
+
+fn split_section(section: &str) -> Vec<String> {
+    section.split('.').map(str::to_string).collect()
+}
+
+/// `providers.custom.<name>` and anything under it. The flat
+/// `providers.custom` table has no name to fold.
+fn is_custom_provider_section(parts: &[String]) -> bool {
+    parts.len() >= 3 && parts[0] == "providers" && parts[1] == "custom"
+}
+
+/// Fold the name and every part under it to the loader's spelling.
+fn fold_custom_name(parts: &mut [String]) {
+    for part in &mut parts[3..] {
+        *part = normalize_toml_key(part);
+    }
+}
+
 /// The key a write into `providers.custom.<name>` belongs under: the
 /// document's own spelling when one of its keys folds alike, else the folded
-/// name. Of two spellings that fold alike the loader keeps the last in key
-/// order, so that is the one written, the rule `model_selector::persist`
-/// follows too when it reads a saved list.
+/// name.
 fn custom_table_key(doc: &toml_edit::DocumentMut, name: &str) -> String {
-    let wanted = normalize_toml_key(name);
+    alike_custom_table_key(custom_table(doc), name).unwrap_or_else(|| normalize_toml_key(name))
+}
+
+/// config.toml's spelling for the name, when that file has a table that
+/// folds alike.
+fn config_custom_table_key(name: &str) -> Option<String> {
+    alike_custom_table_key(custom_table(&raw_config_doc()?), name)
+}
+
+fn custom_table(doc: &toml_edit::DocumentMut) -> Option<&toml_edit::Table> {
     doc.as_table()
         .get("providers")
         .and_then(|providers| providers.as_table())
         .and_then(|providers| providers.get("custom"))
         .and_then(|custom| custom.as_table())
-        .and_then(|custom| {
-            let mut alike: Vec<&str> = custom
-                .iter()
-                .filter_map(|(key, _)| (normalize_toml_key(key) == wanted).then_some(key))
-                .collect();
-            alike.sort_unstable();
-            alike.last().map(|key| (*key).to_string())
-        })
-        .unwrap_or(wanted)
+}
+
+/// Of the keys that fold like `name`, the last in key order. The loader
+/// keeps that entry when two spellings collide, so that is the table every
+/// writer must reach, the rule `model_selector::persist` follows too when it
+/// reads a saved list.
+fn alike_custom_table_key(custom: Option<&toml_edit::Table>, name: &str) -> Option<String> {
+    let wanted = normalize_toml_key(name);
+    let mut alike: Vec<&str> = custom?
+        .iter()
+        .filter_map(|(key, _)| (normalize_toml_key(key) == wanted).then_some(key))
+        .collect();
+    alike.sort_unstable();
+    alike.last().map(|key| (*key).to_string())
 }
 
 /// # Example
@@ -464,9 +522,10 @@ pub fn write_secret_keys(section: &str, pairs: &[(&str, &str)]) -> Result<()> {
         DocumentMut::new()
     };
 
-    // One folding for every writer that can touch a custom provider table,
-    // so a case-variant re-add lands in the table the loader reads (#3569).
-    let parts = normalize_section_parts(&doc, section);
+    // Custom provider names resolve against config.toml's spelling, the one
+    // the ghost-key cleanup keeps, so a key lands where the loader reads it
+    // and survives the next save (#3569).
+    let parts = normalize_keys_section_parts(&doc, section);
 
     // Navigate/create nested tables
     let mut current = doc.as_table_mut();

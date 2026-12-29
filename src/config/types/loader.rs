@@ -1677,9 +1677,10 @@ impl Config {
             DocumentMut::new()
         };
 
-        // Custom provider names resolve through the same helper as every
-        // other writer (#3569), so the key lands where the loader reads it.
-        let parts = super::io::normalize_section_parts(&doc, section);
+        // Custom provider names resolve against config.toml's spelling, the
+        // one the ghost-key cleanup keeps, so the key lands where the loader
+        // reads it and survives the next save (#3569).
+        let parts = super::io::normalize_keys_section_parts(&doc, section);
 
         let mut current = doc.as_table_mut();
         for part in &parts {

@@ -184,8 +184,9 @@ fn a_write_reaches_the_section_the_file_spells_another_way() {
 
 /// The string writers go through the same door: a `default_model` saved
 /// under the loader's name lands in the table the file spells, and so does
-/// an api key in keys.toml, where the ghost-key cleanup compares spellings
-/// with config.toml exactly.
+/// an api key in keys.toml through both of its writers. The ghost-key
+/// cleanup compares keys.toml spellings with config.toml exactly, so a key
+/// under any other spelling is wiped on the next save.
 #[test]
 fn the_string_writers_reach_that_section_too() {
     let original = concat!(
@@ -203,8 +204,11 @@ fn the_string_writers_reach_that_section_too() {
             "one section only: {content}"
         );
         assert!(content.contains("default_model = \"fresh\""), "{content}");
+
         Config::write_keys_key("providers.custom.lm-studio", "api_key", "sk-test")
             .expect("the keys write lands");
+        crate::config::write_secret_key("providers.custom.lm-studio", "api_key", "sk-typed")
+            .expect("the secret write lands");
         let keys = std::fs::read_to_string(home.join("keys.toml")).expect("keys readable");
         assert!(
             !keys.contains("[providers.custom.lm-studio]"),
@@ -214,11 +218,26 @@ fn the_string_writers_reach_that_section_too() {
             keys.contains("[providers.custom.LM_Studio]"),
             "the key sits under the spelling config.toml uses: {keys}"
         );
+        assert!(
+            keys.contains("sk-typed"),
+            "the second writer lands in the same table: {keys}"
+        );
+
+        // The cleanup drops every keys.toml section config.toml does not
+        // spell the same way; this one stays.
+        Config::cleanup_keys_custom_providers();
+        let keys = std::fs::read_to_string(home.join("keys.toml")).expect("keys readable");
+        assert!(
+            keys.contains("sk-typed"),
+            "the key survives the ghost cleanup: {keys}"
+        );
+
         let loaded = Config::load().expect("the edited config still loads");
         let p = loaded
             .providers
             .custom_by_name("lm-studio")
             .expect("provider present");
         assert_eq!(p.default_model.as_deref(), Some("fresh"));
+        assert_eq!(p.api_key.as_deref(), Some("sk-typed"));
     });
 }
