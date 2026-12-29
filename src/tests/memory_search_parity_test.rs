@@ -122,7 +122,7 @@ fn symbol_definitions_are_deterministically_ordered() {
         ("src/main.rs", 2),
     ] {
         store
-            .insert_symbol("Widget", "struct", file, line, line + 1)
+            .insert_symbol("Widget", "struct", file, line, line + 1, None)
             .unwrap();
     }
     let defs = store.query_symbols_by_name("Widget").unwrap();
@@ -237,7 +237,9 @@ fn impact_chain_survives_a_call_cycle() {
     );
 }
 
-/// The rendered impact chain indents by depth.
+/// The rendered impact chain indents by depth and reports one-based lines:
+/// stored rows stay zero-based tree-sitter rows (42/7 here), the listing
+/// shifts them to 43/8 (decision brief 2026-12-23).
 #[test]
 fn impact_snippets_indent_by_depth() {
     let temp = TempDir::new().unwrap();
@@ -251,8 +253,8 @@ fn impact_snippets_indent_by_depth() {
     assert_eq!(
         snippets,
         vec![
-            "mid calls leaf at line 42 (depth 1)",
-            "  top calls leaf at line 7 (depth 2)",
+            "mid calls leaf at line 43 (depth 1)",
+            "  top calls leaf at line 8 (depth 2)",
         ]
     );
 }

@@ -40,67 +40,82 @@ pub(crate) const MAX_IMPACT_ROWS: usize = 50;
 /// Returns `None` for conceptual queries that should use BM25+vector.
 #[cfg(feature = "code-graph")]
 pub(crate) fn detect_structural_query(query: &str) -> Option<(String, String)> {
-    let query_lower = query.to_lowercase();
+    // Captures read off the ORIGINAL query, never a lowercased copy: only the
+    // question language is case-folded, the identifier is not.
 
     // "who calls X transitively" / "transitive callers of X" → impact chain (#89).
     // MUST precede the plain "who calls X" pattern, which would otherwise
     // swallow the same query and answer depth-0 only.
-    if let Some(caps) = regex::Regex::new(
-        r"(?i)(?:who\s+calls|transitive\s+callers\s+of)\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+transitively",
-    )
-    .ok()
-    .and_then(|re| re.captures(&query_lower))
+    if let Some(caps) =
+        structural_re(r"(?i)(?:who\s+calls|transitive\s+callers\s+of)\s+({id})\s+transitively")
+            .and_then(|re| re.captures(query))
     {
         return Some(("impact".to_string(), caps[1].to_string()));
     }
 
     // "impact of X" / "what breaks if I change X" → impact chain (#89)
-    if let Some(caps) = regex::Regex::new(
-        r"(?i)(?:impact\s+(?:of|for)|what\s+breaks\s+if\s+(?:i|we)\s+(?:change|touch|modify))\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+    if let Some(caps) = structural_re(
+        r"(?i)(?:impact\s+(?:of|for)|what\s+breaks\s+if\s+(?:i|we)\s+(?:change|touch|modify))\s+({id})",
     )
-    .ok()
-    .and_then(|re| re.captures(&query_lower))
+    .and_then(|re| re.captures(query))
     {
         return Some(("impact".to_string(), caps[1].to_string()));
     }
 
     // "who calls X" / "what calls X" → find callers of X
-    if let Some(caps) = regex::Regex::new(r"(?i)(who|what)\s+calls\s+([a-zA-Z_][a-zA-Z0-9_]*)")
-        .ok()
-        .and_then(|re| re.captures(&query_lower))
+    if let Some(caps) =
+        structural_re(r"(?i)(who|what)\s+calls\s+({id})").and_then(|re| re.captures(query))
     {
         return Some(("calls".to_string(), caps[2].to_string()));
     }
 
     // "what does X call" / "what X calls" → find callees of X
-    if let Some(caps) = regex::Regex::new(r"(?i)what\s+(?:does\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s+call")
-        .ok()
-        .and_then(|re| re.captures(&query_lower))
+    if let Some(caps) =
+        structural_re(r"(?i)what\s+(?:does\s+)?({id})\s+call").and_then(|re| re.captures(query))
     {
         return Some(("called_by".to_string(), caps[1].to_string()));
     }
 
-    // "show implementations of X" / "who implements X" → find impl blocks
-    if let Some(caps) = regex::Regex::new(
-        r"(?i)(?:show\s+)?(?:implementations?\s+of|who\s+implements)\s+([a-zA-Z_][a-zA-Z0-9_]*)",
-    )
-    .ok()
-    .and_then(|re| re.captures(&query_lower))
+    // "show implementations of X" / "who implements X" → implementors of trait X
+    if let Some(caps) =
+        structural_re(r"(?i)(?:show\s+)?(?:implementations?\s+of|who\s+implements)\s+({id})")
+            .and_then(|re| re.captures(query))
     {
         return Some(("implements".to_string(), caps[1].to_string()));
     }
 
     // "where is X defined" / "show definition of X" → find symbol definition
-    if let Some(caps) = regex::Regex::new(
-        r"(?i)(?:where\s+is|show\s+(?:the\s+)?definition\s+of)\s+([a-zA-Z_][a-zA-Z0-9_]*)",
-    )
-    .ok()
-    .and_then(|re| re.captures(&query_lower))
+    if let Some(caps) =
+        structural_re(r"(?i)(?:where\s+is|show\s+(?:the\s+)?definition\s+of)\s+({id})")
+            .and_then(|re| re.captures(query))
     {
         return Some(("defined_in".to_string(), caps[1].to_string()));
     }
 
     None
+}
+
+/// Identifier captured by the structural router: one or more `::`-joined Rust
+/// path segments, as typed. Case and path must survive — matching against a
+/// lowercased copy turned `BashTool::execute` into `bashtool` and `Config`
+/// into `config` (decision brief 2026-12-23).
+#[cfg(feature = "code-graph")]
+const STRUCTURAL_IDENT: &str = r"[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*";
+
+/// Compile a router pattern, expanding `{id}` to [`STRUCTURAL_IDENT`]. The
+/// `(?i)` flag in each pattern normalizes the QUESTION words only: a capture
+/// group keeps the identifier's own casing from the caller's query.
+#[cfg(feature = "code-graph")]
+fn structural_re(pattern: &str) -> Option<regex::Regex> {
+    regex::Regex::new(&pattern.replace("{id}", STRUCTURAL_IDENT)).ok()
+}
+
+/// tree-sitter reports zero-based rows; editors and humans count from 1.
+/// Structural listings convert ONLY when rendered — stored edges, symbols and
+/// the store-level queries they feed stay zero-based (decision brief 2026-12-23).
+#[cfg(feature = "code-graph")]
+fn one_based(row: usize) -> usize {
+    row + 1
 }
 
 /// Execute a structural query against the symbol graph.
@@ -136,7 +151,7 @@ pub(crate) fn search_symbol_graph(
                 .take(n)
                 .map(|(caller, file_path, line)| MemoryResult {
                     path: file_path,
-                    snippet: format!("{} calls {} at line {}", caller, symbol, line),
+                    snippet: format!("{} calls {} at line {}", caller, symbol, one_based(line)),
                     rank: 1.0,
                     corpus: COLLECTION_EXTERNAL,
                 })
@@ -157,7 +172,7 @@ pub(crate) fn search_symbol_graph(
                 .take(n)
                 .map(|(callee, file_path, line)| MemoryResult {
                     path: file_path,
-                    snippet: format!("{} calls {} at line {}", symbol, callee, line),
+                    snippet: format!("{} calls {} at line {}", symbol, callee, one_based(line)),
                     rank: 1.0,
                     corpus: COLLECTION_EXTERNAL,
                 })
@@ -180,7 +195,8 @@ pub(crate) fn search_symbol_graph(
                     path: file_path,
                     snippet: format!(
                         "{indent}{caller} calls {symbol} at line {line} (depth {depth})",
-                        indent = "  ".repeat(depth.saturating_sub(1))
+                        indent = "  ".repeat(depth.saturating_sub(1)),
+                        line = one_based(line)
                     ),
                     rank: 1.0,
                     corpus: COLLECTION_EXTERNAL,
@@ -192,7 +208,37 @@ pub(crate) fn search_symbol_graph(
             }
             Ok(results)
         }
-        "implements" | "defined_in" => {
+        "implements" => {
+            // Implementors come from recorded `impl Trait for Type` rows, not
+            // `query_symbols_by_name` (which returned every test helper named
+            // `tool` for `who implements Tool`).
+            let impls = store.query_implementors(symbol)?;
+            let total = impls.len();
+            let mut results: Vec<MemoryResult> = impls
+                .into_iter()
+                .skip(offset)
+                .take(n)
+                .map(|(impl_name, file_path, start_line, end_line)| {
+                    let subject = impl_name.strip_prefix("impl ").unwrap_or(&impl_name);
+                    MemoryResult {
+                        path: file_path,
+                        snippet: format!(
+                            "{subject} implements {symbol} at lines {}-{}",
+                            one_based(start_line),
+                            one_based(end_line)
+                        ),
+                        rank: 1.0,
+                        corpus: COLLECTION_EXTERNAL,
+                    }
+                })
+                .collect();
+            if offset + results.len() < total {
+                let remaining = total - offset - results.len();
+                results.push(truncation_marker("implementations", symbol, remaining));
+            }
+            Ok(results)
+        }
+        "defined_in" => {
             // Find symbol definitions
             let symbols = store.query_symbols_by_name(symbol)?;
             let total = symbols.len();
@@ -204,7 +250,10 @@ pub(crate) fn search_symbol_graph(
                     path: file_path,
                     snippet: format!(
                         "{} {} defined at lines {}-{}",
-                        kind, symbol, start_line, end_line
+                        kind,
+                        symbol,
+                        one_based(start_line),
+                        one_based(end_line)
                     ),
                     rank: 1.0,
                     corpus: COLLECTION_EXTERNAL,
