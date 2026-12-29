@@ -129,6 +129,20 @@ pub struct RailChip {
     pub busy: bool,
 }
 
+/// One read of the four stores the rail groups by (#3567): the sessions with
+/// topics switched on, the closed ones, each topic's parent and each topic's
+/// icon. The local refresher fills it from four reads and a paired crab's
+/// answer fills it whole, so both crabs land through the same door.
+///
+/// Each store carries its own answer on purpose. The four come from four
+/// reads, and a ledger that fails one of them must still land the other three.
+pub struct TopicStateRead {
+    pub topics: Result<Vec<uuid::Uuid>, String>,
+    pub closed: Result<Vec<uuid::Uuid>, String>,
+    pub parents: Result<Vec<(uuid::Uuid, uuid::Uuid)>, String>,
+    pub icons: Result<Vec<(uuid::Uuid, String)>, String>,
+}
+
 /// The grouping rule both rails paint by (#2303, #3393): a child that is itself
 /// one of the `visible` rows, and whose parent is too, hangs off that parent as
 /// a chip. A topic the filter drops is neither a row nor a chip, so a planless
@@ -337,6 +351,35 @@ impl SessionsState {
         self.items
             .iter()
             .any(|s| self.parents.get(&s.id) == Some(&root))
+    }
+
+    /// Replace the grouping stores from one read (#3567). The fold is two
+    /// stores agreeing: the child is a row in `items`, and its pair is in
+    /// `parents`. The rail's probe re-read the rows on a channel write and
+    /// never the map, so a topic created from Telegram stood as a loose row
+    /// until a restart. This is the one door both refreshers go through, so
+    /// the fold is never applied one way locally and another way remotely.
+    ///
+    /// A store whose read failed keeps what it had. The reload rides the
+    /// rail's own refresh now, so a ledger that hiccups once must not blank
+    /// the fold and stand every topic up as a loose row until the next pass.
+    pub fn apply_topic_state(&mut self, read: TopicStateRead) {
+        match read.closed {
+            Ok(ids) => self.closed = ids.into_iter().collect(),
+            Err(e) => crate::logging::error(&format!("closed refresh: {e}")),
+        }
+        match read.parents {
+            Ok(pairs) => self.parents = pairs.into_iter().collect(),
+            Err(e) => crate::logging::error(&format!("topic parents refresh: {e}")),
+        }
+        match read.topics {
+            Ok(ids) => self.topics = ids.into_iter().collect(),
+            Err(e) => crate::logging::error(&format!("topics refresh: {e}")),
+        }
+        match read.icons {
+            Ok(pairs) => self.topic_icons = pairs.into_iter().collect(),
+            Err(e) => crate::logging::error(&format!("topic icons refresh: {e}")),
+        }
     }
 
     /// Move the cursor one row down (positive delta) or up (negative),

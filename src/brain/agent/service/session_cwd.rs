@@ -27,5 +27,8 @@ pub fn restorable_cwd(persisted: Option<&str>) -> Option<PathBuf> {
         return None;
     }
     let expanded = crate::brain::tools::error::expand_tilde(raw);
+    // A row written before the verbatim fix carries `\\?\D:\...`; strip it
+    // so the restored handle is a path cmd.exe accepts.
+    let expanded = crate::utils::cwd::strip_verbatim(expanded);
     expanded.is_dir().then_some(expanded)
 }

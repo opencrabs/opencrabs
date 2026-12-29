@@ -509,6 +509,7 @@ impl Dashboard {
             self.sink.clone(),
             provider,
             model,
+            active,
         );
         // A new conversation is about to be typed into, so the rail gives the
         // keyboard up even when the click came from its own button (#2665).
