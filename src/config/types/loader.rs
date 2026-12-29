@@ -1516,9 +1516,9 @@ impl Config {
         };
 
         // Navigate/create the section table (supports dotted paths like
-        // "channels.slack"). Custom provider names fold through the shared
-        // helper so every writer agrees with the load path (#3569).
-        let parts = super::io::normalize_section_parts(section);
+        // "channels.slack"). Custom provider names resolve through the shared
+        // helper, so the write lands where the loader reads (#3569).
+        let parts = super::io::normalize_section_parts(&doc, section);
 
         let mut current = doc.as_table_mut();
         for part in &parts {
@@ -1677,7 +1677,9 @@ impl Config {
             DocumentMut::new()
         };
 
-        let parts: Vec<String> = section.split('.').map(|p| p.to_string()).collect();
+        // Custom provider names resolve through the same helper as every
+        // other writer (#3569), so the key lands where the loader reads it.
+        let parts = super::io::normalize_section_parts(&doc, section);
 
         let mut current = doc.as_table_mut();
         for part in &parts {
@@ -2001,11 +2003,11 @@ impl Config {
             DocumentMut::new()
         };
 
-        // Navigate/create nested section. Custom provider names fold through
-        // the same helper as write_item and write_keys_key (#3569): writing
-        // the raw typed name here used to create a second physical section
-        // that the loader collapses last-wins over the first.
-        let parts = super::io::normalize_section_parts(section);
+        // Navigate/create nested section. Custom provider names resolve
+        // through the same helper as every other writer (#3569): the write
+        // lands in the table the loader reads, never a second physical
+        // section it collapses last-wins over the first.
+        let parts = super::io::normalize_section_parts(&doc, section);
         let mut current = doc.as_table_mut();
 
         for part in &parts {

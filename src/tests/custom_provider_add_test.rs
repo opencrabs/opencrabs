@@ -1,11 +1,13 @@
 //! Custom provider add: one section per provider, and a notice when the
 //! name already exists (#3569).
 //!
-//! `write_array` used to split the section raw while `write_item` and
-//! `write_keys_key` folded the custom name. A case-variant re-add therefore
-//! wrote the models array into a second physical section, and the loader
+//! Every writer used to navigate `providers.custom.<name>` on its own: some
+//! split the raw name, some the folded one. A case-variant re-add, or a
+//! write under the loader's name into a file that spells the key another
+//! way, therefore landed in a second physical section, and the loader
 //! collapses both keys onto one entry last-wins, so the models-only ghost
-//! could mask the real provider's `base_url` and `enabled` flag.
+//! could mask the real provider's `base_url`, `enabled` flag and
+//! `default_model` (#3569, and #3353's in-place save through it).
 //!
 //! Every write test uses a temporary home. No test may touch the live config.
 
@@ -135,5 +137,88 @@ fn the_picker_offers_default_model_when_a_custom_section_has_no_models() {
             vec!["Ling-3.3-flash-1225".to_string()]
         );
         assert!(selector.all_model_names().contains(&"Ling-3.3-flash-1225"));
+    });
+}
+
+/// #3353 names the section exactly as the file spells it, which is not
+/// always the folded spelling the loader names the instance by. The write
+/// must land in that table: a second table under the folded name sorts
+/// after it, the loader keeps the last key, and the models-only ghost took
+/// `default_model` and `base_url` down with it.
+#[test]
+fn a_write_reaches_the_section_the_file_spells_another_way() {
+    let original = concat!(
+        "[providers.custom.LM_Studio]\n",
+        "enabled = true\n",
+        "base_url = \"http://localhost:1234/v1\"\n",
+        "default_model = \"keep-me\"\n",
+        "models = [\"old-one\"]\n",
+    );
+    let (_temp, home) = test_home(original);
+    with_home_override(home.clone(), || {
+        Config::write_array(
+            "providers.custom.lm-studio",
+            "models",
+            &["old-one".to_string(), "fresh-one".to_string()],
+        )
+        .expect("the array write lands");
+        let content = std::fs::read_to_string(home.join("config.toml")).expect("config readable");
+        assert!(
+            !content.contains("[providers.custom.lm-studio]"),
+            "no table under the folded name beside the real one: {content}"
+        );
+        let loaded = Config::load().expect("the edited config still loads");
+        let p = loaded
+            .providers
+            .custom_by_name("lm-studio")
+            .expect("provider present");
+        assert_eq!(p.default_model.as_deref(), Some("keep-me"));
+        assert_eq!(p.base_url.as_deref(), Some("http://localhost:1234/v1"));
+        assert!(p.enabled, "the real entry is the one that loads");
+        assert_eq!(
+            p.models,
+            vec!["old-one".to_string(), "fresh-one".to_string()]
+        );
+    });
+}
+
+/// The string writers go through the same door: a `default_model` saved
+/// under the loader's name lands in the table the file spells, and so does
+/// an api key in keys.toml, where the ghost-key cleanup compares spellings
+/// with config.toml exactly.
+#[test]
+fn the_string_writers_reach_that_section_too() {
+    let original = concat!(
+        "[providers.custom.LM_Studio]\n",
+        "base_url = \"http://localhost:1234/v1\"\n",
+        "default_model = \"old\"\n",
+    );
+    let (_temp, home) = test_home(original);
+    with_home_override(home.clone(), || {
+        Config::write_key_string("providers.custom.lm-studio", "default_model", "fresh")
+            .expect("the string write lands");
+        let content = std::fs::read_to_string(home.join("config.toml")).expect("config readable");
+        assert!(
+            !content.contains("[providers.custom.lm-studio]"),
+            "one section only: {content}"
+        );
+        assert!(content.contains("default_model = \"fresh\""), "{content}");
+        Config::write_keys_key("providers.custom.lm-studio", "api_key", "sk-test")
+            .expect("the keys write lands");
+        let keys = std::fs::read_to_string(home.join("keys.toml")).expect("keys readable");
+        assert!(
+            !keys.contains("[providers.custom.lm-studio]"),
+            "no key table under the folded name: {keys}"
+        );
+        assert!(
+            keys.contains("[providers.custom.LM_Studio]"),
+            "the key sits under the spelling config.toml uses: {keys}"
+        );
+        let loaded = Config::load().expect("the edited config still loads");
+        let p = loaded
+            .providers
+            .custom_by_name("lm-studio")
+            .expect("provider present");
+        assert_eq!(p.default_model.as_deref(), Some("fresh"));
     });
 }
