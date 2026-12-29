@@ -1040,17 +1040,27 @@ impl Dashboard {
             // first run, so the greeting decision needs it before `finish`
             // consumes the step (#3433).
             let quick_jump = ob.wizard.quick_jump;
-            (ob.finish(), ob.workspace(), pair, mode, quick_jump)
+            // The pane that opened the dialog, read before `finish` consumes
+            // the step, so the receipt can report back to it (#3572).
+            let origin = ob.origin_session;
+            (ob.finish(), ob.workspace(), pair, mode, quick_jump, origin)
         });
         match finished {
-            Some((onboard::Finish::Failed(e), _, _, _, _)) => {
+            Some((onboard::Finish::Failed(e), _, _, _, _, _)) => {
                 logging::error(&format!("onboarding save: {e}"));
                 self.turn
                     .live
                     .notices
                     .push(format!("setup did not save: {e}"));
             }
-            Some((onboard::Finish::Saved { brain_prompt }, workspace, pair, mode, quick_jump)) => {
+            Some((
+                onboard::Finish::Saved { brain_prompt },
+                workspace,
+                pair,
+                mode,
+                quick_jump,
+                origin,
+            )) => {
                 self.onboard = None;
                 self.screen = Screen::Chat;
                 self.refocus_screen();
@@ -1072,6 +1082,10 @@ impl Dashboard {
                 ) {
                     self.welcome_pending = Some(mode);
                 }
+                // The receipt belongs to the pane that opened the dialog, not
+                // the window's chat leaf (#3572). A first run has no origin
+                // pane, so it falls back to the chat leaf exactly as before.
+                let receipt_session = origin.or_else(|| self.chat_state.session());
                 self.setup_confirmation = Some(
                     match opencrabs::config::Config::load_with_status() {
                         Ok((config, status)) if !status.autofixed && !status.recovered => {
@@ -1079,7 +1093,7 @@ impl Dashboard {
                                 opencrabs::tui::onboarding::voice_summary::active_voice_summary(
                                     &config,
                                 ),
-                                self.chat_state.session(),
+                                receipt_session,
                             )
                         }
                         Ok((_, status)) => SetupConfirmation::failed(

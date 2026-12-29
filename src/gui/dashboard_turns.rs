@@ -1543,8 +1543,14 @@ impl Dashboard {
                         .is_some_and(|confirmation| confirmation.id == id)
                     {
                         self.setup_confirmation = None;
+                        // The receipt landed in the pane that asked for it,
+                        // which is not always the chat leaf (#3572). Re-read
+                        // that pane's rows so the confirmation shows where it
+                        // was written, the same routing a notice takes.
                         if self.chat_state.session() == Some(session) {
                             self.reload_transcript(session, cx);
+                        } else if self.pane_states.contains_key(&session) {
+                            self.reload_pane(session, cx);
                         }
                         self.send_gui_welcome(cx);
                     }

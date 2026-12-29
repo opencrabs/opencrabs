@@ -4368,7 +4368,14 @@ impl Dashboard {
         if let Some(hint) = self.task_hint() {
             rows.push(hint_line(&hint, cx).into_any_element());
         }
-        if let Some(confirmation) = &self.setup_confirmation {
+        // The live confirmation card belongs to the pane that owns the
+        // receipt (#3572). In a split the asking pane is not this chat leaf,
+        // so the card stands down here and the row shows in its own pane.
+        if let Some(confirmation) = &self.setup_confirmation
+            && confirmation
+                .session
+                .is_none_or(|sid| self.chat_session == Some(sid))
+        {
             rows.push(
                 div()
                     .px(transcript::card_inset())
