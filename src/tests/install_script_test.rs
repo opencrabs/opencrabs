@@ -677,12 +677,11 @@ fn the_apt_runtime_packages_fall_back_to_pre_t64_names() {
     use std::os::unix::fs::PermissionsExt;
 
     let src = script();
-    let start = src
-        .find("apt_resolve_pkg() {")
+    let (_, tail) = src
+        .split_once("apt_resolve_pkg() {")
         .expect("the installer must define a t64 package resolver");
-    let tail = &src[start..];
-    let end = tail.find("\n}\n").expect("resolver closes");
-    let func = &tail[..end + 3];
+    let (body, _) = tail.split_once("\n}\n").expect("resolver closes");
+    let func = format!("apt_resolve_pkg() {{{body}\n}}\n");
 
     let dir = std::env::temp_dir().join(format!("oc-pret64-{}", std::process::id()));
     fs::create_dir_all(&dir).expect("temp dir");
