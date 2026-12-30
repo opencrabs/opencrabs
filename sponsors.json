@@ -60,8 +60,8 @@
       "public": true
     },
     {
-      "id": "ziscode",
-      "name": "Ziscode",
+      "id": "ziscore",
+      "name": "Ziscore",
       "github": null,
       "x": null,
       "role": "Financial sponsor",
@@ -305,8 +305,8 @@
       "public": true
     },
     {
-      "id": "ziscode-2026-12-20-inference",
-      "sponsor": "ziscode",
+      "id": "ziscore-2026-12-20-inference",
+      "sponsor": "ziscore",
       "kind": "money",
       "category": "inference",
       "description": "Inference credits for the built-in provider",
