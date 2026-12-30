@@ -67,16 +67,20 @@
       "role": "Financial sponsor",
       "sponsoring_since": "2026-12-20",
       "code": null,
-      "public": true
+      "public": true,
+      "telegram": "ziscode"
     },
     {
-      "id": "adi",
-      "name": "Adi",
-      "github": null,
-      "x": null,
-      "role": "Financial sponsor",
+      "id": "adi805",
+      "name": "Adi Syafriadi",
+      "github": "adi805",
+      "x": "syafriadit1",
+      "role": "Contributor, sponsor",
       "sponsoring_since": "2026-12-22",
-      "code": null,
+      "code": {
+        "since": "2026-07-16",
+        "source": "github"
+      },
       "public": true
     }
   ],
@@ -314,8 +318,8 @@
       "public": true
     },
     {
-      "id": "adi-2026-12-22-inference",
-      "sponsor": "adi",
+      "id": "adi805-2026-12-22-inference",
+      "sponsor": "adi805",
       "kind": "money",
       "category": "inference",
       "description": "Inference credits for the built-in provider",

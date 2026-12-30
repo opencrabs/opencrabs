@@ -6217,11 +6217,11 @@ OpenCrabs has no investors. The people below cover the subscriptions, the infere
 
 | Sponsor | Role | Sponsoring since |
 |---|---|---|
-| Adolfo Usier | Creator, maintainer | February 14, 2026 |
-| Daniel Carneiro | Core maintainer | August 12, 2026 |
-| Miguel Carneiro | Financial sponsor | August 12, 2026 |
-| Siscore | Financial sponsor | December 20, 2026 |
-| Adi | Financial sponsor | December 22, 2026 |
+| [Adolfo Usier](https://github.com/adolfousier) | Creator, maintainer | February 14, 2026 |
+| [Daniel Carneiro](https://github.com/loonix) | Core maintainer | August 12, 2026 |
+| [Miguel Carneiro](https://x.com/mig4ng) | Financial sponsor | August 12, 2026 |
+| [Siscore](https://t.me/ziscode) | Financial sponsor | December 20, 2026 |
+| [Adi Syafriadi](https://github.com/adi805) | Contributor, sponsor | December 22, 2026 |
 
 To date: **€30** + **$248.25** contributed, **$550** in subscriptions, **8B to 9B tokens** of granted credits.
 

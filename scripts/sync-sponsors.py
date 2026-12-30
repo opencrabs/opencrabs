@@ -125,6 +125,24 @@ def load_ledger() -> dict:
     return json.loads(LEDGER.read_text())
 
 
+def profile_url(sponsor: dict) -> str | None:
+    """Best public profile for a sponsor: GitHub first, then X, then Telegram."""
+    if sponsor.get("github"):
+        return f"https://github.com/{sponsor['github']}"
+    if sponsor.get("x"):
+        return f"https://x.com/{sponsor['x']}"
+    if sponsor.get("telegram"):
+        return f"https://t.me/{sponsor['telegram']}"
+    return None
+
+
+def sponsor_cell(sponsor: dict) -> str:
+    """Sponsor name, linked to their profile when the ledger has one."""
+    url = profile_url(sponsor)
+    name = sponsor["name"]
+    return f"[{name}]({url})" if url else name
+
+
 def validate(ledger: dict) -> None:
     """Refuse a ledger the renderer would silently mis-handle.
 
@@ -393,11 +411,7 @@ def render_sponsors_md(ledger: dict, built: dict) -> str:
             continue
         code = sponsor.get("code")
         code_cell = human_date(code["since"], "day") if code else "No code"
-        out.append(
-            f"| [{sponsor['name']}](https://github.com/{sponsor['github']}) "
-            if sponsor.get("github")
-            else f"| {sponsor['name']} "
-        )
+        out.append(f"| {sponsor_cell(sponsor)} ")
         out[-1] += (
             f"| {sponsor['role']} | {human_date(sponsor['sponsoring_since'], 'day')} "
             f"| {code_cell} |"
@@ -532,7 +546,7 @@ def render_readme_block(ledger: dict, built: dict) -> str:
         if not sponsor.get("public", True):
             continue
         out.append(
-            f"| {sponsor['name']} | {sponsor['role']} "
+            f"| {sponsor_cell(sponsor)} | {sponsor['role']} "
             f"| {human_date(sponsor['sponsoring_since'], 'day')} |"
         )
     out.append("")
