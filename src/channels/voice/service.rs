@@ -1125,7 +1125,22 @@ pub async fn transcribe_audio_local(audio_bytes: Vec<u8>, model_id: String) -> R
         .get_or_try_init(|| async {
             let preset = super::local_whisper::find_local_model(&model_id)
                 .ok_or_else(|| anyhow::anyhow!("Unknown local STT model: {}", model_id))?;
-            super::local_whisper::LocalWhisper::new(preset).await
+            // Unit tests exercise dispatch routing, not real inference: never
+            // download or load multi-GB whisper weights here. Fail fast with the
+            // not-downloaded error the routing tests assert on. Production still
+            // auto-downloads on first use via the cfg(not(test)) path below.
+            #[cfg(test)]
+            {
+                anyhow::bail!(
+                    "Local STT model '{}' ({}) not downloaded (test mode: whisper auto-download disabled)",
+                    model_id,
+                    preset.repo_id
+                );
+            }
+            #[cfg(not(test))]
+            {
+                super::local_whisper::LocalWhisper::new(preset).await
+            }
         })
         .await?;
 
