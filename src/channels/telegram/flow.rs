@@ -35,6 +35,12 @@ pub(crate) struct ToolMsg {
     /// edits this row instead of sending a second message. `None` for ordinary
     /// tool calls, which are keyed by name and position in the turn.
     pub(crate) task_id: Option<String>,
+    /// When this call started, for the live `(12s…)` latency badge. `None`
+    /// when the row was reconstructed without a start time (a resume).
+    pub(crate) started_at: Option<std::time::Instant>,
+    /// How long a completed call took, in milliseconds — drives the settled
+    /// `(3.2s)` badge. `None` while still running or when unknown.
+    pub(crate) duration_ms: Option<u64>,
 }
 
 /// Per-message streaming state shared between the progress callback and the edit loop.
@@ -343,6 +349,10 @@ pub(crate) enum FlowLine {
         /// Raw command for `#`-comment status extraction (#488); empty for
         /// non-bash tools.
         raw_context: String,
+        /// Latency badge text in parens, e.g. `(3.2s)` for a finished call or
+        /// `(12s…)` for one still running. `None` for fast calls. Rendered
+        /// italic per body plane (`<i>` HTML, `*…*` markdown).
+        timing: Option<String>,
     },
     Text(String),
 }
@@ -578,15 +588,24 @@ fn flow_body_entries(lines: &[FlowLine], narration_cap: usize) -> (Vec<String>, 
     let mut tool_count = 0usize;
     for line in lines {
         match line {
-            FlowLine::Tool { label, context, .. } => {
+            FlowLine::Tool {
+                label,
+                context,
+                timing,
+                ..
+            } => {
                 tool_count += 1;
+                let badge = timing
+                    .as_deref()
+                    .map(|t| format!(" <i>{}</i>", escape_html(t)))
+                    .unwrap_or_default();
                 if context.is_empty() {
-                    out.push(format!("<b>{}</b>", escape_html(label)));
+                    out.push(format!("<b>{}</b>{badge}", escape_html(label)));
                 } else {
                     // Context (path / command / query) as monospace so it reads
                     // as code, not prose, inside the expanded block (#306).
                     out.push(format!(
-                        "<b>{}</b> <code>{}</code>",
+                        "<b>{}</b> <code>{}</code>{badge}",
                         escape_html(label),
                         escape_html(context)
                     ));
@@ -620,12 +639,21 @@ fn flow_body_entries_markdown(lines: &[FlowLine], narration_cap: usize) -> (Vec<
     let mut tool_count = 0usize;
     for line in lines {
         match line {
-            FlowLine::Tool { label, context, .. } => {
+            FlowLine::Tool {
+                label,
+                context,
+                timing,
+                ..
+            } => {
                 tool_count += 1;
+                let badge = timing
+                    .as_deref()
+                    .map(|t| format!(" *{t}*"))
+                    .unwrap_or_default();
                 if context.is_empty() {
-                    out.push(format!("**{label}**"));
+                    out.push(format!("**{label}**{badge}"));
                 } else {
-                    out.push(format!("**{label}** `{context}`"));
+                    out.push(format!("**{label}** `{context}`{badge}"));
                 }
             }
             FlowLine::Text(text) => {
@@ -858,12 +886,21 @@ pub(crate) fn render_flow_rich_with(
     let mut tool_count = 0usize;
     for line in lines {
         match line {
-            FlowLine::Tool { label, context, .. } => {
+            FlowLine::Tool {
+                label,
+                context,
+                timing,
+                ..
+            } => {
                 tool_count += 1;
+                let badge = timing
+                    .as_deref()
+                    .map(|t| format!(" *{t}*"))
+                    .unwrap_or_default();
                 if context.is_empty() {
-                    out.push(format!("**{label}**"));
+                    out.push(format!("**{label}**{badge}"));
                 } else {
-                    out.push(format!("**{label}** `{context}`"));
+                    out.push(format!("**{label}** `{context}`{badge}"));
                 }
             }
             FlowLine::Text(text) => {
@@ -1029,6 +1066,38 @@ pub(crate) fn humanize_duration(secs: u64) -> String {
         format!("{secs}s")
     } else {
         format!("{} min {}s", secs / 60, secs % 60)
+    }
+}
+
+/// Compact latency badge for one tool row, matching Theseus's
+/// `format-tool-timing`: a finished call that took ≥1s shows `(3.2s)`, or
+/// `(1 min 12s)` past a minute; a call still running ≥5s shows `(12s…)`. Fast
+/// calls and rows with no timing data stay clean (no badge).
+pub(crate) fn tool_timing_badge(
+    completed: Option<bool>,
+    duration_ms: Option<u64>,
+    started_at: Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> Option<String> {
+    match completed {
+        Some(_) => {
+            let ms = duration_ms?;
+            if ms < 1_000 {
+                return None;
+            }
+            if ms < 60_000 {
+                Some(format!("({:.1}s)", ms as f64 / 1000.0))
+            } else {
+                Some(format!("({})", humanize_duration(ms / 1000)))
+            }
+        }
+        None => {
+            let elapsed = now
+                .saturating_duration_since(started_at?)
+                .as_millis()
+                .min(u64::MAX as u128) as u64;
+            (elapsed >= 5_000).then(|| format!("({}…)", humanize_duration(elapsed / 1000)))
+        }
     }
 }
 
@@ -1266,6 +1335,7 @@ pub(crate) fn row_display_name(
 /// Resolve the open processing-log flow (tool calls + intermediate text, in
 /// order) into renderable lines.
 pub(crate) fn flow_lines(s: &StreamingState) -> Vec<FlowLine> {
+    let now = std::time::Instant::now();
     s.flow_entries
         .iter()
         .filter_map(|entry| match entry {
@@ -1277,6 +1347,7 @@ pub(crate) fn flow_lines(s: &StreamingState) -> Vec<FlowLine> {
                 ),
                 context: t.context.clone(),
                 raw_context: t.raw_context.clone(),
+                timing: tool_timing_badge(t.completed, t.duration_ms, t.started_at, now),
             }),
             FlowEntry::Text(text) | FlowEntry::System(text) => Some(FlowLine::Text(text.clone())),
         })

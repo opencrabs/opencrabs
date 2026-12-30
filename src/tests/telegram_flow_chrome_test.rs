@@ -40,6 +40,7 @@ fn tline(label: &str, context: &str) -> FlowLine {
         label: label.to_string(),
         context: context.to_string(),
         raw_context: String::new(),
+        timing: None,
     }
 }
 

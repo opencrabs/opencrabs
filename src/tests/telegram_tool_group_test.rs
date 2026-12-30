@@ -22,6 +22,7 @@ fn tline(label: &str, context: &str) -> FlowLine {
         label: label.to_string(),
         context: context.to_string(),
         raw_context: String::new(),
+        timing: None,
     }
 }
 
@@ -36,6 +37,7 @@ fn bash_line(raw_command: &str) -> FlowLine {
         label: "⚙️ bash".to_string(),
         context: crate::utils::tool_context_hint("bash", &input),
         raw_context: crate::utils::tool_status_source("bash", &input),
+        timing: None,
     }
 }
 
