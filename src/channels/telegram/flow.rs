@@ -353,6 +353,10 @@ pub(crate) enum FlowLine {
         /// `(12s…)` for one still running. `None` for fast calls. Rendered
         /// italic per body plane (`<i>` HTML, `*…*` markdown).
         timing: Option<String>,
+        /// How many consecutive identical successful calls this row stands
+        /// for. `1` for a single call; `>1` renders `×N` in the bold label
+        /// and adds the real call count to the footer.
+        count: u32,
     },
     Text(String),
 }
@@ -592,20 +596,22 @@ fn flow_body_entries(lines: &[FlowLine], narration_cap: usize) -> (Vec<String>, 
                 label,
                 context,
                 timing,
+                count,
                 ..
             } => {
-                tool_count += 1;
+                tool_count += *count as usize;
                 let badge = timing
                     .as_deref()
                     .map(|t| format!(" <i>{}</i>", escape_html(t)))
                     .unwrap_or_default();
+                let repeats = repeat_suffix(*count);
                 if context.is_empty() {
-                    out.push(format!("<b>{}</b>{badge}", escape_html(label)));
+                    out.push(format!("<b>{}{repeats}</b>{badge}", escape_html(label)));
                 } else {
                     // Context (path / command / query) as monospace so it reads
                     // as code, not prose, inside the expanded block (#306).
                     out.push(format!(
-                        "<b>{}</b> <code>{}</code>{badge}",
+                        "<b>{}{repeats}</b> <code>{}</code>{badge}",
                         escape_html(label),
                         escape_html(context)
                     ));
@@ -643,17 +649,19 @@ fn flow_body_entries_markdown(lines: &[FlowLine], narration_cap: usize) -> (Vec<
                 label,
                 context,
                 timing,
+                count,
                 ..
             } => {
-                tool_count += 1;
+                tool_count += *count as usize;
                 let badge = timing
                     .as_deref()
                     .map(|t| format!(" *{t}*"))
                     .unwrap_or_default();
+                let repeats = repeat_suffix(*count);
                 if context.is_empty() {
-                    out.push(format!("**{label}**{badge}"));
+                    out.push(format!("**{label}{repeats}**{badge}"));
                 } else {
-                    out.push(format!("**{label}** `{context}`{badge}"));
+                    out.push(format!("**{label}{repeats}** `{context}`{badge}"));
                 }
             }
             FlowLine::Text(text) => {
@@ -890,17 +898,19 @@ pub(crate) fn render_flow_rich_with(
                 label,
                 context,
                 timing,
+                count,
                 ..
             } => {
-                tool_count += 1;
+                tool_count += *count as usize;
                 let badge = timing
                     .as_deref()
                     .map(|t| format!(" *{t}*"))
                     .unwrap_or_default();
+                let repeats = repeat_suffix(*count);
                 if context.is_empty() {
-                    out.push(format!("**{label}**{badge}"));
+                    out.push(format!("**{label}{repeats}**{badge}"));
                 } else {
-                    out.push(format!("**{label}** `{context}`{badge}"));
+                    out.push(format!("**{label}{repeats}** `{context}`{badge}"));
                 }
             }
             FlowLine::Text(text) => {
@@ -1066,6 +1076,16 @@ pub(crate) fn humanize_duration(secs: u64) -> String {
         format!("{secs}s")
     } else {
         format!("{} min {}s", secs / 60, secs % 60)
+    }
+}
+
+/// `×N` suffix for a row that stands for several collapsed calls, empty for a
+/// single call. Mirrors Theseus's `dedup-exact-entries` label (`✅ bash ×3`).
+fn repeat_suffix(count: u32) -> String {
+    if count > 1 {
+        format!(" ×{count}")
+    } else {
+        String::new()
     }
 }
 
@@ -1332,24 +1352,86 @@ pub(crate) fn row_display_name(
     crate::channels::background_work::detached_row_label(name, task_id, completed)
 }
 
+/// One tool row before it is frozen into a [`FlowLine::Tool`]: keeps the raw
+/// name and completion so consecutive identical successful calls can still
+/// merge while the flow is being resolved.
+struct ToolRow {
+    name: String,
+    label: String,
+    context: String,
+    raw_context: String,
+    completed: Option<bool>,
+    started_at: Option<std::time::Instant>,
+    duration_ms: Option<u64>,
+    count: u32,
+    /// Finished clean and not a detached task: only these rows collapse, so a
+    /// running or failed call is never hidden inside a count.
+    mergeable: bool,
+}
+
 /// Resolve the open processing-log flow (tool calls + intermediate text, in
-/// order) into renderable lines.
+/// order) into renderable lines. Consecutive finished-OK calls to the same
+/// tool with the same context collapse into one row (`✅ bash ×3`) carrying
+/// the summed duration; running and failed rows stay individual (mirrors
+/// Theseus's `dedup-exact-entries` and Discord's `collapse_repeats`).
 pub(crate) fn flow_lines(s: &StreamingState) -> Vec<FlowLine> {
     let now = std::time::Instant::now();
-    s.flow_entries
-        .iter()
-        .filter_map(|entry| match entry {
-            FlowEntry::Tool(idx) => s.tool_msgs.get(*idx).map(|t| FlowLine::Tool {
-                label: format!(
-                    "{} {}",
-                    tool_status_icon(t.completed),
-                    row_display_name(&t.name, t.task_id.as_deref(), t.completed)
-                ),
-                context: t.context.clone(),
-                raw_context: t.raw_context.clone(),
-                timing: tool_timing_badge(t.completed, t.duration_ms, t.started_at, now),
-            }),
-            FlowEntry::Text(text) | FlowEntry::System(text) => Some(FlowLine::Text(text.clone())),
+    enum Row {
+        Tool(ToolRow),
+        Text(String),
+    }
+    let mut rows: Vec<Row> = Vec::new();
+    for entry in &s.flow_entries {
+        match entry {
+            FlowEntry::Tool(idx) => {
+                let Some(t) = s.tool_msgs.get(*idx) else {
+                    continue;
+                };
+                let mergeable = t.completed == Some(true) && t.task_id.is_none();
+                if mergeable
+                    && let Some(Row::Tool(last)) = rows.last_mut()
+                    && last.mergeable
+                    && last.name == t.name
+                    && last.context == t.context
+                {
+                    last.count += 1;
+                    last.duration_ms = match (last.duration_ms, t.duration_ms) {
+                        (None, None) => None,
+                        (a, b) => Some(a.unwrap_or(0).saturating_add(b.unwrap_or(0))),
+                    };
+                    continue;
+                }
+                rows.push(Row::Tool(ToolRow {
+                    name: t.name.clone(),
+                    label: format!(
+                        "{} {}",
+                        tool_status_icon(t.completed),
+                        row_display_name(&t.name, t.task_id.as_deref(), t.completed)
+                    ),
+                    context: t.context.clone(),
+                    raw_context: t.raw_context.clone(),
+                    completed: t.completed,
+                    started_at: t.started_at,
+                    duration_ms: t.duration_ms,
+                    count: 1,
+                    mergeable,
+                }));
+            }
+            FlowEntry::Text(text) | FlowEntry::System(text) => {
+                rows.push(Row::Text(text.clone()));
+            }
+        }
+    }
+    rows.into_iter()
+        .map(|row| match row {
+            Row::Tool(r) => FlowLine::Tool {
+                label: r.label,
+                context: r.context,
+                raw_context: r.raw_context,
+                timing: tool_timing_badge(r.completed, r.duration_ms, r.started_at, now),
+                count: r.count,
+            },
+            Row::Text(text) => FlowLine::Text(text),
         })
         .collect()
 }
