@@ -217,6 +217,7 @@ async fn resume_shape_loop_edits_tools_in_place_and_never_reacts() {
         processing: true,
         final_bubble: None,
         is_cli: false,
+        phase_reaction: None,
     }));
 
     let cancel = CancellationToken::new();

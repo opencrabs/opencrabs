@@ -55,6 +55,7 @@ fn base_state() -> StreamingState {
         processing: false,
         final_bubble: None,
         is_cli: false,
+        phase_reaction: None,
     }
 }
 

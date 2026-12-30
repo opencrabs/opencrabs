@@ -61,6 +61,7 @@ fn base_state() -> Arc<Mutex<StreamingState>> {
         processing: false,
         final_bubble: None,
         is_cli: false,
+        phase_reaction: None,
     }))
 }
 

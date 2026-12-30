@@ -16,6 +16,8 @@ use crate::channels::telegram::flow_chrome::{
 fn sections(title: Option<&str>, checklist: Option<Vec<&str>>, goal: Option<&str>) -> FlowSections {
     FlowSections {
         plan_state: None,
+        plan_progress: None,
+        mode_pill: None,
         plan_kb: Default::default(),
         plan_title: title.map(str::to_string),
         prose: None,
@@ -480,7 +482,10 @@ fn header_only_settled_no_tool_turn_puts_ctx_before_clock() {
         &secs,
         3,
     );
-    assert_eq!(out, "✅ Finished • ctx 9.1k/200k • ⏱ 0:03");
+    assert_eq!(
+        out,
+        "✅ Finished • 🫧 Clean sweep. • ctx 9.1k/200k • ⏱ 0:03"
+    );
 }
 
 #[test]
@@ -654,7 +659,7 @@ fn settled_footer_drops_the_cog() {
         .rsplit("</blockquote>\n")
         .next()
         .expect("footer present");
-    assert!(footer.starts_with("✅ Finished • 2 tool calls • ⏱ 2:04"));
+    assert!(footer.starts_with("✅ Finished • 🪄 Done and dusted. • 2 tool calls • ⏱ 2:04"));
     assert!(
         !footer.contains("⚙️"),
         "settled footer never carries the cog"

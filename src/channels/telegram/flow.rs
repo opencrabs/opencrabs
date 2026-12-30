@@ -241,6 +241,10 @@ pub(crate) struct StreamingState {
     /// so they skip the per-entry cap and show full reasoning; the block-level
     /// 30K freeze still guards a pathological turn (#532 / upstream #531).
     pub(crate) is_cli: bool,
+    /// Last phase reaction fired on the flow card: 👀 read, ✍ edit, ⚡ run
+    /// (G7). Fired only when the phase changes, so a run of same-class tools
+    /// never re-fires it. `None` until the first classified tool.
+    pub(crate) phase_reaction: Option<&'static str>,
 }
 
 impl StreamingState {
@@ -291,6 +295,7 @@ impl StreamingState {
             voice_msg_ids: Vec::new(),
             processing: true,
             is_cli,
+            phase_reaction: None,
         }
     }
 
@@ -416,6 +421,109 @@ pub(crate) fn latest_activity_preview(lines: &[FlowLine]) -> Option<String> {
 /// `{icon} {name}` label) is `bash`.
 fn is_bash_tool(label: &str) -> bool {
     label.split_whitespace().last() == Some("bash")
+}
+
+/// Tool → phase emoji for the cosmetic phase reaction (G7). Three classes the
+/// flow already distinguishes: read (👀), edit (✍), run (⚡). `None` for the
+/// rest, so an unclassified tool never changes the reaction. Emoji are all in
+/// Telegram's allowed reaction set, so [`super::handler::map_to_allowed_reaction`]
+/// is a no-op for them.
+pub(crate) fn phase_reaction_for_tool(name: &str) -> Option<&'static str> {
+    // Read: looking things up.
+    const READ: &[&str] = &[
+        "read",
+        "read_file",
+        "glob",
+        "grep",
+        "ls",
+        "memory_search",
+        "session_search",
+        "channel_search",
+        "web_search",
+        "exa_search",
+        "brave_search",
+        "firecrawl_search",
+        "keenable_search",
+        "http_request",
+        "load_brain_file",
+        "parse_document",
+        "analyze_image",
+        "analyze_video",
+        "pdf_to_images",
+        "profile_list",
+        "tasks_list",
+        "mission_control_report",
+    ];
+    // Edit: changing files.
+    const EDIT: &[&str] = &[
+        "edit",
+        "edit_file",
+        "write",
+        "write_file",
+        "hashline_edit",
+        "write_opencrabs_file",
+        "notebook_edit",
+        "generate_document",
+        "generate_image",
+    ];
+    // Run: executing, building, orchestrating.
+    const RUN: &[&str] = &[
+        "bash",
+        "execute_code",
+        "code_exec",
+        "spawn_agent",
+        "cron_manage",
+        "evolve",
+        "browser_navigate",
+        "browser_click",
+        "browser_type",
+        "browser_eval",
+        "team_create",
+    ];
+    if READ.contains(&name) {
+        Some("👀")
+    } else if EDIT.contains(&name) {
+        Some("✍")
+    } else if RUN.contains(&name) {
+        Some("⚡")
+    } else {
+        None
+    }
+}
+
+/// Phase reaction for the tools just appended, fired only when the class
+/// changes: returns the emoji to fire (and records it on the state) or `None`
+/// when the latest classified tool is in the same class as last time.
+pub(crate) fn next_phase_reaction(
+    state: &mut StreamingState,
+    tool_names: &[String],
+) -> Option<&'static str> {
+    let phase = tool_names
+        .iter()
+        .rev()
+        .find_map(|n| phase_reaction_for_tool(n))?;
+    if state.phase_reaction == Some(phase) {
+        return None;
+    }
+    state.phase_reaction = Some(phase);
+    Some(phase)
+}
+
+/// Count failed tool calls in the log: a failed row carries the ❌ icon in its
+/// label (`❌ bash`), the same label parse [`is_bash_tool`] uses, and a grouped
+/// row stands for `count` calls so the failures are summed the same way the
+/// footer's tool count is. The footer prints it only when non-zero, so a clean
+/// turn keeps `N tool calls` bare.
+pub(crate) fn failed_call_count(lines: &[FlowLine]) -> usize {
+    lines
+        .iter()
+        .filter_map(|l| match l {
+            FlowLine::Tool { label, count, .. } if label.starts_with('❌') => {
+                Some(*count as usize)
+            }
+            _ => None,
+        })
+        .sum()
 }
 
 /// Extract line-start `#` comments from a bash command as status text (#482).
@@ -562,6 +670,7 @@ fn footer_parts<'a>(
     sections: &'a super::flow_chrome::FlowSections,
     activity: Option<&'a str>,
     tool_count: usize,
+    fail_count: usize,
     has_log: bool,
     elapsed_secs: u64,
     bg: Option<&'a str>,
@@ -573,9 +682,12 @@ fn footer_parts<'a>(
     super::flow_chrome::FooterParts {
         outcome,
         plan_state: sections.plan_state.as_deref(),
+        plan_progress: sections.plan_progress.as_deref(),
+        mode_pill: sections.mode_pill.as_deref(),
         working_on: fallback_status,
         activity,
         tool_count,
+        fail_count,
         has_log,
         ctx: sections.ctx.as_deref(),
         elapsed_secs,
@@ -712,6 +824,7 @@ pub(crate) fn render_flow_html_chrome_pref(
             sections,
             activity.as_deref(),
             tool_count,
+            failed_call_count(lines),
             has_log,
             elapsed_secs,
             bg,
@@ -828,6 +941,7 @@ pub(crate) fn render_flow_details_chrome_pref(
             sections,
             activity.as_deref(),
             tool_count,
+            failed_call_count(lines),
             has_log,
             elapsed_secs,
             bg,
@@ -993,6 +1107,7 @@ pub(crate) fn render_flow_rich_details_chrome_pref(
             sections,
             activity.as_deref(),
             tool_count,
+            failed_call_count(lines),
             has_log,
             elapsed_secs,
             bg,
@@ -2018,6 +2133,23 @@ pub(crate) async fn append_tool_group(
                 tool.msg_id = mid;
             }
         }
+    }
+
+    // Phase reaction (G7): a turn that never emits a <<react:>> marker still
+    // gives the user a phase cue — 👀 read, ✍ edit, ⚡ run — fired on the flow
+    // card itself, and only when the class changes.
+    let phase = {
+        let mut s = streaming.lock().unwrap_or_else(|e| e.into_inner());
+        let names: Vec<String> = buffer
+            .iter()
+            .filter_map(|&idx| s.tool_msgs.get(idx).map(|t| t.name.clone()))
+            .collect();
+        let phase = next_phase_reaction(&mut s, &names);
+        let mid = s.open_group_msg_id;
+        phase.zip(mid)
+    };
+    if let Some((emoji, mid)) = phase {
+        super::handler::fire_reaction(bot, chat, mid, emoji).await;
     }
 }
 

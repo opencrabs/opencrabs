@@ -51,6 +51,7 @@ fn open_roll() -> std::sync::Arc<std::sync::Mutex<StreamingState>> {
         voice_msg_ids: Vec::new(),
         processing: true,
         is_cli: false,
+        phase_reaction: None,
     }))
 }
 

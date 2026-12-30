@@ -1439,6 +1439,7 @@ mod intermediate {
             voice_msg_ids: Vec::new(),
             processing: true,
             is_cli: false,
+            phase_reaction: None,
         }))
     }
 

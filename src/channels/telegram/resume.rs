@@ -755,6 +755,7 @@ pub(crate) async fn resume_session_inner(
         processing: true,
         // Cap folded narration only for CLI providers (#532).
         is_cli: agent.provider_for_session(session_id).cli_handles_tools(),
+        phase_reaction: None,
     }));
 
     let edit_cancel = CancellationToken::new();
