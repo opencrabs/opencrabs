@@ -923,7 +923,7 @@ pub(crate) fn confirm_stt_download_overlay(
                         .text_sm()
                         .text_color(rgb(palette::current().text))
                         .child(SharedString::from(format!(
-                            "Fetch the {size_label} Whisper model now?"
+                            "Fetch the {size_label} local STT model now?"
                         ))),
                 )
                 .child(
@@ -931,10 +931,10 @@ pub(crate) fn confirm_stt_download_overlay(
                         .text_xs()
                         .text_color(rgb(palette::current().text_muted))
                         .child(SharedString::from(
-                            "Whisper runs on this machine with no key and no endpoint. \
-                             The weights are fetched on first use either way; doing it \
-                             now makes the first transcription instant. Stored under \
-                             the local models directory.",
+                            "The local engine runs on this machine with no key and no \
+                             endpoint. The weights are fetched on first use either way; \
+                             doing it now makes the first transcription instant. Stored \
+                             under the local models directory.",
                         )),
                 )
                 .child(

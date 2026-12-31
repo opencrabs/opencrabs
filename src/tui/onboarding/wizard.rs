@@ -68,7 +68,7 @@ pub struct OnboardingWizard {
     /// Which STT provider is selected
     pub stt_provider: SttProvider,
     pub groq_api_key_input: String,
-    /// Index into LOCAL_MODEL_PRESETS (0=Tiny, 1=Base, 2=Small, 3=Medium)
+    /// Index into the unified local STT list (TinyASR first, then whisper sizes)
     pub selected_local_stt_model: usize,
     /// Download progress (0.0 - 1.0), None if not downloading
     pub stt_model_download_progress: Option<f64>,
@@ -1063,6 +1063,7 @@ impl OnboardingWizard {
         // If Local was saved but the capability isn't available, reset to Off
         if wizard.stt_provider == SttProvider::Local
             && !crate::channels::voice::local_stt_available()
+            && !crate::channels::voice::tinyasr_stt_available()
         {
             wizard.stt_provider = SttProvider::Off;
         }
@@ -1084,6 +1085,7 @@ impl OnboardingWizard {
         // Reset Local STT/TTS to Off if capability isn't available (after config loading)
         if wizard.stt_provider == SttProvider::Local
             && !crate::channels::voice::local_stt_available()
+            && !crate::channels::voice::tinyasr_stt_available()
         {
             wizard.stt_provider = SttProvider::Off;
         }
@@ -1124,17 +1126,16 @@ impl OnboardingWizard {
             }
         }
 
-        // Resolve selected local model index from config
-        #[cfg(feature = "local-stt")]
-        {
-            use crate::channels::voice::local_whisper::{LOCAL_MODEL_PRESETS, is_model_downloaded};
-            if let Some(idx) = LOCAL_MODEL_PRESETS
-                .iter()
-                .position(|p| p.id == vc.local_stt_model)
-            {
-                wizard.selected_local_stt_model = idx;
-                wizard.stt_model_downloaded = is_model_downloaded(&LOCAL_MODEL_PRESETS[idx]);
-            }
+        // Resolve selected local model index from config. One list across
+        // TinyASR and whisper (#3576), so a saved tinyasr preset seeds the
+        // picker too.
+        let local_stt_opts = crate::channels::voice::local_presets::local_stt_options();
+        if let Some(idx) = local_stt_opts.iter().position(|o| o.id == vc.local_stt_model) {
+            wizard.selected_local_stt_model = idx;
+            wizard.stt_model_downloaded =
+                crate::channels::voice::local_presets::is_local_stt_downloaded(
+                    &local_stt_opts[idx],
+                );
         }
 
         // Load image settings

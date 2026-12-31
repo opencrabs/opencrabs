@@ -25,6 +25,10 @@ pub(crate) mod audio;
 #[cfg(feature = "local-stt")]
 pub mod local_whisper;
 
+// The unified local STT picker list (#3576): TinyASR plus whisper presets,
+// feature-aware, shared by onboarding, /voice and the desktop window.
+pub mod local_presets;
+
 #[cfg(feature = "local-stt-tinyasr")]
 pub mod tinyasr;
 

@@ -45,7 +45,7 @@ impl SttProvider {
         match self {
             Self::Off => "Off",
             Self::Groq => "API (Groq Whisper)",
-            Self::Local => "Local (Whisper — runs on device)",
+            Self::Local => "Local (TinyASR or Whisper, on device)",
             Self::OpenAiCompatible => "OpenAI-compatible (custom endpoint)",
             Self::Voicebox => "Voicebox",
         }

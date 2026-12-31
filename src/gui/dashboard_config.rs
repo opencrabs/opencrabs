@@ -333,16 +333,16 @@ impl Dashboard {
         .detach();
     }
 
-    /// Start the Whisper STT model download for the picked preset. The same
-    /// worker-lane shape `start_kokoro_download` uses: progress lands in
-    /// `stt_model_download_progress` so the picked row paints a bar, and a
-    /// failure lands in `stt_model_download_error` so the step says why
-    /// instead of going silent. A complete cache also skips the first-use
-    /// download and model load that transcription would otherwise pay for.
-    #[cfg(feature = "local-stt")]
+    /// Start the local STT model download for the picked option (TinyASR or
+    /// whisper, #3576). The same worker-lane shape `start_kokoro_download`
+    /// uses: progress lands in `stt_model_download_progress` so the picked row
+    /// paints a bar, and a failure lands in `stt_model_download_error` so the
+    /// step says why instead of going silent. A complete cache also skips the
+    /// first-use download and model load that transcription would otherwise
+    /// pay for.
     pub(crate) fn start_stt_download(&mut self, cx: &mut Context<Self>) {
-        use opencrabs::channels::voice::local_whisper::{
-            LOCAL_MODEL_PRESETS, download_model as whisper_download,
+        use opencrabs::channels::voice::local_presets::{
+            LocalSttProgress, download_local_stt, is_local_stt_downloaded, local_stt_options,
         };
         let Some(ob) = self.onboard.as_mut() else {
             return;
@@ -352,21 +352,23 @@ impl Dashboard {
         }
         self.stt_download_confirm = false;
         let idx = ob.wizard.selected_local_stt_model;
-        if idx >= LOCAL_MODEL_PRESETS.len() {
+        let options = local_stt_options();
+        let Some(option) = options.get(idx) else {
             return;
-        }
+        };
+        let option = option.clone();
+        let label = option.label;
         ob.wizard.stt_model_download_progress = Some(0.0);
         ob.wizard.stt_model_download_error = None;
         cx.notify();
-        let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel::<
-            opencrabs::channels::voice::local_whisper::DownloadProgress,
-        >();
+        let (progress_tx, mut progress_rx) =
+            tokio::sync::mpsc::unbounded_channel::<LocalSttProgress>();
         let (result_tx, mut result_rx) =
             tokio::sync::mpsc::unbounded_channel::<Result<(), String>>();
         let worker_tx = result_tx.clone();
-        let spawned = agent_bridge::spawn_worker("gui-whisper-download", move |runtime| {
+        let spawned = agent_bridge::spawn_worker("gui-local-stt-download", move |runtime| {
             let outcome = runtime.block_on(async move {
-                whisper_download(&LOCAL_MODEL_PRESETS[idx], progress_tx)
+                download_local_stt(&option, progress_tx)
                     .await
                     .map(|_| ())
                     .map_err(|e| e.to_string())
@@ -380,7 +382,6 @@ impl Dashboard {
         // worker that dies mid-download closes the channel instead of leaving
         // this task waiting on a result that never comes.
         drop(result_tx);
-        let label = LOCAL_MODEL_PRESETS[idx].label;
         cx.spawn(async move |this, cx| {
             while let Some(p) = progress_rx.recv().await {
                 let frac = match p.total {
@@ -407,31 +408,29 @@ impl Dashboard {
                     ob.wizard.stt_model_download_progress = None;
                     match result {
                         Ok(()) => {
-                            let downloaded = opencrabs::channels::voice::local_whisper::is_model_downloaded(
-                                &opencrabs::channels::voice::local_whisper::LOCAL_MODEL_PRESETS[idx],
-                            );
+                            let downloaded = is_local_stt_downloaded(&options[idx]);
                             ob.wizard.stt_model_downloaded = downloaded;
                             if downloaded {
                                 ob.wizard.stt_model_download_error = None;
                                 this.turn
                                     .live
                                     .notices
-                                    .push(format!("whisper model ready: {label}"));
+                                    .push(format!("local STT model ready: {label}"));
                             } else {
                                 let message = format!(
-                                    "whisper download finished, but {label} still has missing or empty model files; fetch it again"
+                                    "local STT download finished, but {label} still has missing or empty model files; fetch it again"
                                 );
                                 ob.wizard.stt_model_download_error = Some(message.clone());
                                 this.turn.live.notices.push(message);
                             }
                         }
                         Err(e) => {
-                            tracing::error!("whisper download: failed: {e}");
-                            logging::error(&format!("whisper download: {e}"));
+                            tracing::error!("local STT download: failed: {e}");
+                            logging::error(&format!("local STT download: {e}"));
                             this.turn
                                 .live
                                 .notices
-                                .push(format!("whisper download: {e}"));
+                                .push(format!("local STT download: {e}"));
                             ob.wizard.stt_model_download_error = Some(e);
                         }
                     }

@@ -1,6 +1,6 @@
 //! The voice step, walked the way the window walks it (#3262).
 //!
-//! The window used to paint every engine, every Whisper size and all 54
+//! The window used to paint every engine, every local model and all 54
 //! voices in one column, and a pick saved the moment it was clicked. These
 //! cases pin the flow: Enter walks transcription, then speech, and an engine
 //! that has voices walks straight into them, because they are that engine's
@@ -396,8 +396,8 @@ fn dashboard_connects_confirmation_and_rechecks_download_artifacts() {
         .split("fn start_stt_download(")
         .nth(1)
         .and_then(|tail| tail.split("fn start_piper_download(").next())
-        .expect("the Whisper download handler exists");
-    assert!(download.contains("is_model_downloaded"));
+        .expect("the local STT download handler exists");
+    assert!(download.contains("is_local_stt_downloaded"));
     assert!(download.contains("missing or empty model files"));
     assert!(download.contains("stt_model_download_error = Some(message.clone())"));
     assert!(!download.contains("stt_model_downloaded = true;"));

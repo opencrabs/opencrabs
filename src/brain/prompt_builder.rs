@@ -1067,6 +1067,9 @@ pub(crate) fn compiled_features() -> Vec<&'static str> {
     if cfg!(feature = "local-stt") {
         out.push("local-stt");
     }
+    if cfg!(feature = "local-stt-tinyasr") {
+        out.push("local-stt-tinyasr");
+    }
     if cfg!(feature = "local-tts") {
         out.push("local-tts");
     }
