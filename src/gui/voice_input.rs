@@ -35,6 +35,7 @@
 //! travels with the project instead of piling up in one profile-wide `voice/`
 //! drawer. Only a session with no project falls back to `<profile home>/voice/`.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -177,6 +178,10 @@ pub(crate) struct Capture {
     /// window reads a snapshot instead of racing the device.
     levels: Arc<Mutex<Vec<f32>>>,
     started: Instant,
+    /// Set when the worker's sender drops without a Finished (a panic or an
+    /// unwind): the channel is disconnected and no event can ever arrive, so
+    /// the window must end the take itself instead of waiting forever (#3578).
+    gone: Cell<bool>,
     /// The live caption worker (#3578), only when TinyASR is the primary and
     /// the pack is on disk. The window polls it for the preview; the capture
     /// thread feeds it. Dropping the Capture drops this, ending the session.
@@ -221,6 +226,7 @@ impl Capture {
                 events: rx,
                 levels,
                 started: Instant::now(),
+                gone: Cell::new(false),
                 #[cfg(feature = "local-stt-tinyasr")]
                 live,
             };
@@ -230,6 +236,7 @@ impl Capture {
             events,
             levels,
             started: Instant::now(),
+            gone: Cell::new(false),
             #[cfg(feature = "local-stt-tinyasr")]
             live,
         }
@@ -260,8 +267,21 @@ impl Capture {
     pub(crate) fn try_next(&self) -> Option<CaptureEvent> {
         match self.events.try_recv() {
             Ok(event) => Some(event),
-            Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => None,
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                // The worker is gone for good: remember it so the window can
+                // end the take instead of waiting for an event that can never
+                // arrive (#3578).
+                self.gone.set(true);
+                None
+            }
         }
+    }
+
+    /// True once the worker's sender has dropped without a Finished event.
+    /// The window reads this after draining `try_next` to recover the row.
+    pub(crate) fn worker_gone(&self) -> bool {
+        self.gone.get()
     }
 
     /// How long the microphone has been held, for the composer's counter.
@@ -1337,5 +1357,26 @@ mod tests {
             }
             assert!(got.len() + 1 >= batch.len(), "size {size} dropped samples");
         }
+    }
+
+    /// A worker that dies without a Finished drops its sender: the capture
+    /// must report itself gone so the composer can end the take (#3578).
+    #[test]
+    fn a_dead_worker_is_reported_gone() {
+        let (tx, rx) = channel();
+        let capture = Capture {
+            stop: Arc::new(AtomicBool::new(false)),
+            events: rx,
+            levels: Arc::new(Mutex::new(Vec::new())),
+            started: Instant::now(),
+            gone: Cell::new(false),
+            #[cfg(feature = "local-stt-tinyasr")]
+            live: None,
+        };
+        assert!(!capture.worker_gone(), "a live worker is not gone");
+        assert!(capture.try_next().is_none());
+        drop(tx);
+        assert!(capture.try_next().is_none());
+        assert!(capture.worker_gone(), "a dropped sender must read as gone");
     }
 }

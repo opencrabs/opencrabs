@@ -1119,6 +1119,24 @@ impl Editor {
                 events.push(event);
             }
         }
+        // A worker that died without a Finished (a panic or an unwind) drops
+        // its sender: the channel disconnects and no event can ever arrive.
+        // Waiting for one bricks the composer, where every key only arms an
+        // intent (#3578). Treat the disconnect as a failed take so the row
+        // returns to idle through the same path a device error takes. A real
+        // Finished already drained this tick wins: the sender drops right
+        // after it, and a second synthetic failure would cry wolf.
+        let already_finished = events
+            .iter()
+            .any(|event| matches!(event, voice_input::CaptureEvent::Finished(_)));
+        if !already_finished
+            && let Some(capture) = self.voice_capture.as_ref()
+            && capture.worker_gone()
+        {
+            events.push(voice_input::CaptureEvent::Finished(Err(
+                "the recording worker stopped unexpectedly".into(),
+            )));
+        }
         for event in events {
             match event {
                 voice_input::CaptureEvent::Started => {}
