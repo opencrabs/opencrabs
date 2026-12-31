@@ -5490,6 +5490,7 @@ Measured on this tree (v0.6.2, rustc 1.100.1, Forge v0.2.0, `--locked --profile 
 | `slack` | Slack bot integration (default: enabled) |
 | `trello` | Trello board polling + card management (default: enabled) |
 | `local-stt` | Local speech-to-text via rwhisper (candle-based, pure Rust) |
+| `local-stt-tinyasr` | Default on-device speech-to-text via TinyASR: one ~35 MB multilingual INT4 pack (en/es/it/pt), tinylid language auto-detect, Silero VAD, pure Rust with no CMake or AVX2 requirement (default: enabled) |
 | `local-tts` | Local text-to-speech via Piper or Kokoro-82M (requires `python3` + `python3-venv` at runtime; Kokoro needs no system `espeak-ng`) |
 | `browser` | Browser automation via CDP (default: enabled) |
 | `rtk` | Bash output filtering via RTK (default: enabled) |
