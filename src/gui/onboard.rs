@@ -1669,7 +1669,10 @@ impl Onboard {
         // A brain the wizard already wrote on its own step is not written a
         // second time here. When generation failed, the prompt survives, so
         // finishing retries the writer instead of leaving the prose unused.
-        let brain_prompt = if self.wizard.brain_generated {
+        // A quick jump is a settings save, never a brain step: its about
+        // fields are only the USER.md preview that from_config seeds, so it
+        // must not carry a prompt and regenerate the files (#3577).
+        let brain_prompt = if self.wizard.quick_jump || self.wizard.brain_generated {
             None
         } else {
             self.brain_prompt()
@@ -3059,6 +3062,24 @@ mod tests {
             assert!(
                 !opencrabs::tui::onboarding::state::OnboardingState::load().completed,
                 "the quick jump never records the wizard as done"
+            );
+        });
+    }
+
+    #[test]
+    fn a_quick_jump_save_never_carries_a_brain_prompt() {
+        let dir = home();
+        with_home_override(dir.path().to_path_buf(), || {
+            let mut onboard = Onboard::open_at(OnboardingStep::VoiceSetup);
+            // from_config seeds about_me from the existing USER.md preview on
+            // a finished install. That preview is not a filled-in brain step,
+            // so the save must not fire the writer (#3577).
+            onboard.wizard.about_me = "I run two companies and I hate fluff.".into();
+            onboard.wizard.about_opencrabs = "the crab that ships".into();
+            assert_eq!(onboard.advance(), Advance::Done, "one Enter finishes it");
+            assert!(
+                matches!(onboard.finish(), Finish::Saved { brain_prompt: None }),
+                "a settings save must not regenerate the brain files"
             );
         });
     }
