@@ -4,7 +4,10 @@ use crate::dashboard_source::{DASHBOARD, production_half};
 use crate::directory_modal::directory_card_box;
 use crate::launch::{Launch, launch_intent, pick_initial_session, remember_open_session};
 use crate::overlays::cd_entries_for;
-use crate::pane_chrome::{CHAT_MEASURE_FRACTION, CHAT_MEASURE_MAX_PX, CHAT_MEASURE_WIDE_FRACTION};
+use crate::pane_chrome::{
+    CHAT_MEASURE_FRACTION, CHAT_MEASURE_MAX_PX, CHAT_MEASURE_MIN_PX, CHAT_MEASURE_WIDE_FRACTION,
+    chat_measure, chat_measure_range,
+};
 use crate::status::help_rows;
 use crate::topic_bar_view::topic_label;
 use crate::window_input::{QUIT_WINDOW, WHEEL_LINE_PX};
@@ -246,21 +249,21 @@ fn the_windows_own_turn_carries_the_retry_notice() {
 fn chat_measure_scales_caps_then_grows_a_single_pane() {
     // Below the ceiling the measure tracks the pane proportionally.
     assert_eq!(
-        crate::chat_measure(1000.0, false),
+        chat_measure(1000.0, false, None),
         1000.0 * CHAT_MEASURE_FRACTION
     );
     assert_eq!(
-        crate::chat_measure(612.0, false),
+        chat_measure(612.0, false, None),
         612.0 * CHAT_MEASURE_FRACTION
     );
-    assert_eq!(crate::chat_measure(0.0, false), 0.0);
+    assert_eq!(chat_measure(0.0, false, None), 0.0);
     // In the middle band the measure holds at the readable maximum.
-    assert_eq!(crate::chat_measure(2192.0, false), CHAT_MEASURE_MAX_PX);
+    assert_eq!(chat_measure(2192.0, false, None), CHAT_MEASURE_MAX_PX);
     // The boundary: half the pane meets the cap exactly.
-    assert_eq!(crate::chat_measure(2400.0, false), CHAT_MEASURE_MAX_PX);
+    assert_eq!(chat_measure(2400.0, false, None), CHAT_MEASURE_MAX_PX);
     // Past it the measure grows at half the pane, however wide the pane.
     assert_eq!(
-        crate::chat_measure(4000.0, false),
+        chat_measure(4000.0, false, None),
         4000.0 * CHAT_MEASURE_WIDE_FRACTION
     );
 }
@@ -269,10 +272,49 @@ fn chat_measure_scales_caps_then_grows_a_single_pane() {
 /// given, wide or narrow, so the proportion can never narrow a pane (#2586).
 #[test]
 fn chat_measure_leaves_a_split_pane_alone() {
-    assert_eq!(crate::chat_measure(2192.0, true), 2192.0);
-    assert_eq!(crate::chat_measure(996.0, true), 996.0);
-    assert_eq!(crate::chat_measure(320.0, true), 320.0);
-    assert_eq!(crate::chat_measure(760.0, true), 760.0);
+    assert_eq!(chat_measure(2192.0, true, None), 2192.0);
+    assert_eq!(chat_measure(996.0, true, None), 996.0);
+    assert_eq!(chat_measure(320.0, true, None), 320.0);
+    assert_eq!(chat_measure(760.0, true, None), 760.0);
+}
+
+/// The default is unchanged: a column nobody dragged draws at the measure the
+/// pane picks on its own, and a dragged one stands in for it inside the band
+/// `chat_measure_range` allows. A width kept from a wider window clamps down
+/// to the ceiling and one too narrow clamps up to the floor, so a restart on
+/// a different window size neither overflows nor collapses the column.
+#[test]
+fn chat_measure_keeps_a_dragged_width_inside_its_band() {
+    let (floor, ceiling) = chat_measure_range(1616.0);
+    assert_eq!(floor, CHAT_MEASURE_MIN_PX, "a wide pane may narrow to the floor");
+    assert_eq!(ceiling, CHAT_MEASURE_MAX_PX, "and widen to the measure");
+    assert_eq!(chat_measure(1616.0, false, None), ceiling, "no drag is the default");
+    assert_eq!(chat_measure(1616.0, false, Some(900.0)), 900.0, "a drag in the band holds");
+    assert_eq!(chat_measure(1616.0, false, Some(20.0)), floor, "a narrow one clamps up");
+    assert_eq!(chat_measure(1616.0, false, Some(9000.0)), ceiling, "a wide one clamps down");
+    // A width kept from a wider window: the narrower one's ceiling wins.
+    assert_eq!(
+        chat_measure(1000.0, false, Some(1200.0)),
+        chat_measure(1000.0, false, None)
+    );
+}
+
+/// The floor never passes the ceiling: a pane too narrow for the 760 strip and
+/// its own measure to differ has a band of one width, so a drag there moves
+/// nothing instead of clamping to an empty range.
+#[test]
+fn chat_measure_range_collapses_on_a_narrow_pane() {
+    assert_eq!(chat_measure_range(900.0), (720.0, 720.0));
+    assert_eq!(chat_measure_range(1000.0), (760.0, 800.0));
+    assert_eq!(chat_measure_range(0.0), (0.0, 0.0));
+}
+
+/// A split is exempt from the dragged width too: a pane there takes its full
+/// span, whatever the single pane was dragged to.
+#[test]
+fn chat_measure_leaves_a_split_pane_alone_however_the_column_was_dragged() {
+    assert_eq!(chat_measure(2192.0, true, Some(760.0)), 2192.0);
+    assert_eq!(chat_measure(996.0, true, Some(1200.0)), 996.0);
 }
 
 /// The measure belongs to the single pane and to nothing else (#2586). A
@@ -312,11 +354,11 @@ fn no_measure_cap_reaches_a_split_pane() {
         src.contains(
             &[
                 "let chat_measure_px = chat_measure(",
-                "primary_width, split_window);",
+                "primary_width, split_window, self.chat_width);",
             ]
             .concat()
         ),
-        "the measure comes from the pane width, exempting a split window"
+        "the measure comes from the pane width and the dragged width, exempting a split window"
     );
 }
 

@@ -535,21 +535,40 @@ pub(crate) const CHAT_MEASURE_MAX_PX: f32 = 1200.0;
 /// at half the pane: about half the window once the rail is accounted for.
 pub(crate) const CHAT_MEASURE_WIDE_FRACTION: f32 = 0.5;
 
-/// What the conversation draws at, given the pane it sits in and whether the
-/// window is split (#2586). A split window is exempt: every pane there takes
-/// its full span, however narrow, because a half-width pane is already the
-/// measure. A single pane takes a proportion of its own width, capped at a
-/// readable maximum so it is responsive without becoming a wall (#3532), and
-/// never less than half the pane, so a wide window reads half chat rather
-/// than a thin strip (#3552).
-pub(crate) fn chat_measure(pane_width: f32, split: bool) -> f32 {
+/// The narrowest the reader can drag the single-pane column, in px: the fixed
+/// strip the measure was from #2586 until #3532 made it proportional. The
+/// default measure stays what it is; only a drag takes the column down this
+/// far, and never past it. A pane too narrow for the two to differ gets the
+/// measure alone, so the floor can never pass the ceiling.
+pub(crate) const CHAT_MEASURE_MIN_PX: f32 = 760.0;
+
+/// What the conversation draws at, given the pane it sits in, whether the
+/// window is split, and the width the reader dragged it to (#2586). A split
+/// window is exempt: every pane there takes its full span, however narrow,
+/// because a half-width pane is already the measure. A single pane takes a
+/// proportion of its own width, capped at a readable maximum so it is
+/// responsive without becoming a wall (#3532), and never less than half the
+/// pane, so a wide window reads half chat rather than a thin strip (#3552).
+/// A dragged width stands in for that default inside the band
+/// `chat_measure_range` allows: one kept from a wider window clamps down to
+/// the ceiling, and one too narrow clamps up to the floor.
+pub(crate) fn chat_measure(pane_width: f32, split: bool, chosen: Option<f32>) -> f32 {
     if split {
-        pane_width
-    } else {
-        (pane_width * CHAT_MEASURE_FRACTION)
-            .min(CHAT_MEASURE_MAX_PX)
-            .max(pane_width * CHAT_MEASURE_WIDE_FRACTION)
+        return pane_width;
     }
+    let (floor, ceiling) = chat_measure_range(pane_width);
+    chosen.map_or(ceiling, |width| width.clamp(floor, ceiling))
+}
+
+/// The band a single pane's column may be dragged through, as `(floor,
+/// ceiling)` in px. The ceiling is the measure the pane draws at on its own
+/// and the floor is `CHAT_MEASURE_MIN_PX`, or the ceiling itself on a pane
+/// too narrow for the two to differ.
+pub(crate) fn chat_measure_range(pane_width: f32) -> (f32, f32) {
+    let ceiling = (pane_width * CHAT_MEASURE_FRACTION)
+        .min(CHAT_MEASURE_MAX_PX)
+        .max(pane_width * CHAT_MEASURE_WIDE_FRACTION);
+    (CHAT_MEASURE_MIN_PX.min(ceiling), ceiling)
 }
 
 /// The least height the conversation keeps, whatever the rows under it ask

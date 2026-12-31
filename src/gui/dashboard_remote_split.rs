@@ -507,7 +507,7 @@ impl Dashboard {
         let leaf = (id != live).then_some(id);
         // A split pane takes its own span, never the single pane's centred
         // measure (#2586).
-        let measure = chat_measure(width, true);
+        let measure = chat_measure(width, true, None);
         let body = self.remote_leaf_element(leaf, measure, false, window, cx);
         let p = palette::current();
         // Where a dragged pane would land on this one, read here because the

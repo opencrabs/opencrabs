@@ -654,7 +654,7 @@ impl Render for Dashboard {
         // decides whether the window footer row draws at all (#2641).
         let pane_count = self.panes.as_ref().map_or(1, |tree| tree.leaves().len());
         let split_window = pane_count > 1;
-        let chat_measure_px = chat_measure(primary_width, split_window);
+        let chat_measure_px = chat_measure(primary_width, split_window, self.chat_width);
         // Only a pane wider than the measure is wrapped, and a split pane is
         // never wrapped: its measure is already its own width.
         let centred_chat = chat_measure_px < primary_width;
