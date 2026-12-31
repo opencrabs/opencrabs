@@ -3,7 +3,7 @@
 //! Speech-to-text and text-to-speech services.
 //! Supports:
 //! - API-based STT (Groq Whisper, OpenAI-compatible, Voicebox)
-//! - Local STT (whisper.cpp / rwhisper)
+//! - Local STT (rwhisper, TinyASR)
 //! - API-based TTS (OpenAI, OpenAI-compatible, Voicebox)
 //! - Local TTS (Piper, Kokoro)
 //!
@@ -24,6 +24,9 @@ pub(crate) mod audio;
 
 #[cfg(feature = "local-stt")]
 pub mod local_whisper;
+
+#[cfg(feature = "local-stt-tinyasr")]
+pub mod tinyasr;
 
 #[cfg(feature = "local-tts")]
 pub mod kokoro_tts;
