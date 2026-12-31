@@ -399,8 +399,8 @@ async fn try_stt(
                 if !super::tinyasr_stt_available() {
                     anyhow::bail!("TinyASR STT is not available on this machine.");
                 }
-                // One pack for now; tinylid-driven pack selection lands
-                // with the auto-detect step of #3576.
+                // The default pack covers en/es/it/pt; tinylid picks the
+                // session language among the pack's languages (#3576).
                 transcribe_audio_tinyasr(audio_bytes, super::tinyasr::DEFAULT_PACK.to_string())
                     .await
             }
@@ -1190,8 +1190,9 @@ pub async fn preload_local_tinyasr() -> Result<()> {
 
 /// Transcribe audio bytes with the local TinyASR engine (#3576).
 ///
-/// The pack is loaded once and cached. Returns the text and the language
-/// the session ran in; TinyASR always knows it, unlike local whisper.
+/// The pack is loaded once and cached. tinylid detects the language per
+/// voice note (one language per session); the returned language is the one
+/// the session actually ran in, unlike local whisper which reports none.
 #[cfg(feature = "local-stt-tinyasr")]
 pub async fn transcribe_audio_tinyasr(
     audio_bytes: Vec<u8>,
@@ -1204,22 +1205,19 @@ pub async fn transcribe_audio_tinyasr(
         pack
     );
     let engine = tinyasr_engine(&pack).await?;
-    // One language per session. Until tinylid auto-detection lands (#3576)
-    // the session runs in the pack's first language.
-    let lang = engine
-        .langs()
-        .first()
-        .cloned()
-        .unwrap_or_else(|| "en".to_string());
     match tokio::time::timeout(
         std::time::Duration::from_secs(300),
-        engine.transcribe(&audio_bytes, &lang),
+        engine.transcribe(&audio_bytes),
     )
     .await
     {
-        Ok(Ok(text)) => {
-            tracing::info!("Local STT: TinyASR transcription complete");
-            Ok((text, Some(lang)))
+        Ok(Ok(transcript)) => {
+            tracing::info!(
+                "Local STT: TinyASR transcription complete (language '{}', {} words)",
+                transcript.language,
+                transcript.words.len()
+            );
+            Ok((transcript.text, Some(transcript.language)))
         }
         Ok(Err(e)) => {
             tracing::error!("Local STT: TinyASR transcription failed: {}", e);
