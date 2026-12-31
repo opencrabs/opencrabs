@@ -274,6 +274,26 @@ impl LocalTinyAsr {
         &self.pack
     }
 
+    /// The loaded models, shared read-only with a streaming session (#3578).
+    ///
+    /// `Models` is read-only, so one loaded pack serves the batch path and any
+    /// number of live sessions at once. The caller keeps the Arc alive for as
+    /// long as the session borrows it.
+    pub fn models(&self) -> Arc<tinyasr::Models> {
+        Arc::clone(&self.models)
+    }
+
+    /// Pick the one language a session runs in, from the first ~1s of audio.
+    ///
+    /// Same rule as the batch path: tinylid's answer when it hears speech it
+    /// can place among the pack's languages, else the pack's first language.
+    /// Sync, so a live worker can call it before opening its `Session`.
+    pub fn pick_session_language(&self, audio_16k: &[f32]) -> String {
+        let langs = self.models.langs();
+        let detected = self.lid.as_ref().and_then(|lid| lid.detect(audio_16k, &langs));
+        pick_language(detected.as_ref(), &langs)
+    }
+
     /// Transcribe OGG/Opus or WAV audio bytes. tinylid picks the session
     /// language among the pack's languages (one language per session); the
     /// pack's first language is the fallback when tinylid hears no speech

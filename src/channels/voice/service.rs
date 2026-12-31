@@ -1182,6 +1182,23 @@ async fn tinyasr_engine(pack: &str) -> Result<std::sync::Arc<super::tinyasr::Loc
     }
 }
 
+/// The cached TinyASR engine for a LIVE session, only when it is the primary
+/// STT (#3578). `None` for every cloud primary or an unavailable machine, so
+/// the composer's live captions stay off and the batch path is untouched.
+/// Mirrors the batch dispatch gate (`try_stt`'s TinyASR arm).
+#[cfg(feature = "local-stt-tinyasr")]
+pub(crate) async fn live_tinyasr_engine(
+    cfg: &VoiceConfig,
+) -> Option<std::sync::Arc<super::tinyasr::LocalTinyAsr>> {
+    if resolve_primary_stt(cfg) != SttProviderKind::TinyAsr {
+        return None;
+    }
+    if !super::tinyasr_stt_available() {
+        return None;
+    }
+    tinyasr_engine(super::tinyasr::DEFAULT_PACK).await.ok()
+}
+
 /// Preload the default TinyASR pack in the background at startup so the
 /// first voice note is fast. The TinyASR twin of `preload_local_whisper`.
 #[cfg(feature = "local-stt-tinyasr")]

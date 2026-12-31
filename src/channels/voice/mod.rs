@@ -32,6 +32,9 @@ pub mod local_presets;
 #[cfg(feature = "local-stt-tinyasr")]
 pub mod tinyasr;
 
+#[cfg(feature = "local-stt-tinyasr")]
+pub mod live;
+
 #[cfg(feature = "local-tts")]
 pub mod kokoro_tts;
 #[cfg(feature = "local-tts")]
@@ -62,5 +65,8 @@ pub use service::{preload_local_whisper, transcribe_audio_local};
 
 #[cfg(feature = "local-stt-tinyasr")]
 pub use service::{preload_local_tinyasr, transcribe_audio_tinyasr};
+
+#[cfg(feature = "local-stt-tinyasr")]
+pub use live::{LiveCaption, LiveTranscription};
 
 pub use availability::{local_stt_available, local_tts_available, tinyasr_stt_available};
