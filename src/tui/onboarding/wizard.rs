@@ -1027,6 +1027,9 @@ impl OnboardingWizard {
                 SttProviderKind::OpenAiCompatible => SttProvider::OpenAiCompatible,
                 SttProviderKind::Groq => SttProvider::Groq,
                 SttProviderKind::Local => SttProvider::Local,
+                // The wizard's Local radio covers both on-device engines;
+                // the model picker says which one (#3576).
+                SttProviderKind::TinyAsr => SttProvider::Local,
             },
             None => SttProvider::Off,
         };

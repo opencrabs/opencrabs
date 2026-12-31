@@ -1476,7 +1476,8 @@ pub struct VoiceConfig {
     /// has the credentials/config it needs. Mirrors the
     /// completion-side `fallback_providers` chain so the user can
     /// codify "if my local voicebox is down, try Groq, then OpenAI".
-    /// Values: `"voicebox"`, `"openai_compatible"`, `"groq"`, `"local"`.
+    /// Values: `"voicebox"`, `"openai_compatible"`, `"groq"`, `"local"`,
+    /// `"tinyasr"`.
     pub stt_fallback_chain: Vec<String>,
     /// User-defined TTS fallback order. Empty means "use the default
     /// priority: voicebox → openai-compatible → openai → local". Same
@@ -1484,6 +1485,11 @@ pub struct VoiceConfig {
     /// Values: `"voicebox"`, `"openai_compatible"`, `"openai"`, `"local"`.
     pub tts_fallback_chain: Vec<String>,
 }
+
+/// Model preset ID that routes local STT to TinyASR (#3576), the default
+/// local engine. Whisper presets (local-tiny, local-base, ...) stay
+/// selectable as the on-device alternative.
+pub const TINYASR_MODEL_PRESET: &str = "tinyasr";
 
 fn default_local_stt_model() -> String {
     "local-tiny".to_string()
