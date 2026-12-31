@@ -157,7 +157,7 @@ mod x11_window_state;
 use crate::composer_view::options_strip;
 use crate::dashboard_panes::{DividerDrag, PaneDrag, PaneGhost, SplitTree, splitter};
 use crate::dashboard_rail::{RAIL_DEFAULT_REM, RAIL_MAX_REM, RAIL_MIN_REM};
-use crate::dashboard_state::{Dashboard, FooterPlace, Screen, SendOrigin};
+use crate::dashboard_state::{ChatWidthDrag, Dashboard, FooterPlace, Screen, SendOrigin};
 use crate::help_view::{CommandLists, HelpView, help_screen};
 use crate::mission_control_view::{
     mission_control_body, mission_control_detail, mission_control_logs,
@@ -170,7 +170,8 @@ use crate::overlays::{
     topic_prompt_overlay, update_prompt_overlay, warning_overlay,
 };
 use crate::pane_chrome::{
-    central, chat_measure, pane_composer_dim, rotation_chord, split_chord, split_pane_width,
+    central, chat_edge_offsets, chat_edge_strip, chat_measure, chat_width_dragged,
+    pane_composer_dim, rotation_chord, split_chord, split_pane_width,
     window_footer_yields,
 };
 use crate::pane_layout::{PanesCtx, pane_element};

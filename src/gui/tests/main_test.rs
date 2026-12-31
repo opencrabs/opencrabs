@@ -5,8 +5,9 @@ use crate::directory_modal::directory_card_box;
 use crate::launch::{Launch, launch_intent, pick_initial_session, remember_open_session};
 use crate::overlays::cd_entries_for;
 use crate::pane_chrome::{
-    CHAT_MEASURE_FRACTION, CHAT_MEASURE_MAX_PX, CHAT_MEASURE_MIN_PX, CHAT_MEASURE_WIDE_FRACTION,
-    chat_measure, chat_measure_range,
+    CHAT_MEASURE_FRACTION, CHAT_MEASURE_HANDLE_PX, CHAT_MEASURE_MAX_PX, CHAT_MEASURE_MIN_PX,
+    CHAT_MEASURE_WIDE_FRACTION, chat_edge_offsets, chat_measure, chat_measure_range,
+    chat_width_dragged,
 };
 use crate::status::help_rows;
 use crate::topic_bar_view::topic_label;
@@ -317,6 +318,26 @@ fn chat_measure_leaves_a_split_pane_alone_however_the_column_was_dragged() {
     assert_eq!(chat_measure(996.0, true, Some(1200.0)), 996.0);
 }
 
+/// A drag moves both edges by half of the width's change, so the grabbed edge
+/// travels with the pointer and the other mirrors it: the column stays
+/// centred. A drag past either end of the band stops there, a collapsed band
+/// moves nothing, and a pointer position that is not a number leaves the
+/// width where it was.
+#[test]
+fn chat_width_dragged_moves_both_edges_half_the_travel() {
+    let pane = 1616.0;
+    assert_eq!(chat_width_dragged(1000.0, 50.0, pane), 1100.0, "the right edge out");
+    assert_eq!(chat_width_dragged(1000.0, -50.0, pane), 900.0, "the left edge out");
+    assert_eq!(
+        chat_width_dragged(1150.0, 100.0, pane),
+        1200.0,
+        "stops at the ceiling"
+    );
+    assert_eq!(chat_width_dragged(800.0, -100.0, pane), 760.0, "stops at the floor");
+    assert_eq!(chat_width_dragged(900.0, f32::NAN, pane), 900.0, "a NaN moves nothing");
+    assert_eq!(chat_width_dragged(720.0, 80.0, 900.0), 720.0, "a collapsed band");
+}
+
 /// The measure belongs to the single pane and to nothing else (#2586). A
 /// split leaf draws at the span its own pane owns, so the pane renderer is
 /// asserted free of the cap: a split can never be narrowed by it, whatever
@@ -360,6 +381,83 @@ fn no_measure_cap_reaches_a_split_pane() {
         ),
         "the measure comes from the pane width and the dragged width, exempting a split window"
     );
+}
+
+/// The drag is wired end to end: the centred chat column carries the two
+/// edge strips (a split does not), the window root's move turns the pointer's
+/// travel into a width through `chat_width_dragged`, and the root's mouse-up
+/// capture ends the drag and writes the layout. The strips are the column's
+/// last children, so they paint over its edge wherever it is drawn.
+#[test]
+fn chat_width_drag_is_wired_from_the_edges_to_the_layout_file() {
+    let render = include_str!("../dashboard_render.rs");
+    let panes = include_str!("../dashboard_panes.rs");
+    assert!(
+        render.contains(
+            &[
+                "if self.screen == Screen::Chat && centred_chat {",
+                "self.chat_edge_strips(primary_width, container, chat_measure_px, cx)",
+            ]
+            .concat()
+        ),
+        "the strips exist for the centred chat only"
+    );
+    assert!(
+        render.contains("right = right.child(left).child(right_edge);"),
+        "the strips are the column's last children"
+    );
+    assert!(
+        render.contains(
+            &[
+                "if let Some(drag) = this.chat_width_drag {",
+                "let outward = if drag.right { now - drag.from_x } else { drag.from_x - now };",
+                "Some(chat_width_dragged(drag.from_w, outward, drag.pane_width));",
+            ]
+            .concat()
+        ),
+        "the root move turns the travel into a width, mirrored for the left edge"
+    );
+    assert!(
+        render.contains(
+            &[
+                "if this.chat_width_drag.take().is_some() {",
+                "this.persist_layout();",
+            ]
+            .concat()
+        ),
+        "the release ends the drag and writes the width"
+    );
+    assert!(
+        panes.contains(
+            &[
+                "this.chat_width_drag = Some(ChatWidthDrag {",
+                "from_x: f32::from(window.mouse_position().x),",
+                "from_w: measure,",
+                "right,",
+                "pane_width,",
+            ]
+            .concat()
+        ),
+        "a strip's press records the edge, the pointer and the width"
+    );
+    // The strips straddle the column's edges: a 900px column centred in a
+    // 1616px box has its edges at 358 and 1258, and each strip's middle sits
+    // on one of them. With a side topic the column sits in a box only a rem
+    // wider than itself on each side, and the band still comes from the pane.
+    // A column as wide as its box, or a pane whose band has collapsed, gets
+    // no strip at all.
+    assert_eq!(chat_edge_offsets(1616.0, 1616.0, 900.0), Some((356.0, 1256.0)));
+    assert_eq!(
+        chat_edge_offsets(1616.0, 932.0, 900.0),
+        Some((14.0, 914.0)),
+        "a side topic's narrow box keeps the pane's band"
+    );
+    assert_eq!(chat_edge_offsets(1616.0, 1616.0, 1616.0), None, "a full-width column has no strip");
+    assert_eq!(chat_edge_offsets(900.0, 1616.0, 720.0), None, "a collapsed band has no strip");
+    let (left, right) =
+        chat_edge_offsets(1616.0, 1616.0, 900.0).expect("a narrower column has strips");
+    assert_eq!(left + CHAT_MEASURE_HANDLE_PX / 2.0, (1616.0 - 900.0) / 2.0);
+    assert_eq!(right + CHAT_MEASURE_HANDLE_PX / 2.0, (1616.0 + 900.0) / 2.0);
 }
 
 /// The primary Chat screen must share its mouse selection state with the

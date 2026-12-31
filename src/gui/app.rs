@@ -639,6 +639,7 @@ pub(crate) fn run() {
                         // default measure, and a stored one is clamped when
                         // drawn.
                         chat_width: saved_chat_width,
+                        chat_width_drag: None,
                         db_path: db_path.clone(),
                         hint_dismissed,
                         sessions: sessions_state,

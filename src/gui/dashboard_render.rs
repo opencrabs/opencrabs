@@ -3054,6 +3054,27 @@ impl Render for Dashboard {
             // only the chat has a session surface to build (#3110).
             _ => right.child(middle).child(footer),
         };
+        // The single-pane column's two edges are grab strips: the reader drags
+        // either one and the column widens or narrows on both sides at once,
+        // because a centred column that grew on one side only would sit off
+        // centre. They are the column's last children, so they paint over its
+        // edge wherever it is drawn. A split has none: its panes take their
+        // full span. The strips are absolute, so they ride the column and are
+        // placed against the box it centres in: the primary width, or with a
+        // side topic the measure plus the rem the column pads itself with on
+        // each side.
+        if self.screen == Screen::Chat && centred_chat {
+            let container = if topic_side.is_some() {
+                chat_measure_px + 2.0 * self.rem
+            } else {
+                primary_width
+            };
+            if let Some((left, right_edge)) =
+                self.chat_edge_strips(primary_width, container, chat_measure_px, cx)
+            {
+                right = right.child(left).child(right_edge);
+            }
+        }
 
         let mut root = div()
             .flex()
@@ -3147,6 +3168,17 @@ impl Render for Dashboard {
                     }
                     cx.notify();
                 }
+                // The single-pane column's drag. The width moves twice the
+                // pointer's travel, so the edge under the pointer stays under
+                // it and the other mirrors it: the column stays centred. The
+                // strip recorded which edge, so one move serves both.
+                if let Some(drag) = this.chat_width_drag {
+                    let now = f32::from(ev.position.x);
+                    let outward = if drag.right { now - drag.from_x } else { drag.from_x - now };
+                    this.chat_width =
+                        Some(chat_width_dragged(drag.from_w, outward, drag.pane_width));
+                    cx.notify();
+                }
                 // The divider drag, mapped onto the pane span recorded at paint
                 // time. The floor lives in split::share_after_drag, so a fast
                 // drag narrows a pane but never shuts it (#2476). The drag
@@ -3238,6 +3270,11 @@ impl Render for Dashboard {
             // first, so no child can swallow this one.
             .capture_any_mouse_up(cx.listener(|this, _ev: &MouseUpEvent, _window, _cx| {
                 this.rail_swipe = None;
+                // A column drag ends here too, wherever the pointer let go.
+                // The release is when its width is written, like a divider's.
+                if this.chat_width_drag.take().is_some() {
+                    this.persist_layout();
+                }
             }));
         // The crabs have no column of their own (#3250): they unfold under
         // the rail's logo, through the rail's own frame (`rail_frame`), and

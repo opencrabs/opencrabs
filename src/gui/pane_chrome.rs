@@ -571,6 +571,78 @@ pub(crate) fn chat_measure_range(pane_width: f32) -> (f32, f32) {
     (CHAT_MEASURE_MIN_PX.min(ceiling), ceiling)
 }
 
+/// The column's width after the pointer travelled `outward` px away from the
+/// column's centre, from a width of `from`. The column stays centred, so a
+/// change in width moves each edge by half of it: doubling the travel keeps
+/// the grabbed edge under the pointer and mirrors it on the other side, the
+/// one way a centred column resizes without drifting off centre. The result
+/// stays in the pane's band.
+pub(crate) fn chat_width_dragged(from: f32, outward: f32, pane_width: f32) -> f32 {
+    let (floor, ceiling) = chat_measure_range(pane_width);
+    let next = from + 2.0 * outward;
+    // A pointer position that is not a number leaves the width where it was:
+    // a NaN would reach the layout file, which cannot hold one.
+    if next.is_finite() {
+        next.clamp(floor, ceiling)
+    } else {
+        from
+    }
+}
+
+/// How wide each of the two grab strips on the single-pane column's edges is,
+/// in px: the rail splitter's own width. A narrower strip cannot track a
+/// pointer that is moving fast when it lands.
+pub(crate) const CHAT_MEASURE_HANDLE_PX: f32 = 4.0;
+
+/// Where the single-pane column's two grab strips sit, as the x offset of
+/// each strip's left edge from the left edge of the box the column is centred
+/// in: `container` is that box's width and `measure` the column's, while
+/// `pane_width` is the width the measure was read from and so fixes the band.
+/// `None` when there is nothing to grab: a column as wide as its box, so the
+/// strips would sit outside it, or a pane whose band has collapsed, so a drag
+/// could not move the width.
+pub(crate) fn chat_edge_offsets(
+    pane_width: f32,
+    container: f32,
+    measure: f32,
+) -> Option<(f32, f32)> {
+    let (floor, ceiling) = chat_measure_range(pane_width);
+    if measure >= container || floor >= ceiling {
+        return None;
+    }
+    let half = CHAT_MEASURE_HANDLE_PX / 2.0;
+    let gutter = (container - measure) / 2.0;
+    Some((gutter - half, gutter + measure - half))
+}
+
+/// One grab strip for the single-pane column: the column's full height and
+/// `CHAT_MEASURE_HANDLE_PX` wide, with the rail splitter's hairline down its
+/// middle and its resize cursor. It is absolute, so the column it rides has
+/// to be the box it is positioned against. Unlike the rail's, it carries no
+/// id: the two would clash as siblings, and nothing here needs one.
+pub(crate) fn chat_edge_strip(
+    offset: f32,
+    grab: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .absolute()
+        .left(px(offset))
+        .top_0()
+        .bottom_0()
+        .w(px(CHAT_MEASURE_HANDLE_PX))
+        .flex()
+        .justify_center()
+        .cursor_col_resize()
+        .child(
+            div()
+                .w(px(1.0))
+                .h_full()
+                .bg(crate::topic_tabs::separator_color())
+                .hover(|d| d.bg(rgb(palette::current().accent))),
+        )
+        .on_mouse_down(MouseButton::Left, grab)
+}
+
 /// The least height the conversation keeps, whatever the rows under it ask
 /// for (#2985).
 ///
