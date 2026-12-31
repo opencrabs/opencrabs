@@ -1008,7 +1008,12 @@ impl ChunkResampler {
             out.push(a + (b - a) * frac);
             self.pos += self.step;
         }
-        let consumed = self.pos.floor() as usize;
+        // The cursor can sit past the pending front: the loop stops as soon
+        // as an output sample lacks its right neighbour, and one `step` can
+        // overshoot the end (a 1025-sample tick at 48 kHz -> 16 kHz ends the
+        // cursor at 1026). Drain only what arrived; the overshoot carries as
+        // phase into the next chunk, so the stream stays continuous (#3578).
+        let consumed = (self.pos.floor() as usize).min(self.pending.len());
         if consumed > 0 {
             self.pending.drain(..consumed);
             self.pos -= consumed as f64;
@@ -1286,5 +1291,51 @@ mod tests {
         assert_eq!(same.push(&chunk), chunk);
         let mut down = ChunkResampler::new(48_000, TARGET_RATE);
         assert!(down.push(&[]).is_empty());
+    }
+
+    /// The exact tick that panicked the capture thread (#3578): a 1025-sample
+    /// chunk at 48 kHz -> 16 kHz leaves the cursor at 1026, and the old
+    /// `drain(..1026)` on 1025 pending samples killed the worker mid-take.
+    /// The drain clamps to the front and carries the overshoot as phase.
+    #[cfg(feature = "local-stt-tinyasr")]
+    #[test]
+    fn chunk_resampler_clamps_the_drain_to_the_pending_front() {
+        let input: Vec<f32> = (0..3075).map(|i| i as f32 / 3075.0).collect();
+        let batch = resample(&input, 48_000, TARGET_RATE);
+        let mut chunked = ChunkResampler::new(48_000, TARGET_RATE);
+        let mut got = Vec::new();
+        for piece in input.chunks(1025) {
+            got.extend(chunked.push(piece));
+        }
+        let n = batch.len().min(got.len());
+        assert!(n > 0, "the ramp produced no samples");
+        for i in 0..n {
+            assert!((batch[i] - got[i]).abs() < 1e-4, "sample {i} drifted");
+        }
+        assert!(got.len() + 1 >= batch.len(), "the tee dropped samples");
+    }
+
+    /// Every chunk size keeps the drain in bounds and the stream continuous:
+    /// the overshoot class is not specific to 1025 (#3578).
+    #[cfg(feature = "local-stt-tinyasr")]
+    #[test]
+    fn chunk_resampler_survives_every_chunk_size() {
+        let input: Vec<f32> = (0..2048).map(|i| (i as f32 * 0.01).sin()).collect();
+        let batch = resample(&input, 48_000, TARGET_RATE);
+        for size in 1..=64usize {
+            let mut chunked = ChunkResampler::new(48_000, TARGET_RATE);
+            let mut got = Vec::new();
+            for piece in input.chunks(size) {
+                got.extend(chunked.push(piece));
+            }
+            let n = batch.len().min(got.len());
+            for i in 0..n {
+                assert!(
+                    (batch[i] - got[i]).abs() < 1e-4,
+                    "size {size} sample {i} drifted"
+                );
+            }
+            assert!(got.len() + 1 >= batch.len(), "size {size} dropped samples");
+        }
     }
 }
