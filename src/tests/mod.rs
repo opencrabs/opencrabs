@@ -1274,6 +1274,7 @@ pub mod utf8_carry_test;
 pub mod variation_directive_test;
 pub mod voice_onboarding_test;
 pub mod voice_stt_dispatch_test;
+pub mod voice_tinyasr_3576_test;
 pub mod wait_agent_resolver_test;
 pub mod web_browser_routing_test;
 pub mod web_scrape_benchmark_test;
