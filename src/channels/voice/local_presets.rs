@@ -116,7 +116,9 @@ pub async fn download_local_stt(
         LocalSttEngine::TinyAsr => {
             #[cfg(feature = "local-stt-tinyasr")]
             {
-                let (engine_tx, mut engine_rx) = tokio::sync::mpsc::unbounded_channel();
+                use super::tinyasr::DownloadProgress as TinyAsrProgress;
+                let (engine_tx, mut engine_rx) =
+                    tokio::sync::mpsc::unbounded_channel::<TinyAsrProgress>();
                 tokio::spawn(async move {
                     while let Some(p) = engine_rx.recv().await {
                         let _ = progress_tx.send(LocalSttProgress {
@@ -139,9 +141,11 @@ pub async fn download_local_stt(
         LocalSttEngine::Whisper => {
             #[cfg(feature = "local-stt")]
             {
+                use super::local_whisper::DownloadProgress as WhisperProgress;
                 let preset = super::local_whisper::find_local_model(option.id)
                     .ok_or_else(|| anyhow::anyhow!("Unknown local STT model: {}", option.id))?;
-                let (engine_tx, mut engine_rx) = tokio::sync::mpsc::unbounded_channel();
+                let (engine_tx, mut engine_rx) =
+                    tokio::sync::mpsc::unbounded_channel::<WhisperProgress>();
                 tokio::spawn(async move {
                     while let Some(p) = engine_rx.recv().await {
                         let _ = progress_tx.send(LocalSttProgress {

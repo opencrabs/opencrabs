@@ -143,6 +143,7 @@ async fn download_gunzip(
     progress_tx: &tokio::sync::mpsc::UnboundedSender<DownloadProgress>,
 ) -> Result<()> {
     use futures::StreamExt;
+    use std::io::Write;
     use tokio::io::AsyncWriteExt;
 
     let gz_part = dest.with_extension("gz.part");

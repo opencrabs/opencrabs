@@ -1153,9 +1153,11 @@ pub(crate) struct TranscriptionResponse {
 /// reused across transcriptions; the lock serializes first-use loads so
 /// two voice notes never download the same pack twice.
 #[cfg(feature = "local-stt-tinyasr")]
-static TINYASR_ENGINES: tokio::sync::Mutex<
-    std::collections::HashMap<String, std::sync::Arc<super::tinyasr::LocalTinyAsr>>,
-> = tokio::sync::Mutex::const_new(std::collections::HashMap::new());
+static TINYASR_ENGINES: std::sync::LazyLock<
+    tokio::sync::Mutex<
+        std::collections::HashMap<String, std::sync::Arc<super::tinyasr::LocalTinyAsr>>,
+    >,
+> = std::sync::LazyLock::new(|| tokio::sync::Mutex::new(std::collections::HashMap::new()));
 
 /// Load (or reuse) the TinyASR engine for a pack.
 #[cfg(feature = "local-stt-tinyasr")]
