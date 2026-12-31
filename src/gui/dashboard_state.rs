@@ -460,6 +460,12 @@ pub(crate) struct Dashboard {
     pub(crate) icon_images: HashMap<String, Arc<Image>>,
     /// The Help Center body's scroll position, so the arrows can move it (#2407).
     pub(crate) help_scroll: ScrollHandle,
+    /// The width the reader dragged the single-pane column to, in px. `None`
+    /// is the measure the pane picks on its own, which is the default and what
+    /// a window opens at until a drag sets one. Whatever is here is clamped
+    /// into the pane's band when it is drawn, so a width kept from a wider
+    /// window never overflows a narrower one.
+    pub(crate) chat_width: Option<f32>,
     /// A splitter drag is in flight. The move events land on the window root,
     /// not the 4px handle, so the pointer can leave the handle without ending
     /// the drag.

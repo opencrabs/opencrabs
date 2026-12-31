@@ -214,7 +214,8 @@ impl Dashboard {
     /// with it, so a sidebar closed before a restart opens closed (#3105), and
     /// the fold goes with it, so a column folded before a restart stays folded
     /// (#3338), and each crab card's fold goes with it, so a card the reader
-    /// folded stays folded (#3411).
+    /// folded stays folded (#3411), and the width the single-pane column was
+    /// dragged to goes with it, so a column sized by hand keeps its size.
     pub(crate) fn persist_layout(&self) {
         layout_store::save(
             &layout_store::path(),
@@ -226,6 +227,7 @@ impl Dashboard {
             self.sessions.rail_nav_collapsed,
             &self.crab_folds,
             (self.rem != crate::theme::BASE_REM).then_some(self.rem),
+            self.chat_width,
         );
     }
 
