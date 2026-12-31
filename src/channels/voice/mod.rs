@@ -17,6 +17,11 @@ pub(crate) mod preview;
 pub mod voicebox_stt;
 pub mod voicebox_tts;
 
+// Shared audio decode/resample helpers for the local STT engines. Gated on
+// either engine so a TinyASR-only build still decodes voice notes (#3576).
+#[cfg(any(feature = "local-stt", feature = "local-stt-tinyasr"))]
+pub(crate) mod audio;
+
 #[cfg(feature = "local-stt")]
 pub mod local_whisper;
 
