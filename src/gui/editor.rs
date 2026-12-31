@@ -560,6 +560,11 @@ pub struct Editor {
     /// only part of the composer that changes ten times a second and therefore
     /// the only reason the row repaints while the microphone is open.
     voice_levels: Vec<f32>,
+    /// The live caption preview while recording (#3578): the committed words
+    /// and the open sentence, drained from the capture's streaming worker on
+    /// every tick. Read-only over the glass; the sent text is still the batch
+    /// transcript on stop. `None` without TinyASR live captions.
+    voice_live: Option<voice_input::LiveText>,
     /// The block the composer listens through, if the microphone is open
     /// (#3092). It is painted from the composer's own tick and its texture is
     /// swapped in place, so a take costs the row one image and no per-pixel
@@ -914,6 +919,7 @@ impl Editor {
             voice_looping: false,
             voice_secs: 0,
             voice_levels: Vec::new(),
+            voice_live: None,
             voice_block: None,
             voice_draft: None,
             voice_crab: None,
@@ -1124,6 +1130,9 @@ impl Editor {
                     // The glass belongs to a recording that is over: leaving
                     // it up would paint a frozen block beside the spinner.
                     self.voice_levels.clear();
+                    // The live preview dies with the take (#3578): the words
+                    // that land come from the batch transcript, not this.
+                    self.voice_live = None;
                     // The glass closes with the microphone. Retiring it here
                     // rather than on the next take keeps its last texture from
                     // outliving the recording it was painting.
@@ -1216,6 +1225,24 @@ impl Editor {
             }
             if levels != self.voice_levels {
                 self.voice_levels = levels;
+                changed = true;
+            }
+        }
+        // The live caption preview (#3578): drain the worker's newest text into
+        // the field the glass paints. Captions are cumulative snapshots, so the
+        // last one drained is the whole preview. Read-only; the sent text is
+        // still the batch transcript on stop.
+        #[cfg(feature = "local-stt-tinyasr")]
+        {
+            let latest = self.voice_capture.as_ref().and_then(|capture| {
+                let mut latest = None;
+                while let Some(caption) = capture.live_caption() {
+                    latest = Some(caption);
+                }
+                latest
+            });
+            if let Some(caption) = latest {
+                self.voice_live = Some(caption);
                 changed = true;
             }
         }
@@ -3514,7 +3541,7 @@ impl Render for Editor {
             VoicePhase::Recording | VoicePhase::Finishing
         );
         if let Some(block) = self.voice_block.as_ref().filter(|_| live) {
-            body = body.child(voice_block(block, self.voice_secs, cx));
+            body = body.child(voice_block(block, self.voice_secs, self.voice_live.as_ref(), cx));
         } else {
             // The attachment control leads the row, as the messaging apps place
             // it (#3037). It used to trail the text on the right, where a
@@ -4020,6 +4047,7 @@ fn mic(phase: VoicePhase, cx: &mut Context<Editor>) -> impl IntoElement {
 fn voice_block(
     block: &crate::composer_orb::LiveSlab,
     secs: u64,
+    live: Option<&voice_input::LiveText>,
     cx: &mut Context<Editor>,
 ) -> impl IntoElement {
     let palette = palette::current();
@@ -4080,6 +4108,38 @@ fn voice_block(
                 .text_color(rgb(palette.red))
                 .child(format!("{}:{:02}", secs / 60, secs % 60)),
         )
+        // The live caption preview (#3578): the words heard so far, bottom left
+        // over the glass. The settled text is solid and truncates to fit; the
+        // open sentence is dim and keeps its place, so the newest words always
+        // show. The right inset keeps the row clear of the stop mark. Read-only:
+        // a preview over the glass, never the field's text.
+        .when_some(live, |el, caption| {
+            el.child(
+                div()
+                    .absolute()
+                    .bottom(gpui::rems(0.375))
+                    .left(gpui::rems(1.0))
+                    .right(gpui::rems(3.0))
+                    .flex()
+                    .flex_row()
+                    .gap_1()
+                    .text_size(gpui::rems(0.8125))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(rgb(palette.text))
+                            .child(caption.committed.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(rgb(palette.text_muted))
+                            .child(caption.partial.clone()),
+                    ),
+            )
+        })
         // The one sentence a takeover needs: the surface looks clickable and it
         // stops the take, so say which it is.
         .tooltip(|_window, cx| crate::hint::mic_tooltip(crate::hint::mic_line(), cx))
@@ -6078,7 +6138,7 @@ mod tests {
             .and_then(|rest| rest.split("fn reply_strip(").next())
             .expect("the composer's render");
         assert!(
-            render.contains("voice_block(block, self.voice_secs, cx)"),
+            render.contains("voice_block(block, self.voice_secs, self.voice_live.as_ref(), cx)"),
             "a live take no longer turns the composer into the block"
         );
         assert!(
@@ -6109,6 +6169,14 @@ mod tests {
         assert!(
             body.contains(".left(gpui::rems(1.0))"),
             "the counter keeps its inset off the card's edge (#3535)"
+        );
+        assert!(
+            body.contains(".when_some(live, |el, caption|"),
+            "the glass no longer paints the live caption preview (#3578)"
+        );
+        assert!(
+            body.contains("caption.committed") && body.contains("caption.partial"),
+            "the caption preview lost its committed or open-sentence run (#3578)"
         );
         // Assembled rather than written out, so the assertion cannot match
         // itself: a source scan that finds its own text proves nothing.
