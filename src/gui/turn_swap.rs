@@ -25,6 +25,19 @@ pub(crate) const SETTLE_RECHECK: std::time::Duration = std::time::Duration::from
 /// read; past that, the log line is the honest answer.
 pub(crate) const SETTLE_RECHECKS: u8 = 2;
 
+/// How long the window waits between two reads of a finished turn's rows
+/// while they are still short (#3579).
+///
+/// The retries used to re-read the ledger the moment the last read came
+/// back, with no pause at all: one read costs about 6 ms, so the budget's
+/// five seconds were close to nine hundred SQLite reads for one turn whose
+/// rows never landed, and a `u8` counter ran out after 255 of them in a
+/// second and a half. A tick makes the budget the real bound: at most
+/// `SETTLE_BUDGET / SETTLE_TICK` reads per turn, the first of them still
+/// immediate, so a write that is merely late settles in the same frame it
+/// lands.
+pub(crate) const SETTLE_TICK: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// How long a stopped pane waits between two reads of its rows while its stop
 /// marker is still being written (#3444).
 ///

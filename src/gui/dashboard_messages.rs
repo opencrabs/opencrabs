@@ -1626,12 +1626,11 @@ impl Dashboard {
         // landed yet. The count is the session's own row total, so a
         // conversation past the display window settles like any other (#2705).
         let expect = self.turn.settle.expect;
-        let attempt = self.turn.settle.retries;
         // The budget starts at the first read that found the rows short, not
         // when the question was sent: it measures the write, which only exists
-        // once the turn has ended.
-        let deadline = *self
-            .turn
+        // once the turn has ended. `Settle::short` reads it from the settle
+        // itself and keeps it armed across the retries (#3579).
+        self.turn
             .settle
             .deadline
             .get_or_insert_with(|| std::time::Instant::now() + SETTLE_BUDGET);
@@ -1717,61 +1716,67 @@ impl Dashboard {
                             this.turn.settle.retries = 0;
                             this.turn.settle.deadline = None;
                             this.turn.settle.rechecks = 0;
-                        } else if in_flight {
-                            // Short of the count while a turn is running is not
-                            // a missed write, it is a turn still writing.
-                            this.turn.settle.expect = None;
-                            this.turn.settle.retries = 0;
-                            this.turn.settle.deadline = None;
-                        } else if std::time::Instant::now() < deadline {
-                            // The row is still in flight: retry shortly, the
-                            // live turn keeps the answer on screen meanwhile.
-                            // The row total travels with the attempt so the
-                            // next incident is diagnosable from the log alone.
-                            this.turn.settle.retries = attempt + 1;
-                            logging::info(&format!(
-                                "transcript short of the finished turn, retry {} (rows {total}, want {})",
-                                attempt + 1,
-                                expect.map_or("?".to_string(), |n| n.to_string()),
-                            ));
-                            this.reload_transcript(sid, cx);
-                        } else if this.turn.settle.rechecks < SETTLE_RECHECKS {
-                            // The budget ran out, but the payload is usually
-                            // written by now and only this read missed it. One
-                            // more look after a pause turns a permanently
-                            // pinned live card into a bounded delay (the
-                            // 2026-11-08 incident sat there until the session
-                            // was reopened).
-                            this.turn.settle.rechecks += 1;
-                            this.turn.settle.expect = expect;
-                            this.turn.settle.retries = 0;
-                            this.turn.settle.deadline = None;
-                            logging::info(&format!(
-                                "transcript short after {SETTLE_BUDGET:?}; recheck {} (rows {total}, want {})",
-                                this.turn.settle.rechecks,
-                                expect.map_or("?".to_string(), |n| n.to_string()),
-                            ));
-                            let view = cx.entity().downgrade();
-                            cx.spawn(async move |_, cx| {
-                                cx.background_executor().timer(SETTLE_RECHECK).await;
-                                view.update(cx, |this, cx| {
-                                    if this.chat_state.session() == Some(sid) {
-                                        this.reload_transcript(sid, cx);
-                                    }
-                                })
-                                .ok();
-                            })
-                            .detach();
                         } else {
-                            // Bounded: the live turn keeps the answer, so the
-                            // pane is never empty even if the write never lands.
-                            logging::info(&format!(
-                                "transcript never caught up; keeping the live turn (rows {total}, want {})",
-                                expect.map_or("?".to_string(), |n| n.to_string()),
-                            ));
-                            this.turn.settle.expect = None;
-                            this.turn.settle.retries = 0;
-                            this.turn.settle.deadline = None;
+                            // Short of the count. Which way it goes is
+                            // `Settle::short`'s to say (#3579): the branches
+                            // used to live here, and the retry one counted
+                            // its reads in a `u8` that overflowed.
+                            match this.turn.settle.short(std::time::Instant::now(), in_flight) {
+                                chat_leaf::Short::Dropped => {}
+                                chat_leaf::Short::Retry => {
+                                    // The row is still in flight: retry a
+                                    // tick from now, and the live turn keeps
+                                    // the answer on screen meanwhile. The row
+                                    // total travels with the attempt so the
+                                    // next incident is diagnosable from the
+                                    // log alone. `short` has already counted
+                                    // this read, so the number it stored is
+                                    // the number printed.
+                                    logging::info(&format!(
+                                        "transcript short of the finished turn, retry {} (rows {total}, want {})",
+                                        this.turn.settle.retries,
+                                        expect.map_or("?".to_string(), |n| n.to_string()),
+                                    ));
+                                    this.reread_transcript(sid, cx);
+                                }
+                                chat_leaf::Short::Recheck => {
+                                    // The budget ran out, but the payload is
+                                    // usually written by now and only this
+                                    // read missed it. One more look after a
+                                    // pause turns a permanently pinned live
+                                    // card into a bounded delay (the
+                                    // 2026-11-08 incident sat there until the
+                                    // session was reopened). `short` has
+                                    // cleared the deadline, so the recheck's
+                                    // read arms a fresh one, exactly as the
+                                    // old branch did.
+                                    logging::info(&format!(
+                                        "transcript short after {SETTLE_BUDGET:?}; recheck {} (rows {total}, want {})",
+                                        this.turn.settle.rechecks,
+                                        expect.map_or("?".to_string(), |n| n.to_string()),
+                                    ));
+                                    let view = cx.entity().downgrade();
+                                    cx.spawn(async move |_, cx| {
+                                        cx.background_executor().timer(SETTLE_RECHECK).await;
+                                        view.update(cx, |this, cx| {
+                                            if this.chat_state.session() == Some(sid) {
+                                                this.reload_transcript(sid, cx);
+                                            }
+                                        })
+                                        .ok();
+                                    })
+                                    .detach();
+                                }
+                                chat_leaf::Short::Keep => {
+                                    // Bounded: the live turn keeps the answer,
+                                    // so the pane is never empty even if the
+                                    // write never lands.
+                                    logging::info(&format!(
+                                        "transcript never caught up; keeping the live turn (rows {total}, want {})",
+                                        expect.map_or("?".to_string(), |n| n.to_string()),
+                                    ));
+                                }
+                            }
                         }
                     }
                     Err(e) => this.chat_state.transcript.error = Some(e.into()),
@@ -1780,6 +1785,34 @@ impl Dashboard {
                 // at the bottom, the terminal's own rule (#2685, #2698).
                 this.follow_chat();
                 cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Read a finished turn's rows again one tick from now (#3579).
+    ///
+    /// The retry used to be a plain `reload_transcript` from inside the last
+    /// read's own update, so the ledger was re-read the instant the previous
+    /// read returned: no pause, around six milliseconds a read, and a stuck
+    /// turn burned through its whole budget in SQLite calls. One tick between
+    /// reads makes the budget the bound it was meant to be. The tick is
+    /// skipped only when the read finds the rows, and that is the common
+    /// case, so a write that lands on the first read settles in the same
+    /// frame it always did.
+    ///
+    /// The chain stops on its own when the read lands, the budget runs out or
+    /// the window has moved to another session: the next read runs the same
+    /// gate and finds nothing left to wait for.
+    fn reread_transcript(&mut self, sid: Uuid, cx: &mut Context<Self>) {
+        let view = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(SETTLE_TICK).await;
+            view.update(cx, |this, cx| {
+                if this.chat_state.session() == Some(sid) && this.turn.settle.expect.is_some() {
+                    this.reload_transcript(sid, cx);
+                }
             })
             .ok();
         })
