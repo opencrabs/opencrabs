@@ -147,7 +147,7 @@ fn voice_config_default_is_api_mode() {
     assert_eq!(config.stt_mode, SttMode::Api);
     assert!(!config.stt_enabled);
     assert!(!config.tts_enabled);
-    assert_eq!(config.local_stt_model, "local-tiny");
+    assert_eq!(config.local_stt_model, "tinyasr");
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn voice_config_no_stt_defaults_to_api_disabled() {
     let vc = config.voice_config();
     assert_eq!(vc.stt_mode, SttMode::Api);
     assert!(!vc.stt_enabled);
-    assert_eq!(vc.local_stt_model, "local-tiny"); // default
+    assert_eq!(vc.local_stt_model, "tinyasr"); // default
 }
 
 // ─── Audio decoding ────────────────────────────────────────────────────────

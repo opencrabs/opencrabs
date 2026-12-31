@@ -658,13 +658,28 @@ async fn cmd_chat_inner(
         crate::memory::freshness::spawn_external_sweep();
     });
 
-    // Preload local whisper model before the TUI starts so candle's
-    // "Running on CPU..." println! fires on the raw terminal, not inside
-    // the alternate screen where it would bleed into the TUI layout.
+    // Preload the local STT engine before the TUI starts. For whisper this
+    // also keeps candle's "Running on CPU..." println! on the raw terminal,
+    // not inside the alternate screen where it would bleed into the layout.
+    #[cfg(feature = "local-stt-tinyasr")]
+    {
+        let vc = config.voice_config();
+        if vc.stt_mode == crate::config::SttMode::Local
+            && vc.local_stt_model == crate::config::TINYASR_MODEL_PRESET
+            && crate::channels::voice::tinyasr_stt_available()
+        {
+            tracing::info!("Preloading TinyASR pack");
+            match crate::channels::voice::preload_local_tinyasr().await {
+                Ok(()) => tracing::info!("TinyASR pack preloaded"),
+                Err(e) => tracing::warn!("TinyASR preload failed (will retry on use): {}", e),
+            }
+        }
+    }
     #[cfg(feature = "local-stt")]
     {
         let vc = config.voice_config();
         if vc.stt_mode == crate::config::SttMode::Local
+            && vc.local_stt_model != crate::config::TINYASR_MODEL_PRESET
             && crate::channels::voice::local_stt_available()
         {
             let model_id = vc.local_stt_model.clone();

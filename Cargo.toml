@@ -369,8 +369,10 @@ winresource = "0.1"
 # rwhisper tree, which is still on reqwest 0.11 and brings a low-severity
 # h2 advisory (RUSTSEC-2026-0258); the exposure is bounded because that
 # client is used only to download models from Hugging Face. Documented in
-# the README and tracked in #1402.
-default = ["telegram", "whatsapp", "discord", "slack", "trello", "local-stt", "local-tts", "browser", "rtk", "code-graph", "pdfium", "notification-sound"]
+# the README and tracked in #1402. `local-stt-tinyasr` joins the default
+# set as the default local engine (#3576); the whisper tree stays for
+# explicit presets and as the on-device alternative.
+default = ["telegram", "whatsapp", "discord", "slack", "trello", "local-stt", "local-stt-tinyasr", "local-tts", "browser", "rtk", "code-graph", "pdfium", "notification-sound"]
 # Profiling feature enables pprof on Unix only (no-op on Windows)
 profiling = []
 # RTK (Rust Token Killer) integration - filters bash command outputs to save 60-90% tokens
