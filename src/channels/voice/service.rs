@@ -1170,9 +1170,7 @@ async fn tinyasr_engine(pack: &str) -> Result<std::sync::Arc<super::tinyasr::Loc
     // download packs here, mirroring the whisper test-mode guard.
     #[cfg(test)]
     {
-        anyhow::bail!(
-            "TinyASR pack '{pack}' not downloaded (test mode: auto-download disabled)"
-        );
+        anyhow::bail!("TinyASR pack '{pack}' not downloaded (test mode: auto-download disabled)");
     }
     #[cfg(not(test))]
     {

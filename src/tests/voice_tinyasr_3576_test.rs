@@ -9,7 +9,9 @@
 use crate::channels::voice::local_presets::{
     LocalSttEngine, find_local_stt_option, local_stt_options,
 };
-use crate::channels::voice::service::{SttProviderKind, resolve_fallback_chain, resolve_primary_stt};
+use crate::channels::voice::service::{
+    SttProviderKind, resolve_fallback_chain, resolve_primary_stt,
+};
 use crate::config::{ProviderConfig, SttMode, TINYASR_MODEL_PRESET, VoiceConfig};
 
 fn local_cfg() -> VoiceConfig {
@@ -162,7 +164,9 @@ fn picker_lists_tinyasr_first() {
         if cfg!(feature = "local-stt") {
             assert!(options.len() > 1, "whisper presets must follow tinyasr");
             assert!(
-                options[1..].iter().all(|o| o.engine == LocalSttEngine::Whisper),
+                options[1..]
+                    .iter()
+                    .all(|o| o.engine == LocalSttEngine::Whisper),
                 "only whisper presets may follow the tinyasr row"
             );
         }

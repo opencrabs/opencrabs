@@ -3559,7 +3559,12 @@ impl Render for Editor {
             VoicePhase::Recording | VoicePhase::Finishing
         );
         if let Some(block) = self.voice_block.as_ref().filter(|_| live) {
-            body = body.child(voice_block(block, self.voice_secs, self.voice_live.as_ref(), cx));
+            body = body.child(voice_block(
+                block,
+                self.voice_secs,
+                self.voice_live.as_ref(),
+                cx,
+            ));
         } else {
             // The attachment control leads the row, as the messaging apps place
             // it (#3037). It used to trail the text on the right, where a

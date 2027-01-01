@@ -1702,15 +1702,15 @@ impl Onboard {
             opencrabs::channels::voice::local_stt_available()
                 || opencrabs::channels::voice::tinyasr_stt_available(),
         )
-            .iter()
-            .map(|provider| {
-                (
-                    *provider,
-                    provider.label(),
-                    *provider == self.wizard.stt_provider,
-                )
-            })
-            .collect()
+        .iter()
+        .map(|provider| {
+            (
+                *provider,
+                provider.label(),
+                *provider == self.wizard.stt_provider,
+            )
+        })
+        .collect()
     }
 
     pub fn set_stt_provider(&mut self, provider: SttProvider) {

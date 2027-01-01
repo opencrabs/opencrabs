@@ -1130,7 +1130,10 @@ impl OnboardingWizard {
         // TinyASR and whisper (#3576), so a saved tinyasr preset seeds the
         // picker too.
         let local_stt_opts = crate::channels::voice::local_presets::local_stt_options();
-        if let Some(idx) = local_stt_opts.iter().position(|o| o.id == vc.local_stt_model) {
+        if let Some(idx) = local_stt_opts
+            .iter()
+            .position(|o| o.id == vc.local_stt_model)
+        {
             wizard.selected_local_stt_model = idx;
             wizard.stt_model_downloaded =
                 crate::channels::voice::local_presets::is_local_stt_downloaded(

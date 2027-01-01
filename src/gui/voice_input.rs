@@ -1004,7 +1004,11 @@ pub(crate) struct ChunkResampler {
 impl ChunkResampler {
     pub(crate) fn new(from: u32, to: u32) -> Self {
         Self {
-            step: if to == 0 { 1.0 } else { from as f64 / to as f64 },
+            step: if to == 0 {
+                1.0
+            } else {
+                from as f64 / to as f64
+            },
             pos: 0.0,
             pending: Vec::new(),
         }

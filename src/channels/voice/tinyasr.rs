@@ -23,8 +23,7 @@ use super::audio::{clean_transcript, decode_audio, resample};
 // ─── Model files ────────────────────────────────────────────────────────────
 
 /// Hugging Face directory holding every TinyASR model file.
-const HF_MODELS_BASE: &str =
-    "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models";
+const HF_MODELS_BASE: &str = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models";
 
 /// Default language pack: en + es + it + pt in one file (~35 MB gzipped).
 pub const DEFAULT_PACK: &str = "en-es-it-pt";
@@ -191,7 +190,9 @@ async fn download_gunzip(
             std::fs::File::create(&part_clone).context("Failed to create temp file")?;
         let mut decoder = flate2::read::GzDecoder::new(input);
         std::io::copy(&mut decoder, &mut output).context("Failed to decompress model file")?;
-        output.flush().context("Failed to flush decompressed file")?;
+        output
+            .flush()
+            .context("Failed to flush decompressed file")?;
         Ok(())
     })
     .await
@@ -290,7 +291,10 @@ impl LocalTinyAsr {
     /// Sync, so a live worker can call it before opening its `Session`.
     pub fn pick_session_language(&self, audio_16k: &[f32]) -> String {
         let langs = self.models.langs();
-        let detected = self.lid.as_ref().and_then(|lid| lid.detect(audio_16k, &langs));
+        let detected = self
+            .lid
+            .as_ref()
+            .and_then(|lid| lid.detect(audio_16k, &langs));
         pick_language(detected.as_ref(), &langs)
     }
 
@@ -364,7 +368,8 @@ fn load_tinylid(lid_file: &Path, vad_file: &Path, threads: usize) -> Result<tiny
     let mut lid = tinyasr::lid::Model::from_file(lid_file)
         .map_err(|e| anyhow::anyhow!("tinylid load: {e}"))?;
     let vad_bytes = std::fs::read(vad_file).context("Failed to read Silero VAD for tinylid")?;
-    lid.set_vad(&vad_bytes).map_err(|e| anyhow::anyhow!("tinylid VAD: {e}"))?;
+    lid.set_vad(&vad_bytes)
+        .map_err(|e| anyhow::anyhow!("tinylid VAD: {e}"))?;
     lid.set_threads(threads);
     Ok(lid)
 }

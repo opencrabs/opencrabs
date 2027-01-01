@@ -1599,12 +1599,11 @@ impl Render for Dashboard {
                                 for (index, option) in options.iter().enumerate() {
                                     let picked = ob.wizard.selected_local_stt_model == index;
                                     let downloaded = is_local_stt_downloaded(option);
-                                    let label =
-                                        format!("{} ({})", option.label, option.size_label);
+                                    let label = format!("{} ({})", option.label, option.size_label);
                                     let focused = ob.focused_choice()
                                         == Some(onboard::ChoiceRow::Model(index));
-                                    let running = picked
-                                        && ob.wizard.stt_model_download_progress.is_some();
+                                    let running =
+                                        picked && ob.wizard.stt_model_download_progress.is_some();
                                     let mut row = div()
                                         .id(SharedString::from(format!(
                                             "onboard-stt-model-{}",
@@ -1658,9 +1657,7 @@ impl Render for Dashboard {
                                         })
                                         .when_some(
                                             running
-                                                .then_some(
-                                                    ob.wizard.stt_model_download_progress,
-                                                )
+                                                .then_some(ob.wizard.stt_model_download_progress)
                                                 .flatten(),
                                             |row, frac| {
                                                 row.child(
@@ -1680,14 +1677,12 @@ impl Render for Dashboard {
                                                 )
                                             },
                                         )
-                                        .on_click(cx.listener(
-                                            move |this, _ev, _window, cx| {
-                                                if let Some(ob) = this.onboard.as_mut() {
-                                                    ob.request_stt_model(index);
-                                                }
-                                                cx.notify();
-                                            },
-                                        ));
+                                        .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                            if let Some(ob) = this.onboard.as_mut() {
+                                                ob.request_stt_model(index);
+                                            }
+                                            cx.notify();
+                                        }));
                                     let _ = &mut row;
                                     models = models.child(row);
                                 }
@@ -1696,14 +1691,12 @@ impl Render for Dashboard {
                                 // model: same shape as the Kokoro one,
                                 // with the error the last attempt left.
                                 let picked = ob.wizard.selected_local_stt_model;
-                                let size_label = options
-                                    .get(picked)
-                                    .map(|o| o.size_label)
-                                    .unwrap_or("");
+                                let size_label =
+                                    options.get(picked).map(|o| o.size_label).unwrap_or("");
                                 let running = ob.wizard.stt_model_download_progress.is_some();
                                 let ready = ob.wizard.stt_model_downloaded;
-                                let focused = ob.focused_choice()
-                                    == Some(onboard::ChoiceRow::SttDownload);
+                                let focused =
+                                    ob.focused_choice() == Some(onboard::ChoiceRow::SttDownload);
                                 let err = ob.wizard.stt_model_download_error.clone();
                                 let (mark, word, colour) = if let Some(why) = err {
                                     ("\u{2717}", why, shown.red)
@@ -1741,21 +1734,19 @@ impl Render for Dashboard {
                                         .bg(rgb(shown.panel))
                                         .child(text(mark, Size::Sm, colour))
                                         .child(text(word, Size::Sm, shown.text))
-                                        .on_click(cx.listener(
-                                            move |this, _ev, _window, cx| {
-                                                let requested =
-                                                    this.onboard.as_mut().is_some_and(|ob| {
-                                                        ob.focus_choice(
-                                                            onboard::ChoiceRow::SttDownload,
-                                                        );
-                                                        !ready && !running
-                                                    });
-                                                if requested {
-                                                    this.stt_download_confirm = true;
-                                                }
-                                                cx.notify();
-                                            },
-                                        )),
+                                        .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                            let requested =
+                                                this.onboard.as_mut().is_some_and(|ob| {
+                                                    ob.focus_choice(
+                                                        onboard::ChoiceRow::SttDownload,
+                                                    );
+                                                    !ready && !running
+                                                });
+                                            if requested {
+                                                this.stt_download_confirm = true;
+                                            }
+                                            cx.notify();
+                                        })),
                                 );
                                 if let Some(progress) = ob.wizard.stt_model_download_progress {
                                     transcription = transcription.child(
