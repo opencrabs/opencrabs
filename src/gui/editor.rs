@@ -6160,8 +6160,14 @@ mod tests {
             .nth(1)
             .and_then(|rest| rest.split("fn reply_strip(").next())
             .expect("the composer's render");
+        // The render slice is squeezed with no separator, not joined: the
+        // format pass wrapped the voice_block call one argument per line, and
+        // a pin that assumed the one-line layout fails on the wrap while the
+        // wiring is intact. The trailing comma is part of the wrapped call,
+        // and stays through any re-wrap; only an unwrap to one line drops it.
+        let render: String = render.split_whitespace().collect();
         assert!(
-            render.contains("voice_block(block, self.voice_secs, self.voice_live.as_ref(), cx)"),
+            render.contains("voice_block(block,self.voice_secs,self.voice_live.as_ref(),cx,)"),
             "a live take no longer turns the composer into the block"
         );
         assert!(
