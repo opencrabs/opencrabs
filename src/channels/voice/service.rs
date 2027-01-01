@@ -1162,6 +1162,8 @@ static TINYASR_ENGINES: std::sync::LazyLock<
 /// Load (or reuse) the TinyASR engine for a pack.
 #[cfg(feature = "local-stt-tinyasr")]
 async fn tinyasr_engine(pack: &str) -> Result<std::sync::Arc<super::tinyasr::LocalTinyAsr>> {
+    // `engines.insert` is cfg(not(test)); a test build only reads the guard.
+    #[cfg_attr(test, allow(unused_mut))]
     let mut engines = TINYASR_ENGINES.lock().await;
     if let Some(engine) = engines.get(pack) {
         return Ok(std::sync::Arc::clone(engine));
