@@ -103,6 +103,15 @@ pub(crate) struct FlowSections {
     /// Plan-mode state line: Editing prose summary, Building checklist…,
     /// or seed-error chrome. Leads the chrome line when present.
     pub(crate) plan_state: Option<String>,
+    /// Compact plan progress (`📋 2/5`) while a checklist is Active. A
+    /// single footer segment, never the checklist itself — the plan card
+    /// still owns title, prose, and rows (#580, #621).
+    pub(crate) plan_progress: Option<String>,
+    /// Effort/mode pill for the live footer (`⚡ high · 🧩 ask`): the active
+    /// provider's configured reasoning effort and any non-default approval
+    /// policy. `None` when the turn runs at defaults so the header never grows
+    /// decoration.
+    pub(crate) mode_pill: Option<String>,
     /// Plan keyboard the flow message should carry (attached on every
     /// open/edit; Telegram clears reply_markup on edits that omit it).
     pub(crate) plan_kb: PlanKb,
@@ -319,6 +328,13 @@ pub(crate) struct FooterParts<'a> {
     /// Plan-mode status line (Decision 7) when in Plan mode; second segment on
     /// a live turn (after the activity, #1052).
     pub(crate) plan_state: Option<&'a str>,
+    /// Compact plan progress (`📋 2/5`) while a checklist is Active. Rendered
+    /// as its own segment on both live and settled footers so progress stays
+    /// where the eye is without duplicating the plan card.
+    pub(crate) plan_progress: Option<&'a str>,
+    /// Effort/mode pill (`⚡ high · 🧩 ask`), live turns only: the reasoning
+    /// rung and any non-default approval policy this turn is running at.
+    pub(crate) mode_pill: Option<&'a str>,
     /// Non-plan "Working on …" / thinking preview; live-turn fallback for the
     /// reasoning segment (#1052: after the activity, not before it).
     pub(crate) working_on: Option<&'a str>,
@@ -327,6 +343,10 @@ pub(crate) struct FooterParts<'a> {
     pub(crate) activity: Option<&'a str>,
     /// Count of tool entries in the log (`N tool calls` when `>= 1`).
     pub(crate) tool_count: usize,
+    /// Count of failed tool calls in the log. Appended to the tool-count
+    /// segment as `, N failed` only when non-zero, so a clean turn stays bare
+    /// and a failing one says how many without hunting the ❌ rows.
+    pub(crate) fail_count: usize,
     /// Whether a processing log exists at all (drives segment 2 presence).
     pub(crate) has_log: bool,
     /// Ctx budget string (segment 3), display-only, before the clock.
@@ -337,6 +357,46 @@ pub(crate) struct FooterParts<'a> {
     /// are still running at settle time. Renders as the final footer segment
     /// `🔧 <label> running` (or `🔧 N tasks running`) after the clock.
     pub(crate) bg: Option<&'a str>,
+}
+
+/// Rotating settled sign-off quip, or `None` when the verdict is a waiting
+/// override (no quip while background work is still alive). The rotation is
+/// seeded by the tool count, so the same outcome and turn shape always pick
+/// the same line: a re-render (edit retry, resume, settle refresh) never
+/// reshuffles the footer.
+pub(crate) fn settled_signoff(verb: &str, tool_count: usize) -> Option<&'static str> {
+    let pool: &[&'static str] = match verb {
+        "Finished" => &[
+            "🫧 Clean sweep.",
+            "🧭 Wrapped up.",
+            "🪄 Done and dusted.",
+            "🌤 All quiet.",
+            "📦 Shipped.",
+        ],
+        "Failed" => &["🧱 Hit a wall.", "💥 That one didn't land."],
+        "Timed out" => &["⏳ Out of clock."],
+        "Cancelled" => &["🛑 Stopped on request."],
+        _ => return None,
+    };
+    Some(pool[tool_count % pool.len()])
+}
+
+/// Effort/mode pill for the live footer: `⚡ high` when the active provider
+/// configures a `reasoning_effort`, and `🧩 ask` when the approval policy is
+/// stricter than the default `auto-always`. `None` when neither applies, so a
+/// default turn never grows a pill.
+pub(crate) fn mode_pill_text(effort: Option<&str>, approval: Option<&str>) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(e) = effort.map(str::trim).filter(|e| !e.is_empty()) {
+        parts.push(format!("⚡ {e}"));
+    }
+    if let Some(a) = approval
+        .map(str::trim)
+        .filter(|a| !a.is_empty() && *a != "auto-always")
+    {
+        parts.push(format!("🧩 {a}"));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// Build the merged flow footer: one ` • `-joined string (ADR 0005 Decision
@@ -362,6 +422,12 @@ pub(crate) fn merged_footer(parts: &FooterParts, markup: HeaderMarkup) -> String
     let mut live_activity = String::new();
     if let Some((icon, verb)) = parts.outcome {
         segs.push(format!("{icon} {}", esc(verb)));
+        // Settled personality: one deterministic sign-off quip right after the
+        // verdict, so a finished turn does not read as a bare CI log. Waiting
+        // overrides ("Waiting for 1 background task") get no quip.
+        if let Some(quip) = settled_signoff(verb, parts.tool_count) {
+            segs.push(esc(quip));
+        }
     } else {
         if parts.has_log
             && let Some(act) = parts.activity
@@ -398,7 +464,13 @@ pub(crate) fn merged_footer(parts: &FooterParts, markup: HeaderMarkup) -> String
         let gear_taken = segs.iter().any(|s| starts_with_icon(s));
         let mut seg2 = String::new();
         if parts.tool_count >= 1 {
-            let count = format!("{} tool calls", parts.tool_count);
+            let mut count = format!("{} tool calls", parts.tool_count);
+            // Failure detail (G6): `N tool calls, M failed` when any failed,
+            // bare otherwise. Reported next to the count so a failing turn is
+            // scannable without expanding the ❌ rows.
+            if parts.fail_count > 0 {
+                count.push_str(&format!(", {} failed", parts.fail_count));
+            }
             seg2 = if settled || !live_activity.is_empty() || gear_taken {
                 count
             } else {
@@ -412,6 +484,20 @@ pub(crate) fn merged_footer(parts: &FooterParts, markup: HeaderMarkup) -> String
         if !seg2.is_empty() {
             segs.push(seg2);
         }
+    }
+
+    // Segment 2b — compact plan progress (`📋 2/5`) while a checklist is
+    // Active. A count only: the plan card still owns the rows, so nothing is
+    // duplicated, and the number stays visible without scrolling to the card.
+    if let Some(pp) = parts.plan_progress {
+        segs.push(esc(pp));
+    }
+
+    // Segment 2c — effort/mode pill, live turns only: the reasoning rung and
+    // any non-default approval policy this turn is running at. Settled turns
+    // are done with it, so the pill drops out at the verdict.
+    if !settled && let Some(pill) = parts.mode_pill {
+        segs.push(esc(pill));
     }
 
     // Segment 3 — ctx, before the clock.
@@ -597,6 +683,41 @@ pub(crate) async fn load_plan_state_section(
     plan_state_chrome(mode, turn_active, in_seed_window)
 }
 
+/// Compact plan-progress segment (`📋 2/5`) for the merged footer. `None`
+/// when the checklist has no tasks, so the footer never prints a hollow
+/// `0/0`. Pure so the count is unit-testable without plan files.
+pub(crate) fn plan_progress_chrome(done: usize, total: usize) -> Option<String> {
+    (total > 0).then(|| format!("📋 {done}/{total}"))
+}
+
+/// Count a plan document's completed tasks against its total and render the
+/// progress segment. Pure over the document.
+pub(crate) fn plan_progress_of(plan: &crate::tui::plan::PlanDocument) -> Option<String> {
+    let done = plan
+        .tasks
+        .iter()
+        .filter(|t| matches!(t.status, crate::tui::plan::TaskStatus::Completed))
+        .count();
+    plan_progress_chrome(done, plan.tasks.len())
+}
+
+/// Live plan-progress segment for a session, read from the plan JSON.
+pub(crate) async fn load_plan_progress_segment(session_id: Uuid) -> Option<String> {
+    let plan = crate::utils::plan_files::load_plan(session_id).await?;
+    plan_progress_of(&plan)
+}
+
+/// Live effort/mode pill for a session: the serving provider's configured
+/// reasoning effort plus the current approval policy, both read from the
+/// process-wide config mirror (zero disk IO). `None` at defaults.
+pub(crate) fn load_mode_pill(agent: &AgentService, session_id: Uuid) -> Option<String> {
+    let cfg = crate::config::Config::current();
+    let provider = agent.provider_for_session(session_id).name().to_string();
+    let effort = crate::brain::provider::factory::provider_config_by_name(&cfg, &provider)
+        .and_then(|p| p.reasoning_effort.as_deref());
+    mode_pill_text(effort, Some(cfg.agent.approval_policy.as_str()))
+}
+
 /// Reload the plan/goal sections from live data and store them on the
 /// streaming state. Returns true when they changed (the flow needs a
 /// re-render). The ctx section is owned by final delivery and preserved.
@@ -639,6 +760,14 @@ pub(crate) async fn refresh_sections(
         s.flow_outcome.is_none()
     };
     let (plan_state, plan_kb) = load_plan_state_section(session_id, turn_active).await;
+    // Plan progress is one footer count while a checklist is Active; Editing
+    // has no tasks yet, so skip the plan-file read there.
+    let plan_progress = if mode == PlanModeState::Active {
+        load_plan_progress_segment(session_id).await
+    } else {
+        None
+    };
+    let mode_pill = load_mode_pill(agent, session_id);
     let mut s = streaming.lock().unwrap_or_else(|e| e.into_inner());
     let goal = match live_goal {
         Some((text, false)) => {
@@ -669,6 +798,8 @@ pub(crate) async fn refresh_sections(
     };
     let next = FlowSections {
         plan_state,
+        plan_progress,
+        mode_pill,
         // plan_kb is still tracked here so the plan card can read it, but the
         // keyboard is attached to the CARD, not the flow block (#580).
         plan_kb,

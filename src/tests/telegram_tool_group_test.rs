@@ -22,6 +22,8 @@ fn tline(label: &str, context: &str) -> FlowLine {
         label: label.to_string(),
         context: context.to_string(),
         raw_context: String::new(),
+        timing: None,
+        count: 1,
     }
 }
 
@@ -36,6 +38,8 @@ fn bash_line(raw_command: &str) -> FlowLine {
         label: "⚙️ bash".to_string(),
         context: crate::utils::tool_context_hint("bash", &input),
         raw_context: crate::utils::tool_status_source("bash", &input),
+        timing: None,
+        count: 1,
     }
 }
 
@@ -653,7 +657,7 @@ fn settled_outcome_renders_block_header_over_lone_tool() {
     );
     let footer = out.rsplit('\n').next().unwrap();
     assert_eq!(
-        footer, "❌ Failed • 1 tool calls • ⏱ 0:00",
+        footer, "❌ Failed • 💥 That one didn't land. • 1 tool calls • ⏱ 0:00",
         "settled footer: {out}"
     );
 }
@@ -678,7 +682,10 @@ fn settled_block_carries_no_activity_preview_classic() {
     // The narration still lives in the collapsed body log, but the settled
     // footer shows only the outcome + bare count — no cog, no stale activity.
     let footer = out.rsplit('\n').next().unwrap();
-    assert_eq!(footer, "✅ Finished • 1 tool calls • ⏱ 0:00");
+    assert_eq!(
+        footer,
+        "✅ Finished • 🧭 Wrapped up. • 1 tool calls • ⏱ 0:00"
+    );
     assert!(
         !footer.contains("Running the test suite"),
         "settled footer must not carry a preview: {out}"
@@ -707,7 +714,8 @@ fn settled_block_carries_no_activity_preview_rich() {
     );
     let summary_end = out.find("</summary>").expect("summary");
     let summary = &out[..summary_end];
-    assert!(summary.contains("✅ Finished • 1 tool calls"));
+    assert!(summary.contains("✅ Finished • "));
+    assert!(summary.contains("1 tool calls"));
     assert!(
         !summary.contains("Running the test suite"),
         "settled summary must not carry a preview: {summary}"

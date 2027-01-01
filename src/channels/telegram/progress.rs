@@ -133,6 +133,8 @@ pub(crate) fn apply_progress_event(
                     completed: None,
                     dirty: true,
                     task_id: None,
+                    started_at: Some(std::time::Instant::now()),
+                    duration_ms: None,
                 });
                 s.display_queue.push(DisplayItem::NewTool(idx));
             }
@@ -149,6 +151,9 @@ pub(crate) fn apply_progress_event(
                     .find(|t| t.name == tool_name && t.completed.is_none())
                 {
                     tool.completed = Some(success);
+                    tool.duration_ms = tool
+                        .started_at
+                        .map(|t| t.elapsed().as_millis().min(u64::MAX as u128) as u64);
                     tool.dirty = true;
                 }
                 // No recreate here (#299): a completion only edits the
@@ -176,6 +181,8 @@ pub(crate) fn apply_progress_event(
                     completed: None,
                     dirty: true,
                     task_id: Some(task_id),
+                    started_at: Some(std::time::Instant::now()),
+                    duration_ms: None,
                 });
                 s.display_queue.push(DisplayItem::NewTool(idx));
             }
@@ -203,6 +210,9 @@ pub(crate) fn apply_progress_event(
                     .find(|t| t.task_id.as_deref() == Some(task_id.as_str()))
             {
                 tool.completed = Some(success);
+                tool.duration_ms = tool
+                    .started_at
+                    .map(|t| t.elapsed().as_millis().min(u64::MAX as u128) as u64);
                 tool.dirty = true;
             }
         }

@@ -755,6 +755,7 @@ pub(crate) async fn resume_session_inner(
         processing: true,
         // Cap folded narration only for CLI providers (#532).
         is_cli: agent.provider_for_session(session_id).cli_handles_tools(),
+        phase_reaction: None,
     }));
 
     let edit_cancel = CancellationToken::new();
@@ -859,6 +860,8 @@ pub(crate) async fn resume_session_inner(
                         completed: None,
                         dirty: true,
                         task_id: None,
+                        started_at: Some(std::time::Instant::now()),
+                        duration_ms: None,
                     });
                     s.display_queue.push(DisplayItem::NewTool(idx));
                 }
@@ -875,6 +878,9 @@ pub(crate) async fn resume_session_inner(
                         .find(|t| t.name == tool_name && t.completed.is_none())
                     {
                         tool.completed = Some(success);
+                        tool.duration_ms = tool
+                            .started_at
+                            .map(|t| t.elapsed().as_millis().min(u64::MAX as u128) as u64);
                         tool.dirty = true;
                     }
                     // No recreate here (#299) — see the handle_message arm:

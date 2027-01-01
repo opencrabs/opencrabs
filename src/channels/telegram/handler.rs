@@ -2944,6 +2944,18 @@ pub(crate) async fn handle_message(
         super::governor::EditClass::Final,
     )
     .await;
+    // Phase reaction (G7), last rung: a finished turn settles to 🔥 on the flow
+    // card. Only when a card exists, and only for a finished turn — a failed or
+    // timed-out one keeps the phase it was in, which is the honest cue.
+    if flow_outcome == FlowOutcome::Finished {
+        let mid = streaming
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .open_group_msg_id;
+        if let Some(mid) = mid {
+            fire_reaction(&bot, msg.chat.id, mid, "🔥").await;
+        }
+    }
     // #1377: register the settled card's state handle so later background-task
     // completions fold their acks into THIS card instead of standalone
     // bubbles. Same contract as the resume path's registration.

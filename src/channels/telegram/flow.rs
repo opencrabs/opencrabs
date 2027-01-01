@@ -35,6 +35,12 @@ pub(crate) struct ToolMsg {
     /// edits this row instead of sending a second message. `None` for ordinary
     /// tool calls, which are keyed by name and position in the turn.
     pub(crate) task_id: Option<String>,
+    /// When this call started, for the live `(12s…)` latency badge. `None`
+    /// when the row was reconstructed without a start time (a resume).
+    pub(crate) started_at: Option<std::time::Instant>,
+    /// How long a completed call took, in milliseconds — drives the settled
+    /// `(3.2s)` badge. `None` while still running or when unknown.
+    pub(crate) duration_ms: Option<u64>,
 }
 
 /// Per-message streaming state shared between the progress callback and the edit loop.
@@ -235,6 +241,10 @@ pub(crate) struct StreamingState {
     /// so they skip the per-entry cap and show full reasoning; the block-level
     /// 30K freeze still guards a pathological turn (#532 / upstream #531).
     pub(crate) is_cli: bool,
+    /// Last phase reaction fired on the flow card: 👀 read, ✍ edit, ⚡ run
+    /// (G7). Fired only when the phase changes, so a run of same-class tools
+    /// never re-fires it. `None` until the first classified tool.
+    pub(crate) phase_reaction: Option<&'static str>,
 }
 
 impl StreamingState {
@@ -285,6 +295,7 @@ impl StreamingState {
             voice_msg_ids: Vec::new(),
             processing: true,
             is_cli,
+            phase_reaction: None,
         }
     }
 
@@ -343,6 +354,14 @@ pub(crate) enum FlowLine {
         /// Raw command for `#`-comment status extraction (#488); empty for
         /// non-bash tools.
         raw_context: String,
+        /// Latency badge text in parens, e.g. `(3.2s)` for a finished call or
+        /// `(12s…)` for one still running. `None` for fast calls. Rendered
+        /// italic per body plane (`<i>` HTML, `*…*` markdown).
+        timing: Option<String>,
+        /// How many consecutive identical successful calls this row stands
+        /// for. `1` for a single call; `>1` renders `×N` in the bold label
+        /// and adds the real call count to the footer.
+        count: u32,
     },
     Text(String),
 }
@@ -402,6 +421,109 @@ pub(crate) fn latest_activity_preview(lines: &[FlowLine]) -> Option<String> {
 /// `{icon} {name}` label) is `bash`.
 fn is_bash_tool(label: &str) -> bool {
     label.split_whitespace().last() == Some("bash")
+}
+
+/// Tool → phase emoji for the cosmetic phase reaction (G7). Three classes the
+/// flow already distinguishes: read (👀), edit (✍), run (⚡). `None` for the
+/// rest, so an unclassified tool never changes the reaction. Emoji are all in
+/// Telegram's allowed reaction set, so [`super::handler::map_to_allowed_reaction`]
+/// is a no-op for them.
+pub(crate) fn phase_reaction_for_tool(name: &str) -> Option<&'static str> {
+    // Read: looking things up.
+    const READ: &[&str] = &[
+        "read",
+        "read_file",
+        "glob",
+        "grep",
+        "ls",
+        "memory_search",
+        "session_search",
+        "channel_search",
+        "web_search",
+        "exa_search",
+        "brave_search",
+        "firecrawl_search",
+        "keenable_search",
+        "http_request",
+        "load_brain_file",
+        "parse_document",
+        "analyze_image",
+        "analyze_video",
+        "pdf_to_images",
+        "profile_list",
+        "tasks_list",
+        "mission_control_report",
+    ];
+    // Edit: changing files.
+    const EDIT: &[&str] = &[
+        "edit",
+        "edit_file",
+        "write",
+        "write_file",
+        "hashline_edit",
+        "write_opencrabs_file",
+        "notebook_edit",
+        "generate_document",
+        "generate_image",
+    ];
+    // Run: executing, building, orchestrating.
+    const RUN: &[&str] = &[
+        "bash",
+        "execute_code",
+        "code_exec",
+        "spawn_agent",
+        "cron_manage",
+        "evolve",
+        "browser_navigate",
+        "browser_click",
+        "browser_type",
+        "browser_eval",
+        "team_create",
+    ];
+    if READ.contains(&name) {
+        Some("👀")
+    } else if EDIT.contains(&name) {
+        Some("✍")
+    } else if RUN.contains(&name) {
+        Some("⚡")
+    } else {
+        None
+    }
+}
+
+/// Phase reaction for the tools just appended, fired only when the class
+/// changes: returns the emoji to fire (and records it on the state) or `None`
+/// when the latest classified tool is in the same class as last time.
+pub(crate) fn next_phase_reaction(
+    state: &mut StreamingState,
+    tool_names: &[String],
+) -> Option<&'static str> {
+    let phase = tool_names
+        .iter()
+        .rev()
+        .find_map(|n| phase_reaction_for_tool(n))?;
+    if state.phase_reaction == Some(phase) {
+        return None;
+    }
+    state.phase_reaction = Some(phase);
+    Some(phase)
+}
+
+/// Count failed tool calls in the log: a failed row carries the ❌ icon in its
+/// label (`❌ bash`), the same label parse [`is_bash_tool`] uses, and a grouped
+/// row stands for `count` calls so the failures are summed the same way the
+/// footer's tool count is. The footer prints it only when non-zero, so a clean
+/// turn keeps `N tool calls` bare.
+pub(crate) fn failed_call_count(lines: &[FlowLine]) -> usize {
+    lines
+        .iter()
+        .filter_map(|l| match l {
+            FlowLine::Tool { label, count, .. } if label.starts_with('❌') => {
+                Some(*count as usize)
+            }
+            _ => None,
+        })
+        .sum()
 }
 
 /// Extract line-start `#` comments from a bash command as status text (#482).
@@ -548,6 +670,7 @@ fn footer_parts<'a>(
     sections: &'a super::flow_chrome::FlowSections,
     activity: Option<&'a str>,
     tool_count: usize,
+    fail_count: usize,
     has_log: bool,
     elapsed_secs: u64,
     bg: Option<&'a str>,
@@ -559,9 +682,12 @@ fn footer_parts<'a>(
     super::flow_chrome::FooterParts {
         outcome,
         plan_state: sections.plan_state.as_deref(),
+        plan_progress: sections.plan_progress.as_deref(),
+        mode_pill: sections.mode_pill.as_deref(),
         working_on: fallback_status,
         activity,
         tool_count,
+        fail_count,
         has_log,
         ctx: sections.ctx.as_deref(),
         elapsed_secs,
@@ -578,15 +704,26 @@ fn flow_body_entries(lines: &[FlowLine], narration_cap: usize) -> (Vec<String>, 
     let mut tool_count = 0usize;
     for line in lines {
         match line {
-            FlowLine::Tool { label, context, .. } => {
-                tool_count += 1;
+            FlowLine::Tool {
+                label,
+                context,
+                timing,
+                count,
+                ..
+            } => {
+                tool_count += *count as usize;
+                let badge = timing
+                    .as_deref()
+                    .map(|t| format!(" <i>{}</i>", escape_html(t)))
+                    .unwrap_or_default();
+                let repeats = repeat_suffix(*count);
                 if context.is_empty() {
-                    out.push(format!("<b>{}</b>", escape_html(label)));
+                    out.push(format!("<b>{}{repeats}</b>{badge}", escape_html(label)));
                 } else {
                     // Context (path / command / query) as monospace so it reads
                     // as code, not prose, inside the expanded block (#306).
                     out.push(format!(
-                        "<b>{}</b> <code>{}</code>",
+                        "<b>{}{repeats}</b> <code>{}</code>{badge}",
                         escape_html(label),
                         escape_html(context)
                     ));
@@ -620,12 +757,23 @@ fn flow_body_entries_markdown(lines: &[FlowLine], narration_cap: usize) -> (Vec<
     let mut tool_count = 0usize;
     for line in lines {
         match line {
-            FlowLine::Tool { label, context, .. } => {
-                tool_count += 1;
+            FlowLine::Tool {
+                label,
+                context,
+                timing,
+                count,
+                ..
+            } => {
+                tool_count += *count as usize;
+                let badge = timing
+                    .as_deref()
+                    .map(|t| format!(" *{t}*"))
+                    .unwrap_or_default();
+                let repeats = repeat_suffix(*count);
                 if context.is_empty() {
-                    out.push(format!("**{label}**"));
+                    out.push(format!("**{label}{repeats}**{badge}"));
                 } else {
-                    out.push(format!("**{label}** `{context}`"));
+                    out.push(format!("**{label}{repeats}** `{context}`{badge}"));
                 }
             }
             FlowLine::Text(text) => {
@@ -676,6 +824,7 @@ pub(crate) fn render_flow_html_chrome_pref(
             sections,
             activity.as_deref(),
             tool_count,
+            failed_call_count(lines),
             has_log,
             elapsed_secs,
             bg,
@@ -792,6 +941,7 @@ pub(crate) fn render_flow_details_chrome_pref(
             sections,
             activity.as_deref(),
             tool_count,
+            failed_call_count(lines),
             has_log,
             elapsed_secs,
             bg,
@@ -858,12 +1008,23 @@ pub(crate) fn render_flow_rich_with(
     let mut tool_count = 0usize;
     for line in lines {
         match line {
-            FlowLine::Tool { label, context, .. } => {
-                tool_count += 1;
+            FlowLine::Tool {
+                label,
+                context,
+                timing,
+                count,
+                ..
+            } => {
+                tool_count += *count as usize;
+                let badge = timing
+                    .as_deref()
+                    .map(|t| format!(" *{t}*"))
+                    .unwrap_or_default();
+                let repeats = repeat_suffix(*count);
                 if context.is_empty() {
-                    out.push(format!("**{label}**"));
+                    out.push(format!("**{label}{repeats}**{badge}"));
                 } else {
-                    out.push(format!("**{label}** `{context}`"));
+                    out.push(format!("**{label}{repeats}** `{context}`{badge}"));
                 }
             }
             FlowLine::Text(text) => {
@@ -946,6 +1107,7 @@ pub(crate) fn render_flow_rich_details_chrome_pref(
             sections,
             activity.as_deref(),
             tool_count,
+            failed_call_count(lines),
             has_log,
             elapsed_secs,
             bg,
@@ -1029,6 +1191,48 @@ pub(crate) fn humanize_duration(secs: u64) -> String {
         format!("{secs}s")
     } else {
         format!("{} min {}s", secs / 60, secs % 60)
+    }
+}
+
+/// `×N` suffix for a row that stands for several collapsed calls, empty for a
+/// single call. Mirrors Theseus's `dedup-exact-entries` label (`✅ bash ×3`).
+fn repeat_suffix(count: u32) -> String {
+    if count > 1 {
+        format!(" ×{count}")
+    } else {
+        String::new()
+    }
+}
+
+/// Compact latency badge for one tool row, matching Theseus's
+/// `format-tool-timing`: a finished call that took ≥1s shows `(3.2s)`, or
+/// `(1 min 12s)` past a minute; a call still running ≥5s shows `(12s…)`. Fast
+/// calls and rows with no timing data stay clean (no badge).
+pub(crate) fn tool_timing_badge(
+    completed: Option<bool>,
+    duration_ms: Option<u64>,
+    started_at: Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> Option<String> {
+    match completed {
+        Some(_) => {
+            let ms = duration_ms?;
+            if ms < 1_000 {
+                return None;
+            }
+            if ms < 60_000 {
+                Some(format!("({:.1}s)", ms as f64 / 1000.0))
+            } else {
+                Some(format!("({})", humanize_duration(ms / 1000)))
+            }
+        }
+        None => {
+            let elapsed = now
+                .saturating_duration_since(started_at?)
+                .as_millis()
+                .min(u64::MAX as u128) as u64;
+            (elapsed >= 5_000).then(|| format!("({}…)", humanize_duration(elapsed / 1000)))
+        }
     }
 }
 
@@ -1263,22 +1467,86 @@ pub(crate) fn row_display_name(
     crate::channels::background_work::detached_row_label(name, task_id, completed)
 }
 
+/// One tool row before it is frozen into a [`FlowLine::Tool`]: keeps the raw
+/// name and completion so consecutive identical successful calls can still
+/// merge while the flow is being resolved.
+struct ToolRow {
+    name: String,
+    label: String,
+    context: String,
+    raw_context: String,
+    completed: Option<bool>,
+    started_at: Option<std::time::Instant>,
+    duration_ms: Option<u64>,
+    count: u32,
+    /// Finished clean and not a detached task: only these rows collapse, so a
+    /// running or failed call is never hidden inside a count.
+    mergeable: bool,
+}
+
 /// Resolve the open processing-log flow (tool calls + intermediate text, in
-/// order) into renderable lines.
+/// order) into renderable lines. Consecutive finished-OK calls to the same
+/// tool with the same context collapse into one row (`✅ bash ×3`) carrying
+/// the summed duration; running and failed rows stay individual (mirrors
+/// Theseus's `dedup-exact-entries` and Discord's `collapse_repeats`).
 pub(crate) fn flow_lines(s: &StreamingState) -> Vec<FlowLine> {
-    s.flow_entries
-        .iter()
-        .filter_map(|entry| match entry {
-            FlowEntry::Tool(idx) => s.tool_msgs.get(*idx).map(|t| FlowLine::Tool {
-                label: format!(
-                    "{} {}",
-                    tool_status_icon(t.completed),
-                    row_display_name(&t.name, t.task_id.as_deref(), t.completed)
-                ),
-                context: t.context.clone(),
-                raw_context: t.raw_context.clone(),
-            }),
-            FlowEntry::Text(text) | FlowEntry::System(text) => Some(FlowLine::Text(text.clone())),
+    let now = std::time::Instant::now();
+    enum Row {
+        Tool(ToolRow),
+        Text(String),
+    }
+    let mut rows: Vec<Row> = Vec::new();
+    for entry in &s.flow_entries {
+        match entry {
+            FlowEntry::Tool(idx) => {
+                let Some(t) = s.tool_msgs.get(*idx) else {
+                    continue;
+                };
+                let mergeable = t.completed == Some(true) && t.task_id.is_none();
+                if mergeable
+                    && let Some(Row::Tool(last)) = rows.last_mut()
+                    && last.mergeable
+                    && last.name == t.name
+                    && last.context == t.context
+                {
+                    last.count += 1;
+                    last.duration_ms = match (last.duration_ms, t.duration_ms) {
+                        (None, None) => None,
+                        (a, b) => Some(a.unwrap_or(0).saturating_add(b.unwrap_or(0))),
+                    };
+                    continue;
+                }
+                rows.push(Row::Tool(ToolRow {
+                    name: t.name.clone(),
+                    label: format!(
+                        "{} {}",
+                        tool_status_icon(t.completed),
+                        row_display_name(&t.name, t.task_id.as_deref(), t.completed)
+                    ),
+                    context: t.context.clone(),
+                    raw_context: t.raw_context.clone(),
+                    completed: t.completed,
+                    started_at: t.started_at,
+                    duration_ms: t.duration_ms,
+                    count: 1,
+                    mergeable,
+                }));
+            }
+            FlowEntry::Text(text) | FlowEntry::System(text) => {
+                rows.push(Row::Text(text.clone()));
+            }
+        }
+    }
+    rows.into_iter()
+        .map(|row| match row {
+            Row::Tool(r) => FlowLine::Tool {
+                label: r.label,
+                context: r.context,
+                raw_context: r.raw_context,
+                timing: tool_timing_badge(r.completed, r.duration_ms, r.started_at, now),
+                count: r.count,
+            },
+            Row::Text(text) => FlowLine::Text(text),
         })
         .collect()
 }
@@ -1865,6 +2133,23 @@ pub(crate) async fn append_tool_group(
                 tool.msg_id = mid;
             }
         }
+    }
+
+    // Phase reaction (G7): a turn that never emits a <<react:>> marker still
+    // gives the user a phase cue — 👀 read, ✍ edit, ⚡ run — fired on the flow
+    // card itself, and only when the class changes.
+    let phase = {
+        let mut s = streaming.lock().unwrap_or_else(|e| e.into_inner());
+        let names: Vec<String> = buffer
+            .iter()
+            .filter_map(|&idx| s.tool_msgs.get(idx).map(|t| t.name.clone()))
+            .collect();
+        let phase = next_phase_reaction(&mut s, &names);
+        let mid = s.open_group_msg_id;
+        phase.zip(mid)
+    };
+    if let Some((emoji, mid)) = phase {
+        super::handler::fire_reaction(bot, chat, mid, emoji).await;
     }
 }
 
