@@ -171,8 +171,7 @@ use crate::overlays::{
 };
 use crate::pane_chrome::{
     central, chat_edge_offsets, chat_edge_strip, chat_measure, chat_width_dragged,
-    pane_composer_dim, rotation_chord, split_chord, split_pane_width,
-    window_footer_yields,
+    pane_composer_dim, rotation_chord, split_chord, split_pane_width, window_footer_yields,
 };
 use crate::pane_layout::{PanesCtx, pane_element};
 use crate::pane_view::PaneView;

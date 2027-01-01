@@ -287,12 +287,31 @@ fn chat_measure_leaves_a_split_pane_alone() {
 #[test]
 fn chat_measure_keeps_a_dragged_width_inside_its_band() {
     let (floor, ceiling) = chat_measure_range(1616.0);
-    assert_eq!(floor, CHAT_MEASURE_MIN_PX, "a wide pane may narrow to the floor");
+    assert_eq!(
+        floor, CHAT_MEASURE_MIN_PX,
+        "a wide pane may narrow to the floor"
+    );
     assert_eq!(ceiling, CHAT_MEASURE_MAX_PX, "and widen to the measure");
-    assert_eq!(chat_measure(1616.0, false, None), ceiling, "no drag is the default");
-    assert_eq!(chat_measure(1616.0, false, Some(900.0)), 900.0, "a drag in the band holds");
-    assert_eq!(chat_measure(1616.0, false, Some(20.0)), floor, "a narrow one clamps up");
-    assert_eq!(chat_measure(1616.0, false, Some(9000.0)), ceiling, "a wide one clamps down");
+    assert_eq!(
+        chat_measure(1616.0, false, None),
+        ceiling,
+        "no drag is the default"
+    );
+    assert_eq!(
+        chat_measure(1616.0, false, Some(900.0)),
+        900.0,
+        "a drag in the band holds"
+    );
+    assert_eq!(
+        chat_measure(1616.0, false, Some(20.0)),
+        floor,
+        "a narrow one clamps up"
+    );
+    assert_eq!(
+        chat_measure(1616.0, false, Some(9000.0)),
+        ceiling,
+        "a wide one clamps down"
+    );
     // A width kept from a wider window: the narrower one's ceiling wins.
     assert_eq!(
         chat_measure(1000.0, false, Some(1200.0)),
@@ -326,16 +345,36 @@ fn chat_measure_leaves_a_split_pane_alone_however_the_column_was_dragged() {
 #[test]
 fn chat_width_dragged_moves_both_edges_half_the_travel() {
     let pane = 1616.0;
-    assert_eq!(chat_width_dragged(1000.0, 50.0, pane), 1100.0, "the right edge out");
-    assert_eq!(chat_width_dragged(1000.0, -50.0, pane), 900.0, "the left edge out");
+    assert_eq!(
+        chat_width_dragged(1000.0, 50.0, pane),
+        1100.0,
+        "the right edge out"
+    );
+    assert_eq!(
+        chat_width_dragged(1000.0, -50.0, pane),
+        900.0,
+        "the left edge out"
+    );
     assert_eq!(
         chat_width_dragged(1150.0, 100.0, pane),
         1200.0,
         "stops at the ceiling"
     );
-    assert_eq!(chat_width_dragged(800.0, -100.0, pane), 760.0, "stops at the floor");
-    assert_eq!(chat_width_dragged(900.0, f32::NAN, pane), 900.0, "a NaN moves nothing");
-    assert_eq!(chat_width_dragged(720.0, 80.0, 900.0), 720.0, "a collapsed band");
+    assert_eq!(
+        chat_width_dragged(800.0, -100.0, pane),
+        760.0,
+        "stops at the floor"
+    );
+    assert_eq!(
+        chat_width_dragged(900.0, f32::NAN, pane),
+        900.0,
+        "a NaN moves nothing"
+    );
+    assert_eq!(
+        chat_width_dragged(720.0, 80.0, 900.0),
+        720.0,
+        "a collapsed band"
+    );
 }
 
 /// The measure belongs to the single pane and to nothing else (#2586). A
@@ -446,14 +485,25 @@ fn chat_width_drag_is_wired_from_the_edges_to_the_layout_file() {
     // wider than itself on each side, and the band still comes from the pane.
     // A column as wide as its box, or a pane whose band has collapsed, gets
     // no strip at all.
-    assert_eq!(chat_edge_offsets(1616.0, 1616.0, 900.0), Some((356.0, 1256.0)));
+    assert_eq!(
+        chat_edge_offsets(1616.0, 1616.0, 900.0),
+        Some((356.0, 1256.0))
+    );
     assert_eq!(
         chat_edge_offsets(1616.0, 932.0, 900.0),
         Some((14.0, 914.0)),
         "a side topic's narrow box keeps the pane's band"
     );
-    assert_eq!(chat_edge_offsets(1616.0, 1616.0, 1616.0), None, "a full-width column has no strip");
-    assert_eq!(chat_edge_offsets(900.0, 1616.0, 720.0), None, "a collapsed band has no strip");
+    assert_eq!(
+        chat_edge_offsets(1616.0, 1616.0, 1616.0),
+        None,
+        "a full-width column has no strip"
+    );
+    assert_eq!(
+        chat_edge_offsets(900.0, 1616.0, 720.0),
+        None,
+        "a collapsed band has no strip"
+    );
     let (left, right) =
         chat_edge_offsets(1616.0, 1616.0, 900.0).expect("a narrower column has strips");
     assert_eq!(left + CHAT_MEASURE_HANDLE_PX / 2.0, (1616.0 - 900.0) / 2.0);

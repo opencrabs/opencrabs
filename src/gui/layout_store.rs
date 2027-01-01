@@ -140,7 +140,7 @@ fn holds_something(saved: &SavedLayout) -> bool {
         // And a dragged column width: a restart that snapped back to the
         // default measure would undo a size the reader set by hand.
         || saved.chat_width.is_some()
-    }
+}
 
 /// Read a snapshot. `None` when the file is absent, corrupt, from another
 /// version, or holds neither a tree nor a frame. A file this function refuses
@@ -624,7 +624,10 @@ mod tests {
         });
         std::fs::write(&file, json.to_string()).expect("write the old file");
         let saved = load(&file).expect("a file from before the key reads back");
-        assert_eq!(saved.chat_width, None, "no key reads as the default measure");
+        assert_eq!(
+            saved.chat_width, None,
+            "no key reads as the default measure"
+        );
         assert!(saved.window.is_some(), "the rest of the file is intact");
     }
 
@@ -1055,7 +1058,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp home");
         let file = dir.path().join("gui_layout.json");
         let folds = HashMap::from([(String::new(), true), ("travel-mac".to_string(), false)]);
-        save(&file, None, None, None, None, true, false, &folds, None, None);
+        save(
+            &file, None, None, None, None, true, false, &folds, None, None,
+        );
         let saved = load(&file).expect("the folds alone are worth reading");
         assert_eq!(saved.crab_folds, folds, "each card's fold comes back");
         assert_eq!(saved.rail_open, Some(true), "and the rail is still drawn");

@@ -3174,7 +3174,11 @@ impl Render for Dashboard {
                 // strip recorded which edge, so one move serves both.
                 if let Some(drag) = this.chat_width_drag {
                     let now = f32::from(ev.position.x);
-                    let outward = if drag.right { now - drag.from_x } else { drag.from_x - now };
+                    let outward = if drag.right {
+                        now - drag.from_x
+                    } else {
+                        drag.from_x - now
+                    };
                     this.chat_width =
                         Some(chat_width_dragged(drag.from_w, outward, drag.pane_width));
                     cx.notify();

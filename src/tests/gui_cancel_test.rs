@@ -940,10 +940,7 @@ fn gui_settle_retry_counts_wide_and_waits_between_reads() {
         .split_once("pub(crate) retries: ")
         .expect("the settle keeps a retry count")
         .1;
-    let ty = field
-        .split(';')
-        .next()
-        .expect("the count is a plain field");
+    let ty = field.split(';').next().expect("the count is a plain field");
     assert_ne!(
         ty, "u8",
         "the count was a u8 and its 256th store overflowed (#3579); the \

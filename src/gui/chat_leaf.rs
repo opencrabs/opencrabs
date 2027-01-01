@@ -129,7 +129,9 @@ impl Settle {
             self.deadline = None;
             return Short::Dropped;
         }
-        if let Some(deadline) = self.deadline && now < deadline {
+        if let Some(deadline) = self.deadline
+            && now < deadline
+        {
             self.retries = self.retries.saturating_add(1);
             return Short::Retry;
         }
@@ -484,8 +486,14 @@ mod settle_tests {
     #[test]
     fn the_budget_buys_a_bounded_number_of_reads() {
         let reads = SETTLE_BUDGET.as_millis() / SETTLE_TICK.as_millis();
-        assert!(reads >= 10, "a tick this long starves a late write: {reads} reads");
-        assert!(reads <= 200, "a tick this short is the unpaced loop again: {reads} reads");
+        assert!(
+            reads >= 10,
+            "a tick this long starves a late write: {reads} reads"
+        );
+        assert!(
+            reads <= 200,
+            "a tick this short is the unpaced loop again: {reads} reads"
+        );
         // A stopped pane already polls its marker at this cadence (#3444):
         // the same ledger, the same row, the same pace.
         assert_eq!(SETTLE_TICK, crate::turn_swap::STOP_SETTLE_TICK);
