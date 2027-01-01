@@ -431,52 +431,50 @@ fn no_measure_cap_reaches_a_split_pane() {
 fn chat_width_drag_is_wired_from_the_edges_to_the_layout_file() {
     let render = include_str!("../dashboard_render.rs");
     let panes = include_str!("../dashboard_panes.rs");
+    // Multi-line shapes are pinned flat: the format pass wraps a long call or
+    // a literal across lines, and a pin that assumed one layout would fail on
+    // the next wrap while the wiring is intact.
+    let render_flat: String = render.split_whitespace().collect::<Vec<_>>().join(" ");
+    let panes_flat: String = panes.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        render.contains(
-            &[
-                "if self.screen == Screen::Chat && centred_chat {",
-                "self.chat_edge_strips(primary_width, container, chat_measure_px, cx)",
-            ]
-            .concat()
-        ),
-        "the strips exist for the centred chat only"
+        render_flat.contains(&[
+            "if self.screen == Screen::Chat && centred_chat {",
+            "let container = if topic_side.is_some() {",
+            "chat_measure_px + 2.0 * self.rem } else { primary_width };",
+            "if let Some((left, right_edge)) =",
+            "self.chat_edge_strips(primary_width, container, chat_measure_px, cx) {",
+            "right = right.child(left).child(right_edge); }",
+        ]
+        .join(" ")),
+        "the strips exist for the centred chat only, and are its last children"
     );
     assert!(
-        render.contains("right = right.child(left).child(right_edge);"),
-        "the strips are the column's last children"
-    );
-    assert!(
-        render.contains(
-            &[
-                "if let Some(drag) = this.chat_width_drag {",
-                "let outward = if drag.right { now - drag.from_x } else { drag.from_x - now };",
-                "Some(chat_width_dragged(drag.from_w, outward, drag.pane_width));",
-            ]
-            .concat()
-        ),
+        render_flat.contains(&[
+            "if let Some(drag) = this.chat_width_drag {",
+            "let now = f32::from(ev.position.x);",
+            "let outward = if drag.right { now - drag.from_x } else { drag.from_x - now };",
+            "this.chat_width =",
+            "Some(chat_width_dragged(drag.from_w, outward, drag.pane_width));",
+            "cx.notify();",
+        ]
+        .join(" ")),
         "the root move turns the travel into a width, mirrored for the left edge"
     );
     assert!(
-        render.contains(
-            &[
-                "if this.chat_width_drag.take().is_some() {",
-                "this.persist_layout();",
-            ]
-            .concat()
+        render_flat.contains(
+            "if this.chat_width_drag.take().is_some() { this.persist_layout(); }",
         ),
         "the release ends the drag and writes the width"
     );
     assert!(
-        panes.contains(
-            &[
-                "this.chat_width_drag = Some(ChatWidthDrag {",
-                "from_x: f32::from(window.mouse_position().x),",
-                "from_w: measure,",
-                "right,",
-                "pane_width,",
-            ]
-            .concat()
-        ),
+        panes_flat.contains(&[
+            "this.chat_width_drag = Some(ChatWidthDrag {",
+            "from_x: f32::from(window.mouse_position().x),",
+            "from_w: measure,",
+            "right,",
+            "pane_width, });",
+        ]
+        .join(" ")),
         "a strip's press records the edge, the pointer and the width"
     );
     // The strips straddle the column's edges: a 900px column centred in a
