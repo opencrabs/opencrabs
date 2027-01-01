@@ -186,7 +186,7 @@ impl Dashboard {
         for pane in self.pane_states.values() {
             let (editor, hint) = {
                 let pane = pane.read(cx);
-                let hint = self.pane_composer_hint(&pane);
+                let hint = self.pane_composer_hint(pane);
                 (pane.editor.clone(), hint)
             };
             editor.update(cx, |ed, cx| ed.set_placeholder(hint, cx));
