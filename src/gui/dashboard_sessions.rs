@@ -161,7 +161,7 @@ impl Dashboard {
     /// Parked work counts like `running_here` does: a leaf switched to another
     /// conversation is still running this one's turn (#2854), and a parked
     /// card that has ended is not work in flight (#2811).
-    pub(crate) fn pane_composer_hint(&self, pane: &PaneView, cx: &App) -> SharedString {
+    pub(crate) fn pane_composer_hint(&self, pane: &PaneView) -> SharedString {
         let parked = self
             .stashed
             .get(&pane.session)
@@ -186,7 +186,7 @@ impl Dashboard {
         for pane in self.pane_states.values() {
             let (editor, hint) = {
                 let pane = pane.read(cx);
-                let hint = self.pane_composer_hint(&pane, cx);
+                let hint = self.pane_composer_hint(&pane);
                 (pane.editor.clone(), hint)
             };
             editor.update(cx, |ed, cx| ed.set_placeholder(hint, cx));
