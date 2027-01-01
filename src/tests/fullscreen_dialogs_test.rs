@@ -276,6 +276,11 @@ async fn sessions_row_badges_follow_width_tiers() {
     s.model = Some("flash".to_string());
     s.token_count = 4_657_300;
     s.project_id = Some(project_id);
+    // The row prints the fixture's own updated_at, so both stamps come from
+    // that value with the renderer's format. A year typed here held for 366
+    // days and then failed every run of the next one.
+    let day = s.updated_at.format("%Y-%m-%d").to_string();
+    let stamp = s.updated_at.format("%Y-%m-%d %H:%M").to_string();
     app.sessions = vec![s];
     app.project_name_cache
         .insert(project_id, "crabsland".to_string());
@@ -284,7 +289,7 @@ async fn sessions_row_badges_follow_width_tiers() {
     let narrow = row_text(&draw(&mut app, 90, 20), 0, 90);
     assert!(narrow.contains("CrabDev"), "{narrow:?}");
     assert!(
-        !narrow.contains("2026-") && !narrow.contains("total"),
+        !narrow.contains(&day) && !narrow.contains("total"),
         "90 cols must stay at clock-only: {narrow:?}"
     );
     assert!(
@@ -299,7 +304,7 @@ async fn sessions_row_badges_follow_width_tiers() {
     // 100..119: full timestamp and cumulative tokens, still no provider.
     let medium = row_text(&draw(&mut app, 110, 20), 0, 110);
     assert!(
-        medium.contains("2026-") && medium.contains("total"),
+        medium.contains(&stamp) && medium.contains("total"),
         "110 cols must show the full timestamp and total tokens: {medium:?}"
     );
     assert!(
@@ -713,6 +718,9 @@ async fn sessions_columns_do_not_shift_between_rows() {
     rich.provider_name = Some("opencrabs".to_string());
     rich.model = Some("flash".to_string());
     rich.token_count = 4_657_300;
+    // One stamp on both rows; look for that stamp, not for a year typed
+    // into the source.
+    let stamp = bare.updated_at.format("%Y-%m-%d %H:%M").to_string();
     app.sessions = vec![bare, rich];
 
     let (w, h) = (160u16, 20u16);
@@ -729,7 +737,7 @@ async fn sessions_columns_do_not_shift_between_rows() {
         .unwrap_or_else(|| panic!("rich row missing: {rows:?}"));
 
     let date_of = |row: &str| {
-        row.find("2026-")
+        row.find(&stamp)
             .unwrap_or_else(|| panic!("no date on row: {row:?}"))
     };
     assert_eq!(
