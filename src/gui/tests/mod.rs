@@ -37,6 +37,7 @@ mod models_card_box_test;
 mod numbered_jump_chord_test;
 mod onboard_voice_flow_test;
 mod onboard_voice_test;
+mod pane_composer_hint_test;
 mod plan_strip_test;
 mod pool_door_test;
 // A topic's active plan keeps its parent's card on the rail (#3513).

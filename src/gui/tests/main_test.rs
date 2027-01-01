@@ -2407,14 +2407,15 @@ fn the_field_keeps_its_own_keys_and_the_line_carries_the_work() {
         !dock.contains(".rounded("),
         "and no radius of its own, or the two corners would fight"
     );
-    // The field's own hint still reaches every composer, panes included.
+    // The field's own hint reaches the window composer; each split pane reads
+    // its own session instead of inheriting the window's turn (#3581).
     assert!(
         include_str!("../editor.rs").contains("fn set_placeholder("),
         "the field still paints its own hint"
     );
     assert!(
         include_str!("../chat_leaf.rs").contains("fn sync_composer_hint("),
-        "and the window still paints it on the field and every pane"
+        "and the window paints its own field; each pane gets its own line"
     );
     // The card never repeats them: a line already on screen does not need a
     // second home.
