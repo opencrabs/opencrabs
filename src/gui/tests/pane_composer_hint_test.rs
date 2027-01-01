@@ -26,9 +26,18 @@ fn an_idle_pane_never_wears_the_busy_rotation() {
 
 #[test]
 fn a_busy_pane_rotates_only_its_own_copy() {
-    assert_eq!(composer_hint_for_tick(true, 0, false, 0), BUSY_COMPOSER_COPY[0]);
-    assert_eq!(composer_hint_for_tick(true, 0, false, 80), BUSY_COMPOSER_COPY[1]);
-    assert_eq!(composer_hint_for_tick(true, 0, false, 160), BUSY_COMPOSER_COPY[2]);
+    assert_eq!(
+        composer_hint_for_tick(true, 0, false, 0),
+        BUSY_COMPOSER_COPY[0]
+    );
+    assert_eq!(
+        composer_hint_for_tick(true, 0, false, 80),
+        BUSY_COMPOSER_COPY[1]
+    );
+    assert_eq!(
+        composer_hint_for_tick(true, 0, false, 160),
+        BUSY_COMPOSER_COPY[2]
+    );
     // A queued follow up replaces the rotation with the queue line, so the
     // pane never claims work it is not doing.
     assert!(composer_hint_for_tick(true, 2, false, 0).contains("queued 2"));
@@ -41,7 +50,10 @@ fn each_pane_hint_reads_its_own_session() {
         .split("fn pane_composer_hint(")
         .nth(1)
         .expect("the per-pane hint helper exists");
-    assert!(helper.contains("pane.busy"), "the pane's own turn feeds the hint");
+    assert!(
+        helper.contains("pane.busy"),
+        "the pane's own turn feeds the hint"
+    );
     assert!(
         helper.contains("queue_snapshot(pane.session)"),
         "the pane's own queue feeds the hint, not the window's strip"
@@ -62,8 +74,14 @@ fn each_pane_hint_reads_its_own_session() {
         !sync.contains("&panes"),
         "the window hint is no longer broadcast to every pane"
     );
-    assert!(sync.contains("pane_composer_hint("), "each pane gets its own hint");
-    assert!(sync.contains("set_placeholder("), "painted on the pane's own field");
+    assert!(
+        sync.contains("pane_composer_hint("),
+        "each pane gets its own hint"
+    );
+    assert!(
+        sync.contains("set_placeholder("),
+        "painted on the pane's own field"
+    );
 
     let leaf = include_str!("../chat_leaf.rs");
     assert!(

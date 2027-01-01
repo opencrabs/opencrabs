@@ -370,6 +370,7 @@ impl Composer {
             return;
         }
         self.hint_painted = Some(hint.clone());
-        self.editor.update(cx, |ed, cx| ed.set_placeholder(hint, cx));
+        self.editor
+            .update(cx, |ed, cx| ed.set_placeholder(hint, cx));
     }
 }
