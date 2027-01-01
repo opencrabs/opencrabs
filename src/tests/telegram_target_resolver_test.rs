@@ -33,11 +33,16 @@ fn error_text(r: crate::brain::tools::r#trait::ToolResult) -> String {
 async fn new_target_honours_explicit_chat_and_thread() {
     // Explicit `chat_id` + explicit `thread_id`: both used verbatim — the
     // cron-posting shape ("release notes in #announcements").
-    let input = json!({ "chat_id": 5, "thread_id": 17 });
+    //
+    // The chat id is a GROUP (negative) on purpose: since 2027-01-01 a
+    // topic id paired with a private chat (positive id) is refused, and
+    // this test's subject is that an explicit pair is honoured verbatim,
+    // not the DM guard.
+    let input = json!({ "chat_id": -1_005_642_213_292_i64, "thread_id": 17 });
     let target = resolve_new_target(&input, Uuid::nil(), &empty_state())
         .await
         .expect("explicit chat must resolve");
-    assert_eq!(target.chat_id, 5);
+    assert_eq!(target.chat_id, -1_005_642_213_292);
     assert_eq!(target.thread_id, Some(ThreadId(MessageId(17))));
 }
 
@@ -45,17 +50,22 @@ async fn new_target_honours_explicit_chat_and_thread() {
 async fn new_target_inherits_session_origin_topic() {
     // No explicit thread_id: the resolver inherits the topic this session
     // started in (#450), so a reply routes back to its own topic.
+    //
+    // Group chat (negative id): topic inheritance is a forum concept, and a
+    // private chat carries no topics — a DM session binding with a topic is
+    // poisoned state that resolve_new_target now drops to None instead of
+    // riding along to the wire (see telegram_dm_thread_guard_test).
     let state = empty_state();
     let session_id = Uuid::from_u128(0xABCD);
     state
-        .register_session_chat(session_id, 12345, Some(42))
+        .register_session_chat(session_id, -1_005_642_213_292, Some(42))
         .await;
 
-    let input = json!({ "chat_id": 12345 });
+    let input = json!({ "chat_id": -1_005_642_213_292_i64 });
     let target = resolve_new_target(&input, session_id, &state)
         .await
         .expect("session chat must resolve");
-    assert_eq!(target.chat_id, 12345);
+    assert_eq!(target.chat_id, -1_005_642_213_292);
     assert_eq!(target.thread_id, Some(ThreadId(MessageId(42))));
 }
 

@@ -219,6 +219,11 @@ pub(crate) struct ChatTarget {
 /// precedence, both in one place (#1080). A caller cannot take the chat and
 /// skip the topic decision — the decision is already made by the time the
 /// `NewTarget` is in hand.
+///
+/// A private chat (`chat_id > 0`) has no forum topics, so this is also where
+/// a topic is checked against the chat it is about to be sent to: an EXPLICIT
+/// `thread_id` there is refused (see the guard body for the 2027-01-01
+/// wrong-chat incident), and a derived one is dropped to `None`.
 #[allow(clippy::result_large_err)]
 pub(crate) async fn resolve_new_target(
     input: &Value,
@@ -226,7 +231,36 @@ pub(crate) async fn resolve_new_target(
     state: &TelegramState,
 ) -> std::result::Result<NewTarget, ToolResult> {
     let chat_id = chat_or_err(input, state, session_id).await?;
-    let thread_id = resolve_thread_id(input, chat_id, session_id, state).await;
+    let explicit_thread = input.get("thread_id").and_then(value_as_i64).is_some();
+    let mut thread_id = resolve_thread_id(input, chat_id, session_id, state).await;
+    // A private chat has no forum topics — Telegram's id space makes this
+    // checkable locally: private chats are positive, groups/supergroups/
+    // channels negative (see `poll_answer.rs` and `resume.rs`, which both
+    // treat `chat_id > 0` as "private chat").
+    //
+    // On 2027-01-01 a `send_document` went out with the owner's DM chat id
+    // and a topic id belonging to the forum group: Telegram answered
+    // `Bad Request: message thread not found`, the stale-topic ladder then
+    // retried unthreaded, and the file landed in the DM — the wrong
+    // destination entirely, reported as a success. Refusing an EXPLICIT
+    // topic here turns that silent wrong-chat landing into an error the
+    // caller can act on, before any wire call.
+    if chat_id > 0
+        && let Some(tid) = thread_id
+    {
+        if explicit_thread {
+            return Err(ToolResult::error(format!(
+                "chat {chat_id} is a private chat and has no topics, so thread_id {} cannot exist there. Drop thread_id to address the DM; a topic id belongs to the negative group chat id it came from.",
+                tid.0.0
+            )));
+        }
+        // Not asked for: a topic inherited from the session binding in a DM
+        // is poisoned state (the #116 chain), not a routing instruction.
+        // Drop it instead of refusing — refusing would fail a send that the
+        // caller never asked to be threaded, and a DM send with no thread is
+        // the correct destination.
+        thread_id = None;
+    }
     Ok(NewTarget { chat_id, thread_id })
 }
 
