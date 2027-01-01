@@ -7,6 +7,8 @@
 
 // The cache breakdown is themed and its Esc returns to Usage (#3499).
 mod breakdown_test;
+// The turn settle wait is paced, bounded and survives its own count (#3579).
+mod chat_leaf_test;
 mod command_palette_test;
 mod composer_draft_test;
 // A Finder drop puts a folder path in the composer as text (#3491).
