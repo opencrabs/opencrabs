@@ -6171,7 +6171,7 @@ mod tests {
             "a live take no longer turns the composer into the block"
         );
         assert!(
-            render.contains("VoicePhase::Recording | VoicePhase::Finishing"),
+            render.contains("VoicePhase::Recording|VoicePhase::Finishing"),
             "the block is not gated on the phases that own it"
         );
         let body = src
