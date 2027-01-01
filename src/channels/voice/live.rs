@@ -109,12 +109,8 @@ fn run_worker(cfg: VoiceConfig, feed: Receiver<Vec<f32>>, caps: Sender<LiveCapti
     let mut session = None;
     let mut warmup: Vec<f32> = Vec::new();
 
-    loop {
-        let chunk = match feed.recv() {
-            Ok(chunk) => chunk,
-            // The window dropped the handle: the take is over, finish below.
-            Err(_) => break,
-        };
+    // Err means the window dropped the handle: the take is over, finish below.
+    while let Ok(chunk) = feed.recv() {
         if session.is_none() {
             warmup.extend_from_slice(&chunk);
             if warmup.len() < tinyasr::SAMPLE_RATE as usize {
