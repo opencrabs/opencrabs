@@ -353,32 +353,23 @@ impl Composer {
         }
     }
 
-    /// Paint the hint under the caret: the window's own field and each split
-    /// pane's, so a pane that takes the keyboard already says the right thing.
-    /// Only a real state change touches them, because the placeholder is an
-    /// edit on every composer and a tick that repaints them all is a tick that
-    /// steals the frame (#2630).
+    /// Paint the hint under the caret on the window's own field. Only a real
+    /// state change touches it, because the placeholder is an edit on the
+    /// composer and a tick that repaints it for nothing steals the frame
+    /// (#2630).
     ///
-    /// The panes come in as an argument: this leaf owns the window's field, not
-    /// the split tree, so the window hands it the fields it cannot reach.
+    /// Split panes are NOT painted here: each leaf owns its session and its
+    /// turn, so the window hands each pane its own hint (#3581). Broadcasting
+    /// the window's turn made an idle pane wear another session's busy copy.
     ///
     /// These are the field's own keys, not the task's (#3102). What the
     /// conversation needs is a card above the composer; what the field does is
     /// written where the caret is.
-    pub(crate) fn sync_composer_hint(
-        &mut self,
-        hint: SharedString,
-        panes: &[Entity<Editor>],
-        cx: &mut App,
-    ) {
+    pub(crate) fn sync_composer_hint(&mut self, hint: SharedString, cx: &mut App) {
         if self.hint_painted.as_ref() == Some(&hint) {
             return;
         }
         self.hint_painted = Some(hint.clone());
-        self.editor
-            .update(cx, |ed, cx| ed.set_placeholder(hint.clone(), cx));
-        for editor in panes {
-            editor.update(cx, |ed, cx| ed.set_placeholder(hint.clone(), cx));
-        }
+        self.editor.update(cx, |ed, cx| ed.set_placeholder(hint, cx));
     }
 }

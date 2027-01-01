@@ -154,14 +154,43 @@ impl Dashboard {
         )
     }
 
-    /// Paint the field's hint on the window's composer and every split pane's.
+    /// The hint a split leaf's empty field shows: its OWN session's work, not
+    /// the window's (#3581). A leaf showing an idle conversation must never
+    /// wear the busy rotation another pane's turn earns.
     ///
-    /// A no-op when the line did not change, so a tick cannot repaint every
-    /// field in the window for nothing (#2630).
+    /// Parked work counts like `running_here` does: a leaf switched to another
+    /// conversation is still running this one's turn (#2854), and a parked
+    /// card that has ended is not work in flight (#2811).
+    pub(crate) fn pane_composer_hint(&self, pane: &PaneView, cx: &App) -> SharedString {
+        let parked = self
+            .stashed
+            .get(&pane.session)
+            .is_some_and(|parked| parked.busy);
+        crate::composer_view::composer_hint_for_tick(
+            pane.busy || parked,
+            agent_bridge::queue_snapshot(pane.session).len(),
+            crate::composer_view::voice_ready(),
+            self.composer.anim_tick,
+        )
+    }
+
+    /// Paint the field's hint on the window's composer, and each split pane's
+    /// own hint on that pane's field (#3581).
+    ///
+    /// A no-op per field when the line did not change, so a tick cannot repaint
+    /// every field in the window for nothing (#2630).
     pub(crate) fn sync_composer_hint(&mut self, cx: &mut Context<Self>) {
         let hint = self.composer_hint();
-        let panes = self.pane_editors(cx);
-        self.composer.sync_composer_hint(hint.clone(), &panes, cx);
+        self.composer.sync_composer_hint(hint, cx);
+
+        for pane in self.pane_states.values() {
+            let (editor, hint) = {
+                let pane = pane.read(cx);
+                let hint = self.pane_composer_hint(&pane, cx);
+                (pane.editor.clone(), hint)
+            };
+            editor.update(cx, |ed, cx| ed.set_placeholder(hint, cx));
+        }
 
         if self.instance_remote_open() {
             let remote_hint = self.remote_transcript.as_ref().map_or_else(
