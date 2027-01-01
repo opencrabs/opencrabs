@@ -693,6 +693,8 @@ pub mod tasks_list_test;
 #[cfg(feature = "telegram")]
 pub mod telegram_callback_session_topic_test;
 pub mod telegram_cancel_token_no_drop_test;
+#[cfg(feature = "telegram")]
+pub mod telegram_dm_thread_guard_test;
 pub mod telegram_details_fallback_render_test;
 pub mod telegram_dispatcher_panic_test;
 pub mod telegram_draft_streaming_compat_test;
@@ -1274,6 +1276,7 @@ pub mod utf8_carry_test;
 pub mod variation_directive_test;
 pub mod voice_onboarding_test;
 pub mod voice_stt_dispatch_test;
+pub mod voice_tinyasr_3576_test;
 pub mod wait_agent_resolver_test;
 pub mod web_browser_routing_test;
 pub mod web_scrape_benchmark_test;

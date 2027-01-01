@@ -1660,6 +1660,21 @@ mod intermediate {
         std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000))
             .expect("seal the file");
 
+        // Mode bits only deny a read the kernel is willing to check. Root (and
+        // any process holding CAP_DAC_OVERRIDE) reads a 0000 file happily, so
+        // on such a host the seal below denies nothing and this pin cannot
+        // hold: without this guard the test fails and blames the probe for the
+        // caller's privileges. The Unreadable contract stays pinned under root
+        // by `an_unreadable_file_returns_a_failure_entry`, which points at a
+        // path that is gone rather than one that is sealed.
+        if std::fs::File::open(&sealed).is_ok() {
+            eprintln!(
+                "skipping the_probe_reports_an_unreadable_file_instead_of_its_bytes: \
+                 mode bits are not enforced for this user (running as root?)"
+            );
+            return;
+        }
+
         let files = vec![
             LocalFile {
                 path: good.clone(),

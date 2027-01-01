@@ -7,7 +7,7 @@ use super::wizard::OnboardingWizard;
 use crate::tui::provider_selector::CUSTOM_PROVIDER_IDX;
 
 const STT_GROQ_HEALTH: &str = "STT: Groq Whisper";
-const STT_LOCAL_HEALTH: &str = "STT: local Whisper";
+const STT_LOCAL_HEALTH: &str = "STT: local";
 const STT_OPENAI_HEALTH: &str = "STT: OpenAI-compatible";
 const STT_VOICEBOX_HEALTH: &str = "STT: Voicebox";
 const TTS_OPENAI_HEALTH: &str = "TTS: OpenAI";
@@ -313,32 +313,28 @@ impl OnboardingWizard {
         }
     }
 
-    #[cfg(feature = "local-stt")]
     fn local_stt_health(&self) -> HealthStatus {
-        use crate::channels::voice::local_whisper::{LOCAL_MODEL_PRESETS, is_model_downloaded};
-
-        let Some(preset) = LOCAL_MODEL_PRESETS.get(self.selected_local_stt_model) else {
+        let options = crate::channels::voice::local_presets::local_stt_options();
+        if options.is_empty() {
             return HealthStatus::Fail(
-                "The selected Whisper model is invalid. Return to Voice setup and reselect it."
+                "This build has no local STT support. Choose a remote STT provider or rebuild with local-stt or local-stt-tinyasr."
+                    .into(),
+            );
+        }
+        let Some(option) = options.get(self.selected_local_stt_model) else {
+            return HealthStatus::Fail(
+                "The selected local STT model is invalid. Return to Voice setup and reselect it."
                     .into(),
             );
         };
-        if is_model_downloaded(preset) {
+        if crate::channels::voice::local_presets::is_local_stt_downloaded(option) {
             HealthStatus::Pass
         } else {
             HealthStatus::Fail(format!(
-                "Whisper model '{}' is not fully downloaded. Return to Voice setup and fetch it.",
-                preset.label
+                "Local STT model '{}' is not fully downloaded. Return to Voice setup and fetch it.",
+                option.label
             ))
         }
-    }
-
-    #[cfg(not(feature = "local-stt"))]
-    fn local_stt_health(&self) -> HealthStatus {
-        HealthStatus::Fail(
-            "This build has no local STT support. Choose a remote STT provider or rebuild with local-stt."
-                .into(),
-        )
     }
 
     fn tts_health(&self) -> HealthStatus {
@@ -897,7 +893,8 @@ impl OnboardingWizard {
                     self.stt_provider,
                     SttReady {
                         groq_key: groq_key_exists,
-                        local: crate::channels::voice::local_stt_available(),
+                        local: crate::channels::voice::local_stt_available()
+                            || crate::channels::voice::tinyasr_stt_available(),
                         openai_compatible: !self.stt_openai_compat_base_url.is_empty(),
                         voicebox: !self.stt_voicebox_base_url.is_empty(),
                     },
@@ -947,7 +944,10 @@ impl OnboardingWizard {
             }
             SttProvider::Local => {
                 let model = cfg_feature_stt_model(self.selected_local_stt_model);
-                format!("local whisper, model {model}")
+                let engine = crate::channels::voice::local_presets::find_local_stt_option(&model)
+                    .map(|o| o.engine_word())
+                    .unwrap_or("whisper");
+                format!("local {engine}, model {model}")
             }
             SttProvider::OpenAiCompatible => format!(
                 "openai-compatible {} ({}), {}",
@@ -1433,17 +1433,9 @@ impl OnboardingWizard {
                 &(self.stt_provider == SttProvider::Local).to_string()
             );
             if self.stt_provider == SttProvider::Local {
-                #[cfg(feature = "local-stt")]
-                {
-                    use crate::channels::voice::local_whisper::LOCAL_MODEL_PRESETS;
-                    if self.selected_local_stt_model < LOCAL_MODEL_PRESETS.len() {
-                        try_write!(
-                            write_errors,
-                            "providers.stt.local",
-                            "model",
-                            LOCAL_MODEL_PRESETS[self.selected_local_stt_model].id
-                        );
-                    }
+                let options = crate::channels::voice::local_presets::local_stt_options();
+                if let Some(option) = options.get(self.selected_local_stt_model) {
+                    try_write!(write_errors, "providers.stt.local", "model", option.id);
                 }
             }
 
@@ -1506,7 +1498,8 @@ impl OnboardingWizard {
                 self.stt_provider,
                 super::voice_chain::SttReady {
                     groq_key: groq_key_exists,
-                    local: crate::channels::voice::local_stt_available(),
+                    local: crate::channels::voice::local_stt_available()
+                        || crate::channels::voice::tinyasr_stt_available(),
                     openai_compatible: !self.stt_openai_compat_base_url.is_empty(),
                     voicebox: !self.stt_voicebox_base_url.is_empty(),
                 },
@@ -2028,22 +2021,14 @@ fn key_state_line(input: &str) -> &'static str {
     }
 }
 
-/// The local whisper model id a voice save would write, for the review row.
-/// `None` outside the local-stt build, where the write skips the field.
-#[cfg(feature = "local-stt")]
+/// The local STT model id a voice save would write, for the review row.
+/// "(unset)" when the index is out of range or no local engine is compiled
+/// in, mirroring the write, which skips the field in those cases.
 fn cfg_feature_stt_model(index: usize) -> String {
-    use crate::channels::voice::local_whisper::LOCAL_MODEL_PRESETS;
-    // Mirror the write: an out-of-range index writes nothing, so the preview
-    // says "(unset)" rather than inventing a model.
-    LOCAL_MODEL_PRESETS
+    crate::channels::voice::local_presets::local_stt_options()
         .get(index)
-        .map(|p| p.id.to_string())
+        .map(|o| o.id.to_string())
         .unwrap_or_else(|| "(unset)".to_string())
-}
-
-#[cfg(not(feature = "local-stt"))]
-fn cfg_feature_stt_model(_index: usize) -> String {
-    "(unset)".to_string()
 }
 
 /// The local voice id (Piper or Kokoro) a voice save would write, for the

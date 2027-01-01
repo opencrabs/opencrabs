@@ -42,6 +42,7 @@ fn vertical_maximization_keeps_the_normal_bounds_in_the_file() {
         false,
         &Default::default(),
         None,
+        None,
     );
     let loaded = load(&path).expect("saved vertical-maximized frame");
     assert_eq!(loaded.window, Some(observed));
@@ -74,6 +75,7 @@ fn an_ordinary_resize_replaces_the_saved_bounds() {
         true,
         false,
         &Default::default(),
+        None,
         None,
     );
     assert_eq!(load(&path).and_then(|saved| saved.window), Some(expected));

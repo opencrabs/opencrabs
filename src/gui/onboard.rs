@@ -66,11 +66,12 @@ pub enum ChoiceRow {
     Mode(WizardMode),
     Stt(SttProvider),
     Tts(TtsProvider),
-    /// A Whisper model size, by index into `LOCAL_MODEL_PRESETS`. Only painted
-    /// when the transcription engine is Whisper, which is why the row model
-    /// carries it: without it the arrows could not reach the sizes at all.
+    /// A local STT model, by index into the unified local list (TinyASR
+    /// first, then whisper sizes). Only painted when the transcription
+    /// engine is Local, which is why the row model carries it: without it
+    /// the arrows could not reach the models at all.
     Model(usize),
-    /// Fetch the picked Whisper model when its cache is incomplete.
+    /// Fetch the picked local STT model when its cache is incomplete.
     SttDownload,
     /// A voice in the active speech engine's list, by index into that engine's
     /// own options. The list changes with the engine, so the index is only
@@ -84,7 +85,7 @@ pub enum ChoiceRow {
 /// here, so a click and an Enter cannot save different things (#3262).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VoicePick {
-    /// A Whisper model size, by index into `LOCAL_MODEL_PRESETS`.
+    /// A local STT model, by index into the unified local list.
     SttModel(usize),
     /// An [OI] voice name.
     TtsVoice(String),
@@ -102,10 +103,11 @@ pub struct VoiceConfirm {
     pub pick: VoicePick,
 }
 
-/// How many Whisper sizes the step offers. A free function so the row model
-/// and the paint read the same list, and so the count has one home.
-pub fn whisper_model_count() -> usize {
-    opencrabs::channels::voice::local_whisper::LOCAL_MODEL_PRESETS.len()
+/// How many local STT models the step offers (TinyASR plus whisper sizes,
+/// #3576). A free function so the row model and the paint read the same
+/// list, and so the count has one home.
+pub fn local_stt_model_count() -> usize {
+    opencrabs::channels::voice::local_presets::local_stt_options().len()
 }
 
 /// One row in the voice list: index in the engine's options, label, whether
@@ -208,7 +210,7 @@ pub struct Onboard {
     /// use its actual start, not pretend it was row zero.
     pub voice_scroll_offset: Option<usize>,
     /// Enter or Space on the fetch row asks Dashboard to open the existing
-    /// Whisper confirmation dialog after the key has been handled (#3355).
+    /// Local STT confirmation dialog after the key has been handled (#3355).
     stt_download_requested: bool,
     /// Voicebox has no local voice rows. These one-shot requests connect its
     /// engine row to the model-readiness or audible-preview worker (#3357).
@@ -578,10 +580,10 @@ impl Onboard {
                 for (provider, _, _) in self.stt_options() {
                     rows.push(ChoiceRow::Stt(provider));
                 }
-                // The Whisper sizes sit between the engines they belong to and
-                // the speech list, so the arrows reach them on the way down.
+                // The local STT models sit between the engines they belong to
+                // and the speech list, so the arrows reach them on the way down.
                 if w.stt_provider == SttProvider::Local {
-                    for index in 0..whisper_model_count() {
+                    for index in 0..local_stt_model_count() {
                         rows.push(ChoiceRow::Model(index));
                     }
                     if !w.stt_model_downloaded {
@@ -822,7 +824,7 @@ impl Onboard {
 
     /// The rows the picked voice engines actually ask for. The terminal paints
     /// only the fields of the provider that is on, so a Groq key never shows up
-    /// while Whisper-on-device is selected; a fixed list of eight would ask for
+    /// while local STT is selected; a fixed list of eight would ask for
     /// keys nothing is going to read.
     pub fn voice_slots(&self) -> Vec<(&'static str, TextTarget)> {
         use TextTarget::*;
@@ -886,7 +888,15 @@ impl Onboard {
         let w = &self.wizard;
         let mut notes = Vec::new();
         if w.stt_provider == SttProvider::Local {
-            notes.push("whisper runs on this machine, no key and no endpoint to type");
+            let engine = opencrabs::channels::voice::local_presets::local_stt_options()
+                .get(w.selected_local_stt_model)
+                .map(|o| o.engine_word())
+                .unwrap_or("whisper");
+            let note = match engine {
+                "tinyasr" => "tinyasr runs on this machine, no key and no endpoint to type",
+                _ => "whisper runs on this machine, no key and no endpoint to type",
+            };
+            notes.push(note);
         }
         if w.tts_provider == TtsProvider::Local {
             notes.push("piper speaks on this machine, free and offline");
@@ -959,17 +969,18 @@ impl Onboard {
             .map(|v| v.id.to_string())
     }
 
-    /// The Whisper model sizes, with the one currently picked marked. Same
+    /// The local STT models, with the one currently picked marked. Same
     /// shape as `kokoro_voice_options`: the window paints the rows the
-    /// terminal walks with the arrows, from the same `LOCAL_MODEL_PRESETS`.
-    /// Pick a Whisper model size from the window. The apply path at
-    /// config.rs:940 reads `selected_local_stt_model` (the index), so a click
-    /// must land there, or the dot moves and nothing persists.
+    /// terminal walks with the arrows, from the same unified list (#3576).
+    /// Pick a local STT model from the window. The apply path reads
+    /// `selected_local_stt_model` (the index), so a click must land there,
+    /// or the dot moves and nothing persists.
     pub fn set_stt_model(&mut self, index: usize) {
-        use opencrabs::channels::voice::local_whisper::{LOCAL_MODEL_PRESETS, is_model_downloaded};
-        if index < LOCAL_MODEL_PRESETS.len() {
+        let options = opencrabs::channels::voice::local_presets::local_stt_options();
+        if let Some(option) = options.get(index) {
             self.wizard.selected_local_stt_model = index;
-            self.wizard.stt_model_downloaded = is_model_downloaded(&LOCAL_MODEL_PRESETS[index]);
+            self.wizard.stt_model_downloaded =
+                opencrabs::channels::voice::local_presets::is_local_stt_downloaded(option);
             self.wizard.stt_model_download_error = None;
         }
     }
@@ -1243,20 +1254,24 @@ impl Onboard {
         }
     }
 
-    /// A Whisper size pick, held for the confirm dialog.
+    /// A local STT model pick, held for the confirm dialog.
     pub fn request_stt_model(&mut self, index: usize) {
-        let Some(preset) =
-            opencrabs::channels::voice::local_whisper::LOCAL_MODEL_PRESETS.get(index)
-        else {
+        let options = opencrabs::channels::voice::local_presets::local_stt_options();
+        let Some(option) = options.get(index) else {
             return;
         };
         self.voice_confirm = Some(VoiceConfirm {
-            label: format!("whisper \u{b7} {} ({})", preset.label, preset.size_label),
+            label: format!(
+                "{} \u{b7} {} ({})",
+                option.engine_word(),
+                option.label,
+                option.size_label
+            ),
             pick: VoicePick::SttModel(index),
         });
     }
 
-    /// Ask Dashboard to open the Whisper fetch confirmation. An active or
+    /// Ask Dashboard to open the local STT fetch confirmation. An active or
     /// complete download never queues another request.
     pub fn request_stt_download(&mut self) {
         if self.wizard.stt_model_downloaded || self.wizard.stt_model_download_progress.is_some() {
@@ -1654,7 +1669,10 @@ impl Onboard {
         // A brain the wizard already wrote on its own step is not written a
         // second time here. When generation failed, the prompt survives, so
         // finishing retries the writer instead of leaving the prose unused.
-        let brain_prompt = if self.wizard.brain_generated {
+        // A quick jump is a settings save, never a brain step: its about
+        // fields are only the USER.md preview that from_config seeds, so it
+        // must not carry a prompt and regenerate the files (#3577).
+        let brain_prompt = if self.wizard.quick_jump || self.wizard.brain_generated {
             None
         } else {
             self.brain_prompt()
@@ -1680,16 +1698,19 @@ impl Onboard {
     /// The transcription choices the terminal offers, with its labels and the
     /// one currently selected. Local is offered only when this build carries it.
     pub fn stt_options(&self) -> Vec<(SttProvider, &'static str, bool)> {
-        SttProvider::available(cfg!(feature = "local-stt"))
-            .iter()
-            .map(|provider| {
-                (
-                    *provider,
-                    provider.label(),
-                    *provider == self.wizard.stt_provider,
-                )
-            })
-            .collect()
+        SttProvider::available(
+            opencrabs::channels::voice::local_stt_available()
+                || opencrabs::channels::voice::tinyasr_stt_available(),
+        )
+        .iter()
+        .map(|provider| {
+            (
+                *provider,
+                provider.label(),
+                *provider == self.wizard.stt_provider,
+            )
+        })
+        .collect()
     }
 
     pub fn set_stt_provider(&mut self, provider: SttProvider) {
@@ -3046,6 +3067,24 @@ mod tests {
     }
 
     #[test]
+    fn a_quick_jump_save_never_carries_a_brain_prompt() {
+        let dir = home();
+        with_home_override(dir.path().to_path_buf(), || {
+            let mut onboard = Onboard::open_at(OnboardingStep::VoiceSetup);
+            // from_config seeds about_me from the existing USER.md preview on
+            // a finished install. That preview is not a filled-in brain step,
+            // so the save must not fire the writer (#3577).
+            onboard.wizard.about_me = "I run two companies and I hate fluff.".into();
+            onboard.wizard.about_opencrabs = "the crab that ships".into();
+            assert_eq!(onboard.advance(), Advance::Done, "one Enter finishes it");
+            assert!(
+                matches!(onboard.finish(), Finish::Saved { brain_prompt: None }),
+                "a settings save must not regenerate the brain files"
+            );
+        });
+    }
+
+    #[test]
     fn arrows_move_the_mode_row_and_pick_it() {
         let dir = home();
         with_home_override(dir.path().to_path_buf(), || {
@@ -3072,10 +3111,10 @@ mod tests {
             let mut onboard = Onboard::open_at(OnboardingStep::VoiceSetup);
             let engines = onboard.stt_options();
             assert!(engines.len() > 1, "the step offers more than one engine");
-            // Whisper's sizes only paint while the on-machine engine is on, so
-            // they are part of the walk in exactly that case.
+            // The local models only paint while the on-machine engine is on,
+            // so they are part of the walk in exactly that case.
             let sizes = if onboard.wizard.stt_provider == SttProvider::Local {
-                whisper_model_count()
+                local_stt_model_count()
             } else {
                 0
             };

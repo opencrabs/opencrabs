@@ -7,6 +7,8 @@
 
 // The cache breakdown is themed and its Esc returns to Usage (#3499).
 mod breakdown_test;
+// The turn settle wait is paced, bounded and survives its own count (#3579).
+mod chat_leaf_test;
 mod command_palette_test;
 mod composer_draft_test;
 // A Finder drop puts a folder path in the composer as text (#3491).
@@ -35,6 +37,7 @@ mod models_card_box_test;
 mod numbered_jump_chord_test;
 mod onboard_voice_flow_test;
 mod onboard_voice_test;
+mod pane_composer_hint_test;
 mod plan_strip_test;
 mod pool_door_test;
 // A topic's active plan keeps its parent's card on the rail (#3513).

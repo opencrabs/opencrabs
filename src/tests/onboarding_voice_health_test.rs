@@ -97,7 +97,7 @@ fn invalid_enabled_local_whisper_selection_cannot_pass() {
 
         wait_for_health(&mut wizard);
 
-        let status = voice_status(&wizard, "STT: local Whisper");
+        let status = voice_status(&wizard, "STT: local");
         assert!(matches!(status, HealthStatus::Fail(_)), "{status:?}");
         assert!(!wizard.all_health_passed());
     });

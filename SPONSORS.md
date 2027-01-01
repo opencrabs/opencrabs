@@ -21,9 +21,9 @@ Numbers below are derived from [`sponsors.json`](sponsors.json) as of **December
 |---|---|---|---|
 | [Adolfo Usier](https://github.com/adolfousier) | Creator, maintainer | February 14, 2026 | February 14, 2026 |
 | [Daniel Carneiro](https://github.com/loonix) | Core maintainer | August 12, 2026 | August 27, 2026 |
-| Miguel Carneiro | Financial sponsor | August 12, 2026 | No code |
-| Siscore | Financial sponsor | December 20, 2026 | No code |
-| Adi | Financial sponsor | December 22, 2026 | No code |
+| [Miguel Carneiro](https://x.com/mig4ng) | Financial sponsor | August 12, 2026 | No code |
+| [Ziscode](https://t.me/ziscode) | Financial sponsor | December 20, 2026 | No code |
+| [Adi Syafriadi](https://github.com/adi805) | Contributor, sponsor | December 22, 2026 | July 16, 2026 |
 
 ## Contributions
 
@@ -41,8 +41,8 @@ Numbers below are derived from [`sponsors.json`](sponsors.json) as of **December
 | November 21, 2026 | Adolfo Usier | $30 | Free model access for every user, built-in provider |
 | November 25, 2026 | Daniel Carneiro | $25 | Free model access for every user, built-in provider |
 | December 8, 2026 | Adolfo Usier | $25 | Free model access for every user, built-in provider |
-| December 20, 2026 | Siscore | $25 | Free model access for every user, built-in provider |
-| December 22, 2026 | Adi | $10 | Free model access for every user, built-in provider |
+| December 20, 2026 | Ziscode | $25 | Free model access for every user, built-in provider |
+| December 22, 2026 | Adi Syafriadi | $10 | Free model access for every user, built-in provider |
 
 ## Subscriptions paid directly
 

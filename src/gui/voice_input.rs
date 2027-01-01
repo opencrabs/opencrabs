@@ -35,6 +35,7 @@
 //! travels with the project instead of piling up in one profile-wide `voice/`
 //! drawer. Only a session with no project falls back to `<profile home>/voice/`.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -43,6 +44,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, StreamConfig};
+#[cfg(feature = "local-stt-tinyasr")]
+use opencrabs::channels::voice::LiveTranscription;
 use opencrabs::config::Config;
 use uuid::Uuid;
 
@@ -153,6 +156,15 @@ pub(crate) struct Spoken {
     pub(crate) wire: Option<PathBuf>,
 }
 
+/// The live caption text while a take is recording (#3578): the final words
+/// so far and the open sentence. A plain preview, never the sent text. Always
+/// defined so the composer's field needs no feature gate; it stays `None`
+/// without TinyASR live captions.
+pub(crate) struct LiveText {
+    pub(crate) committed: String,
+    pub(crate) partial: String,
+}
+
 /// One recording in flight.
 ///
 /// Dropping it stops the microphone: the stop flag is the only thing the
@@ -166,6 +178,15 @@ pub(crate) struct Capture {
     /// window reads a snapshot instead of racing the device.
     levels: Arc<Mutex<Vec<f32>>>,
     started: Instant,
+    /// Set when the worker's sender drops without a Finished (a panic or an
+    /// unwind): the channel is disconnected and no event can ever arrive, so
+    /// the window must end the take itself instead of waiting forever (#3578).
+    gone: Cell<bool>,
+    /// The live caption worker (#3578), only when TinyASR is the primary and
+    /// the pack is on disk. The window polls it for the preview; the capture
+    /// thread feeds it. Dropping the Capture drops this, ending the session.
+    #[cfg(feature = "local-stt-tinyasr")]
+    live: Option<LiveTranscription>,
 }
 
 impl Capture {
@@ -181,9 +202,20 @@ impl Capture {
         let (tx, events) = channel();
         let flag = Arc::clone(&stop);
         let meter = Arc::clone(&levels);
+        // The live caption worker (#3578): only TinyASR opens one, and the
+        // capture thread tees 16 kHz chunks to it. Without the feature there is
+        // no worker and no tee, and the take stays batch-only as before.
+        #[cfg(feature = "local-stt-tinyasr")]
+        let (live, live_feed) = {
+            let worker = LiveTranscription::start(Config::current().voice_config());
+            let feed = worker.feed_sender();
+            (Some(worker), Some(feed))
+        };
+        #[cfg(not(feature = "local-stt-tinyasr"))]
+        let live_feed: Option<Sender<Vec<f32>>> = None;
         let spawned = std::thread::Builder::new()
             .name("gui-voice-capture".into())
-            .spawn(move || run(tx, flag, meter));
+            .spawn(move || run(tx, flag, meter, live_feed));
         if let Err(e) = spawned {
             let (tx, rx) = channel();
             let _ = tx.send(CaptureEvent::Finished(Err(format!(
@@ -194,6 +226,9 @@ impl Capture {
                 events: rx,
                 levels,
                 started: Instant::now(),
+                gone: Cell::new(false),
+                #[cfg(feature = "local-stt-tinyasr")]
+                live,
             };
         }
         Self {
@@ -201,6 +236,9 @@ impl Capture {
             events,
             levels,
             started: Instant::now(),
+            gone: Cell::new(false),
+            #[cfg(feature = "local-stt-tinyasr")]
+            live,
         }
     }
 
@@ -212,12 +250,38 @@ impl Capture {
         self.stop.store(true, Ordering::Relaxed);
     }
 
+    /// The newest live caption, if the worker produced one (#3578).
+    ///
+    /// Non-blocking, drained by the window's voice poll. `None` without a
+    /// TinyASR worker or when no new caption has arrived since the last poll.
+    #[cfg(feature = "local-stt-tinyasr")]
+    pub(crate) fn live_caption(&self) -> Option<LiveText> {
+        let caption = self.live.as_ref()?.try_next()?;
+        Some(LiveText {
+            committed: caption.committed,
+            partial: caption.partial,
+        })
+    }
+
     /// Take the next message, if there is one. Non-blocking.
     pub(crate) fn try_next(&self) -> Option<CaptureEvent> {
         match self.events.try_recv() {
             Ok(event) => Some(event),
-            Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => None,
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                // The worker is gone for good: remember it so the window can
+                // end the take instead of waiting for an event that can never
+                // arrive (#3578).
+                self.gone.set(true);
+                None
+            }
         }
+    }
+
+    /// True once the worker's sender has dropped without a Finished event.
+    /// The window reads this after draining `try_next` to recover the row.
+    pub(crate) fn worker_gone(&self) -> bool {
+        self.gone.get()
     }
 
     /// How long the microphone has been held, for the composer's counter.
@@ -608,8 +672,13 @@ fn transcribe_wav(wav: Vec<u8>) -> Result<(String, Option<String>), String> {
 const STACK_BYTES: usize = 4 * 1024 * 1024;
 
 /// The capture thread's body: open, record, encode, report.
-fn run(tx: Sender<CaptureEvent>, stop: Arc<AtomicBool>, meter: Arc<Mutex<Vec<f32>>>) {
-    if let Err(reason) = record(&tx, &stop, &meter) {
+fn run(
+    tx: Sender<CaptureEvent>,
+    stop: Arc<AtomicBool>,
+    meter: Arc<Mutex<Vec<f32>>>,
+    live_feed: Option<Sender<Vec<f32>>>,
+) {
+    if let Err(reason) = record(&tx, &stop, &meter, live_feed) {
         logging::error(&format!("voice capture: {reason}"));
         let _ = tx.send(CaptureEvent::Finished(Err(reason)));
     }
@@ -619,6 +688,7 @@ fn record(
     tx: &Sender<CaptureEvent>,
     stop: &Arc<AtomicBool>,
     meter: &Arc<Mutex<Vec<f32>>>,
+    live_feed: Option<Sender<Vec<f32>>>,
 ) -> Result<(), String> {
     let host = cpal::default_host();
     let device = host
@@ -656,12 +726,45 @@ fn record(
 
     let _ = tx.send(CaptureEvent::Started);
 
+    // The live caption tee (#3578): resample each tick's new samples to 16 kHz
+    // and feed the streaming worker. The raw buffer is untouched, so the WAV
+    // built on stop is still the batch resample of the whole take. A feed that
+    // fails (worker gone, or not TinyASR) disables the tee for the rest of the
+    // take; recording and the sent text never depend on it.
+    #[cfg(feature = "local-stt-tinyasr")]
+    let mut resampler = ChunkResampler::new(rate, TARGET_RATE);
+    #[cfg(feature = "local-stt-tinyasr")]
+    let mut cursor = 0usize;
+    #[cfg(feature = "local-stt-tinyasr")]
+    let mut live_feed = live_feed;
+    #[cfg(not(feature = "local-stt-tinyasr"))]
+    let _ = live_feed;
+
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(TICK);
         push_level(
             meter,
             f32::from_bits(peak.swap(0.0f32.to_bits(), Ordering::Relaxed)),
         );
+        #[cfg(feature = "local-stt-tinyasr")]
+        if let Some(sender) = live_feed.as_ref() {
+            let chunk16k = {
+                let raw = match buffer.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                if raw.len() > cursor {
+                    let mono_tick = to_mono(&raw[cursor..], channels);
+                    cursor = raw.len();
+                    resampler.push(&mono_tick)
+                } else {
+                    Vec::new()
+                }
+            };
+            if !chunk16k.is_empty() && sender.send(chunk16k).is_err() {
+                live_feed = None;
+            }
+        }
     }
 
     // Drop the stream before reading the buffer, so no callback is mid-push
@@ -879,6 +982,68 @@ pub(crate) fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
         out.push(a + (b - a) * frac);
     }
     out
+}
+
+/// Incremental linear resampler for the live caption tee (#3578).
+///
+/// The batch `resample` sees the whole take at once; the live tee sees ~20 ms
+/// chunks and must produce the same 16 kHz stream without rescanning from the
+/// start. It keeps a small pending window and a fractional position, emits
+/// every output sample whose two neighbours have arrived, and drains the
+/// consumed front. Equal rates copy. The last sample is held for the next
+/// chunk, so the preview can differ from the batch by at most that final
+/// sample, which never matters: the sent WAV is still the batch resample.
+#[cfg(feature = "local-stt-tinyasr")]
+pub(crate) struct ChunkResampler {
+    step: f64,
+    pos: f64,
+    pending: Vec<f32>,
+}
+
+#[cfg(feature = "local-stt-tinyasr")]
+impl ChunkResampler {
+    pub(crate) fn new(from: u32, to: u32) -> Self {
+        Self {
+            step: if to == 0 {
+                1.0
+            } else {
+                from as f64 / to as f64
+            },
+            pos: 0.0,
+            pending: Vec::new(),
+        }
+    }
+
+    /// Resample one mono chunk, returning the new target-rate samples.
+    pub(crate) fn push(&mut self, chunk: &[f32]) -> Vec<f32> {
+        if chunk.is_empty() {
+            return Vec::new();
+        }
+        if self.step == 1.0 {
+            return chunk.to_vec();
+        }
+        self.pending.extend_from_slice(chunk);
+        let mut out = Vec::new();
+        while (self.pos.floor() as usize + 1) < self.pending.len() {
+            let index = self.pos.floor() as usize;
+            let frac = (self.pos - index as f64) as f32;
+            let a = self.pending[index];
+            let b = self.pending[index + 1];
+            out.push(a + (b - a) * frac);
+            self.pos += self.step;
+        }
+        // The cursor can sit past the pending front: the loop stops as soon
+        // as an output sample lacks its right neighbour, and one `step` can
+        // overshoot the end (a 1025-sample tick at 48 kHz -> 16 kHz ends the
+        // cursor at 1026). Drain only what arrived; the overshoot carries as
+        // phase into the next chunk, so the stream stays continuous (#3578).
+        let consumed = (self.pos.floor() as usize).min(self.pending.len());
+        if consumed > 0 {
+            self.pending.drain(..consumed);
+            self.pos -= consumed as f64;
+        }
+        out
+    }
 }
 
 /// Fold f32 samples to the PCM16 the WAV and the voice note both carry.
@@ -1118,5 +1283,104 @@ mod tests {
             refused_take("Mic Array", &speech).is_none(),
             "speech-level input passes the guard"
         );
+    }
+
+    /// The live tee's incremental resampler agrees with the batch resample on
+    /// a ramp (#3578): every shared 16 kHz sample matches, and the chunked
+    /// stream is at most the final held sample short of the batch.
+    #[cfg(feature = "local-stt-tinyasr")]
+    #[test]
+    fn chunked_resample_matches_the_batch_resample() {
+        let input: Vec<f32> = (0..4800).map(|i| i as f32 / 4800.0).collect();
+        let batch = resample(&input, 48_000, TARGET_RATE);
+        let mut chunked = ChunkResampler::new(48_000, TARGET_RATE);
+        let mut got = Vec::new();
+        for piece in input.chunks(960) {
+            got.extend(chunked.push(piece));
+        }
+        let n = batch.len().min(got.len());
+        assert!(n > 0, "the ramp produced no samples");
+        for i in 0..n {
+            assert!((batch[i] - got[i]).abs() < 1e-4, "sample {i} drifted");
+        }
+        assert!(got.len() + 1 >= batch.len(), "the tee dropped samples");
+    }
+
+    /// Equal rates copy the chunk untouched, and an empty chunk yields nothing.
+    #[cfg(feature = "local-stt-tinyasr")]
+    #[test]
+    fn chunk_resampler_equal_rates_and_empty() {
+        let mut same = ChunkResampler::new(16_000, 16_000);
+        let chunk = vec![0.1f32, 0.2, 0.3];
+        assert_eq!(same.push(&chunk), chunk);
+        let mut down = ChunkResampler::new(48_000, TARGET_RATE);
+        assert!(down.push(&[]).is_empty());
+    }
+
+    /// The exact tick that panicked the capture thread (#3578): a 1025-sample
+    /// chunk at 48 kHz -> 16 kHz leaves the cursor at 1026, and the old
+    /// `drain(..1026)` on 1025 pending samples killed the worker mid-take.
+    /// The drain clamps to the front and carries the overshoot as phase.
+    #[cfg(feature = "local-stt-tinyasr")]
+    #[test]
+    fn chunk_resampler_clamps_the_drain_to_the_pending_front() {
+        let input: Vec<f32> = (0..3075).map(|i| i as f32 / 3075.0).collect();
+        let batch = resample(&input, 48_000, TARGET_RATE);
+        let mut chunked = ChunkResampler::new(48_000, TARGET_RATE);
+        let mut got = Vec::new();
+        for piece in input.chunks(1025) {
+            got.extend(chunked.push(piece));
+        }
+        let n = batch.len().min(got.len());
+        assert!(n > 0, "the ramp produced no samples");
+        for i in 0..n {
+            assert!((batch[i] - got[i]).abs() < 1e-4, "sample {i} drifted");
+        }
+        assert!(got.len() + 1 >= batch.len(), "the tee dropped samples");
+    }
+
+    /// Every chunk size keeps the drain in bounds and the stream continuous:
+    /// the overshoot class is not specific to 1025 (#3578).
+    #[cfg(feature = "local-stt-tinyasr")]
+    #[test]
+    fn chunk_resampler_survives_every_chunk_size() {
+        let input: Vec<f32> = (0..2048).map(|i| (i as f32 * 0.01).sin()).collect();
+        let batch = resample(&input, 48_000, TARGET_RATE);
+        for size in 1..=64usize {
+            let mut chunked = ChunkResampler::new(48_000, TARGET_RATE);
+            let mut got = Vec::new();
+            for piece in input.chunks(size) {
+                got.extend(chunked.push(piece));
+            }
+            let n = batch.len().min(got.len());
+            for i in 0..n {
+                assert!(
+                    (batch[i] - got[i]).abs() < 1e-4,
+                    "size {size} sample {i} drifted"
+                );
+            }
+            assert!(got.len() + 1 >= batch.len(), "size {size} dropped samples");
+        }
+    }
+
+    /// A worker that dies without a Finished drops its sender: the capture
+    /// must report itself gone so the composer can end the take (#3578).
+    #[test]
+    fn a_dead_worker_is_reported_gone() {
+        let (tx, rx) = channel();
+        let capture = Capture {
+            stop: Arc::new(AtomicBool::new(false)),
+            events: rx,
+            levels: Arc::new(Mutex::new(Vec::new())),
+            started: Instant::now(),
+            gone: Cell::new(false),
+            #[cfg(feature = "local-stt-tinyasr")]
+            live: None,
+        };
+        assert!(!capture.worker_gone(), "a live worker is not gone");
+        assert!(capture.try_next().is_none());
+        drop(tx);
+        assert!(capture.try_next().is_none());
+        assert!(capture.worker_gone(), "a dropped sender must read as gone");
     }
 }

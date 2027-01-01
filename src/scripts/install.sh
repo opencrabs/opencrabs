@@ -409,6 +409,26 @@ install_poppler() {
   fi
 }
 
+# Resolve a t64 runtime package name to the one this distro actually ships.
+# libssl3t64 / libasound2t64 only exist on Ubuntu 24.04+ / Debian 13+ (the
+# 64-bit time_t transition); Debian 12 / Ubuntu 22.04 ship the unsuffixed
+# libssl3 / libasound2. Naming a t64 package on those releases makes apt-get
+# abort on the unknown package and install nothing, so the binary still exits
+# 127. Probe with apt-cache show and fall back to the unsuffixed name. Names
+# with no t64 rename pass through unchanged.
+apt_resolve_pkg() {
+  case "$1" in
+    libssl3t64) fallback="libssl3" ;;
+    libasound2t64) fallback="libasound2" ;;
+    *) printf '%s\n' "$1"; return 0 ;;
+  esac
+  if command -v apt-cache >/dev/null 2>&1 && apt-cache show "$1" >/dev/null 2>&1; then
+    printf '%s\n' "$1"
+  else
+    printf '%s\n' "$fallback"
+  fi
+}
+
 # The shipped Linux binary links these at load time (objdump -p NEEDED on the
 # release asset): libgomp.so.1, libstdc++.so.6, libssl.so.3/libcrypto.so.3 and
 # libasound.so.2. A minimal/VPS image has none of them, so the loader refuses to
@@ -420,12 +440,19 @@ install_runtime_libs() {
   [ "$OS" = "linux" ] || return 0
   info "Installing Linux runtime libraries the binary links at load time..."
   if command -v apt-get >/dev/null 2>&1; then
-    if ! {
-      as_root env DEBIAN_FRONTEND=noninteractive apt-get update -qq &&
-        as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y libgomp1 libstdc++6 libssl3t64 libasound2t64
-    }; then
-      warn "Could not install the runtime libraries. Run this yourself, then start opencrabs:"
-      warn "  sudo apt-get install libgomp1 libstdc++6 libssl3t64 libasound2t64"
+    # Update first so the package lists are populated, then resolve the t64
+    # names against this distro before installing, so a pre-t64 release gets
+    # libssl3 / libasound2 instead of aborting on an unknown t64 package.
+    if as_root env DEBIAN_FRONTEND=noninteractive apt-get update -qq; then
+      ssl_pkg="$(apt_resolve_pkg libssl3t64)"
+      asound_pkg="$(apt_resolve_pkg libasound2t64)"
+      if ! as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y libgomp1 libstdc++6 "$ssl_pkg" "$asound_pkg"; then
+        warn "Could not install the runtime libraries. Run this yourself, then start opencrabs:"
+        warn "  sudo apt-get install libgomp1 libstdc++6 ${ssl_pkg} ${asound_pkg}"
+      fi
+    else
+      warn "Could not update the package lists. Run this yourself, then start opencrabs:"
+      warn "  sudo apt-get update && sudo apt-get install libgomp1 libstdc++6 libssl3t64 libasound2t64"
     fi
   elif command -v dnf >/dev/null 2>&1; then
     as_root dnf install -y libgomp openssl-libs alsa-lib libstdc++ ||
@@ -534,10 +561,10 @@ else
       if [ -n "$missing_so" ]; then
         warn "OpenCrabs cannot start: the loader is missing ${missing_so}."
         case "$missing_so" in
-          libasound.so.*) pkg_apt="libasound2t64"; pkg_dnf="alsa-lib"; pkg_pacman="alsa-lib" ;;
+          libasound.so.*) pkg_apt="$(apt_resolve_pkg libasound2t64)"; pkg_dnf="alsa-lib"; pkg_pacman="alsa-lib" ;;
           libgomp.so.*) pkg_apt="libgomp1"; pkg_dnf="libgomp"; pkg_pacman="gcc-libs" ;;
           libstdc++.so.*) pkg_apt="libstdc++6"; pkg_dnf="libstdc++"; pkg_pacman="gcc-libs" ;;
-          libssl.so.* | libcrypto.so.*) pkg_apt="libssl3t64"; pkg_dnf="openssl-libs"; pkg_pacman="openssl" ;;
+          libssl.so.* | libcrypto.so.*) pkg_apt="$(apt_resolve_pkg libssl3t64)"; pkg_dnf="openssl-libs"; pkg_pacman="openssl" ;;
           *) pkg_apt=""; pkg_dnf=""; pkg_pacman="" ;;
         esac
         if [ -n "$pkg_apt" ]; then

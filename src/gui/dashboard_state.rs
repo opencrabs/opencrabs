@@ -62,6 +62,23 @@ pub(crate) struct SetupConfirmation {
     pub(crate) error: Option<String>,
 }
 
+/// A single-pane column drag in flight: where the pointer and the column's
+/// width were when an edge was grabbed, which edge it was, and the width the
+/// measure was read from, which fixes the band. The move events land on the
+/// window root, like the rail's, so the pointer can leave the strip without
+/// ending the drag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ChatWidthDrag {
+    /// The pointer x and the column's width when the grab began, in px.
+    pub(crate) from_x: f32,
+    pub(crate) from_w: f32,
+    /// The right edge was grabbed, so pointer travel to the right widens the
+    /// column. The left edge is the mirror.
+    pub(crate) right: bool,
+    /// The width the measure was read from: the band a drag clamps to.
+    pub(crate) pane_width: f32,
+}
+
 impl SetupConfirmation {
     pub(crate) fn pending(line: String, session: Option<Uuid>) -> Self {
         Self {
@@ -460,6 +477,16 @@ pub(crate) struct Dashboard {
     pub(crate) icon_images: HashMap<String, Arc<Image>>,
     /// The Help Center body's scroll position, so the arrows can move it (#2407).
     pub(crate) help_scroll: ScrollHandle,
+    /// The width the reader dragged the single-pane column to, in px. `None`
+    /// is the measure the pane picks on its own, which is the default and what
+    /// a window opens at until a drag sets one. Whatever is here is clamped
+    /// into the pane's band when it is drawn, so a width kept from a wider
+    /// window never overflows a narrower one.
+    pub(crate) chat_width: Option<f32>,
+    /// A single-pane column drag is in flight. The strips on the column's
+    /// edges start it and the window root carries it, the way the rail's
+    /// splitter does.
+    pub(crate) chat_width_drag: Option<ChatWidthDrag>,
     /// A splitter drag is in flight. The move events land on the window root,
     /// not the 4px handle, so the pointer can leave the handle without ending
     /// the drag.

@@ -124,7 +124,10 @@ pub fn handle_key(wizard: &mut OnboardingWizard, event: KeyEvent) -> WizardActio
 // ─── STT mode ───────────────────────────────────────────────────────────────
 
 fn handle_stt_mode(wizard: &mut OnboardingWizard, key: KeyCode) -> WizardAction {
-    let available = SttProvider::available(crate::channels::voice::local_stt_available());
+    let available = SttProvider::available(
+        crate::channels::voice::local_stt_available()
+            || crate::channels::voice::tinyasr_stt_available(),
+    );
     match key {
         KeyCode::Up => {
             wizard.stt_provider = wizard.stt_provider.prev(available);
@@ -413,29 +416,15 @@ where
 // ─── Status helpers ─────────────────────────────────────────────────────────
 
 fn refresh_stt_model_status(wizard: &mut OnboardingWizard) {
-    #[cfg(feature = "local-stt")]
-    {
-        use crate::channels::voice::local_whisper::{LOCAL_MODEL_PRESETS, is_model_downloaded};
-        if wizard.selected_local_stt_model < LOCAL_MODEL_PRESETS.len() {
-            wizard.stt_model_downloaded =
-                is_model_downloaded(&LOCAL_MODEL_PRESETS[wizard.selected_local_stt_model]);
-        }
-    }
-    #[cfg(not(feature = "local-stt"))]
-    {
-        let _ = wizard;
+    let options = crate::channels::voice::local_presets::local_stt_options();
+    if let Some(option) = options.get(wizard.selected_local_stt_model) {
+        wizard.stt_model_downloaded =
+            crate::channels::voice::local_presets::is_local_stt_downloaded(option);
     }
 }
 
 fn local_stt_model_count() -> usize {
-    #[cfg(feature = "local-stt")]
-    {
-        crate::channels::voice::local_whisper::LOCAL_MODEL_PRESETS.len()
-    }
-    #[cfg(not(feature = "local-stt"))]
-    {
-        0
-    }
+    crate::channels::voice::local_presets::local_stt_options().len()
 }
 
 fn refresh_tts_voice_status(wizard: &mut OnboardingWizard) {
@@ -573,7 +562,10 @@ pub fn render(lines: &mut Vec<Line<'static>>, wizard: &OnboardingWizard) {
 
 fn render_stt_mode_selector(lines: &mut Vec<Line<'static>>, wizard: &OnboardingWizard) {
     let focused = wizard.voice_field == VoiceField::SttModeSelect;
-    for provider in SttProvider::available(crate::channels::voice::local_stt_available()) {
+    for provider in SttProvider::available(
+        crate::channels::voice::local_stt_available()
+            || crate::channels::voice::tinyasr_stt_available(),
+    ) {
         render_radio(
             lines,
             focused,
@@ -649,27 +641,24 @@ fn render_local_stt_fields(lines: &mut Vec<Line<'static>>, wizard: &OnboardingWi
         }),
     )));
 
-    #[cfg(feature = "local-stt")]
-    {
-        use crate::channels::voice::local_whisper::{LOCAL_MODEL_PRESETS, is_model_downloaded};
-        for (i, preset) in LOCAL_MODEL_PRESETS.iter().enumerate() {
-            let selected = i == wizard.selected_local_stt_model;
-            let downloaded = is_model_downloaded(preset);
-            let label = format!(
-                "{} ({}){}",
-                preset.label,
-                preset.size_label,
-                if downloaded { " \u{2713}" } else { "" }
-            );
-            render_radio(lines, focused, selected, &label);
-        }
+    let options = crate::channels::voice::local_presets::local_stt_options();
+    if options.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "  Not available (build with local-stt or local-stt-tinyasr)",
+            Style::default().fg(theme::role(Role::Error)),
+        )));
     }
-
-    #[cfg(not(feature = "local-stt"))]
-    lines.push(Line::from(Span::styled(
-        "  Not available (build with --features local-stt)",
-        Style::default().fg(theme::role(Role::Error)),
-    )));
+    for (i, option) in options.iter().enumerate() {
+        let selected = i == wizard.selected_local_stt_model;
+        let downloaded = crate::channels::voice::local_presets::is_local_stt_downloaded(option);
+        let label = format!(
+            "{} ({}){}",
+            option.label,
+            option.size_label,
+            if downloaded { " \u{2713}" } else { "" }
+        );
+        render_radio(lines, focused, selected, &label);
+    }
 
     if let Some(progress) = wizard.stt_model_download_progress {
         render_progress_bar(lines, progress);

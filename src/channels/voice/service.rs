@@ -102,6 +102,7 @@ pub async fn transcribe_audio(audio_bytes: Vec<u8>, groq_api_key: &str) -> Resul
 /// - OpenAI-compatible STT (stt_base_url + stt_model)
 /// - Groq Whisper API (stt_provider)
 /// - Local whisper (local-stt feature)
+/// - Local TinyASR (local-stt-tinyasr feature, the default local engine)
 ///
 /// When the active provider fails, walks `voice_config.stt_fallback_chain`
 /// in order (user-configured, e.g. `["groq", "openai_compatible", "local"]`)
@@ -196,7 +197,7 @@ pub(crate) fn resolve_primary_stt(cfg: &VoiceConfig) -> SttProviderKind {
     if let Some(head) = cfg
         .stt_fallback_chain
         .iter()
-        .filter_map(|s| SttProviderKind::from_label(s))
+        .filter_map(|s| kind_from_label(s, cfg))
         .find(|k| provider_is_configured(*k, cfg))
     {
         return head;
@@ -213,7 +214,7 @@ pub(crate) fn resolve_primary_stt(cfg: &VoiceConfig) -> SttProviderKind {
     {
         SttProviderKind::Groq
     } else {
-        SttProviderKind::Local
+        local_engine_kind(cfg)
     }
 }
 
@@ -230,12 +231,12 @@ pub(crate) fn resolve_fallback_chain(
             SttProviderKind::Voicebox,
             SttProviderKind::OpenAiCompatible,
             SttProviderKind::Groq,
-            SttProviderKind::Local,
+            local_engine_kind(cfg),
         ]
     } else {
         user_chain
             .iter()
-            .filter_map(|s| SttProviderKind::from_label(s))
+            .filter_map(|s| kind_from_label(s, cfg))
             .collect()
     };
     raw.into_iter()
@@ -261,7 +262,37 @@ fn provider_is_configured(kind: SttProviderKind, cfg: &VoiceConfig) -> bool {
         // used to leave Local "configured" and receiving dispatch attempts
         // (#1399). `stt_mode` is Local exactly when that flag is set.
         SttProviderKind::Local => cfg!(feature = "local-stt") && cfg.stt_mode == SttMode::Local,
+        // Same #1399 gate as Local: the shared providers.stt.local.enabled
+        // flag switches on whichever local engine the model preset names.
+        SttProviderKind::TinyAsr => {
+            cfg!(feature = "local-stt-tinyasr") && cfg.stt_mode == SttMode::Local
+        }
     }
+}
+
+/// The local engine the configured model preset names (#3576). The
+/// "tinyasr" preset (the default) routes to TinyASR when its feature is
+/// compiled in; every other preset is a local whisper model. A build
+/// without the TinyASR feature keeps routing to Local so the dispatch
+/// error names the missing feature instead of silently swapping engines.
+fn local_engine_kind(cfg: &VoiceConfig) -> SttProviderKind {
+    if cfg.local_stt_model == crate::config::TINYASR_MODEL_PRESET
+        && cfg!(feature = "local-stt-tinyasr")
+    {
+        SttProviderKind::TinyAsr
+    } else {
+        SttProviderKind::Local
+    }
+}
+
+/// Parse a fallback-chain label, resolving the generic "local" entry to
+/// the engine the model preset names so a user chain and the default
+/// ladder agree on what "local" means.
+fn kind_from_label(s: &str, cfg: &VoiceConfig) -> Option<SttProviderKind> {
+    SttProviderKind::from_label(s).map(|kind| match kind {
+        SttProviderKind::Local => local_engine_kind(cfg),
+        other => other,
+    })
 }
 
 async fn try_stt(
@@ -316,8 +347,16 @@ async fn try_stt(
                     anyhow::bail!("Local STT is not supported on this CPU — AVX2 is required.");
                 }
                 let model_id = &cfg.local_stt_model;
-                let preset = super::local_whisper::find_local_model(model_id)
-                    .ok_or_else(|| anyhow::anyhow!("Unknown local STT model: {}", model_id))?;
+                let preset = super::local_whisper::find_local_model(model_id).ok_or_else(|| {
+                    if model_id == crate::config::TINYASR_MODEL_PRESET {
+                        anyhow::anyhow!(
+                            "Local STT model 'tinyasr' needs the local-stt-tinyasr feature; \
+                             rebuild with it or pick a whisper preset (e.g. local-tiny)"
+                        )
+                    } else {
+                        anyhow::anyhow!("Unknown local STT model: {}", model_id)
+                    }
+                })?;
                 if !super::local_whisper::is_model_downloaded(preset) {
                     tracing::info!(
                         "Local STT model '{}' not in candle format — downloading automatically",
@@ -354,6 +393,23 @@ async fn try_stt(
                 anyhow::bail!("Local STT feature not compiled in")
             }
         }
+        SttProviderKind::TinyAsr => {
+            #[cfg(feature = "local-stt-tinyasr")]
+            {
+                if !super::tinyasr_stt_available() {
+                    anyhow::bail!("TinyASR STT is not available on this machine.");
+                }
+                // The default pack covers en/es/it/pt; tinylid picks the
+                // session language among the pack's languages (#3576).
+                transcribe_audio_tinyasr(audio_bytes, super::tinyasr::DEFAULT_PACK.to_string())
+                    .await
+            }
+            #[cfg(not(feature = "local-stt-tinyasr"))]
+            {
+                let _ = audio_bytes;
+                anyhow::bail!("TinyASR STT feature not compiled in")
+            }
+        }
     }
 }
 
@@ -365,6 +421,7 @@ pub(crate) enum SttProviderKind {
     OpenAiCompatible,
     Groq,
     Local,
+    TinyAsr,
 }
 
 impl SttProviderKind {
@@ -374,6 +431,7 @@ impl SttProviderKind {
             SttProviderKind::OpenAiCompatible => "openai_compatible".to_string(),
             SttProviderKind::Groq => "groq".to_string(),
             SttProviderKind::Local => "local".to_string(),
+            SttProviderKind::TinyAsr => "tinyasr".to_string(),
         }
     }
 
@@ -385,6 +443,7 @@ impl SttProviderKind {
             }
             "groq" => Some(SttProviderKind::Groq),
             "local" | "whisper" | "local_whisper" => Some(SttProviderKind::Local),
+            "tinyasr" | "tiny_asr" | "local_tinyasr" => Some(SttProviderKind::TinyAsr),
             _ => None,
         }
     }
@@ -1090,6 +1149,106 @@ pub(crate) struct TranscriptionResponse {
     pub(crate) language: Option<String>,
 }
 
+/// Cached TinyASR engines, one per language pack (#3576). Loaded once,
+/// reused across transcriptions; the lock serializes first-use loads so
+/// two voice notes never download the same pack twice.
+#[cfg(feature = "local-stt-tinyasr")]
+static TINYASR_ENGINES: std::sync::LazyLock<
+    tokio::sync::Mutex<
+        std::collections::HashMap<String, std::sync::Arc<super::tinyasr::LocalTinyAsr>>,
+    >,
+> = std::sync::LazyLock::new(|| tokio::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// Load (or reuse) the TinyASR engine for a pack.
+#[cfg(feature = "local-stt-tinyasr")]
+async fn tinyasr_engine(pack: &str) -> Result<std::sync::Arc<super::tinyasr::LocalTinyAsr>> {
+    // `engines.insert` is cfg(not(test)); a test build only reads the guard.
+    #[cfg_attr(test, allow(unused_mut))]
+    let mut engines = TINYASR_ENGINES.lock().await;
+    if let Some(engine) = engines.get(pack) {
+        return Ok(std::sync::Arc::clone(engine));
+    }
+    // Unit tests exercise dispatch routing, not real inference: never
+    // download packs here, mirroring the whisper test-mode guard.
+    #[cfg(test)]
+    {
+        anyhow::bail!("TinyASR pack '{pack}' not downloaded (test mode: auto-download disabled)");
+    }
+    #[cfg(not(test))]
+    {
+        let engine = std::sync::Arc::new(super::tinyasr::LocalTinyAsr::new(pack).await?);
+        engines.insert(pack.to_string(), std::sync::Arc::clone(&engine));
+        Ok(engine)
+    }
+}
+
+/// The cached TinyASR engine for a LIVE session, only when it is the primary
+/// STT (#3578). `None` for every cloud primary or an unavailable machine, so
+/// the composer's live captions stay off and the batch path is untouched.
+/// Mirrors the batch dispatch gate (`try_stt`'s TinyASR arm).
+#[cfg(feature = "local-stt-tinyasr")]
+pub(crate) async fn live_tinyasr_engine(
+    cfg: &VoiceConfig,
+) -> Option<std::sync::Arc<super::tinyasr::LocalTinyAsr>> {
+    if resolve_primary_stt(cfg) != SttProviderKind::TinyAsr {
+        return None;
+    }
+    if !super::tinyasr_stt_available() {
+        return None;
+    }
+    tinyasr_engine(super::tinyasr::DEFAULT_PACK).await.ok()
+}
+
+/// Preload the default TinyASR pack in the background at startup so the
+/// first voice note is fast. The TinyASR twin of `preload_local_whisper`.
+#[cfg(feature = "local-stt-tinyasr")]
+pub async fn preload_local_tinyasr() -> Result<()> {
+    tinyasr_engine(super::tinyasr::DEFAULT_PACK).await?;
+    Ok(())
+}
+
+/// Transcribe audio bytes with the local TinyASR engine (#3576).
+///
+/// The pack is loaded once and cached. tinylid detects the language per
+/// voice note (one language per session); the returned language is the one
+/// the session actually ran in, unlike local whisper which reports none.
+#[cfg(feature = "local-stt-tinyasr")]
+pub async fn transcribe_audio_tinyasr(
+    audio_bytes: Vec<u8>,
+    pack: String,
+) -> Result<(String, Option<String>)> {
+    let len = audio_bytes.len();
+    tracing::info!(
+        "Local STT: starting TinyASR transcription ({} bytes audio, pack {})",
+        len,
+        pack
+    );
+    let engine = tinyasr_engine(&pack).await?;
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(300),
+        engine.transcribe(&audio_bytes),
+    )
+    .await
+    {
+        Ok(Ok(transcript)) => {
+            tracing::info!(
+                "Local STT: TinyASR transcription complete (language '{}', {} words)",
+                transcript.language,
+                transcript.words.len()
+            );
+            Ok((transcript.text, Some(transcript.language)))
+        }
+        Ok(Err(e)) => {
+            tracing::error!("Local STT: TinyASR transcription failed: {}", e);
+            Err(e)
+        }
+        Err(_) => {
+            tracing::error!("Local STT: TinyASR transcription timed out after 300s");
+            anyhow::bail!("TinyASR transcription timed out (300s)")
+        }
+    }
+}
+
 /// Cached local whisper model — loaded once, reused across transcriptions.
 #[cfg(feature = "local-stt")]
 static CACHED_WHISPER: tokio::sync::OnceCell<super::local_whisper::LocalWhisper> =
@@ -1125,7 +1284,22 @@ pub async fn transcribe_audio_local(audio_bytes: Vec<u8>, model_id: String) -> R
         .get_or_try_init(|| async {
             let preset = super::local_whisper::find_local_model(&model_id)
                 .ok_or_else(|| anyhow::anyhow!("Unknown local STT model: {}", model_id))?;
-            super::local_whisper::LocalWhisper::new(preset).await
+            // Unit tests exercise dispatch routing, not real inference: never
+            // download or load multi-GB whisper weights here. Fail fast with the
+            // not-downloaded error the routing tests assert on. Production still
+            // auto-downloads on first use via the cfg(not(test)) path below.
+            #[cfg(test)]
+            {
+                anyhow::bail!(
+                    "Local STT model '{}' ({}) not downloaded (test mode: whisper auto-download disabled)",
+                    model_id,
+                    preset.repo_id
+                );
+            }
+            #[cfg(not(test))]
+            {
+                super::local_whisper::LocalWhisper::new(preset).await
+            }
         })
         .await?;
 

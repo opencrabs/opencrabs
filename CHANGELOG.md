@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### ✨ Features
+
+- `7dbe419f6` `2059100be` `62a5426c6` `6006dc486` `e62807f83` `50c3d064e` `17e73fe20` `1c2ac2b64` **TinyASR is the default local STT engine (#3576)**: one ~35 MB multilingual INT4 pack (en/es/it/pt) with tinylid language auto-detection and Silero VAD, pure Rust with no CMake or AVX2 requirement; whisper.cpp stays as explicit local presets and Groq `whisper-large-v3-turbo` keeps the cloud lane and the fallback ladder; /voice, onboarding and the desktop share one model picker with TinyASR first; the `tinyasr` crate is pinned to its Apache-2.0 GitHub revision because crates.io 0.1.0 is GPL-3.0
+
 ## [0.7.0] - 2026-12-24
 
 709 commits since v0.6.2, 10 contributors. 522 files changed, +69,922 / -7,401 lines.

@@ -593,10 +593,19 @@ fn the_installer_installs_the_linux_runtime_libraries_the_binary_needs() {
              NEEDED list, so without it every command exits 127 (#3421)"
         );
     }
+    // The apt branch resolves the t64 names against the distro first, so the
+    // failure hint prints the resolved packages, not a hardcoded t64 line that
+    // would be wrong on Debian 12 / Ubuntu 22.04.
     assert!(
-        body.contains("sudo apt-get install libgomp1 libstdc++6 libssl3t64 libasound2t64"),
-        "a failed install must print the exact apt command, not leave the user \
-         with a binary that will not start (#3421)"
+        body.contains("apt_resolve_pkg libssl3t64")
+            && body.contains("apt_resolve_pkg libasound2t64"),
+        "the apt branch must resolve the t64 package names against the distro \
+         so a pre-t64 release gets libssl3 / libasound2 instead of aborting"
+    );
+    assert!(
+        body.contains("sudo apt-get install libgomp1 libstdc++6 ${ssl_pkg} ${asound_pkg}"),
+        "a failed install must print the distro-resolved apt command, not leave \
+         the user with a binary that will not start (#3421)"
     );
     // It must run in the default deps path, before the binary is launched.
     let call = src
@@ -626,9 +635,14 @@ fn a_loader_failure_names_the_missing_library_and_its_package() {
         "the installer must parse the loader's missing-library message (#3421)"
     );
     assert!(
-        src.contains("libasound.so.*) pkg_apt=\"libasound2t64\""),
-        "a missing libasound.so.2 must name libasound2t64, the package that \
-         provides it on Ubuntu 24.04 (#3421)"
+        src.contains("libasound.so.*) pkg_apt=\"$(apt_resolve_pkg libasound2t64)\""),
+        "a missing libasound.so.2 must name the distro-resolved ALSA package \
+         (libasound2t64 on Ubuntu 24.04, libasound2 on pre-t64) (#3421)"
+    );
+    assert!(
+        src.contains("libssl.so.* | libcrypto.so.*) pkg_apt=\"$(apt_resolve_pkg libssl3t64)\""),
+        "a missing libssl.so.3 must name the distro-resolved OpenSSL package \
+         (libssl3t64 on Ubuntu 24.04, libssl3 on pre-t64)"
     );
 }
 
@@ -648,4 +662,92 @@ fn the_readme_runtime_section_matches_the_shipped_binarys_needed_list() {
         "the README must not claim libasound.so.2 is absent: it is in the \
          shipped binary's NEEDED list (#3421)"
     );
+}
+
+// Pre-t64 distros (Debian 12 / Ubuntu 22.04) ship libssl3 / libasound2, not the
+// t64 names. Naming libssl3t64 / libasound2t64 there makes apt-get abort on the
+// unknown package and install nothing, so the binary still exits 127. The
+// resolver must probe apt-cache and fall back to the unsuffixed name. This
+// shells out to bash with a fake apt-cache to prove the resolution both ways:
+// no network, no real apt, same spirit as the bash -n parse test above.
+#[cfg(unix)]
+#[test]
+fn the_apt_runtime_packages_fall_back_to_pre_t64_names() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    let src = script();
+    let (_, tail) = src
+        .split_once("apt_resolve_pkg() {")
+        .expect("the installer must define a t64 package resolver");
+    let (body, _) = tail.split_once("\n}\n").expect("resolver closes");
+    let func = format!("apt_resolve_pkg() {{{body}\n}}\n");
+
+    let dir = std::env::temp_dir().join(format!("oc-pret64-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("temp dir");
+    let fake = dir.join("apt-cache");
+    {
+        let mut f = fs::File::create(&fake).expect("fake apt-cache");
+        // apt-cache show <pkg>: $2 is the package. Exit 0 only for names listed
+        // in APT_KNOWN, so the test controls which packages the distro "has".
+        writeln!(
+            f,
+            "#!/bin/sh\nfor known in $APT_KNOWN; do\n  if [ \"$2\" = \"$known\" ]; then exit 0; fi\ndone\nexit 1"
+        )
+        .expect("write fake apt-cache");
+        f.set_permissions(fs::Permissions::from_mode(0o755))
+            .expect("chmod fake apt-cache");
+    }
+
+    let path = format!(
+        "{}:{}",
+        dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let resolve = |known: &str, pkg: &str| -> String {
+        let out = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(format!("{func}\napt_resolve_pkg {pkg}"))
+            .env("PATH", &path)
+            .env("APT_KNOWN", known)
+            .output()
+            .expect("bash available");
+        assert!(
+            out.status.success(),
+            "resolver run failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    // Pre-t64: only the unsuffixed names exist -> fall back.
+    assert_eq!(
+        resolve("libssl3 libasound2", "libssl3t64"),
+        "libssl3",
+        "Debian 12 / Ubuntu 22.04 must resolve libssl3t64 to libssl3"
+    );
+    assert_eq!(
+        resolve("libssl3 libasound2", "libasound2t64"),
+        "libasound2",
+        "pre-t64 must resolve libasound2t64 to libasound2"
+    );
+    // t64: the t64 names exist (Ubuntu 24.04 / Debian 13) -> keep them.
+    assert_eq!(
+        resolve("libssl3t64 libasound2t64", "libssl3t64"),
+        "libssl3t64",
+        "t64 distros must keep libssl3t64"
+    );
+    assert_eq!(
+        resolve("libssl3t64 libasound2t64", "libasound2t64"),
+        "libasound2t64",
+        "t64 distros must keep libasound2t64"
+    );
+    // No t64 rename: pass through unchanged.
+    assert_eq!(
+        resolve("", "libgomp1"),
+        "libgomp1",
+        "libgomp1 has no t64 rename and must pass through"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
 }

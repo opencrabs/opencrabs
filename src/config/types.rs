@@ -1424,7 +1424,7 @@ pub struct IMessageConfig {
     pub session_idle_hours: Option<f64>,
 }
 
-/// STT mode: API (Groq Whisper) or Local (whisper.cpp)
+/// STT mode: API (Groq Whisper) or Local (TinyASR / rwhisper)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SttMode {
@@ -1476,7 +1476,8 @@ pub struct VoiceConfig {
     /// has the credentials/config it needs. Mirrors the
     /// completion-side `fallback_providers` chain so the user can
     /// codify "if my local voicebox is down, try Groq, then OpenAI".
-    /// Values: `"voicebox"`, `"openai_compatible"`, `"groq"`, `"local"`.
+    /// Values: `"voicebox"`, `"openai_compatible"`, `"groq"`, `"local"`,
+    /// `"tinyasr"`.
     pub stt_fallback_chain: Vec<String>,
     /// User-defined TTS fallback order. Empty means "use the default
     /// priority: voicebox → openai-compatible → openai → local". Same
@@ -1485,8 +1486,13 @@ pub struct VoiceConfig {
     pub tts_fallback_chain: Vec<String>,
 }
 
+/// Model preset ID that routes local STT to TinyASR (#3576), the default
+/// local engine. Whisper presets (local-tiny, local-base, ...) stay
+/// selectable as the on-device alternative.
+pub const TINYASR_MODEL_PRESET: &str = "tinyasr";
+
 fn default_local_stt_model() -> String {
-    "local-tiny".to_string()
+    TINYASR_MODEL_PRESET.to_string()
 }
 fn default_tts_voice() -> String {
     "echo".to_string()
@@ -3173,14 +3179,15 @@ fn default_voicebox_url() -> String {
     "http://localhost:8000".to_string()
 }
 
-/// Local STT (whisper.cpp) configuration
+/// Local STT (TinyASR by default, whisper presets optional) configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalSttConfig {
     /// Whether local STT is enabled
     #[serde(default)]
     pub enabled: bool,
 
-    /// Model preset (e.g. "local-tiny", "local-base", "local-small", "local-medium")
+    /// Model preset: "tinyasr" (default, #3576) or a whisper preset
+    /// ("local-tiny", "local-base", "local-small", "local-medium").
     #[serde(default = "default_local_stt_model")]
     pub model: String,
 }

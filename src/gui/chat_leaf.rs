@@ -33,6 +33,7 @@ use uuid::Uuid;
 use super::agent_bridge::PendingMessage;
 use super::editor::Editor;
 use super::transcript::{LiveTurn, TranscriptState, TurnMetrics};
+use super::turn_swap::SETTLE_RECHECKS;
 
 /// The reload handshake that keeps a finished turn's card on screen until the
 /// ledger holds its rows.
@@ -48,8 +49,12 @@ pub(crate) struct Settle {
     /// means no turn is waiting on a write.
     pub(crate) expect: Option<usize>,
     /// Reads already spent on this turn, so a write that never lands costs a
-    /// bounded number of them instead of a loop.
-    pub(crate) retries: u8,
+    /// bounded number of them instead of a loop. `u32` on purpose (#3579): the
+    /// field was `u8`, the retries were not paced, and the 256th store of
+    /// `attempt + 1` overflowed. A debug window panicked there, and because the
+    /// panic fired under the macOS dispatcher's C trampoline the unwind could
+    /// not cross, the runtime aborted the whole process.
+    pub(crate) retries: u32,
     /// When the current wait started. `None` between turns: the budget is
     /// measured from the first read that found the rows short, not from the
     /// send, because the write only exists once the turn has ended.
@@ -96,6 +101,65 @@ impl Settle {
         self.rechecks = 0;
         self.expect = Some(row_total + 3);
     }
+
+    /// Note a read that found the rows short and say what happens next
+    /// (#3579).
+    ///
+    /// This used to be four branches spelled out inside the reload, and one
+    /// of them stored `attempt + 1` into a `u8` with no ceiling of its own:
+    /// the only bound was the budget, and the retries re-read the ledger
+    /// recursively with no timer, 255 of them inside 1.5 s. The decision now
+    /// lives here, where a test can reach it, and the count is stored with
+    /// `saturating_add` so no deadline can overflow it.
+    ///
+    /// - [`Short::Retry`]: the budget is still running, so one more read
+    ///   follows a tick from now.
+    /// - [`Short::Recheck`]: the budget ran out and a late re-read is still
+    ///   allowed, the same as before.
+    /// - [`Short::Keep`]: the live turn keeps the answer, bounded, the same
+    ///   "never caught up" line as before.
+    ///
+    /// `in_flight` is a turn that is still running: short rows are then a
+    /// turn still writing, not a missed write, so the wait is simply dropped
+    /// and nothing is counted.
+    pub(crate) fn short(&mut self, now: Instant, in_flight: bool) -> Short {
+        if in_flight {
+            self.expect = None;
+            self.retries = 0;
+            self.deadline = None;
+            return Short::Dropped;
+        }
+        if let Some(deadline) = self.deadline
+            && now < deadline
+        {
+            self.retries = self.retries.saturating_add(1);
+            return Short::Retry;
+        }
+        if self.rechecks < SETTLE_RECHECKS {
+            self.rechecks += 1;
+            self.retries = 0;
+            self.deadline = None;
+            return Short::Recheck;
+        }
+        self.expect = None;
+        self.retries = 0;
+        self.deadline = None;
+        Short::Keep
+    }
+}
+
+/// What the window does after a read found the session short of the rows a
+/// finished turn should have added (#3579). The verdict of [`Settle::short`].
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Short {
+    /// A turn is still running, so there is nothing to wait for.
+    Dropped,
+    /// The budget is still running: read again a tick from now.
+    Retry,
+    /// The budget ran out: one more read after the recheck pause.
+    Recheck,
+    /// Nothing is left to try: the live turn keeps its answer on screen.
+    Keep,
 }
 
 /// What each settled turn cost and how fast it answered (#2324).
@@ -289,32 +353,24 @@ impl Composer {
         }
     }
 
-    /// Paint the hint under the caret: the window's own field and each split
-    /// pane's, so a pane that takes the keyboard already says the right thing.
-    /// Only a real state change touches them, because the placeholder is an
-    /// edit on every composer and a tick that repaints them all is a tick that
-    /// steals the frame (#2630).
+    /// Paint the hint under the caret on the window's own field. Only a real
+    /// state change touches it, because the placeholder is an edit on the
+    /// composer and a tick that repaints it for nothing steals the frame
+    /// (#2630).
     ///
-    /// The panes come in as an argument: this leaf owns the window's field, not
-    /// the split tree, so the window hands it the fields it cannot reach.
+    /// Split panes are NOT painted here: each leaf owns its session and its
+    /// turn, so the window hands each pane its own hint (#3581). Broadcasting
+    /// the window's turn made an idle pane wear another session's busy copy.
     ///
     /// These are the field's own keys, not the task's (#3102). What the
     /// conversation needs is a card above the composer; what the field does is
     /// written where the caret is.
-    pub(crate) fn sync_composer_hint(
-        &mut self,
-        hint: SharedString,
-        panes: &[Entity<Editor>],
-        cx: &mut App,
-    ) {
+    pub(crate) fn sync_composer_hint(&mut self, hint: SharedString, cx: &mut App) {
         if self.hint_painted.as_ref() == Some(&hint) {
             return;
         }
         self.hint_painted = Some(hint.clone());
         self.editor
-            .update(cx, |ed, cx| ed.set_placeholder(hint.clone(), cx));
-        for editor in panes {
-            editor.update(cx, |ed, cx| ed.set_placeholder(hint.clone(), cx));
-        }
+            .update(cx, |ed, cx| ed.set_placeholder(hint, cx));
     }
 }

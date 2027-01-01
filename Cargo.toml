@@ -231,6 +231,12 @@ symphonia = { version = "0.5", features = ["ogg", "vorbis", "wav", "pcm"], optio
 symphonia-adapter-libopus = { version = "0.2", optional = true }
 opusic-sys = { version = "0.5", optional = true, default-features = false }
 
+# Local STT (TinyASR, Telegram's zero-dependency INT4 Zipformer, #3576).
+# Pinned to the Apache-2.0 GitHub revision: the only crates.io release
+# (0.1.0) is GPL-3.0-or-later, incompatible with this crate's MIT license.
+# Move to crates.io only once a release there carries Apache-2.0.
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84", optional = true }
+
 # Microphone capture for the window's composer. `cpal` is already in the tree
 # as rodio's backend; declaring it directly is what lets the GUI open an input
 # device without needing `local-stt` (and its 40 MB whisper tree) compiled in.
@@ -363,8 +369,10 @@ winresource = "0.1"
 # rwhisper tree, which is still on reqwest 0.11 and brings a low-severity
 # h2 advisory (RUSTSEC-2026-0258); the exposure is bounded because that
 # client is used only to download models from Hugging Face. Documented in
-# the README and tracked in #1402.
-default = ["telegram", "whatsapp", "discord", "slack", "trello", "local-stt", "local-tts", "browser", "rtk", "code-graph", "pdfium", "notification-sound"]
+# the README and tracked in #1402. `local-stt-tinyasr` joins the default
+# set as the default local engine (#3576); the whisper tree stays for
+# explicit presets and as the on-device alternative.
+default = ["telegram", "whatsapp", "discord", "slack", "trello", "local-stt", "local-stt-tinyasr", "local-tts", "browser", "rtk", "code-graph", "pdfium", "notification-sound"]
 # Profiling feature enables pprof on Unix only (no-op on Windows)
 profiling = []
 # RTK (Rust Token Killer) integration - filters bash command outputs to save 60-90% tokens
@@ -379,6 +387,11 @@ whatsapp = ["whatsapp-rust", "whatsapp-rust-tokio-transport", "whatsapp-rust-ure
 discord = ["serenity"]
 slack = ["slack-morphism", "tokio-tungstenite", "rustls"]
 local-stt = ["rwhisper", "rodio", "hound", "rubato", "dep:symphonia", "dep:symphonia-adapter-libopus"]
+# TinyASR local STT (#3576): Telegram's ~30-38 MiB per-language INT4 packs.
+# Shares the audio decode/resample stack with `local-stt` but not the whisper
+# tree, so a tinyasr-only build stays small. Which local engine runs first is
+# the STT dispatcher's decision, not this feature's.
+local-stt-tinyasr = ["dep:tinyasr", "hound", "rubato", "dep:symphonia", "dep:symphonia-adapter-libopus"]
 local-tts = ["dep:opusic-sys", "rubato"]
 # Plan-finished chime (#2255). `rodio` is already pulled in by `local-stt`,
 # so this feature only adds the WAV decoder for the one embedded chime.

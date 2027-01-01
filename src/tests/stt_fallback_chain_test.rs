@@ -170,8 +170,21 @@ fn disabled_local_is_not_a_fallback_even_when_listed() {
 fn enabled_local_is_a_fallback() {
     let cfg = VoiceConfig {
         stt_mode: SttMode::Local,
+        local_stt_model: "local-tiny".to_string(),
         ..groq_first_config()
     };
     let chain = resolve_fallback_chain(&cfg, SttProviderKind::Groq);
     assert_eq!(chain, vec![SttProviderKind::Local]);
+}
+
+#[cfg(feature = "local-stt-tinyasr")]
+#[test]
+fn tinyasr_preset_routes_the_local_slot_to_tinyasr() {
+    let cfg = VoiceConfig {
+        stt_mode: SttMode::Local,
+        local_stt_model: "tinyasr".to_string(),
+        ..groq_first_config()
+    };
+    let chain = resolve_fallback_chain(&cfg, SttProviderKind::Groq);
+    assert_eq!(chain, vec![SttProviderKind::TinyAsr]);
 }

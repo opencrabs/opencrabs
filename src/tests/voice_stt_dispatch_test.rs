@@ -30,10 +30,9 @@ async fn dispatch_api_mode_requires_api_key() {
     let result = crate::channels::voice::transcribe(vec![0u8; 50], &config).await;
     assert!(result.is_err());
     // With no API provider the chain falls through to local STT, which fails
-    // either decoding the 50 garbage bytes (model already cached) or loading
-    // the model (not cached in CI — a HuggingFace download that can 429). Any
-    // of those surfaces as the "All STT providers failed" umbrella, so assert
-    // on that rather than a single failure reason.
+    // fast in test mode (the cfg(test) guard never downloads or loads weights)
+    // or on decoding the 50 garbage bytes. Either surfaces as the "All STT
+    // providers failed" umbrella, so assert on that rather than one reason.
     let err = result.unwrap_err().to_string();
     assert!(
         err.contains("STT providers failed")
@@ -79,9 +78,8 @@ async fn dispatch_api_mode_with_provider_no_key_fails() {
     let result = crate::channels::voice::transcribe(vec![0u8; 50], &config).await;
     assert!(result.is_err());
     // Provider has no API key, so the chain falls through to local STT, which
-    // fails either decoding the garbage bytes (model cached) or loading the
-    // model (not cached in CI — a download that can 429). Both surface as the
-    // "All STT providers failed" umbrella.
+    // fails fast in test mode (no model download/load) or on decoding the
+    // garbage bytes. Both surface as the "All STT providers failed" umbrella.
     let err = result.unwrap_err().to_string();
     assert!(
         err.contains("STT providers failed")
@@ -121,27 +119,24 @@ async fn dispatch_local_mode_model_not_downloaded_fails() {
     let config = VoiceConfig {
         stt_enabled: true,
         stt_mode: SttMode::Local,
-        // Use a valid preset ID but model file won't exist in test env (unless downloaded)
+        // Valid preset ID; the test-mode guard in transcribe_audio_local fails
+        // fast without downloading or loading the weights.
         local_stt_model: "local-medium".to_string(),
         ..VoiceConfig::default()
     };
 
-    // This test will only fail if local-medium is not downloaded (expected in CI)
+    // Regression: unit tests must NEVER pull whisper weights off HuggingFace.
+    // transcribe_audio_local's cfg(test) guard fails fast with a not-downloaded
+    // error, so this is a hard error, not a tolerated Ok.
     let result = crate::channels::voice::transcribe(vec![0u8; 50], &config).await;
-    if let Err(e) = &result {
-        let msg = e.to_string();
-        // rwhisper auto-downloads, so error is typically audio decode/probe failure
-        assert!(
-            msg.contains("not downloaded")
-                || msg.contains("decode")
-                || msg.contains("whisper")
-                || msg.contains("probe")
-                || msg.contains("audio"),
-            "Expected download or decode error, got: {}",
-            msg
-        );
-    }
-    // If Ok, the model was downloaded and transcription ran — that's fine too
+    let msg = result
+        .expect_err("test mode must fail fast without downloading the model")
+        .to_string();
+    assert!(
+        msg.contains("not downloaded"),
+        "Expected the test-mode not-downloaded fail-fast, got: {}",
+        msg
+    );
 }
 
 // ─── VoiceConfig defaults ──────────────────────────────────────────────────
@@ -152,7 +147,7 @@ fn voice_config_default_is_api_mode() {
     assert_eq!(config.stt_mode, SttMode::Api);
     assert!(!config.stt_enabled);
     assert!(!config.tts_enabled);
-    assert_eq!(config.local_stt_model, "local-tiny");
+    assert_eq!(config.local_stt_model, "tinyasr");
 }
 
 #[test]
@@ -176,7 +171,7 @@ fn voice_config_no_stt_defaults_to_api_disabled() {
     let vc = config.voice_config();
     assert_eq!(vc.stt_mode, SttMode::Api);
     assert!(!vc.stt_enabled);
-    assert_eq!(vc.local_stt_model, "local-tiny"); // default
+    assert_eq!(vc.local_stt_model, "tinyasr"); // default
 }
 
 // ─── Audio decoding ────────────────────────────────────────────────────────

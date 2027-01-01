@@ -237,9 +237,9 @@ pub enum TuiEvent {
     /// A queued user message was injected into the tool loop between iterations
     QueuedUserMessage { session_id: Uuid, text: String },
 
-    /// Whisper model download progress (0.0–1.0)
+    /// Local STT model download progress (0.0 to 1.0), any engine
     WhisperDownloadProgress(f64),
-    /// Whisper model download completed (Ok or Err message)
+    /// Local STT model download completed (Ok or Err message), any engine
     WhisperDownloadComplete(Result<(), String>),
 
     /// Piper voice download progress (0.0–1.0)

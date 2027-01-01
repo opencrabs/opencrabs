@@ -230,6 +230,11 @@ pub(crate) fn run() {
     // first paint has to know it: a reader who zoomed in must not open at the
     // base size and then jump. `None` opens at the base rem, as a first run does.
     let saved_rem = saved_layout.as_ref().and_then(|saved| saved.rem);
+    // The width the last run dragged the single-pane column to. Read beside the
+    // zoom for the same reason: the first paint already has to know it, so the
+    // column must not open at the default measure and then jump. `None` opens
+    // at the default, as a first run does; the measure clamps what was kept.
+    let saved_chat_width = saved_layout.as_ref().and_then(|saved| saved.chat_width);
     // Whether the rail was drawn (#3105). Read here for the same reason as the
     // frame: the first paint already has to know, and a rail the user closed
     // must not flash open and then shut on every launch.
@@ -630,6 +635,11 @@ pub(crate) fn run() {
                         window_frame: saved_window,
                         window_frame_seen: saved_window,
                         window_frame_saved: saved_window,
+                        // The column width the last run left: `None` is the
+                        // default measure, and a stored one is clamped when
+                        // drawn.
+                        chat_width: saved_chat_width,
+                        chat_width_drag: None,
                         db_path: db_path.clone(),
                         hint_dismissed,
                         sessions: sessions_state,

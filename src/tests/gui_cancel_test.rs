@@ -15,6 +15,7 @@ const AGENT_BRIDGE: &str = include_str!("../gui/agent_bridge.rs");
 /// own (#2822), so each region below reads the file it lives in.
 const DASHBOARD_KEYS: &str = include_str!("../gui/dashboard_keys.rs");
 const DASHBOARD_COMMANDS: &str = include_str!("../gui/dashboard_commands.rs");
+const DASHBOARD_MESSAGES: &str = include_str!("../gui/dashboard_messages.rs");
 const DASHBOARD_TURNS: &str = include_str!("../gui/dashboard_turns.rs");
 const DASHBOARD_NAV: &str = include_str!("../gui/dashboard_nav.rs");
 const GUI_MAIN: &str = concat!(
@@ -889,5 +890,121 @@ fn gui_cancel_the_refresh_reads_each_card_before_it_asks() {
     assert!(
         pane_leaf < card && card < asks,
         "the pane is resolved and its card read before anything is asked for"
+    );
+}
+
+/// `reload_transcript`, from its signature to the metrics helper after it.
+fn reload_transcript_body() -> &'static str {
+    let start = DASHBOARD_MESSAGES
+        .find("    pub(crate) fn reload_transcript(")
+        .expect("the window reloads the transcript through one method");
+    DASHBOARD_MESSAGES
+        .get(start..)
+        .expect("the reload starts on a char boundary")
+        .split("    pub(crate) fn attach_pending_metrics(")
+        .next()
+        .expect("the reload ends where the metrics helper begins")
+}
+
+/// The retry arm of the settle, from its verdict to the recheck arm after it.
+fn settle_retry_arm() -> &'static str {
+    let body = reload_transcript_body();
+    let start = body
+        .find("chat_leaf::Short::Retry => {")
+        .expect("a short read under the budget retries");
+    body.get(start..)
+        .expect("the retry arm starts on a char boundary")
+        .split("chat_leaf::Short::Recheck => {")
+        .next()
+        .expect("the retry arm ends where the recheck arm begins")
+}
+
+/// #3579: a finished turn's short reads are paced and counted without a
+/// ceiling they can hit.
+///
+/// The 2026-12-31 debug crash: the retries re-read the ledger the moment the
+/// last read returned, 255 of them inside 1.5 s, into a `u8` counter whose
+/// 256th store was `attempt + 1`. The window panicked under the macOS
+/// dispatcher's C trampoline, the unwind could not cross it, and the process
+/// aborted. Three pins, one per fault: the counter is not a `u8`, the short
+/// read is `Settle::short`'s verdict and never a bare `+ 1`, and the retry
+/// waits a tick instead of recursing at once. The GUI is its own bin
+/// (`required-features` in Cargo.toml), so the lib tests cannot link it and
+/// the contract is pinned against the source, the way every other pin here is.
+#[test]
+fn gui_settle_retry_counts_wide_and_waits_between_reads() {
+    const CHAT_LEAF: &str = include_str!("../gui/chat_leaf.rs");
+    const TURN_SWAP: &str = include_str!("../gui/turn_swap.rs");
+
+    let field = CHAT_LEAF
+        .split_once("pub(crate) retries: ")
+        .expect("the settle keeps a retry count")
+        .1;
+    let ty = field.split(';').next().expect("the count is a plain field");
+    assert_ne!(
+        ty, "u8",
+        "the count was a u8 and its 256th store overflowed (#3579); the \
+         budget spans more reads than a byte can hold"
+    );
+
+    let short = CHAT_LEAF
+        .split_once("pub(crate) fn short(")
+        .expect("the short read is one method's verdict")
+        .1
+        .split_once("pub(crate) enum Short")
+        .expect("the method ends where its verdict begins")
+        .0;
+    assert!(
+        short.contains("self.retries.saturating_add(1)"),
+        "the count saturates, so no deadline can overflow it however wide the \
+         field is (#3579)"
+    );
+
+    let arm = settle_retry_arm();
+    let tight = layout_free(arm);
+    assert!(
+        !tight.contains("attempt+1"),
+        "the retry arm does no arithmetic of its own: `Settle::short` counted \
+         the read and the arm prints what it stored (#3579)"
+    );
+    assert!(
+        arm.contains("this.reread_transcript(sid, cx);"),
+        "the retry waits a tick through `reread_transcript`, it does not \
+         re-read the ledger from inside the last read's own update (#3579)"
+    );
+    assert!(
+        !arm.contains("this.reload_transcript(sid, cx);"),
+        "an immediate `reload_transcript` in the retry arm is the unpaced loop \
+         again, nine hundred SQLite reads per stuck turn (#3579)"
+    );
+
+    let reread = DASHBOARD_MESSAGES
+        .split_once("    fn reread_transcript(")
+        .expect("the settle re-reads through one helper")
+        .1
+        .split_once("    pub(crate) fn attach_pending_metrics(")
+        .expect("the helper ends where the metrics helper begins")
+        .0;
+    assert!(
+        reread.contains("cx.background_executor().timer(SETTLE_TICK).await;"),
+        "the tick is `SETTLE_TICK`, the cadence the budget is divided by, not \
+         an ad-hoc sleep (#3579)"
+    );
+    assert!(
+        reread.contains("this.turn.settle.expect.is_some()"),
+        "a tick that outlives its wait lands nowhere: the chain stops once \
+         the rows arrived, the budget ran out or another turn was armed"
+    );
+
+    // The budget must stay the real bound: a tick too short is the old loop
+    // with a type change, and the pinned ratio is what keeps it honest.
+    let tick = TURN_SWAP
+        .split_once("pub(crate) const SETTLE_TICK: std::time::Duration = ")
+        .expect("the settle waits a named tick")
+        .1;
+    assert!(
+        tick.contains("from_millis("),
+        "the tick is spelled in milliseconds, so the reads-per-budget pin in \
+         the bin's own tests reads as plain arithmetic (#3579)"
     );
 }

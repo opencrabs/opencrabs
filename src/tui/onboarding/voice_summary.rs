@@ -34,6 +34,7 @@ fn stt_summary(voice: &VoiceConfig) -> String {
             value(voice.stt_model.as_deref(), "whisper-large-v3-turbo")
         ),
         SttProviderKind::Local => format!("Whisper ({})", voice.local_stt_model),
+        SttProviderKind::TinyAsr => "TinyASR (local)".to_string(),
     }
 }
 

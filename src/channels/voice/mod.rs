@@ -3,7 +3,7 @@
 //! Speech-to-text and text-to-speech services.
 //! Supports:
 //! - API-based STT (Groq Whisper, OpenAI-compatible, Voicebox)
-//! - Local STT (whisper.cpp / rwhisper)
+//! - Local STT (rwhisper, TinyASR)
 //! - API-based TTS (OpenAI, OpenAI-compatible, Voicebox)
 //! - Local TTS (Piper, Kokoro)
 //!
@@ -17,8 +17,23 @@ pub(crate) mod preview;
 pub mod voicebox_stt;
 pub mod voicebox_tts;
 
+// Shared audio decode/resample helpers for the local STT engines. Gated on
+// either engine so a TinyASR-only build still decodes voice notes (#3576).
+#[cfg(any(feature = "local-stt", feature = "local-stt-tinyasr"))]
+pub(crate) mod audio;
+
 #[cfg(feature = "local-stt")]
 pub mod local_whisper;
+
+// The unified local STT picker list (#3576): TinyASR plus whisper presets,
+// feature-aware, shared by onboarding, /voice and the desktop window.
+pub mod local_presets;
+
+#[cfg(feature = "local-stt-tinyasr")]
+pub mod tinyasr;
+
+#[cfg(feature = "local-stt-tinyasr")]
+pub mod live;
 
 #[cfg(feature = "local-tts")]
 pub mod kokoro_tts;
@@ -48,4 +63,10 @@ pub use service::{
 #[cfg(feature = "local-stt")]
 pub use service::{preload_local_whisper, transcribe_audio_local};
 
-pub use availability::{local_stt_available, local_tts_available};
+#[cfg(feature = "local-stt-tinyasr")]
+pub use service::{preload_local_tinyasr, transcribe_audio_tinyasr};
+
+#[cfg(feature = "local-stt-tinyasr")]
+pub use live::{LiveCaption, LiveTranscription};
+
+pub use availability::{local_stt_available, local_tts_available, tinyasr_stt_available};

@@ -79,9 +79,9 @@ Manage scheduled jobs with the **`cron_manage`** tool (`action`: create/list/del
 
 ## Voice & Audio
 
-STT providers: `voicebox` (local server) > `openai_compatible` > `groq` (Whisper API) > `local` (rwhisper, `local-stt` feature). Override with `stt_fallback_chain`.
+STT providers: `voicebox` (local server) > `openai_compatible` > `groq` (Whisper API) > `local` (TinyASR default via `local-stt-tinyasr`; whisper presets via `local-stt`). Override with `stt_fallback_chain`.
 TTS providers: `voicebox` (local server) > `openai_compatible` > `openai` (OpenAI TTS) > `local` (Piper or Kokoro, `local-tts` feature; set `engine = "kokoro"` under `[providers.tts.local]`). Override with `tts_fallback_chain`.
-Config: `[providers.stt.*]` / `[providers.tts.*]`. Piper voices: `ryan`(default), `amy`, `lessac`, `kristin`, `joe`, `cori`. Kokoro-82M voices: 54 presets across nine languages (`af_bella`, `ff_siwis`, `pf_dora`, …). Local STT presets: `local-tiny`(42MB)…`local-medium`(1.5GB). Audio: OGG/Opus via ffmpeg. Models: `~/.local/share/opencrabs/models/{whisper,piper,kokoro}/`. Setup: `/voice`. Kokoro needs no system `espeak-ng`.
+Config: `[providers.stt.*]` / `[providers.tts.*]`. Piper voices: `ryan`(default), `amy`, `lessac`, `kristin`, `joe`, `cori`. Kokoro-82M voices: 54 presets across nine languages (`af_bella`, `ff_siwis`, `pf_dora`, …). Local STT presets: `tinyasr`(default, ~35MB, en/es/it/pt auto-detect), `local-tiny`(42MB)…`local-medium`(1.5GB). Audio: OGG/Opus via ffmpeg. Models: `~/.local/share/opencrabs/models/{tinyasr,whisper,piper,kokoro}/`. Setup: `/voice`. Kokoro needs no system `espeak-ng`.
 
 ## Reporting
 

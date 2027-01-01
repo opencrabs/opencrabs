@@ -214,7 +214,8 @@ impl Dashboard {
     /// with it, so a sidebar closed before a restart opens closed (#3105), and
     /// the fold goes with it, so a column folded before a restart stays folded
     /// (#3338), and each crab card's fold goes with it, so a card the reader
-    /// folded stays folded (#3411).
+    /// folded stays folded (#3411), and the width the single-pane column was
+    /// dragged to goes with it, so a column sized by hand keeps its size.
     pub(crate) fn persist_layout(&self) {
         layout_store::save(
             &layout_store::path(),
@@ -226,7 +227,36 @@ impl Dashboard {
             self.sessions.rail_nav_collapsed,
             &self.crab_folds,
             (self.rem != crate::theme::BASE_REM).then_some(self.rem),
+            self.chat_width,
         );
+    }
+
+    /// The two strips that drag the single-pane column's width, for a column
+    /// of `measure` px centred in a box `container` px wide. `pane_width` is
+    /// the width the measure was read from, so it fixes the band the drag
+    /// clamps to, whatever box the column is drawn in. `None` when there is
+    /// nothing to grab (`chat_edge_offsets`). A strip's press records which
+    /// edge it sits on, so the move knows which way is out.
+    pub(crate) fn chat_edge_strips(
+        &self,
+        pane_width: f32,
+        container: f32,
+        measure: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<(AnyElement, AnyElement)> {
+        let (left, right_offset) = chat_edge_offsets(pane_width, container, measure)?;
+        let strip = |offset: f32, right: bool| {
+            let grab = cx.listener(move |this, _: &MouseDownEvent, window, _cx| {
+                this.chat_width_drag = Some(ChatWidthDrag {
+                    from_x: f32::from(window.mouse_position().x),
+                    from_w: measure,
+                    right,
+                    pane_width,
+                });
+            });
+            chat_edge_strip(offset, grab).into_any_element()
+        };
+        Some((strip(left, false), strip(right_offset, true)))
     }
 
     /// Record the frame the window is showing (#3082). `render` is the only

@@ -925,42 +925,42 @@ impl App {
                     }
                 }
                 WizardAction::DownloadWhisperModel => {
-                    #[cfg(feature = "local-stt")]
-                    {
-                        use crate::channels::voice::local_whisper::{
-                            DownloadProgress, LOCAL_MODEL_PRESETS,
-                        };
-                        let tui_sender = self.event_sender();
-                        if let Some(ref mut wizard) = self.onboarding {
-                            let idx = wizard.selected_local_stt_model;
-                            if idx < LOCAL_MODEL_PRESETS.len() {
-                                let preset = &LOCAL_MODEL_PRESETS[idx];
-                                wizard.stt_model_download_progress = Some(0.0);
-                                let (progress_tx, mut progress_rx) =
-                                    tokio::sync::mpsc::unbounded_channel::<DownloadProgress>();
-                                let fwd_sender = tui_sender.clone();
-                                tokio::spawn(async move {
-                                    while let Some(p) = progress_rx.recv().await {
-                                        let frac = match p.total {
-                                            Some(t) if t > 0 => p.downloaded as f64 / t as f64,
-                                            _ => 0.0,
-                                        };
-                                        let _ = fwd_sender
-                                            .send(TuiEvent::WhisperDownloadProgress(frac));
-                                    }
-                                });
-                                tokio::spawn(async move {
-                                    let result =
-                                        crate::channels::voice::local_whisper::download_model(
-                                            preset,
-                                            progress_tx,
-                                        )
-                                        .await;
-                                    let _ = tui_sender.send(TuiEvent::WhisperDownloadComplete(
-                                        result.map(|_| ()).map_err(|e| e.to_string()),
-                                    ));
-                                });
-                            }
+                    // One download lane for every local STT engine (#3576):
+                    // the unified list resolves the pick, and the progress
+                    // forwarder keeps the existing fraction event shape.
+                    use crate::channels::voice::local_presets::{
+                        LocalSttProgress, local_stt_options,
+                    };
+                    let tui_sender = self.event_sender();
+                    if let Some(ref mut wizard) = self.onboarding {
+                        let options = local_stt_options();
+                        if let Some(option) = options.get(wizard.selected_local_stt_model) {
+                            wizard.stt_model_download_progress = Some(0.0);
+                            let (progress_tx, mut progress_rx) =
+                                tokio::sync::mpsc::unbounded_channel::<LocalSttProgress>();
+                            let fwd_sender = tui_sender.clone();
+                            tokio::spawn(async move {
+                                while let Some(p) = progress_rx.recv().await {
+                                    let frac = match p.total {
+                                        Some(t) if t > 0 => p.downloaded as f64 / t as f64,
+                                        _ => 0.0,
+                                    };
+                                    let _ =
+                                        fwd_sender.send(TuiEvent::WhisperDownloadProgress(frac));
+                                }
+                            });
+                            let option = option.clone();
+                            tokio::spawn(async move {
+                                let result =
+                                    crate::channels::voice::local_presets::download_local_stt(
+                                        &option,
+                                        progress_tx,
+                                    )
+                                    .await;
+                                let _ = tui_sender.send(TuiEvent::WhisperDownloadComplete(
+                                    result.map(|_| ()).map_err(|e| e.to_string()),
+                                ));
+                            });
                         }
                     }
                 }

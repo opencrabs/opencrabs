@@ -20,6 +20,15 @@ pub fn local_stt_available() -> bool {
     }
 }
 
+/// Returns true if TinyASR STT is compiled in and can run on this machine.
+///
+/// Unlike candle whisper, TinyASR needs no AVX2 gate: its x86_64 kernels
+/// dispatch at runtime and fall back to SSE2, so any CPU that runs the
+/// binary runs the engine. Compiled in means available.
+pub fn tinyasr_stt_available() -> bool {
+    cfg!(feature = "local-stt-tinyasr")
+}
+
 /// Returns true if local TTS (Piper) can run on this machine.
 /// Result is cached so the probe runs at most once per process.
 pub fn local_tts_available() -> bool {
